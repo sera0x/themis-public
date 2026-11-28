@@ -1,0 +1,177 @@
+import SwiftUI
+
+/// A playlist or Liked Songs: cover header, count and running time, Play and
+/// Shuffle, then a numbered list. The header shrinks into the navigation bar as
+/// the list scrolls, which is the layout the system Music app uses and the one
+/// people already know how to read.
+struct PlaylistView: View {
+    let playlistId: String
+    let fallbackName: String
+    var isLiked: Bool = false
+
+    @State private var player = Player.shared
+    @State private var tracks: [Track] = []
+    @State private var name: String = ""
+    @State private var loading = true
+    @State private var error: String?
+    @State private var wash: Color?
+    @State private var showNowPlaying = false
+
+    private var totalSeconds: Int {
+        tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ArtworkWash(color: wash)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header
+                        .padding(.bottom, 10)
+
+                    if loading {
+                        ProgressView().tint(Theme.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    } else if let error {
+                        ErrorNote(message: error) { Task { await load() } }
+                    } else {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                            PlaylistRow(index: offset + 1,
+                                        track: track,
+                                        playing: player.current?.id == track.id) {
+                                player.play(tracks, startAt: offset)
+                            }
+                            if offset < tracks.count - 1 {
+                                Divider().overlay(Theme.hairline).padding(.leading, 46)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 90)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .screenBackground()
+        .navigationTitle(name.isEmpty ? fallbackName : name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
+        .task { if tracks.isEmpty { await load() } }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HeroArtwork(url: tracks.first?.artURL(size: 1200) ?? nil,
+                        size: 152,
+                        color: $wash)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name.isEmpty ? fallbackName : name)
+                    .font(.system(size: 27, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                Text("\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    guard !tracks.isEmpty else { return }
+                    player.play(tracks, startAt: 0)
+                    showNowPlaying = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
+                        Text("Play").font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.bg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+
+                Button {
+                    guard !tracks.isEmpty else { return }
+                    let shuffled = tracks.shuffled()
+                    player.play(shuffled, startAt: 0)
+                    showNowPlaying = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "shuffle").font(.system(size: 14, weight: .bold))
+                        Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.text)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Theme.surfaceHi, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+    }
+
+    private func load() async {
+        loading = tracks.isEmpty
+        error = nil
+        do {
+            let payload = try await API.shared.playlist(id: playlistId)
+            tracks = payload.items.filter { $0.isPlayable }
+            if name.isEmpty { name = payload.name }
+        } catch APIError.unauthorized {
+            Session.shared.signOut()
+        } catch {
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+}
+
+struct PlaylistRow: View {
+    let index: Int
+    let track: Track
+    var playing: Bool
+    var onPlay: () -> Void
+
+    var body: some View {
+        Button(action: onPlay) {
+            HStack(spacing: 12) {
+                Text("\(index)")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(playing ? Theme.accent : Theme.dim)
+                    .frame(width: 20, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(playing ? Theme.accent : Theme.text)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if let ms = track.durationMs, ms > 0 {
+                    Text(TrackRow.clock(Double(ms) / 1000))
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
