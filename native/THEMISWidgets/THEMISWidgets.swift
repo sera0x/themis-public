@@ -132,7 +132,7 @@ struct NowPlayingWidgetView: View {
 
     private var circular: some View {
         ZStack {
-            artwork.resizable().scaledToFill()
+            filledArtwork
             Color.black.opacity(0.28)
             Image(systemName: isPlaying ? "waveform" : "play.fill")
                 .font(.system(size: 18, weight: .semibold))
@@ -143,8 +143,7 @@ struct NowPlayingWidgetView: View {
 
     private var rectangular: some View {
         HStack(spacing: 8) {
-            artwork
-                .resizable().scaledToFill()
+            filledArtwork
                 .frame(width: 38, height: 38)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
@@ -169,17 +168,25 @@ struct NowPlayingWidgetView: View {
 
     // MARK: - Pieces
 
-    private var artwork: some View {
-        Group {
+    @ViewBuilder private var artwork: some View {
+        if let image = entry.artwork {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            Color(red: 0.11, green: 0.11, blue: 0.13)
+        }
+    }
+
+    /// A square, filled cover that also has a placeholder note, for the small
+    /// shapes where the art is not merely a background.
+    private var filledArtwork: some View {
+        ZStack {
+            Color(red: 0.11, green: 0.11, blue: 0.13)
             if let image = entry.artwork {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                ZStack {
-                    Color(red: 0.11, green: 0.11, blue: 0.13)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
+                Image(systemName: "music.note")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.white.opacity(0.35))
             }
         }
     }
