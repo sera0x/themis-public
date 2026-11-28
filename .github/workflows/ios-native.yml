@@ -4,6 +4,10 @@ on:
   push:
     branches: [native]
     tags: ["native-v*"]
+  pull_request:
+    paths:
+      - "native/**"
+      - ".github/workflows/ios-native.yml"
   workflow_dispatch:
 
 permissions:
@@ -56,6 +60,11 @@ jobs:
           set -euo pipefail
           app="$RUNNER_TEMP/THEMIS.xcarchive/Products/Applications/THEMIS.app"
           test -d "$app"
+          # The widget is a real extension, not a copy of the app: fail the
+          # build if it did not land in PlugIns.
+          appex="$app/PlugIns/THEMISWidgets.appex"
+          test -d "$appex"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$appex/Info.plist"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")
@@ -64,9 +73,25 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           mv "THEMIS-native-$version-unsigned.ipa" "$GITHUB_WORKSPACE/out/"
           echo "path=out/THEMIS-native-$version-unsigned.ipa" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: themis-native-ipa
           path: out/*.ipa
           if-no-files-found: error
+
+      - name: Attach IPA to the tag's release
+        if: startsWith(github.ref, 'refs/tags/native-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${{ steps.package.outputs.path }}" --clobber
+          else
+            gh release create "$tag" "${{ steps.package.outputs.path }}" \
+              --title "THEMIS native ${{ steps.package.outputs.version }}" \
+              --notes "Unsigned iOS build. Widget included."
+          fi

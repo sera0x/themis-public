@@ -1,6 +1,7 @@
 import SwiftUI
 import Observation
 import MediaPlayer
+import WidgetKit
 
 @main
 struct THEMISApp: App {
@@ -8,7 +9,7 @@ struct THEMISApp: App {
         WindowGroup {
             RootView()
                 .preferredColorScheme(.dark)
-                .tint(Theme.accent)
+                .tint(.white)
         }
     }
 }
@@ -58,6 +59,8 @@ final class Session {
         API.shared.logout()
         me = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        NowPlayingStore.clear()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 

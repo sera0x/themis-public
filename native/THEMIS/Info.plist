@@ -42,5 +42,16 @@
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.themis.player</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>themis</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

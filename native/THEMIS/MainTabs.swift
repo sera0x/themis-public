@@ -33,6 +33,9 @@ struct MainTabs: View {
             NowPlayingView()
         }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
+        .onOpenURL { url in
+            if url.scheme == "themis", url.host == "nowplaying" { showNowPlaying = true }
+        }
     }
 }
 
@@ -63,7 +66,7 @@ struct MiniPlayer: View {
                 } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
@@ -73,7 +76,7 @@ struct MiniPlayer: View {
                 } label: {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(.white)
                         .frame(width: 36, height: 40)
                         .contentShape(Rectangle())
                 }
@@ -87,15 +90,11 @@ struct MiniPlayer: View {
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Theme.surfaceHi)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Theme.hairline, lineWidth: 1)
-                )
         )
         .overlay(alignment: .bottom) {
             GeometryReader { geo in
                 Rectangle()
-                    .fill(Theme.accent.opacity(0.85))
+                    .fill(Color.white.opacity(0.9))
                     .frame(width: geo.size.width * player.progress, height: 1.5)
             }
             .frame(height: 1.5)

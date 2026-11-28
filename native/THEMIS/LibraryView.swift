@@ -42,7 +42,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
         }
         .task { if payload == nil { await load() } }
     }
@@ -159,10 +159,6 @@ struct PlaylistTile: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Theme.hairline, lineWidth: 1)
-            )
             Text(playlist.name)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.text)
@@ -206,9 +202,5 @@ struct LikedHero: View {
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Theme.hairline, lineWidth: 1)
-        )
     }
 }

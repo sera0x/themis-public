@@ -55,7 +55,7 @@ struct NowPlayingView: View {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -70,7 +70,7 @@ struct NowPlayingView: View {
                 if player.isLoading {
                     ProgressView()
                         .controlSize(.mini)
-                        .tint(Theme.accent)
+                        .tint(.white)
                 }
             }
 
@@ -79,7 +79,7 @@ struct NowPlayingView: View {
             Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
                 Image(systemName: showQueue ? "list.bullet.circle.fill" : "list.bullet")
                     .font(.system(size: 17))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -95,10 +95,10 @@ struct NowPlayingView: View {
                 let width = geo.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
-                    Capsule().fill(Theme.accent)
+                    Capsule().fill(Color.white)
                         .frame(width: max(0, min(1, value / total)) * width, height: 4)
                     Circle()
-                        .fill(Theme.accent)
+                        .fill(Color.white)
                         .frame(width: 12, height: 12)
                         .offset(x: max(0, min(1, value / total)) * width - 6)
                 }
@@ -133,16 +133,18 @@ struct NowPlayingView: View {
             Button { player.previous() } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 24))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
 
+            // The transport is always white, never painted with the cover's
+            // colour: a white control reads the same on every sleeve.
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(Theme.accent).frame(width: 70, height: 70)
+                    Circle().fill(Color.white).frame(width: 70, height: 70)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 27, weight: .semibold))
-                        .foregroundStyle(Theme.bg)
+                        .foregroundStyle(Color.black)
                         .offset(x: player.isPlaying ? 0 : 2)
                 }
             }
@@ -151,10 +153,11 @@ struct NowPlayingView: View {
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 24))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
         }
+        .tint(.white)
         .padding(.top, 18)
     }
 
@@ -180,7 +183,7 @@ struct NowPlayingView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(next.title)
                                     .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Theme.text)
+                                    .foregroundStyle(.white)
                                     .lineLimit(1)
                                 Text(next.artist)
                                     .font(.system(size: 11.5))

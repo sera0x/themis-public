@@ -2,6 +2,7 @@ import AVFoundation
 import MediaPlayer
 import Observation
 import UIKit
+import WidgetKit
 
 /// The playback engine. One AVPlayer, a queue of tracks, the now playing
 /// entry the lock screen reads, and the remote commands it sends back.
@@ -18,9 +19,17 @@ final class Player {
     private var timeObserver: Any?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
+    private var stallObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
     private var artworkToken = 0
     private var motionToken = 0
     private var tickCounter = 0
+    private var retryCount = 0
+    private var retryTrackId: String?
+    private var loudnessToken = 0
+    private var resumeAfterInterruption = false
 
     private(set) var queue: [Track] = []
     private(set) var index = 0
@@ -38,9 +47,13 @@ final class Player {
     }
 
     private init() {
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Starting at once beats waiting for the buffer to look comfortable:
+        // the server streams the file while it downloads, and a stall is
+        // handled below rather than paid for up front on every track.
+        player.automaticallyWaitsToMinimizeStalling = false
         activateSession()
         registerRemoteCommands()
+        observeSessionEvents()
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] note in
@@ -58,9 +71,55 @@ final class Player {
                 guard let self,
                       let item = note.object as? AVPlayerItem,
                       item === self.player.currentItem else { return }
-                self.lastError = "This track would not play"
-                self.isPlaying = false
-                self.isLoading = false
+                self.handleFailure(item.error)
+            }
+        }
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPlaying else { return }
+                self.isLoading = true
+            }
+        }
+    }
+
+    // MARK: - Session events
+
+    /// A phone call, a headphone unplug or a route change all have to leave the
+    /// app in a state the lock screen agrees with; otherwise the phone shows
+    /// "playing" while nothing comes out.
+    private func observeSessionEvents() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in
+                guard let self,
+                      let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                if type == .began {
+                    self.resumeAfterInterruption = self.isPlaying
+                    self.player.pause()
+                    self.isPlaying = false
+                    self.publishNowPlaying(reloadWidget: true)
+                } else {
+                    let options = AVAudioSession.InterruptionOptions(
+                        rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                    if options.contains(.shouldResume), self.resumeAfterInterruption {
+                        self.resume()
+                    }
+                    self.resumeAfterInterruption = false
+                }
+            }
+        }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in
+                guard let self,
+                      let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+                self.pause()
             }
         }
     }
@@ -99,7 +158,7 @@ final class Player {
     func pause() {
         player.pause()
         isPlaying = false
-        publishNowPlaying()
+        publishNowPlaying(reloadWidget: true)
     }
 
     func resume() {
@@ -108,7 +167,7 @@ final class Player {
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
-        publishNowPlaying()
+        publishNowPlaying(reloadWidget: true)
     }
 
     func next() {
@@ -138,9 +197,12 @@ final class Player {
     func seek(_ seconds: Double) {
         let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
         position = clamped
+        // Exact seeking over a stream means waiting on a fresh HTTP range for
+        // every drag; a third of a second is inaudible and returns at once.
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
-        publishNowPlaying()
+                    toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600))
+        publishNowPlaying(reloadWidget: true)
     }
 
     func skip(to track: Track) {
@@ -164,19 +226,32 @@ final class Player {
     private func loadCurrent(autoplay: Bool) {
         guard let track = current, let videoId = track.videoId,
               let url = API.audioURL(videoId: videoId) else { return }
+        if retryTrackId != track.id {
+            retryTrackId = track.id
+            retryCount = 0
+        }
         lastError = nil
         isLoading = true
         position = 0
         duration = Double(track.durationMs ?? 0) / 1000
         let item = AVPlayerItem(url: url)
-        item.preferredForwardBufferDuration = 3
+        item.preferredForwardBufferDuration = 4
+        player.volume = 1
         player.replaceCurrentItem(with: item)
+        observe(item)
+        applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
         // never holding the previous song's sleeve under the new title.
-        publishNowPlaying()
+        publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
         loadAnimatedArtwork(for: track)
+        // The next track is a cold yt-dlp resolve on a single core. Asking the
+        // server to fetch it now means the queue reaches a finished file
+        // instead of starting that work when the current song ends.
+        if index + 1 < queue.count, let nextId = queue[index + 1].videoId {
+            API.shared.prepare(videoId: nextId)
+        }
         if autoplay {
             activateSession()
             player.play()
@@ -201,7 +276,78 @@ final class Player {
         } else {
             isPlaying = false
             position = duration
-            publishNowPlaying()
+            publishNowPlaying(reloadWidget: true)
+        }
+    }
+
+    // MARK: - Loudness
+
+    /// The server measures each track's integrated loudness and returns the
+    /// gain that brings it to the same level as everything else. It attenuates
+    /// only (never above unity), so nothing clips; a track that has not been
+    /// measured yet simply plays at its own level.
+    private func applyLoudness(for track: Track) {
+        loudnessToken += 1
+        let token = loudnessToken
+        guard let videoId = track.videoId else { return }
+        Task { [weak self] in
+            var factor: Double?
+            for _ in 0..<3 {
+                factor = await API.shared.loudness(videoId: videoId)
+                if factor != nil { break }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            guard let self, token == self.loudnessToken, let factor else { return }
+            self.player.volume = Float(max(0.25, min(1.0, factor)))
+        }
+    }
+
+    // MARK: - Item health
+
+    private func observe(_ item: AVPlayerItem) {
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, item === self.player.currentItem else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.isLoading = false
+                case .failed:
+                    self.handleFailure(item.error)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// One retry, then move on. A stale session token in a queue that was built
+    /// hours ago fails exactly once, and rebuilding the URL picks up the fresh
+    /// token; a genuinely dead upload should not hold the queue hostage.
+    private func handleFailure(_ error: Error?) {
+        isLoading = false
+        let failedId = current?.id
+        guard let failedId else { return }
+        if retryCount < 1 {
+            retryCount += 1
+            lastError = nil
+            isLoading = true
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, self.current?.id == failedId else { return }
+                self.loadCurrent(autoplay: true)
+            }
+            return
+        }
+        isPlaying = false
+        lastError = "This track would not play"
+        if index + 1 < queue.count {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self, self.current?.id == failedId else { return }
+                self.next()
+            }
+        } else {
+            publishNowPlaying(reloadWidget: true)
         }
     }
 
@@ -232,9 +378,11 @@ final class Player {
 
     // MARK: - Now playing
 
-    private func publishNowPlaying() {
+    private func publishNowPlaying(reloadWidget: Bool = false) {
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            NowPlayingStore.clear()
+            WidgetCenter.shared.reloadAllTimelines()
             return
         }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
@@ -252,6 +400,10 @@ final class Player {
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
         }
+        NowPlayingStore.publish(title: track.title, artist: track.artist,
+                                album: track.album, isPlaying: isPlaying,
+                                position: position, duration: duration)
+        if reloadWidget { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     private func loadArtwork(for track: Track) {
@@ -264,6 +416,8 @@ final class Player {
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            NowPlayingStore.publishArtwork(image)
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 

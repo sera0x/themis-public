@@ -43,9 +43,6 @@ struct PlaylistView: View {
                                         playing: player.current?.id == track.id) {
                                 player.play(tracks, startAt: offset)
                             }
-                            if offset < tracks.count - 1 {
-                                Divider().overlay(Theme.hairline).padding(.leading, 46)
-                            }
                         }
                     }
                 }
@@ -57,6 +54,7 @@ struct PlaylistView: View {
         .navigationTitle(name.isEmpty ? fallbackName : name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .task { if tracks.isEmpty { await load() } }
     }
@@ -88,10 +86,10 @@ struct PlaylistView: View {
                         Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
                         Text("Play").font(.system(size: 15, weight: .semibold))
                     }
-                    .foregroundStyle(Theme.bg)
+                    .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(Theme.accent, in: Capsule())
+                    .background(Color.white, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(tracks.isEmpty)
@@ -107,11 +105,10 @@ struct PlaylistView: View {
                         Image(systemName: "shuffle").font(.system(size: 14, weight: .bold))
                         Text("Shuffle").font(.system(size: 15, weight: .semibold))
                     }
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .background(Theme.surfaceHi, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(tracks.isEmpty)

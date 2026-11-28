@@ -157,6 +157,35 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
+    /// Server-measured per-track gain so a quiet master does not arrive at a
+    /// much lower level than the track before it.
+    func loudness(videoId: String) async -> Double? {
+        struct Payload: Decodable {
+            let ready: Bool?
+            let factor: Double?
+        }
+        guard let payload: Payload = try? await get("loudness", query: [
+            URLQueryItem(name: "video_id", value: videoId),
+        ]) else { return nil }
+        guard payload.ready == true, let factor = payload.factor, factor.isFinite else { return nil }
+        return factor
+    }
+
+    /// Ask the server to fetch the next track before the queue gets to it. A
+    /// cold track is a yt-dlp resolve plus a download on one core, so starting
+    /// that during the current song removes the wait at the next one.
+    func prepare(videoId: String) {
+        var components = URLComponents(url: Self.base.appendingPathComponent("audio/prepare"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "video_id", value: videoId),
+            URLQueryItem(name: "download", value: "1"),
+            URLQueryItem(name: "kind", value: "m4a"),
+        ]
+        guard let url = components?.url else { return }
+        session.dataTask(with: url) { _, _, _ in }.resume()
+    }
+
     func markPlayed(_ track: Track, msPlayed: Int) {
         guard let videoId = track.videoId else { return }
         let body: [String: Any] = [
