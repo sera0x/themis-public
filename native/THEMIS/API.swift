@@ -165,6 +165,25 @@ final class API: @unchecked Sendable {
         }
     }
 
+    /// Rename the account. Returns the stored name (server trims and caps it).
+    func updateDisplayName(_ name: String) async throws -> String {
+        struct Reply: Decodable { let display_name: String }
+        let reply: Reply = try await patch("account", body: ["display_name": name])
+        return reply.display_name
+    }
+
+    /// Playlists already in the linked YouTube Music account.
+    func ytmusicPlaylists() async throws -> YtPlaylistPayload {
+        try await get("ytmusic/library/playlists", query: [
+            URLQueryItem(name: "limit", value: "50"),
+        ])
+    }
+
+    /// Pull one of those playlists into the local library; no link needed.
+    func importYtPlaylist(id: String) async throws -> YtImportPayload {
+        try await post("ytmusic/playlist/import", body: ["url": id])
+    }
+
     func logout() {
         Self.clearSession()
     }
@@ -271,6 +290,17 @@ final class API: @unchecked Sendable {
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)
         return EmptyReply()
+    }
+
+    private func patch<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return try JSONDecoder().decode(T.self, from: data)
     }
 
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {

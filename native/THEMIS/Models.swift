@@ -169,9 +169,12 @@ struct Me: Codable {
     let username: String
     let displayName: String
     let onboarded: Bool
+    let email: String
+    let provider: String
+    let picture: String
 
     enum CodingKeys: String, CodingKey {
-        case username, onboarded
+        case username, onboarded, email, provider, picture
         case displayName = "display_name"
     }
 
@@ -180,5 +183,70 @@ struct Me: Codable {
         username = (try c.decodeIfPresent(String.self, forKey: .username)) ?? "personal"
         displayName = (try c.decodeIfPresent(String.self, forKey: .displayName)) ?? username
         onboarded = (try c.decodeIfPresent(Bool.self, forKey: .onboarded)) ?? true
+        email = (try c.decodeIfPresent(String.self, forKey: .email)) ?? ""
+        provider = (try c.decodeIfPresent(String.self, forKey: .provider)) ?? ""
+        picture = (try c.decodeIfPresent(String.self, forKey: .picture)) ?? ""
+    }
+}
+
+/// A playlist that lives in the connected YouTube Music account.
+struct YtPlaylist: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let count: Int
+    let author: String
+    let thumbnail: String?
+
+    enum CodingKeys: String, CodingKey { case id, title, count, author, thumbnail }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Playlist"
+        count = (try c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        author = (try c.decodeIfPresent(String.self, forKey: .author)) ?? ""
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+    }
+}
+
+struct YtPlaylistPayload: Codable {
+    let available: Bool
+    let items: [YtPlaylist]
+    let reason: String?
+
+    enum CodingKeys: String, CodingKey { case available, items, reason }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = (try c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
+        items = (try c.decodeIfPresent([YtPlaylist].self, forKey: .items)) ?? []
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+    }
+}
+
+struct YtImportPayload: Codable {
+    let imported: Int
+    let playlist: ImportedPlaylist
+
+    struct ImportedPlaylist: Codable {
+        let title: String
+
+        enum CodingKeys: String, CodingKey { case title }
+
+        init(title: String) { self.title = title }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Playlist"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case imported, playlist }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        imported = (try c.decodeIfPresent(Int.self, forKey: .imported)) ?? 0
+        playlist = (try c.decodeIfPresent(ImportedPlaylist.self, forKey: .playlist))
+            ?? ImportedPlaylist(title: "Playlist")
     }
 }

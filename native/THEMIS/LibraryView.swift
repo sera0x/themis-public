@@ -6,6 +6,7 @@ struct LibraryView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var section: Section = .playlists
+    @State private var showSettings = false
 
     enum Section: String, CaseIterable { case playlists = "Playlists", liked = "Liked", artists = "Artists" }
 
@@ -34,17 +35,21 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Sign out", role: .destructive) { session.signOut() }
+                    Button {
+                        showSettings = true
                     } label: {
                         Image(systemName: "person.crop.circle")
                             .foregroundStyle(Theme.text)
                     }
+                    .accessibilityLabel("Account and settings")
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .task { if payload == nil { await load() } }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(onLibraryChanged: { Task { await load() } })
+        }
     }
 
     // MARK: - Sections

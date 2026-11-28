@@ -83,6 +83,12 @@ final class Session {
         }
     }
 
+    func refreshMe() async {
+        if let fresh = try? await API.shared.me() {
+            me = fresh
+        }
+    }
+
     func signOut() {
         API.shared.logout()
         me = nil

@@ -63,7 +63,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
         }
         .task { if shelves.isEmpty { await load() } }
     }

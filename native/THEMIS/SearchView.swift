@@ -38,7 +38,7 @@ struct SearchView: View {
             .onChange(of: query) { _, newValue in schedule(newValue) }
             .onSubmit(of: .search) { run(query) }
             .navigationTitle("Search")
-            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
         }
     }
 
@@ -50,14 +50,27 @@ struct SearchView: View {
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 18)
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+            ForEach(tracks) { track in
                 TrackRow(track: track,
                          playing: player.current?.id == track.id) {
-                    player.play(tracks, startAt: offset)
+                    start(track)
                 }
                 .padding(.horizontal, 18)
                 Divider().overlay(Theme.hairline).padding(.leading, 78)
             }
+        }
+    }
+
+    /// Tapping a search result plays that song, then continues with the
+    /// recommender's radio for it. Queuing the result list itself made the
+    /// next track whichever other song happened to share the words.
+    private func start(_ track: Track) {
+        player.playSingle(track)
+        guard let videoId = track.videoId else { return }
+        let userId = Session.shared.userId
+        Task {
+            guard let radio = try? await API.shared.radio(seedVideoId: videoId, userId: userId) else { return }
+            player.enqueueNext(radio)
         }
     }
 

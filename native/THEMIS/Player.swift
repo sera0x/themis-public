@@ -217,7 +217,21 @@ final class Player {
     }
 
     func enqueueNext(_ tracks: [Track]) {
-        let fresh = tracks.filter { $0.isPlayable && !queue.contains($0) }
+        // Same song, different upload is the most common duplicate: radio can
+        // hand back "Let You Go" after it has just played. Compare on the
+        // words, not the video id, so the queue does not repeat itself.
+        func key(_ track: Track) -> String {
+            let raw = "\(track.title) \(track.artist)".lowercased()
+            return raw.filter { $0.isLetter || $0.isNumber }
+        }
+        var seen = Set(queue.map(key))
+        var fresh: [Track] = []
+        for track in tracks where track.isPlayable {
+            let k = key(track)
+            if seen.contains(k) { continue }
+            seen.insert(k)
+            fresh.append(track)
+        }
         guard !fresh.isEmpty else { return }
         let at = min(index + 1, queue.count)
         queue.insert(contentsOf: fresh, at: at)
@@ -249,8 +263,12 @@ final class Player {
         // The next track is a cold yt-dlp resolve on a single core. Asking the
         // server to fetch it now means the queue reaches a finished file
         // instead of starting that work when the current song ends.
-        if index + 1 < queue.count, let nextId = queue[index + 1].videoId {
-            API.shared.prepare(videoId: nextId)
+        // Warm a few tracks ahead: a cold track is a resolve plus a download,
+        // and one track of lead time was not enough when the queue skipped.
+        for ahead in 1...3 where index + ahead < queue.count {
+            if let nextId = queue[index + ahead].videoId {
+                API.shared.prepare(videoId: nextId)
+            }
         }
         if autoplay {
             activateSession()
