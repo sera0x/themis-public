@@ -163,7 +163,7 @@ struct PlaylistTile: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             Text(playlist.name)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.text)
@@ -183,7 +183,7 @@ struct LikedHero: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                 .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 84, height: 84)
@@ -206,6 +206,6 @@ struct LikedHero: View {
                 .foregroundStyle(Theme.dim)
         }
         .padding(12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }

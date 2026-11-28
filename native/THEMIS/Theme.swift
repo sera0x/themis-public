@@ -3,18 +3,40 @@ import SwiftUI
 /// The palette the web player already uses: near-black ground, one white
 /// accent, a dim grey for secondary text. No second accent colour anywhere.
 enum Theme {
-    static let bg = Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255)
-    static let surface = Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255)
-    static let surfaceHi = Color(red: 0x1F / 255, green: 0x1F / 255, blue: 0x24 / 255)
+    static var glass: Bool { Appearance.shared.mode == .glass }
+
+    static var bg: Color { Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255) }
+    static var surface: Color {
+        glass ? Color.white.opacity(0.07)
+              : Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255)
+    }
+    static var surfaceHi: Color {
+        glass ? Color.white.opacity(0.12)
+              : Color(red: 0x1F / 255, green: 0x1F / 255, blue: 0x24 / 255)
+    }
     static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255)
     static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF6 / 255)
     static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x93 / 255)
-    static let hairline = Color.white.opacity(0.07)
+    static var hairline: Color { Color.white.opacity(glass ? 0.10 : 0.07) }
+
+    static var radius: CGFloat { glass ? 16 : 10 }
+    static var cardRadius: CGFloat { glass ? 18 : 12 }
 }
 
 extension View {
     func screenBackground() -> some View {
-        background(Theme.bg.ignoresSafeArea())
+        background(
+            ZStack {
+                Theme.bg
+                if Theme.glass {
+                    // A soft top wash is what makes the translucent panels
+                    // read as glass instead of flat grey.
+                    RadialGradient(colors: [Color.white.opacity(0.07), .clear],
+                                   center: .top, startRadius: 10, endRadius: 620)
+                }
+            }
+            .ignoresSafeArea()
+        )
     }
 }
 
@@ -29,7 +51,7 @@ struct TrackCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Artwork(url: track.artURL(size: 640))
                     .frame(width: width, height: width)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 Text(track.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)

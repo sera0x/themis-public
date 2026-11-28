@@ -77,7 +77,7 @@ struct HomeView: View {
                         .padding(.horizontal, 18)
                     HStack(spacing: 14) {
                         ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                                 .fill(Theme.surface)
                                 .frame(width: 148, height: 148)
                         }
@@ -130,7 +130,7 @@ struct ErrorNote: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .padding(.horizontal, 18)
     }
 }

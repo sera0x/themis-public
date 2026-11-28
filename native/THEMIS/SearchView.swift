@@ -65,13 +65,8 @@ struct SearchView: View {
     /// recommender's radio for it. Queuing the result list itself made the
     /// next track whichever other song happened to share the words.
     private func start(_ track: Track) {
+        // The player fills the queue with this song's radio itself.
         player.playSingle(track)
-        guard let videoId = track.videoId else { return }
-        let userId = Session.shared.userId
-        Task {
-            guard let radio = try? await API.shared.radio(seedVideoId: videoId, userId: userId) else { return }
-            player.enqueueNext(radio)
-        }
     }
 
     private func schedule(_ text: String) {

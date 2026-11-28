@@ -88,7 +88,7 @@ struct MiniPlayer: View {
         }
         .frame(height: 58)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .fill(Theme.surfaceHi)
         )
         .overlay(alignment: .bottom) {

@@ -197,9 +197,9 @@ struct LoginView: View {
     private var googleButton: some View {
         Button(action: startGoogle) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .fill(Theme.surfaceHi)
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .stroke(Theme.hairline, lineWidth: 1)
                 if googleBusy {
                     ProgressView().tint(Theme.accent)
@@ -238,7 +238,7 @@ struct LoginView: View {
     private func primaryButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .fill(Theme.accent)
                 if busy {
                     ProgressView().tint(Theme.bg)
@@ -278,9 +278,9 @@ struct LoginView: View {
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 14)
             .frame(height: 48)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .stroke(Theme.hairline, lineWidth: 1)
             )
         }

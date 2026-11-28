@@ -32,6 +32,7 @@ struct SettingsView: View {
                     identity
                     nameSection
                     details
+                    appearanceSection
                     musicSection
                     appSection
                 }
@@ -109,9 +110,9 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 14)
                     .frame(height: 46)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                             .stroke(Theme.hairline, lineWidth: 1)
                     )
                     .focused($nameFocused)
@@ -119,7 +120,7 @@ struct SettingsView: View {
                     .onSubmit(save)
                 Button(action: save) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                             .fill(Theme.accent)
                         if saving {
                             ProgressView().tint(Theme.bg)
@@ -158,7 +159,46 @@ struct SettingsView: View {
                 divider
                 infoRow("Username", me?.username ?? "")
             }
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        }
+    }
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Appearance")
+            VStack(spacing: 0) {
+                ForEach(Array(Appearance.Mode.allCases.enumerated()), id: \.element.id) { offset, mode in
+                    Button {
+                        Appearance.shared.mode = mode
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mode.title)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(Theme.text)
+                                Text(mode.detail)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Theme.dim)
+                            }
+                            Spacer(minLength: 8)
+                            if Appearance.shared.mode == mode {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 58)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if offset == 0 { divider }
+                }
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            Text("Glass is the default on iPhone. Classic matches the web player.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
         }
     }
 
@@ -188,7 +228,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 62)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -217,7 +257,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
         .padding(.bottom, 10)
     }

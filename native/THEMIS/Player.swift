@@ -30,6 +30,7 @@ final class Player {
     private var retryTrackId: String?
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
+    private var extending = false
 
     private(set) var queue: [Track] = []
     private(set) var index = 0
@@ -147,8 +148,40 @@ final class Player {
         loadCurrent(autoplay: true)
     }
 
+    /// Play one song and keep going: the queue is topped up with the
+    /// recommender's radio for it, so the end of the list is never a dead end.
     func playSingle(_ track: Track) {
         play([track], startAt: 0)
+        if let videoId = track.videoId { topUpRadio(seed: videoId) }
+    }
+
+    private func topUpRadio(seed: String) {
+        guard !extending else { return }
+        extending = true
+        Task { [weak self] in
+            defer { self?.extending = false }
+            guard let self else { return }
+            guard let radio = try? await API.shared.radio(seedVideoId: seed,
+                                                          userId: Session.shared.userId) else { return }
+            self.enqueueNext(radio)
+        }
+    }
+
+    /// Fetch more tracks when the queue runs out. `next` used to pause at the
+    /// last item, which felt like the queue had capped out.
+    private func extendQueue(from seed: String) async {
+        if extending {
+            // A top-up is already in flight for this song; wait for it to land.
+            for _ in 0..<20 where extending {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+        guard !extending else { return }
+        extending = true
+        defer { extending = false }
+        guard let radio = try? await API.shared.radio(seedVideoId: seed,
+                                                      userId: Session.shared.userId) else { return }
+        enqueueNext(radio)
     }
 
     func toggle() {
@@ -171,12 +204,27 @@ final class Player {
     }
 
     func next() {
-        guard index + 1 < queue.count else {
+        if index + 1 < queue.count {
+            index += 1
+            loadCurrent(autoplay: true)
+            return
+        }
+        guard let seed = current?.videoId else {
             pause()
             return
         }
-        index += 1
-        loadCurrent(autoplay: true)
+        isLoading = true
+        Task { [weak self] in
+            guard let self else { return }
+            await self.extendQueue(from: seed)
+            if self.index + 1 < self.queue.count {
+                self.index += 1
+                self.loadCurrent(autoplay: true)
+            } else {
+                self.isLoading = false
+                self.pause()
+            }
+        }
     }
 
     func previous() {
@@ -291,10 +339,25 @@ final class Player {
         if index + 1 < queue.count {
             index += 1
             loadCurrent(autoplay: true)
-        } else {
+            return
+        }
+        guard let seed = current?.videoId else {
             isPlaying = false
             position = duration
             publishNowPlaying(reloadWidget: true)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.extendQueue(from: seed)
+            if self.index + 1 < self.queue.count {
+                self.index += 1
+                self.loadCurrent(autoplay: true)
+            } else {
+                self.isPlaying = false
+                self.position = self.duration
+                self.publishNowPlaying(reloadWidget: true)
+            }
         }
     }
 
@@ -414,6 +477,12 @@ final class Player {
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
         info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
+        // Without these the system can treat the session as something other
+        // than the app's own audio, and tapping it in Control Center does not
+        // bring the app forward.
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        info[MPNowPlayingInfoPropertyIsLiveStream] = false
+        info[MPNowPlayingInfoPropertyAssetURL] = API.base
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused

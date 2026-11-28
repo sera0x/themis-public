@@ -66,7 +66,7 @@ struct HeroArtwork: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
         .task(id: url) {
             guard let image = await ImageStore.shared.image(for: url) else { return }
