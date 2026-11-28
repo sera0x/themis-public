@@ -70,7 +70,7 @@ struct TrackRow: View {
                 }
                 Spacer(minLength: 8)
                 if let ms = track.durationMs, ms > 0 {
-                    Text(Self.clock(ms / 1000))
+                    Text(Self.clock(Double(ms) / 1000))
                         .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(Theme.dim)
                 }
