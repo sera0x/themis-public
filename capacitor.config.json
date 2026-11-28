@@ -17,7 +17,6 @@
   },
   "ios": {
     "contentInset": "never",
-    "limitsNavigationsToAppBoundDomains": true,
     "allowsLinkPreview": false
   }
 }
