@@ -3,14 +3,31 @@ import Foundation
 enum APIError: Error, LocalizedError {
     case unauthorized
     case status(Int)
+    case message(String)
     case transport(String)
 
     var errorDescription: String? {
         switch self {
         case .unauthorized: return "Not signed in"
         case .status(let code): return "Server returned \(code)"
+        case .message(let text): return text
         case .transport(let message): return message
         }
+    }
+}
+
+struct AuthConfig: Decodable {
+    let google: Bool
+    let email: Bool
+}
+
+struct EmailVerifyResult: Decodable {
+    let ok: Bool
+    let newAccount: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case newAccount = "new_account"
     }
 }
 
@@ -90,22 +107,62 @@ final class API: @unchecked Sendable {
         return components?.url
     }
 
+    /// What sign-in methods this server actually offers.
+    func authConfig() async throws -> AuthConfig {
+        try await get("auth/config")
+    }
+
+    /// The URL to open for Google sign-in. `native=1` makes the callback return
+    /// to `themis://auth?t=…` instead of setting a browser-only cookie.
+    nonisolated static func googleAuthURL() -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("auth/google"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "native", value: "1")]
+        return components?.url
+    }
+
+    /// Pop a session that arrived as a URL token (Google sign-in) into the
+    /// shared cookie jar, so every later request and AVPlayer see it.
+    static func adoptSession(token: String) {
+        guard let host = base.host else { return }
+        let props: [HTTPCookiePropertyKey: Any] = [
+            .name: "themis_session",
+            .value: token,
+            .domain: host,
+            .path: "/",
+            .secure: "TRUE",
+            .expires: Date().addingTimeInterval(60 * 60 * 24 * 30),
+        ]
+        guard let cookie = HTTPCookie(properties: props) else { return }
+        HTTPCookieStorage.shared.setCookie(cookie)
+    }
+
     // MARK: - Calls
 
     func login(username: String, password: String) async throws {
-        let body: [String: Any] = ["username": username, "password": password]
-        let data = try JSONSerialization.data(withJSONObject: body)
-        var request = URLRequest(url: Self.base.appendingPathComponent("auth/password"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = data
-        let (_, response) = try await perform(request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw APIError.unauthorized }
-        guard (200..<300).contains(code) else { throw APIError.status(code) }
-        // The cookie arrives on the login response; URLSession stores it in the
-        // shared storage only if it is offered with a path/expiry, so verify.
-        if Self.sessionToken() == nil { throw APIError.transport("No session cookie was stored") }
+        let _: EmptyReply = try await post("auth/password", body: ["username": username, "password": password])
+        requireSession()
+    }
+
+    func startEmailCode(email: String, purpose: String = "login") async throws {
+        let _: EmptyReply = try await post("auth/email/start", body: ["email": email, "purpose": purpose])
+    }
+
+    func verifyEmailCode(email: String, code: String,
+                         purpose: String = "login", name: String? = nil) async throws -> EmailVerifyResult {
+        var body: [String: Any] = ["email": email, "code": code, "purpose": purpose]
+        if let name, !name.isEmpty { body["name"] = name }
+        let result: EmailVerifyResult = try await post("auth/email/verify", body: body)
+        requireSession()
+        return result
+    }
+
+    private func requireSession() {
+        // The cookie arrives on the sign-in response; URLSession only keeps it
+        // when the server offers a path/expiry, so verify it landed.
+        if Self.sessionToken() == nil {
+            throw APIError.transport("Signed in, but the session was not saved. Try again.")
+        }
     }
 
     func logout() {
@@ -203,6 +260,50 @@ final class API: @unchecked Sendable {
 
     // MARK: - Transport
 
+    private struct EmptyReply: Decodable {}
+
+    private func post(_ path: String, body: [String: Any]) async throws -> EmptyReply {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return EmptyReply()
+    }
+
+    private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Turns the server's `{"detail": "…"}` into something the login screen can
+    /// show instead of a bare status code.
+    private static func validate(data: Data, response: URLResponse) throws {
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            if code == 401 {
+                if let text = detail(data) { throw APIError.message(text) }
+                throw APIError.unauthorized
+            }
+            if let text = detail(data) { throw APIError.message(text) }
+            throw APIError.status(code)
+        }
+    }
+
+    private static func detail(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let text = object["detail"] as? String, !text.isEmpty { return text }
+        return nil
+    }
+
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
         var components = URLComponents(url: Self.base.appendingPathComponent(path),
                                        resolvingAgainstBaseURL: false)
@@ -212,9 +313,7 @@ final class API: @unchecked Sendable {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await perform(request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw APIError.unauthorized }
-        guard (200..<300).contains(code) else { throw APIError.status(code) }
+        try Self.validate(data: data, response: response)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {

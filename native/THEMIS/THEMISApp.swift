@@ -55,6 +55,34 @@ final class Session {
         }
     }
 
+    /// The web's default way in: a six-digit code sent to the address.
+    func signIn(email: String, code: String) async {
+        error = nil
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            _ = try await API.shared.verifyEmailCode(email: email, code: code)
+            me = try await API.shared.me()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Google finishes in a browser and comes back as themis://auth?t=…
+    func completeGoogle(token: String) async {
+        error = nil
+        signingIn = true
+        defer { signingIn = false }
+        API.adoptSession(token: token)
+        do {
+            me = try await API.shared.me()
+        } catch {
+            API.clearSession()
+            me = nil
+            self.error = "Google sign-in did not finish. Try again."
+        }
+    }
+
     func signOut() {
         API.shared.logout()
         me = nil
