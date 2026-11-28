@@ -1,0 +1,99 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install dependencies and sync web assets
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Ensure Android SDK 36
+        run: |
+          set -euo pipefail
+          sdkmanager=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Configure sideload signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.p12
+            cat > android/keystore.properties <<EOF
+          storeFile=keystore.p12
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEYSTORE_PASSWORD
+          EOF
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; APK will be unsigned."
+          fi
+
+      - name: Assemble
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Collect artifacts
+        id: collect
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          apk=$(find android/app/build/outputs/apk/release -name "*.apk" | head -1)
+          echo "found: $apk"
+          version=$(grep -m1 'versionName' android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
+          target="out/THEMIS-$version.apk"
+          cp "$apk" "$target"
+          if command -v apksigner >/dev/null 2>&1; then
+            apksigner verify --print-certs "$target" | head -5 || true
+          fi
+          echo "path=$target" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: themis-android-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk
+          body: |
+            THEMIS sideload builds.
+
+            **Android** — download the `.apk` and open it on the phone (allow install
+            from this source). Signed with the sideload key, so later builds install
+            over it.
+
+            **iOS** — download the `.ipa` and sign it with Sideloadly or AltStore
+            using your own Apple ID. It is intentionally unsigned.

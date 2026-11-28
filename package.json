@@ -1,0 +1,21 @@
+{
+  "name": "themis-mobile",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Native iOS and Android shell around the THEMIS web app",
+  "scripts": {
+    "sync": "cap sync",
+    "sync:ios": "cap sync ios",
+    "sync:android": "cap sync android",
+    "open:ios": "cap open ios",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/ios": "^8.6.3"
+  }
+}

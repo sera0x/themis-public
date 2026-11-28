@@ -1,0 +1,23 @@
+{
+  "appId": "app.themis.player",
+  "appName": "THEMIS",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://162-35-186-116.sslip.io",
+    "hostname": "162-35-186-116.sslip.io",
+    "androidScheme": "https",
+    "iosScheme": "https",
+    "allowNavigation": ["162-35-186-116.sslip.io", "*.sslip.io", "*.googleusercontent.com", "*.googlevideo.com"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": true,
+    "allowsLinkPreview": false
+  }
+}

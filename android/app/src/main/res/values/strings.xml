@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">THEMIS</string>
+    <string name="title_activity_main">THEMIS</string>
+    <string name="package_name">app.themis.player</string>
+    <string name="custom_url_scheme">app.themis.player</string>
+</resources>
