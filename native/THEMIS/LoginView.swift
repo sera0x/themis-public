@@ -226,8 +226,8 @@ struct LoginView: View {
                 switch result {
                 case .success(let token):
                     await session.completeGoogle(token: token)
-                case .failure(let message):
-                    if !message.isEmpty { notice = message }
+                case .failure(let failure):
+                    if !failure.message.isEmpty { notice = failure.message }
                 }
             }
         }
@@ -294,11 +294,15 @@ struct LoginView: View {
 final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = GoogleSignIn()
 
+    struct Failure: Error {
+        let message: String
+    }
+
     private var session: ASWebAuthenticationSession?
 
-    func start(completion: @escaping (Result<String, String>) -> Void) {
+    func start(completion: @escaping (Result<String, Failure>) -> Void) {
         guard let url = API.googleAuthURL() else {
-            completion(.failure("Google sign-in is not available."))
+            completion(.failure(Failure(message: "Google sign-in is not available.")))
             return
         }
         let auth = ASWebAuthenticationSession(url: url, callbackURLScheme: "themis") { callback, error in
@@ -307,12 +311,12 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
             if let error = error as NSError?,
                error.domain == ASWebAuthenticationSessionError.errorDomain,
                error.code == ASWebAuthenticationSessionError.Code.canceledLogin.rawValue {
-                completion(.failure(""))
+                completion(.failure(Failure(message: "")))
                 return
             }
             guard let callback,
                   let components = URLComponents(url: callback, resolvingAgainstBaseURL: false) else {
-                completion(.failure("Google sign-in did not finish. Try again."))
+                completion(.failure(Failure(message: "Google sign-in did not finish. Try again.")))
                 return
             }
             let items = components.queryItems ?? []
@@ -320,14 +324,14 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
                 completion(.success(token))
             } else {
                 let reason = items.first(where: { $0.name == "error" })?.value ?? ""
-                completion(.failure(Self.message(for: reason)))
+                completion(.failure(Failure(message: Self.message(for: reason))))
             }
         }
         auth.presentationContextProvider = self
         auth.prefersEphemeralWebBrowserSession = false
         session = auth
         if !auth.start() {
-            completion(.failure("Could not open Google sign-in."))
+            completion(.failure(Failure(message: "Could not open Google sign-in.")))
         }
     }
 

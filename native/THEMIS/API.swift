@@ -157,7 +157,7 @@ final class API: @unchecked Sendable {
         return result
     }
 
-    private func requireSession() {
+    private func requireSession() throws {
         // The cookie arrives on the sign-in response; URLSession only keeps it
         // when the server offers a path/expiry, so verify it landed.
         if Self.sessionToken() == nil {
