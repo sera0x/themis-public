@@ -141,7 +141,7 @@ final class API: @unchecked Sendable {
 
     func login(username: String, password: String) async throws {
         let _: EmptyReply = try await post("auth/password", body: ["username": username, "password": password])
-        requireSession()
+        try requireSession()
     }
 
     func startEmailCode(email: String, purpose: String = "login") async throws {
@@ -153,7 +153,7 @@ final class API: @unchecked Sendable {
         var body: [String: Any] = ["email": email, "code": code, "purpose": purpose]
         if let name, !name.isEmpty { body["name"] = name }
         let result: EmailVerifyResult = try await post("auth/email/verify", body: body)
-        requireSession()
+        try requireSession()
         return result
     }
 
