@@ -709,6 +709,21 @@ struct Release: Identifiable, Hashable, Decodable {
     }
 }
 
+/// The server's /lyrics payload: timed lines when it has them, plain text
+/// when it does not. The plain text lives under "plain", not "lyrics".
+struct LyricsPayload: Decodable {
+    let available: Bool
+    let synced: Bool
+    let lines: [LyricLine]
+    let plain: String?
+
+    struct LyricLine: Decodable {
+        let startMs: Double
+        let text: String
+    }
+}
+
+
 struct ArtistDetail: Decodable {
     let image: URL?
     let releases: [Release]

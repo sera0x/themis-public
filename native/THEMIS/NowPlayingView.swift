@@ -422,18 +422,23 @@ struct LyricsPanel: View {
     private func load() async {
         loading = true
         defer { loading = false }
-        guard let vid = track?.videoId else { plain = "No lyrics for this one"; return }
-        if let url = URL(string: API.base.absoluteString + "/lyrics?video_id=" + vid),
-           let (data, _) = try? await URLSession.shared.data(from: url),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let raw = obj["lines"] as? [[String: Any]] {
-                lines = raw.compactMap { item in
-                    guard let t = item["text"] as? String, !t.isEmpty else { return nil }
-                    let ms = (item["startMs"] as? Double) ?? Double(item["startMs"] as? Int ?? 0)
-                    return (start: ms / 1000, text: t)
-                }
-            } else if let p = obj["lyrics"] as? String { plain = p }
-            else if let p = obj["text"] as? String { plain = p }
+        guard let track, let vid = track.videoId else { plain = "No lyrics for this one"; return }
+        // The web sends title + artist + duration with every lyrics request:
+        // video_id alone makes the server answer empty for every song.
+        // The plain text lives under "plain", not "lyrics" or "text".
+        do {
+            let payload = try await API.shared.lyrics(
+                videoId: vid, title: track.title, artist: track.artist,
+                durationMs: track.durationMs ?? 0)
+            if payload.available, !payload.lines.isEmpty {
+                lines = payload.lines
+                    .filter { !$0.text.isEmpty }
+                    .map { (start: $0.startMs / 1000, text: $0.text) }
+            } else if let text = payload.plain, !text.isEmpty {
+                plain = text
+            }
+        } catch {
+            // A failed fetch stays a miss; the panel says so instead of spinning.
         }
         if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
     }

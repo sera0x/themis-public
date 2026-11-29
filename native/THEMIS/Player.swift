@@ -1001,8 +1001,18 @@ final class Player {
         let key = track.videoId ?? track.id
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
-                  let square = payload.square, let hls = square.hls else { return }
-            guard let local = await AnimatedArtworkCache.shared.video(for: key, hls: hls) else { return }
+                  let square = payload.square else { return }
+            // The server's mp4 is the reliable path: the phone's own export of
+            // the HLS stream fails silently, so a ready-made file wins. The
+            // export stays as the fallback for servers that do not serve one.
+            var local: URL?
+            if let mp4 = payload.mp4 {
+                local = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+            }
+            if local == nil, let hls = square.hls {
+                local = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
+            }
+            guard let local else { return }
             // Apple's square poster is 3840 px; the crop at 1280 is the sharpest
             // square the lock screen can be handed, and it beats a video
             // thumbnail that only has 720 px of height to crop from.
@@ -1073,6 +1083,10 @@ struct MotionPayload: Codable {
     let available: Bool
     let square: MotionAsset?
     let tall: MotionAsset?
+    /// The server-converted mp4 for this release (see /motion-art.mp4), when
+    /// the server serves one. Absent on older servers; the HLS export below
+    /// is the fallback then.
+    let mp4: URL?
 
     static func fetch(_ url: URL) async -> MotionPayload? {
         var request = URLRequest(url: url)
@@ -1129,6 +1143,31 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         inFlight[key] = nil
         lock.unlock()
         return result
+    }
+
+    /// Download a server-converted mp4 straight into the cache. No export
+    /// step: the file is already what the lock screen wants.
+    func download(for key: String, mp4: URL) async -> URL? {
+        let name = Self.filename(key)
+        let destination = directory.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: destination.path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+           let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
+            return destination
+        }
+        do {
+            let (tmpURL, _) = try await URLSession.shared.download(from: mp4)
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: tmpURL, to: destination)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+               let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
+                return destination
+            }
+            try? FileManager.default.removeItem(at: destination)
+        } catch {
+            // Falls back to the HLS export in the caller.
+        }
+        return nil
     }
 
     private static func export(hls: URL, to destination: URL) async -> URL? {
