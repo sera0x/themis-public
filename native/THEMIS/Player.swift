@@ -221,8 +221,11 @@ final class Player {
     func play(_ tracks: [Track], startAt start: Int = 0) {
         let playable = tracks.filter { $0.isPlayable }
         guard !playable.isEmpty else { return }
-        queue = playable
+        // Capture the track that is actually playing BEFORE swapping the
+        // queue: capturing it after the swap reads the new queue's track at
+        // the old index, which made Shuffle resume the same audio.
         let wanted = current?.id
+        queue = playable
         index = min(max(0, start), playable.count - 1)
         if let wanted, playable[index].id == wanted, player.currentItem != nil {
             resume()
@@ -355,6 +358,14 @@ final class Player {
             var rest = queue; if !rest.isEmpty { rest.remove(at: index) }
             rest.shuffle()
             queue = (cur.map { [$0] } ?? []) + rest; index = 0
+            // Jump to a random track now: shuffle should change what is
+            // playing, not only reorder what comes later.
+            if queue.count > 1 {
+                index = Int.random(in: 1..<queue.count)
+                loadCurrent(autoplay: true)
+                publishNowPlaying(reloadWidget: true)
+                return
+            }
         } else if !originalQueue.isEmpty {
             let cur = current; queue = originalQueue; originalQueue = []
             index = cur.flatMap { c in queue.firstIndex { $0.id == c.id } } ?? 0
