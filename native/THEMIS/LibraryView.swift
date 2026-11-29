@@ -257,16 +257,18 @@ struct LibraryView: View {
                                 Player.shared.play(album.tracks)
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    AsyncImage(url: album.cover) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                    GeometryReader { geo in
+                                        AsyncImage(url: album.cover) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                            }
                                         }
+                                        .frame(width: geo.size.width, height: geo.size.width)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
                                     }
-                                    .frame(maxWidth: .infinity)
                                     .aspectRatio(1, contentMode: .fit)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
                                     Text(album.name)
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(Theme.text)
@@ -461,9 +463,15 @@ struct PlaylistTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PlaylistArt(cover: playlist.cover, preset: playlist.preset, symbol: .albums)
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            // An explicit square frame: .aspectRatio(1, .fit) alone let a
+            // wide collage cover size the tile by its own width and cover
+            // the card beside it.
+            GeometryReader { geo in
+                PlaylistArt(cover: playlist.cover, preset: playlist.preset, symbol: .albums)
+                    .frame(width: geo.size.width, height: geo.size.width)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            }
+            .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
                     if playlist.collab {
                         WebIcon(name: .people, size: 10)
