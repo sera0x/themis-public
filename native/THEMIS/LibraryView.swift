@@ -6,7 +6,7 @@ struct LibraryView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var section: Section = .playlists
-    @State private var showSettings = false
+    @State private var nav = Navigation.shared
 
     enum Section: String, CaseIterable { case playlists = "Playlists", liked = "Liked", artists = "Artists" }
 
@@ -32,23 +32,12 @@ struct LibraryView: View {
             }
             .screenBackground()
             .refreshable { await load() }
-            .navigationTitle("Library")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "person.crop.circle")
-                            .foregroundStyle(Theme.text)
-                    }
-                    .accessibilityLabel("Account and settings")
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .contentMargins(.top, 58, for: .scrollContent)
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task { if payload == nil { await load() } }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(onLibraryChanged: { Task { await load() } })
+        .onChange(of: nav.libraryVersion) { _, _ in
+            Task { await load() }
         }
     }
 

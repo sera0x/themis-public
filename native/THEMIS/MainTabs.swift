@@ -2,33 +2,34 @@ import SwiftUI
 
 struct MainTabs: View {
     @State private var player = Player.shared
-    @State private var tab: Tab = .home
+    @State private var nav = Navigation.shared
     @State private var showNowPlaying = false
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
     @Environment(\.scenePhase) private var scenePhase
 
-    enum Tab: Hashable { case home, search, library }
-
     var body: some View {
         ZStack(alignment: .bottom) {
-            TabView(selection: $tab) {
+            TabView(selection: $nav.tab) {
                 HomeView()
                     .tabItem { Label("Home", systemImage: "house.fill") }
-                    .tag(Tab.home)
+                    .tag(Navigation.Tab.home)
                 SearchView()
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                    .tag(Tab.search)
+                    .tag(Navigation.Tab.search)
                 LibraryView()
                     .tabItem { Label("Library", systemImage: "square.stack.3d.up.fill") }
-                    .tag(Tab.library)
+                    .tag(Navigation.Tab.library)
             }
-            .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
-                                 set: { actions.artist = $0?.name })) { ref in
-                NavigationStack {
-                    ArtistView(name: ref.name)
-                }
-                .preferredColorScheme(.dark)
+
+            // The web's floating glass bar: it covers the page rather than
+            // pushing it down, and every tab shares the same search text.
+            TopScrim()
+
+            VStack(spacing: 0) {
+                GlassTopBar()
+                    .padding(.top, 4)
+                Spacer(minLength: 0)
             }
 
             if player.hasTrack {
@@ -39,6 +40,13 @@ struct MainTabs: View {
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
+                             set: { actions.artist = $0?.name })) { ref in
+            NavigationStack {
+                ArtistView(name: ref.name)
+            }
+            .preferredColorScheme(.dark)
+        }
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
@@ -51,6 +59,13 @@ struct MainTabs: View {
             // Back from Instagram, a call or the lock screen: if the session
             // was taken away, this is the moment it is free again.
             if phase == .active { player.resumeIfInterrupted() }
+        }
+        .onChange(of: nav.showSettings) { _, showing in
+            if !showing { nav.libraryVersion += 1 }
+        }
+        .sheet(isPresented: $nav.showSettings) {
+            SettingsView(onLibraryChanged: { nav.libraryVersion += 1 })
+                .preferredColorScheme(.dark)
         }
         .sheet(item: Binding(get: { actions.track }, set: { actions.track = $0 })) { track in
             TrackActionSheet(track: track)

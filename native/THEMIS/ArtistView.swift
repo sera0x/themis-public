@@ -20,7 +20,7 @@ struct ArtistView: View {
     @State private var error: String?
     @State private var showNowPlaying = false
 
-    private var artURL: URL? { tracks.first?.artURL(size: 1200) }
+    private var artURL: URL? { tracks.first?.artURL(size: 1280) }
 
     var body: some View {
         ScrollView {
@@ -55,6 +55,7 @@ struct ArtistView: View {
         .screenBackground()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .task { if tracks.isEmpty { await load() } }

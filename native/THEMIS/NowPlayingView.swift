@@ -19,7 +19,9 @@ struct NowPlayingView: View {
                 topBar
                 Spacer(minLength: 0)
 
-                HeroArtwork(url: track?.artURL(size: 1200), size: 296, color: $wash)
+                // The moving cover sits on the still, with a one-tap badge to
+                // turn it off; the still is now a full 1280 px render.
+                NowPlayingArtwork(track: track, size: 296, color: $wash)
                     .padding(.horizontal, 32)
 
                 VStack(alignment: .leading, spacing: 3) {

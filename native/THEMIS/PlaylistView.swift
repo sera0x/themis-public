@@ -53,6 +53,7 @@ struct PlaylistView: View {
         .screenBackground()
         .navigationTitle(name.isEmpty ? fallbackName : name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }

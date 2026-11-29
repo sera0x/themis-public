@@ -414,7 +414,11 @@ final class Player {
         applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
-        // never holding the previous song's sleeve under the new title.
+        // never holding the previous song's sleeve under the new title. A new
+        // track also drops any animation left over from the previous one.
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
         if localFile == nil {
@@ -676,7 +680,7 @@ final class Player {
     private func loadArtwork(for track: Track) {
         artworkToken += 1
         let token = artworkToken
-        guard let url = track.artURL(size: 1200) else { return }
+        guard let url = track.artURL(size: 1280) else { return }
         Task { [weak self] in
             guard let image = await ImageStore.shared.image(for: url) else { return }
             guard let self, token == self.artworkToken else { return }
@@ -695,23 +699,34 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        guard #available(iOS 26.0, *) else { return }
+        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled else { return }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else { return }
         let key = "\(track.artist)|\(track.album ?? "")"
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
                   let square = payload.square, let hls = square.hls else { return }
             guard let local = await AnimatedArtworkCache.shared.video(for: key, hls: hls) else { return }
-            let preview = await ImageStore.shared.image(for: track.artURL(size: 1200))
+            // Apple's square poster is 3840 px; the crop at 1280 is the sharpest
+            // square the lock screen can be handed, and it beats a video
+            // thumbnail that only has 720 px of height to crop from.
+            let posterURL = square.poster.flatMap {
+                API.artURL(src: $0.absoluteString, size: 1280)
+            }
+            var preview = await ImageStore.shared.image(for: posterURL)
+            if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: 1280)) }
             guard let self, token == self.motionToken, self.current?.id == track.id else { return }
+            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            if let preview {
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: preview.size) { _ in preview }
+            }
             let artwork = MPMediaItemAnimatedArtwork(
                 artworkID: key,
                 previewImageRequestHandler: { _ in preview },
                 videoAssetFileURLRequestHandler: { _ in local }
             )
-            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            if let preview { NowPlayingStore.publishArtwork(preview) }
         }
     }
 

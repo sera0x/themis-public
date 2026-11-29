@@ -50,21 +50,11 @@ struct HomeView: View {
             }
             .screenBackground()
             .refreshable { await load() }
-            .navigationTitle("")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("THEMIS")
-                            .font(.system(size: 22, weight: .bold))
-                            .tracking(0.5)
-                            .foregroundStyle(Theme.text)
-                        Text("for \(session.me?.displayName ?? "you")")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.dim)
-                    }
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .contentMargins(.top, 58, for: .scrollContent)
+            // The floating glass bar is the header on every tab now; a system
+            // navigation bar here just cost vertical space and repeated the
+            // brand.
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task { if shelves.isEmpty { await load() } }
     }

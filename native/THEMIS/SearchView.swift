@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @State private var player = Player.shared
-    @State private var query = ""
+    @State private var nav = Navigation.shared
     @State private var results: [Track] = []
     @State private var similar: [Track] = []
     @State private var artistTracks: [Track] = []
@@ -24,7 +24,7 @@ struct SearchView: View {
                         SkeletonTracks(count: 8)
                             .padding(.top, 4)
                     } else if let error {
-                        ErrorNote(message: error) { run(query) }
+                        ErrorNote(message: error) { run(nav.query) }
                     } else if results.isEmpty {
                         emptyState
                     } else {
@@ -45,18 +45,17 @@ struct SearchView: View {
                 .padding(.vertical, 10)
             }
             .screenBackground()
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Songs, artists, albums")
-            .onChange(of: query) { _, newValue in schedule(newValue) }
-            .onSubmit(of: .search) { run(query) }
-            .navigationTitle("Search")
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .contentMargins(.top, 58, for: .scrollContent)
+            // Search lives in the floating glass bar, so the tab is only the
+            // results list. Nothing repeats the field or eats a nav bar.
+            .onChange(of: nav.query) { _, newValue in schedule(newValue) }
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(query.isEmpty ? "Search your library" : "Nothing found for “\(query)”")
+            Text(nav.query.isEmpty ? "Search your library" : "Nothing found for “\(nav.query)”")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Theme.text)
             Text("Try an artist, a song or an album.")

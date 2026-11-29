@@ -299,3 +299,40 @@ struct YtImportPayload: Codable {
             ?? ImportedPlaylist(title: "Playlist")
     }
 }
+
+/// One public Deezer playlist or album returned by import search. No link and
+/// no account on Deezer is needed; the id is enough for the server to read the
+/// public track list.
+struct DeezerResult: Identifiable, Codable, Hashable {
+    let id: String
+    let kind: String
+    let title: String
+    let subtitle: String
+    let count: Int
+    let art: String?
+    let url: String?
+
+    enum CodingKeys: String, CodingKey { case id, kind, title, subtitle, count, art, url }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        kind = (try c.decodeIfPresent(String.self, forKey: .kind)) ?? "playlist"
+        title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled"
+        subtitle = (try c.decodeIfPresent(String.self, forKey: .subtitle)) ?? ""
+        count = (try c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        art = try c.decodeIfPresent(String.self, forKey: .art)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+    }
+}
+
+struct DeezerSearchPayload: Codable {
+    let results: [DeezerResult]
+
+    enum CodingKeys: String, CodingKey { case results }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        results = (try c.decodeIfPresent([DeezerResult].self, forKey: .results)) ?? []
+    }
+}

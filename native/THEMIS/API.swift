@@ -97,6 +97,18 @@ final class API: @unchecked Sendable {
         return components?.url
     }
 
+    /// A square crop of any allowed artwork source. Used for Apple's animated
+    /// cover poster, which is far sharper than a video thumbnail.
+    nonisolated static func artURL(src: String, size: Int) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("artwork"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "src", value: src),
+            URLQueryItem(name: "size", value: String(max(64, min(size, 1280)))),
+        ]
+        return components?.url
+    }
+
     nonisolated static func motionArtURL(artist: String, album: String) -> URL? {
         var components = URLComponents(url: base.appendingPathComponent("motion-art"),
                                        resolvingAgainstBaseURL: false)
@@ -193,6 +205,23 @@ final class API: @unchecked Sendable {
 
     func importStatus(jobId: String) async throws -> ImportJob {
         try await get("import/link/\(jobId)")
+    }
+
+    /// Find public Deezer playlists or albums by name. Importing is a search
+    /// and a tap; there is no link to hunt down and no account to link.
+    func deezerSearch(_ text: String, kind: String) async throws -> [DeezerResult] {
+        let payload: DeezerSearchPayload = try await get("import/deezer/search", query: [
+            URLQueryItem(name: "q", value: text),
+            URLQueryItem(name: "kind", value: kind),
+        ])
+        return payload.results
+    }
+
+    /// Start importing one Deezer result picked from that search.
+    func importDeezer(kind: String, id: String, name: String?) async throws -> ImportJob {
+        var body: [String: Any] = ["kind": kind, "id": id]
+        if let name, !name.isEmpty { body["name"] = name }
+        return try await post("import/deezer", body: body)
     }
 
     // MARK: - Likes and playlists
