@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var downloads = DownloadStore.shared
+    @State private var player = Player.shared
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
@@ -35,6 +36,7 @@ struct SettingsView: View {
                     nameSection
                     details
                     appearanceSection
+                    playbackSection
                     musicSection
                     offlineSection
                     appSection
@@ -205,6 +207,60 @@ struct SettingsView: View {
         }
     }
 
+    /// Same timer the web player offers, with the same two modes: a countdown
+    /// that fades the music out, or stop when this song ends.
+    private var playbackSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Sleep timer")
+            VStack(spacing: 0) {
+                sleepRow("Off", selected: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
+                    player.cancelSleep()
+                }
+                divider
+                ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                    sleepRow("\(minutes) minutes", selected: isSleeping(minutes)) {
+                        player.sleep(minutes: minutes)
+                    }
+                    divider
+                }
+                sleepRow("End of this track", selected: player.sleepAtTrackEnd) {
+                    player.sleepAtEndOfTrack()
+                }
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            if let remaining = player.sleepRemaining {
+                Text("Pausing in \(TrackRow.clock(remaining))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+    }
+
+    private func isSleeping(_ minutes: Int) -> Bool {
+        guard let until = player.sleepUntil else { return false }
+        return abs(until.timeIntervalSinceNow - Double(minutes * 60)) < 45
+    }
+
+    private func sleepRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var musicSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Music")
@@ -277,6 +333,8 @@ struct SettingsView: View {
             sectionTitle("App")
             VStack(spacing: 0) {
                 infoRow("Version", Self.version)
+                divider
+                infoRow("Playback", "AAC 128 kbps · normalised")
                 divider
                 Button {
                     session.signOut()

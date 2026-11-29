@@ -38,6 +38,12 @@ final class Player {
     private var userStopped = false
     private var extending = false
 
+    /// Sleep timer, the same one the web player has: either a countdown that
+    /// fades out, or "at the end of this track".
+    private(set) var sleepUntil: Date?
+    private(set) var sleepAtTrackEnd = false
+    private var sleepTask: Task<Void, Never>?
+
     private(set) var queue: [Track] = []
     private(set) var index = 0
     private(set) var isPlaying = false
@@ -444,7 +450,72 @@ final class Player {
         }
     }
 
+    // MARK: - Sleep timer
+
+    var sleepRemaining: TimeInterval? {
+        guard let sleepUntil else { return nil }
+        return max(0, sleepUntil.timeIntervalSinceNow)
+    }
+
+    func sleep(minutes: Int) {
+        cancelSleep()
+        sleepAtTrackEnd = false
+        sleepUntil = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        startSleepCountdown()
+    }
+
+    func sleepAtEndOfTrack() {
+        cancelSleep()
+        sleepUntil = nil
+        sleepAtTrackEnd = true
+        publishNowPlaying()
+    }
+
+    func cancelSleep() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepUntil = nil
+        sleepAtTrackEnd = false
+    }
+
+    private func startSleepCountdown() {
+        sleepTask?.cancel()
+        sleepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if let until = self.sleepUntil, until.timeIntervalSinceNow <= 0 {
+                    self.fadeOutAndPause()
+                    return
+                }
+            }
+        }
+    }
+
+    private func fadeOutAndPause() {
+        let startVolume = player.volume
+        Task { [weak self] in
+            for step in 1...8 {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let self, !self.userStopped else { return }
+                self.player.volume = startVolume * Float(1 - Double(step) / 8)
+            }
+            guard let self else { return }
+            self.userStopped = true
+            self.player.pause()
+            self.isPlaying = false
+            self.player.volume = startVolume
+            self.cancelSleep()
+            self.publishNowPlaying(reloadWidget: true)
+        }
+    }
+
     private func advanceAfterEnd() {
+        if sleepAtTrackEnd {
+            pause()
+            cancelSleep()
+            return
+        }
         if index + 1 < queue.count {
             index += 1
             loadCurrent(autoplay: true)
