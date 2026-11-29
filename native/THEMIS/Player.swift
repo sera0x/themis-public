@@ -510,15 +510,15 @@ final class Player {
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
                 if Task.isCancelled { break }
                 let k = Double(i) / Double(steps)
-                outgoing.volume = Float(startVolume * (1 - k))
-                incoming.volume = Float(startVolume * k)
+                outgoing.volume = startVolume * Float(1 - k)
+                incoming.volume = startVolume * Float(k)
             }
             if Task.isCancelled { return }
             self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
         }
     }
 
-    private func finishCrossfade(outgoing: AVPlayer, incoming: AVPlayer, nextTrack: Track, startVolume: Double) {
+    private func finishCrossfade(outgoing: AVPlayer, incoming: AVPlayer, nextTrack: Track, startVolume: Float) {
         crossfadeTask = nil
         guard isCrossfading else { return }
         isCrossfading = false

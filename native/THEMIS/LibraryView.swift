@@ -395,16 +395,16 @@ struct LibraryView: View {
             empty("No followed artists")
         } else {
             VStack(spacing: 0) {
-                ForEach(follows, id: \.self) { name in
+                ForEach(follows, id: \.name) { follow in
                     NavigationLink {
-                        ArtistView(name: name)
+                        ArtistView(name: follow.name)
                     } label: {
                         HStack(spacing: 12) {
                             Circle()
                                 .fill(Theme.surfaceHi)
                                 .frame(width: 42, height: 42)
                                 .overlay(
-                                    Text(String(name.prefix(1)).uppercased())
+                                    Text(String(follow.name.prefix(1)).uppercased())
                                         .font(.system(size: 17, weight: .semibold))
                                         .foregroundStyle(Theme.text)
                                 )
@@ -527,7 +527,7 @@ struct AlbumSummary: Identifiable {
         var order: [String] = []
         var byAlbum: [String: [Track]] = [:]
         for track in tracks {
-            let album = track.album.trimmingCharacters(in: .whitespaces)
+            let album = (track.album ?? "").trimmingCharacters(in: .whitespaces)
             guard !album.isEmpty else { continue }
             if byAlbum[album] == nil { order.append(album) }
             byAlbum[album, default: []].append(track)
