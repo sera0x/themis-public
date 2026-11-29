@@ -16,3 +16,4 @@ android/keystore.properties
 android/.gradle/
 android/local.properties
 .DS_Store
+native/THEMIS-backup-*/
