@@ -408,7 +408,7 @@ struct LibraryView: View {
                                         .font(.system(size: 17, weight: .semibold))
                                         .foregroundStyle(Theme.text)
                                 )
-                            Text(name)
+                            Text(follow.name)
                                 .font(.system(size: 15))
                                 .foregroundStyle(Theme.text)
                             Spacer()
