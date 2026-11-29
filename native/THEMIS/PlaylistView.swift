@@ -97,8 +97,11 @@ struct PlaylistView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                     if collabCode != nil {
-                        Label(owner ? "Collaborative" : "Shared with you",
-                              systemImage: "person.2.fill")
+                        Label {
+                            Text(owner ? "Collaborative" : "Shared with you")
+                        } icon: {
+                            WebIcon(name: .people, size: 11)
+                        }
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .padding(.horizontal, 8)
@@ -168,13 +171,20 @@ struct PlaylistView: View {
                         Button {
                             showCover = true
                         } label: {
-                            Label("Change cover", systemImage: "photo")
+                            Label {
+                                Text("Change cover")
+                            } icon: {
+                                WebIcon(name: .image_outline, size: 16)
+                            }
                         }
                         Button {
                             showInvite = true
                         } label: {
-                            Label(owner ? "Invite friends" : "Share this playlist",
-                                  systemImage: "person.badge.plus")
+                            Label {
+                                Text(owner ? "Invite friends" : "Share this playlist")
+                            } icon: {
+                                WebIcon(name: .person_add, size: 16)
+                            }
                         }
                     } label: {
                         ZStack {

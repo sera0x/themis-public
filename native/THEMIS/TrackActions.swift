@@ -287,35 +287,38 @@ struct TrackMenu: View {
     var body: some View {
         Button {
             Player.shared.playNext(track)
-        } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+        } label: { Label { Text("Play next") } icon: { WebIcon(name: .play_forward, size: 16) } }
 
         Button {
             Player.shared.addToQueue(track)
-        } label: { Label("Add to queue", systemImage: "plus") }
+        } label: { Label { Text("Add to queue") } icon: { WebIcon(name: .add, size: 16) } }
 
         Button {
             Task { await library.toggleLike(track) }
         } label: {
-            Label(library.isLiked(track) ? "Remove from Liked Songs" : "Like",
-                  systemImage: library.isLiked(track) ? "heart.fill" : "heart")
+            Label {
+                Text(library.isLiked(track) ? "Remove from Liked Songs" : "Like")
+            } icon: {
+                WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 16)
+            }
         }
 
         Button {
             ActionCenter.shared.present(track)
-        } label: { Label("Add to playlist", systemImage: "plus.circle") }
+        } label: { Label { Text("Add to playlist") } icon: { WebIcon(name: .add_circle_outline, size: 16) } }
 
         if downloads.isDownloaded(track.videoId) {
             Button {
                 downloads.remove(track.videoId ?? "")
-            } label: { Label("Remove download", systemImage: "trash") }
+            } label: { Label { Text("Remove download") } icon: { WebIcon(name: .trash, size: 16) } }
         } else {
             Button {
                 downloads.download(track)
-            } label: { Label("Download", systemImage: "arrow.down.circle") }
+            } label: { Label { Text("Download") } icon: { WebIcon(name: .download_outline, size: 16) } }
         }
 
         Button {
             ActionCenter.shared.openArtist(track.artist)
-        } label: { Label("Go to artist", systemImage: "person") }
+        } label: { Label { Text("Go to artist") } icon: { WebIcon(name: .person, size: 16) } }
     }
 }
