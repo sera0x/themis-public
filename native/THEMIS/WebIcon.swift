@@ -42,7 +42,7 @@ enum WebIconName: String, CaseIterable {
     case shuffle_outline = "shuffle-outline"
     case shuffle = "shuffle"
     case repeat_outline = "repeat-outline"
-    case repeat = "repeat"
+    case repeatIcon = "repeat"
     case play_skip_forward = "play-skip-forward"
     case play_skip_back = "play-skip-back"
     case play = "play"
@@ -102,7 +102,7 @@ private enum WebIconPaths {
         case .shuffle_outline: return 512
         case .shuffle: return 512
         case .repeat_outline: return 512
-        case .repeat: return 512
+        case .repeatIcon: return 512
         case .play_skip_forward: return 512
         case .play_skip_back: return 512
         case .play: return 512
@@ -161,7 +161,7 @@ private enum WebIconPaths {
         case .shuffle_outline: return 0.0625
         case .shuffle: return 0.0625
         case .repeat_outline: return 0.0625
-        case .repeat: return 0.0625
+        case .repeatIcon: return 0.0625
         case .play_skip_forward: return 0.0625
         case .play_skip_back: return 0.0625
         case .play: return 0.0625
@@ -541,7 +541,7 @@ private enum WebIconPaths {
             break
         case .repeat_outline:
             break
-        case .repeat:
+        case .repeatIcon:
             break
         case .play_skip_forward:
             p.move(to: CGPoint(x: 400, y: 64))
@@ -1150,7 +1150,7 @@ private enum WebIconPaths {
             p.addLine(to: CGPoint(x: 368, y: 344))
             p.addCurve(to: CGPoint(x: 448, y: 264), control1: CGPoint(x: 412.13, y: 343.87), control2: CGPoint(x: 447.87, y: 308.13))
             p.addLine(to: CGPoint(x: 448, y: 248))
-        case .repeat:
+        case .repeatIcon:
             p.move(to: CGPoint(x: 320, y: 120))
             p.addLine(to: CGPoint(x: 368, y: 168))
             p.addLine(to: CGPoint(x: 320, y: 216))
