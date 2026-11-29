@@ -184,14 +184,6 @@ struct TrackActionSheet: View {
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
         .onAppear { Task { await library.refresh() } }
-        .sheet(isPresented: Binding(
-            get: { share.items != nil },
-            set: { if !$0 { share.items = nil } }
-        )) {
-            if let items = share.items {
-                ActivitySheet(items: items)
-            }
-        }
     }
 
     private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {

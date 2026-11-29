@@ -18,6 +18,18 @@ final class Navigation {
     var showSettings = false
     /// Bumped when settings closes, so Library picks up imports and likes.
     var libraryVersion = 0
+    /// A playlist (or other detail) is pushed on top of the Library tab.
+    /// Set by the pushed page itself, on appear and disappear.
+    var libraryPushed = false
+    /// True when the current tab has a page pushed on top of it, so the
+    /// floating top bar's gear would sit on the navigation back button.
+    var isPushed: Bool {
+        switch tab {
+        case .search: return !searchPath.isEmpty
+        case .library: return libraryPushed
+        default: return false
+        }
+    }
 }
 
 /// The web player's fixed glass pill, rebuilt for the phone: settings on the

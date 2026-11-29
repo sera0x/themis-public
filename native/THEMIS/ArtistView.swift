@@ -187,7 +187,7 @@ struct ArtistView: View {
                     }
                 }
             }
-            .padding(.bottom, 90)
+            .padding(.bottom, 160)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
@@ -581,7 +581,7 @@ struct ReleaseView: View {
                     .padding(.top, 18)
                 }
             }
-            .padding(.bottom, 90)
+            .padding(.bottom, 160)
         }
         .scrollIndicators(.hidden)
         .screenBackground()

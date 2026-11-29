@@ -44,6 +44,11 @@ struct MainTabs: View {
             VStack(spacing: 0) {
                 GlassTopBar()
                     .padding(.top, 8)
+                    // A pushed page (playlist, artist) has its own
+                    // navigation bar with a back button; the floating bar's
+                    // gear used to sit right on top of it.
+                    .opacity(nav.isPushed ? 0 : 1)
+                    .allowsHitTesting(!nav.isPushed)
                 Spacer(minLength: 0)
             }
 
@@ -58,6 +63,12 @@ struct MainTabs: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 15)
+            // The margins and the gap between the bar and the tab bar are
+            // transparent, so a tap there used to fall through to the list
+            // underneath and switch to whatever track was below it. A clear
+            // background over the whole padded area swallows those taps.
+            .background(Color.clear)
+            .contentShape(Rectangle())
 
             // The action sheet is an overlay, not a system sheet, so a tap
             // on the dimmed area outside it closes it.
@@ -70,12 +81,20 @@ struct MainTabs: View {
                     TrackActionSheet(track: track)
                         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         // The sheet's ScrollView takes all the height it is
-                        // offered, which stretched it to the full screen.
-                        .frame(maxHeight: UIScreen.main.bounds.height * 0.72)
+                        // offered; 72% of the screen was still too big.
+                        .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // The in-app share preview page (Spotify-style), above the
+            // action sheet. It lives here and in the player, so sharing
+            // works from either place.
+            if let preview = ShareCenter.shared.preview {
+                SharePreviewView(preview: preview)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)

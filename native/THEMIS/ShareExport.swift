@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreImage
+import Photos
 
 /// Share / export, redesigned: the ··· menu's "Share artwork" draws a
 /// vinyl-style 1080x1080 card (art as a record, big title, accent
@@ -12,6 +13,7 @@ import CoreImage
 final class ShareCenter: ObservableObject {
     static let shared = ShareCenter()
     @Published var items: [Any]?
+    @Published var preview: SharePreview?
     @Published var busy = false
     @Published var notice: String?
 
@@ -32,7 +34,11 @@ final class ShareCenter: ObservableObject {
                 notice = "Could not make the artwork card."
                 return
             }
-            items = [card]
+            // The in-app preview page, like Spotify: the card first, then
+            // Save or Share from there. The action sheet closes so the
+            // preview is the thing on top.
+            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork)
+            ActionCenter.shared.track = nil
         }
     }
 
@@ -51,20 +57,52 @@ final class ShareCenter: ObservableObject {
                     notice = "No lyrics for this one."
                     return
                 }
-                // The designed lyrics image first, the plain text alongside
-                // it so the lyrics stay copyable.
-                var shareItems: [Any] = []
+                // The designed lyrics image on the preview page, the plain
+                // text alongside it so the lyrics stay copyable.
+                let header = "\(track.title)\n\(track.artist)\n\n"
                 if let url = track.artURL(size: 768),
                    let (data, _) = try? await URLSession.shared.data(from: url),
                    let art = UIImage(data: data),
                    let card = Self.makeLyricsCard(track: track, art: art, lyrics: text) {
-                    shareItems.append(card)
+                    preview = SharePreview(image: card, text: header + text,
+                                           track: track, kind: .lyrics)
+                    ActionCenter.shared.track = nil
+                } else {
+                    // No art to draw the card with: share the text directly.
+                    items = [header + text]
+                    ActionCenter.shared.track = nil
                 }
-                let header = "\(track.title)\n\(track.artist)\n\n"
-                shareItems.append(header + text)
-                items = shareItems
             } catch {
                 notice = "Could not load the lyrics."
+            }
+        }
+    }
+
+    /// From the preview page: hand the card (and the lyrics text) to the
+    /// system share sheet.
+    func shareFromPreview() {
+        guard let preview else { return }
+        var shareItems: [Any] = [preview.image]
+        if let text = preview.text { shareItems.append(text) }
+        items = shareItems
+    }
+
+    /// From the preview page: write the card to Photos.
+    func savePreviewImage() {
+        guard let image = preview?.image else { return }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    self.notice = "Allow photo access in Settings to save."
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { success, _ in
+                Task { @MainActor in
+                    self.notice = success ? "Saved to Photos." : "Could not save."
+                }
             }
         }
     }
@@ -283,6 +321,120 @@ private extension UIImage {
         let context = CIContext(options: nil)
         guard let cg = context.createCGImage(out, from: ci.extent) else { return nil }
         return UIImage(cgImage: cg)
+    }
+}
+
+/// One card to preview, on the in-app share page.
+struct SharePreview: Identifiable {
+    enum Kind { case artwork, lyrics }
+    let id = UUID()
+    let image: UIImage
+    let text: String?
+    let track: Track
+    let kind: Kind
+}
+
+/// The in-app share page, like Spotify: the card big in the middle, Save
+/// image and Share below it. The system share sheet only appears from the
+/// Share button here, never straight from the ··· menu.
+struct SharePreviewView: View {
+    let preview: SharePreview
+    @StateObject private var share = ShareCenter.shared
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6)
+                .ignoresSafeArea()
+                .onTapGesture { share.preview = nil }
+            VStack {
+                Spacer()
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(Theme.hairline)
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 10)
+                    Image(uiImage: preview.image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: min(UIScreen.main.bounds.width - 120, 300))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+                        .padding(.top, 16)
+                    Text(preview.track.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .padding(.top, 14)
+                    Text(preview.track.artist)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                    Button { share.savePreviewImage() } label: {
+                        Text("Save image")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.bg)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 18)
+                    Button { share.shareFromPreview() } label: {
+                        Text("Share…")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    if preview.kind == .lyrics, let text = preview.text {
+                        Button {
+                            UIPasteboard.general.string = text
+                            share.notice = "Lyrics copied."
+                        } label: {
+                            Text("Copy lyrics")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 50)
+                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                    }
+                    if let notice = share.notice {
+                        Text(notice)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.top, 12)
+                    }
+                    Button("Close") { share.preview = nil }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
+                }
+                .background(Theme.bg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { share.items != nil },
+            set: { if !$0 { share.items = nil } }
+        )) {
+            if let items = share.items {
+                ActivitySheet(items: items)
+            }
+        }
     }
 }
 

@@ -9,6 +9,8 @@ struct NowPlayingView: View {
     @State private var showLyrics = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
+    @State private var actions = ActionCenter.shared
+    @StateObject private var share = ShareCenter.shared
 
     private var track: Track? { player.current }
 
@@ -77,6 +79,31 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
                     .onTapGesture { withAnimation { showQueue = false } }
                 QueuePanel(onClose: { withAnimation { showQueue = false } })
+            }
+        }
+        .overlay {
+            // The ··· sheet. It used to live only in MainTabs, which sits
+            // behind this full-screen player, so tapping ··· here did
+            // nothing visible until the player was minimised.
+            if let track = actions.track {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.45)
+                        .ignoresSafeArea()
+                        .onTapGesture { actions.track = nil }
+                    TrackActionSheet(track: track)
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .overlay {
+            // The in-app share preview page, above the player.
+            if let preview = share.preview {
+                SharePreviewView(preview: preview)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onAppear {

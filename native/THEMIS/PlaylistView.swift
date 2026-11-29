@@ -10,6 +10,7 @@ struct PlaylistView: View {
     var isLiked: Bool = false
 
     @State private var player = Player.shared
+    @State private var nav = Navigation.shared
     @State private var tracks: [Track] = []
     @State private var name: String = ""
     @State private var loading = true
@@ -52,7 +53,10 @@ struct PlaylistView: View {
                         }
                     }
                 }
-                .padding(.bottom, 90)
+                // The floating mini player (56) + gap (8) + tab bar
+                // (~56) + bottom padding (15) cover about 135pt; 90pt of
+                // bottom padding left the last tracks hidden behind them.
+                .padding(.bottom, 160)
             }
             .scrollIndicators(.hidden)
         }
@@ -63,6 +67,8 @@ struct PlaylistView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
+        .onAppear { nav.libraryPushed = true }
+        .onDisappear { nav.libraryPushed = false }
         .task { if tracks.isEmpty { await load() } }
     }
 
