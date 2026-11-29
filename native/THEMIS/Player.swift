@@ -397,7 +397,12 @@ final class Player {
             API.shared.markPlayed(t, msPlayed: Int(position * 1000))
         }
         if isShuffled, queue.count > 1 {
-            index = Int.random(in: 0..<queue.count)
+            // Never "next" onto the song already playing: a random pick
+            // over the whole queue could land on the current index and
+            // replay it.
+            var nextIndex = index
+            while nextIndex == index { nextIndex = Int.random(in: 0..<queue.count) }
+            index = nextIndex
             loadCurrent(autoplay: true); return
         }
         if index + 1 < queue.count {
@@ -801,7 +806,12 @@ final class Player {
             return
         }
         if repeatMode == .one {
-            seek(0); player.play(); isPlaying = true; publishNowPlaying(reloadWidget: true); return
+            // Keep repeating: the one-advance guard above (advancingFor) is
+            // only cleared by loadCurrent, and repeat-one never loads a new
+            // track, so without this the second end of the same song was
+            // swallowed and the song stopped after a single repeat. seek(0)
+            // already set position to 0, so the clock cannot re-fire.
+            seek(0); player.play(); isPlaying = true; advancingFor = nil; publishNowPlaying(reloadWidget: true); return
         }
         if repeatMode == .all, index + 1 >= queue.count, !queue.isEmpty {
             index = 0; loadCurrent(autoplay: true); return

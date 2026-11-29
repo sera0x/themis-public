@@ -1,12 +1,12 @@
-import SwiftUI
 import UIKit
 import CoreImage
 
-/// Share / export, the web's share sheet in the app: the ··· menu's
-/// "Share artwork" draws the same 1080x1080 branded card the web makes
-/// (blurred art behind, art in a rounded box, title, artist, THEMIS) and
-/// "Share lyrics" shares the plain lyrics text. Both go through the
-/// system share sheet, so the user can save or send them anywhere.
+/// Share / export, redesigned: the ··· menu's "Share artwork" draws a
+/// vinyl-style 1080x1080 card (art as a record, big title, accent
+/// equaliser bars, THEMIS) and "Share lyrics" draws a 1080x1350 lyrics
+/// sheet (small round art, title, accent rule, the lyrics, THEMIS) plus
+/// the plain lyrics text so it stays copyable. Both go through the system
+/// share sheet, so the user can save or send them anywhere.
 @MainActor
 final class ShareCenter: ObservableObject {
     static let shared = ShareCenter()
@@ -50,80 +50,224 @@ final class ShareCenter: ObservableObject {
                     notice = "No lyrics for this one."
                     return
                 }
+                // The designed lyrics image first, the plain text alongside
+                // it so the lyrics stay copyable.
+                var shareItems: [Any] = []
+                if let url = track.artURL(size: 768),
+                   let (data, _) = try? await URLSession.shared.data(from: url),
+                   let art = UIImage(data: data),
+                   let card = Self.makeLyricsCard(track: track, art: art, lyrics: text) {
+                    shareItems.append(card)
+                }
                 let header = "\(track.title)\n\(track.artist)\n\n"
-                items = [header + text]
+                shareItems.append(header + text)
+                items = shareItems
             } catch {
                 notice = "Could not load the lyrics."
             }
         }
     }
 
-    /// The web's makeArtCard, drawn with Core Graphics: 1080 square, dark,
-    /// blurred art behind, art in a 640 rounded box, title + artist bottom
-    /// left, THEMIS bottom right.
+    /// THEMIS peach, the card accent (equaliser bars, vinyl dot, rule).
+    nonisolated static let peach = UIColor(red: 1.0, green: 0.54, blue: 0.36, alpha: 1)
+    nonisolated static let ink = UIColor(red: 0x0B / 255, green: 0x0A / 255, blue: 0x09 / 255, alpha: 1)
+
+    /// The artwork card, vinyl style: 1080 square, deep black, blurred art
+    /// behind, the art as a record with a spindle dot, big centred title,
+    /// artist, peach equaliser bars, THEMIS.
     nonisolated static func makeArtCard(track: Track, art: UIImage) -> UIImage? {
         let S: CGFloat = 1080
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
         return renderer.image { ctx in
             let cg = ctx.cgContext
             // Background.
-            cg.setFillColor(UIColor(red: 0x08/255, green: 0x07/255, blue: 0x06/255, alpha: 1).cgColor)
+            cg.setFillColor(ink.cgColor)
             cg.fill(CGRect(x: 0, y: 0, width: S, height: S))
-            // Blurred art behind.
+            // Blurred art behind, for atmosphere.
             if let blurred = art.blurred(radius: 70) {
                 cg.saveGState()
-                cg.setAlpha(0.5)
+                cg.setAlpha(0.32)
                 blurred.draw(in: CGRect(x: -80, y: -80, width: S + 160, height: S + 160))
                 cg.restoreGState()
             }
-            // Dark scrim, darker toward the bottom.
+            // Scrim, darker toward the bottom so the type reads.
             let scrim = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: [
-                    UIColor(white: 0.023, alpha: 0.45).cgColor,
-                    UIColor(white: 0.023, alpha: 0.70).cgColor,
-                    UIColor(white: 0.023, alpha: 0.96).cgColor,
+                    UIColor(white: 0.02, alpha: 0.30).cgColor,
+                    UIColor(white: 0.02, alpha: 0.55).cgColor,
+                    UIColor(white: 0.02, alpha: 0.85).cgColor,
                 ] as CFArray,
-                locations: [0, 0.62, 1])
+                locations: [0, 0.55, 1])
             if let scrim {
                 cg.drawLinearGradient(scrim, start: CGPoint(x: 0, y: 0),
                                       end: CGPoint(x: 0, y: S), options: [])
             }
-            // Artwork box.
-            let box: CGFloat = 640
-            let bx = (S - box) / 2, by: CGFloat = 132
-            let boxRect = CGRect(x: bx, y: by, width: box, height: box)
-            let clip = UIBezierPath(roundedRect: boxRect, cornerRadius: 26)
+            // Vinyl disc: the art as a record, ring, spindle hole + peach dot.
+            let discR: CGFloat = 300
+            let discC = CGPoint(x: S / 2, y: 420)
+            let discRect = CGRect(x: discC.x - discR, y: discC.y - discR,
+                                  width: discR * 2, height: discR * 2)
+            let discClip = UIBezierPath(ovalIn: discRect)
             cg.saveGState()
-            clip.addClip()
-            art.draw(in: boxRect)
+            discClip.addClip()
+            art.draw(in: discRect)
             cg.restoreGState()
-            cg.setStrokeColor(UIColor(white: 1, alpha: 0.10).cgColor)
+            cg.setStrokeColor(UIColor(white: 1, alpha: 0.20).cgColor)
             cg.setLineWidth(2)
-            clip.stroke()
-            // Title + artist.
+            discClip.stroke()
+            // Spindle hole.
+            cg.setFillColor(ink.cgColor)
+            cg.fillEllipse(in: CGRect(x: discC.x - 30, y: discC.y - 30, width: 60, height: 60))
+            cg.setFillColor(peach.cgColor)
+            cg.fillEllipse(in: CGRect(x: discC.x - 7, y: discC.y - 7, width: 14, height: 14))
+            // Title, centred, shrinks to fit (two lines at most).
             let title = track.title.isEmpty ? "Untitled" : track.title
-            let titleFont = UIFont.systemFont(ofSize: 46, weight: .semibold)
-            let artistFont = UIFont.systemFont(ofSize: 31, weight: .regular)
-            let para = NSMutableParagraphStyle()
-            para.lineBreakMode = .byTruncatingTail
-            var display = title
-            while display.count > 8,
-                  (display as NSString).size(withAttributes: [.font: titleFont]).width > S - 184 {
-                display = String(display.dropLast(2))
+            var titleSize: CGFloat = 54
+            var titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
+            while titleSize > 32 {
+                let w = (title as NSString).size(withAttributes: [.font: titleFont]).width
+                if w <= 920 { break }
+                let longest = title.split(separator: " ")
+                    .map { (String($0) as NSString).size(withAttributes: [.font: titleFont]).width }
+                    .max() ?? 0
+                if longest <= 920 { break }
+                titleSize -= 2
+                titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
             }
-            if display != title { display = display.trimmingCharacters(in: .whitespaces) + "…" }
-            (display as NSString).draw(at: CGPoint(x: 92, y: 872 - 46),
-                withAttributes: [.font: titleFont, .foregroundColor: UIColor(white: 1, alpha: 0.96)])
+            let centerPara = NSMutableParagraphStyle()
+            centerPara.alignment = .center
+            centerPara.lineBreakMode = .byTruncatingTail
+            (title as NSString).draw(
+                in: CGRect(x: 80, y: 750, width: 920, height: 120),
+                withAttributes: [.font: titleFont,
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.97),
+                                 .paragraphStyle: centerPara])
+            // Artist, centred.
             let artist = track.artist.isEmpty ? "Unknown artist" : track.artist
-            (artist as NSString).draw(at: CGPoint(x: 92, y: 924 - 31),
-                withAttributes: [.font: artistFont, .foregroundColor: UIColor(white: 1, alpha: 0.56)])
-            // THEMIS wordmark, bottom right.
+            (artist as NSString).draw(
+                in: CGRect(x: 80, y: 880, width: 920, height: 38),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .regular),
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.62),
+                                 .paragraphStyle: centerPara])
+            // Peach equaliser bars.
+            let heights: [CGFloat] = [18, 34, 52, 38, 56, 30, 44]
+            let barW: CGFloat = 10, gap: CGFloat = 14
+            let totalW = CGFloat(heights.count) * barW + CGFloat(heights.count - 1) * gap
+            var bx = S / 2 - totalW / 2
+            let baseline: CGFloat = 978
+            cg.setFillColor(peach.cgColor)
+            for h in heights {
+                let r = CGRect(x: bx, y: baseline - h, width: barW, height: h)
+                UIBezierPath(roundedRect: r, cornerRadius: 5).fill()
+                bx += barW + gap
+            }
+            // THEMIS wordmark, centred at the bottom.
             let mark = "THEMIS"
-            let markFont = UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)
-            let markSize = (mark as NSString).size(withAttributes: [.font: markFont])
-            (mark as NSString).draw(at: CGPoint(x: S - 92 - markSize.width, y: 922 - 17),
-                withAttributes: [.font: markFont, .foregroundColor: UIColor(white: 1, alpha: 0.85)])
+            (mark as NSString).draw(
+                in: CGRect(x: 80, y: 1024, width: 920, height: 24),
+                withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium),
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.55),
+                                 .paragraphStyle: centerPara])
+        }
+    }
+
+    /// The lyrics sheet: 1080x1350 portrait, small round art, title,
+    /// artist, peach rule, the lyrics centred, THEMIS at the bottom.
+    nonisolated static func makeLyricsCard(track: Track, art: UIImage, lyrics: String) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1350
+        // First 14 non-empty lines; a long line is cut so it cannot wrap
+        // past the sheet.
+        var lines = lyrics.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let more = lines.count > 14
+        lines = Array(lines.prefix(14)).map { line in
+            line.count > 46 ? String(line.prefix(44)).trimmingCharacters(in: .whitespaces) + "…" : line
+        }
+        if more { lines.append("…") }
+        guard !lines.isEmpty else { return nil }
+        let body = lines.joined(separator: "\n")
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(ink.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            if let blurred = art.blurred(radius: 70) {
+                cg.saveGState()
+                cg.setAlpha(0.28)
+                blurred.draw(in: CGRect(x: -80, y: -80, width: W + 160, height: H + 160))
+                cg.restoreGState()
+            }
+            let scrim = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [
+                    UIColor(white: 0.02, alpha: 0.35).cgColor,
+                    UIColor(white: 0.02, alpha: 0.60).cgColor,
+                    UIColor(white: 0.02, alpha: 0.82).cgColor,
+                ] as CFArray,
+                locations: [0, 0.5, 1])
+            if let scrim {
+                cg.drawLinearGradient(scrim, start: CGPoint(x: 0, y: 0),
+                                      end: CGPoint(x: 0, y: H), options: [])
+            }
+            // Small round art.
+            let artR: CGFloat = 85
+            let artC = CGPoint(x: W / 2, y: 205)
+            let artRect = CGRect(x: artC.x - artR, y: artC.y - artR,
+                                 width: artR * 2, height: artR * 2)
+            let artClip = UIBezierPath(ovalIn: artRect)
+            cg.saveGState()
+            artClip.addClip()
+            art.draw(in: artRect)
+            cg.restoreGState()
+            cg.setStrokeColor(UIColor(white: 1, alpha: 0.20).cgColor)
+            cg.setLineWidth(2)
+            artClip.stroke()
+            let centerPara = NSMutableParagraphStyle()
+            centerPara.alignment = .center
+            centerPara.lineBreakMode = .byTruncatingTail
+            // Title.
+            let title = track.title.isEmpty ? "Untitled" : track.title
+            var titleSize: CGFloat = 44
+            var titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
+            while titleSize > 30,
+                  (title as NSString).size(withAttributes: [.font: titleFont]).width > 920 {
+                titleSize -= 2
+                titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
+            }
+            (title as NSString).draw(
+                in: CGRect(x: 80, y: 315, width: 920, height: 56),
+                withAttributes: [.font: titleFont,
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.97),
+                                 .paragraphStyle: centerPara])
+            // Artist.
+            let artist = track.artist.isEmpty ? "Unknown artist" : track.artist
+            (artist as NSString).draw(
+                in: CGRect(x: 80, y: 378, width: 920, height: 38),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 28, weight: .regular),
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.62),
+                                 .paragraphStyle: centerPara])
+            // Peach rule.
+            cg.setFillColor(peach.cgColor)
+            UIBezierPath(roundedRect: CGRect(x: W / 2 - 36, y: 440, width: 72, height: 3),
+                         cornerRadius: 1.5).fill()
+            // Lyrics, centred.
+            let lyricPara = NSMutableParagraphStyle()
+            lyricPara.alignment = .center
+            lyricPara.lineBreakMode = .byWordWrapping
+            lyricPara.lineSpacing = 14
+            (body as NSString).draw(
+                in: CGRect(x: 90, y: 480, width: 900, height: 700),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .regular),
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.88),
+                                 .paragraphStyle: lyricPara])
+            // THEMIS wordmark.
+            (("THEMIS") as NSString).draw(
+                in: CGRect(x: 80, y: 1270, width: 920, height: 24),
+                withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium),
+                                 .foregroundColor: UIColor(white: 1, alpha: 0.55),
+                                 .paragraphStyle: centerPara])
         }
     }
 }
