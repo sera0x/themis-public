@@ -123,8 +123,7 @@ struct ImportPlaylistsView: View {
             showHelp = true
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 15, weight: .semibold))
+                WebIcon(name: .swap_horizontal, size: 15)
                     .foregroundStyle(Theme.text)
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 3) {
@@ -137,8 +136,7 @@ struct ImportPlaylistsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                WebIcon(name: .chevron_forward, size: 12)
                     .foregroundStyle(Theme.dim)
                     .padding(.top, 2)
             }
@@ -168,8 +166,7 @@ struct ImportPlaylistsView: View {
             }
 
             HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .semibold))
+                WebIcon(name: .search, size: 13)
                     .foregroundStyle(Theme.dim)
                 TextField(deezerKind == .playlist ? "Search Deezer playlists" : "Search Deezer albums",
                           text: $deezerQuery)
@@ -185,8 +182,7 @@ struct ImportPlaylistsView: View {
                         deezerResults = []
                         error = nil
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                        WebIcon(name: .close_circle_outline, size: 13)
                             .foregroundStyle(Theme.dim)
                     }
                     .buttonStyle(.plain)
@@ -248,8 +244,7 @@ struct ImportPlaylistsView: View {
                     if let art = item.art, let url = URL(string: art) {
                         Artwork(url: url)
                     } else {
-                        Image(systemName: item.kind == "album" ? "square.stack" : "music.note.list")
-                            .font(.system(size: 18))
+                        WebIcon(name: item.kind == "album" ? .albums : .musical_notes, size: 18)
                             .foregroundStyle(Theme.dim)
                     }
                 }
@@ -271,8 +266,7 @@ struct ImportPlaylistsView: View {
                 if picked == item.id {
                     EqBars(color: Theme.text, height: 11)
                 } else {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 18))
+                    WebIcon(name: .download_outline, size: 18)
                         .foregroundStyle(Theme.dim)
                 }
             }
@@ -534,8 +528,7 @@ struct ImportPlaylistsView: View {
                 if let thumb = playlist.thumbnail, let url = URL(string: thumb) {
                     Artwork(url: url)
                 } else {
-                    Image(systemName: "music.note.list")
-                        .font(.system(size: 18))
+                    WebIcon(name: .musical_notes, size: 18)
                         .foregroundStyle(Theme.dim)
                 }
             }
@@ -554,8 +547,7 @@ struct ImportPlaylistsView: View {
             Spacer(minLength: 8)
 
             if imported.contains(playlist.id) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 14, weight: .semibold))
+                WebIcon(name: .checkmark, size: 14)
                     .foregroundStyle(Theme.text)
             } else if importing == playlist.id {
                 EqBars(color: Theme.text, height: 11)
@@ -662,8 +654,7 @@ struct TransferHelpView: View {
                                                 .lineLimit(2)
                                         }
                                         Spacer(minLength: 8)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 12, weight: .semibold))
+                                        WebIcon(name: .chevron_forward, size: 12)
                                             .foregroundStyle(Theme.dim)
                                     }
                                     .padding(.horizontal, 14)
@@ -701,8 +692,7 @@ struct TransferHelpView: View {
                                                 .lineLimit(2)
                                         }
                                         Spacer(minLength: 8)
-                                        Image(systemName: "link")
-                                            .font(.system(size: 13, weight: .semibold))
+                                        WebIcon(name: .link, size: 13)
                                             .foregroundStyle(Theme.dim)
                                     }
                                     .padding(.horizontal, 14)

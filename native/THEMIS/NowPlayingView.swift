@@ -72,6 +72,9 @@ struct NowPlayingView: View {
         .statusBarHidden(false)
         .overlay(alignment: .bottom) {
             if showQueue {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { withAnimation { showQueue = false } }
                 QueuePanel(onClose: { withAnimation { showQueue = false } })
             }
         }
@@ -288,8 +291,25 @@ struct NowPlayingView: View {
     private var upNext: some View { EmptyView() }
 }
 
+/// Drag reorder for the queue without edit mode, so the red minus
+/// circles never appear. The row being dragged is held in state by onDrag.
+private struct QueueDropDelegate: DropDelegate {
+    let target: Int
+    let dragged: Binding<Int?>
+    let move: (Int, Int) -> Void
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { dragged.wrappedValue = nil; return true }
+    func dropEntered(info: DropInfo) {
+        guard let from = dragged.wrappedValue, from != target else { return }
+        move(from, target)
+        dragged.wrappedValue = target
+    }
+}
+
 struct QueuePanel: View {
     @State private var player = Player.shared
+    @State private var draggedRestIndex: Int?
     var onClose: () -> Void
 
     var body: some View {
@@ -314,7 +334,7 @@ struct QueuePanel: View {
             .padding(.top, 16)
             .padding(.bottom, 12)
             List {
-                ForEach(Array(rest.enumerated()), id: \.element.id) { _, track in
+                ForEach(Array(rest.enumerated()), id: \.element.id) { restIndex, track in
                     Button { player.skip(to: track) } label: {
                         HStack(spacing: 10) {
                             Artwork(url: track.artURL(size: 240))
@@ -339,19 +359,35 @@ struct QueuePanel: View {
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                }
-                .onMove { source, destination in
-                    player.moveQueue(from: IndexSet(source.map { $0 + player.index + 1 }),
-                                     to: destination + player.index + 1)
-                }
-                .onDelete { offsets in
-                    player.removeFromQueue(at: IndexSet(offsets.map { $0 + player.index + 1 }))
+                    // Swipe left to remove, the way Spotify does it — no red
+                    // minus circles sitting on every row.
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            player.removeFromQueue(at: IndexSet([restIndex + player.index + 1]))
+                        } label: {
+                            Label {
+                                Text("Remove")
+                            } icon: {
+                                WebIcon(name: .trash, size: 16)
+                            }
+                        }
+                    }
+                    // Drag the one handle to reorder; edit mode is gone.
+                    .onDrag {
+                        draggedRestIndex = restIndex
+                        return NSItemProvider(object: track.id as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: QueueDropDelegate(
+                        target: restIndex, dragged: $draggedRestIndex,
+                        move: { from, to in
+                            player.moveQueue(from: IndexSet([from + player.index + 1]),
+                                             to: to + player.index + 1)
+                        }))
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(height: 320)
-            .environment(\.editMode, .constant(.active))
         }
         .background(Color(red: 0x0C / 255, green: 0x0A / 255, blue: 0x08 / 255), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(

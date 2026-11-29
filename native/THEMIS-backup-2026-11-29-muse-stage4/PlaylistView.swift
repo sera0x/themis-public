@@ -1,0 +1,305 @@
+import SwiftUI
+
+/// A playlist or Liked Songs: cover header, count and running time, Play and
+/// Shuffle, then a numbered list. The header shrinks into the navigation bar as
+/// the list scrolls, which is the layout the system Music app uses and the one
+/// people already know how to read.
+struct PlaylistView: View {
+    let playlistId: String
+    let fallbackName: String
+    var isLiked: Bool = false
+
+    @State private var player = Player.shared
+    @State private var tracks: [Track] = []
+    @State private var name: String = ""
+    @State private var loading = true
+    @State private var error: String?
+    @State private var wash: Color?
+    @State private var showNowPlaying = false
+    @State private var downloads = DownloadStore.shared
+    @State private var cover: String?
+    @State private var preset: String?
+    @State private var collabCode: String?
+    @State private var owner = true
+    @State private var showCover = false
+    @State private var showInvite = false
+
+    private var totalSeconds: Int {
+        tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ArtworkWash(color: wash)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header
+                        .padding(.bottom, 10)
+
+                    if loading {
+                        SkeletonTracks(count: 9)
+                            .padding(.top, 10)
+                    } else if let error {
+                        ErrorNote(message: error) { Task { await load() } }
+                    } else {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                            PlaylistRow(index: offset + 1,
+                                        track: track,
+                                        playing: player.current?.id == track.id) {
+                                player.play(tracks, startAt: offset)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 90)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .screenBackground()
+        .navigationTitle(name.isEmpty ? fallbackName : name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
+        .task { if tracks.isEmpty { await load() } }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Group {
+                if let value = preset, let builtIn = CoverPreset(rawValue: value) {
+                    builtIn.gradient
+                        .overlay(
+                            Image(systemName: builtIn.symbol)
+                                .font(.system(size: 44, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+                        )
+                } else {
+                    HeroArtwork(url: API.mediaURL(cover) ?? tracks.first?.artURL(size: 1200),
+                                size: 152,
+                                color: $wash)
+                }
+            }
+            .frame(width: 152, height: 152)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name.isEmpty ? fallbackName : name)
+                    .font(.system(size: 27, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                HStack(spacing: 7) {
+                    Text("\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                    if collabCode != nil {
+                        Label(owner ? "Collaborative" : "Shared with you",
+                              systemImage: "person.2.fill")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 8)
+                            .frame(height: 22)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    guard !tracks.isEmpty else { return }
+                    player.play(tracks, startAt: 0)
+                    showNowPlaying = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
+                        Text("Play").font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+
+                Button {
+                    guard !tracks.isEmpty else { return }
+                    let shuffled = tracks.shuffled()
+                    player.play(shuffled, startAt: 0)
+                    showNowPlaying = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "shuffle").font(.system(size: 14, weight: .bold))
+                        Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Theme.surfaceHi, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+
+                Button(action: downloadAll) {
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        if downloads.activeCount > 0 {
+                            EqBars(color: .white, height: 11)
+                        } else {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+                .accessibilityLabel("Download this playlist")
+
+                if !isLiked {
+                    Menu {
+                        Button {
+                            showCover = true
+                        } label: {
+                            Label("Change cover", systemImage: "photo")
+                        }
+                        Button {
+                            showInvite = true
+                        } label: {
+                            Label(owner ? "Invite friends" : "Share this playlist",
+                                  systemImage: "person.badge.plus")
+                        }
+                    } label: {
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi)
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Playlist options")
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .task(id: preset) {
+            if let value = preset, let builtIn = CoverPreset(rawValue: value) {
+                wash = builtIn.colors.first
+            }
+        }
+        .sheet(isPresented: $showCover) {
+            CoverPickerView(playlistId: playlistId, currentPreset: preset) { saved in
+                cover = saved.cover
+                preset = saved.preset
+            }
+            .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showInvite) {
+            CollabInviteView(playlistId: playlistId,
+                             playlistName: name.isEmpty ? fallbackName : name,
+                             existingCode: collabCode) { code in
+                collabCode = code
+            }
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    /// Downloads every song that is not already on disk. Copies go through the
+    /// same store the row menu uses, so progress shows in both places.
+    private func downloadAll() {
+        for track in tracks where !downloads.isDownloaded(track.videoId) {
+            downloads.download(track)
+        }
+    }
+
+    private func load() async {
+        loading = tracks.isEmpty
+        error = nil
+        do {
+            let payload = try await API.shared.playlist(id: playlistId)
+            tracks = payload.items.filter { $0.isPlayable }
+            if name.isEmpty { name = payload.name }
+            cover = payload.cover
+            preset = payload.preset
+            collabCode = payload.collabCode
+            owner = payload.owner
+        } catch APIError.unauthorized {
+            Session.shared.signOut()
+        } catch {
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+}
+
+struct PlaylistRow: View {
+    let index: Int
+    let track: Track
+    var playing: Bool
+    var onPlay: () -> Void
+    @State private var downloads = DownloadStore.shared
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(index)")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(playing ? Theme.accent : Theme.dim)
+                .frame(width: 20, alignment: .trailing)
+                .padding(.leading, 18)
+
+            Button(action: onPlay) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(playing ? Theme.accent : Theme.text)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if downloads.isDownloaded(track.videoId) {
+                        OfflineBadge()
+                    }
+                    if playing {
+                        EqBars(color: Theme.accent)
+                    } else if let ms = track.durationMs, ms > 0 {
+                        Text(TrackRow.clock(Double(ms) / 1000))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                ActionCenter.shared.present(track)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 34, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More options")
+            .padding(.trailing, 12)
+        }
+        .contextMenu { TrackMenu(track: track) }
+    }
+}

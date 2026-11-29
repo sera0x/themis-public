@@ -101,7 +101,6 @@ extension View {
 struct SwipeToQueue: ViewModifier {
     let track: Track
     @State private var dx: CGFloat = 0
-    @State private var startedAt: Date?
 
     func body(content: Content) -> some View {
         content
@@ -122,7 +121,6 @@ struct SwipeToQueue: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
                     .onChanged { v in
-                        if startedAt == nil { startedAt = Date() }
                         let x = v.translation.width, y = v.translation.height
                         guard x > 0, abs(x) > abs(y) * 1.2 else {
                             if dx != 0 { withAnimation(.easeOut(duration: 0.15)) { dx = 0 } }
@@ -132,10 +130,10 @@ struct SwipeToQueue: ViewModifier {
                     }
                     .onEnded { v in
                         let x = v.translation.width, y = v.translation.height
-                        let quick = Date().timeIntervalSince(startedAt ?? Date()) <= 0.8
-                        startedAt = nil
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { dx = 0 }
-                        if quick, x > 30, abs(x) > abs(y) * 1.25 {
+                        // Distance and direction only: a deliberate swipe
+                        // counts however long it took, so slow swipes work.
+                        if x > 30, abs(x) > abs(y) * 1.25 {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             Player.shared.addToQueue(track)
                         }

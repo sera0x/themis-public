@@ -115,10 +115,15 @@ struct SearchPayload: Codable {
     /// "more from this artist" section are built from.
     let seed: Track?
     let artistTracks: [Track]
+    /// True only when the seed artist's own name matches the query. The top
+    /// artist card is hidden when this is false, so a title match ("Afro
+    /// Soul") can no longer promote that song's artist to the card.
+    let artistMatch: Bool
 
     enum CodingKeys: String, CodingKey {
         case results, similar, seed
         case artistTracks = "artist_tracks"
+        case artistMatch = "artist_match"
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +132,7 @@ struct SearchPayload: Codable {
         similar = (try c.decodeIfPresent([Track].self, forKey: .similar)) ?? []
         seed = try c.decodeIfPresent(Track.self, forKey: .seed)
         artistTracks = (try c.decodeIfPresent([Track].self, forKey: .artistTracks)) ?? []
+        artistMatch = (try c.decodeIfPresent(Bool.self, forKey: .artistMatch)) ?? false
     }
 }
 
@@ -724,15 +730,60 @@ struct LyricsPayload: Decodable {
 }
 
 
+/// One artist in the web artist page's "similar artists" row.
+struct SimilarArtist: Decodable {
+    let name: String
+    let thumbnail: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, thumbnail }
+}
+
 struct ArtistDetail: Decodable {
     let image: URL?
     let releases: [Release]
+    /// The artist's whole catalogue, not the search's top slice.
+    let tracks: [Track]
+    let count: Int
+    let bio: String?
+    let origin: String?
+    let born: String?
+    let genres: [String]
+    let followerCount: Int
+    let monthlyListeners: Int
+    let similar: [SimilarArtist]
 
-    private enum Keys: String, CodingKey { case image, releases }
+    private enum Keys: String, CodingKey {
+        case image, releases, tracks, count, bio, origin, born, genres, similar
+        case followerCount = "follower_count"
+        case monthlyListeners = "monthly_listeners"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         image = (try? c.decodeIfPresent(String.self, forKey: .image)).flatMap { $0 }.flatMap(URL.init(string:))
+        // One malformed track must not hide the rest of the catalogue.
+        var ts: [Track] = []
+        if var arr = try? c.nestedUnkeyedContainer(forKey: .tracks) {
+            while !arr.isAtEnd {
+                if let t = try? arr.decode(Track.self) { ts.append(t) }
+                else { _ = try? arr.decode(Skip.self) }
+            }
+        }
+        tracks = ts
+        count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? ts.count
+        bio = try? c.decodeIfPresent(String.self, forKey: .bio)
+        origin = try? c.decodeIfPresent(String.self, forKey: .origin)
+        born = try? c.decodeIfPresent(String.self, forKey: .born)
+        genres = (try? c.decodeIfPresent([String].self, forKey: .genres)) ?? []
+        followerCount = (try? c.decodeIfPresent(Int.self, forKey: .followerCount)) ?? 0
+        monthlyListeners = (try? c.decodeIfPresent(Int.self, forKey: .monthlyListeners)) ?? 0
+        similar = (try? c.decodeIfPresent([SimilarArtist].self, forKey: .similar)) ?? []
         // One malformed release must not hide the rest of the discography.
         var list: [Release] = []
         if var arr = try? c.nestedUnkeyedContainer(forKey: .releases) {

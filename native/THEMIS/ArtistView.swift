@@ -24,8 +24,52 @@ struct ArtistView: View {
     @State private var releases: [Release] = []
     @State private var heroImage: URL?
     @State private var openRelease: Release?
+    @State private var bio: String?
+    @State private var origin: String?
+    @State private var born: String?
+    @State private var genres: [String] = []
+    @State private var followerCount = 0
+    @State private var monthlyListeners = 0
+    @State private var similar: [SimilarArtist] = []
+    @State private var totalCount = 0
+    @State private var isFollowing = false
 
     private var artURL: URL? { heroImage ?? tracks.first?.artURL(size: 1280) }
+
+    /// The web's artist meta: first genre, release count, song count.
+    private var metaLine: String {
+        let total = totalCount > 0 ? totalCount : tracks.count
+        return [genres.first,
+                releases.isEmpty ? nil : "\(releases.count) release\(releases.count == 1 ? "" : "s")",
+                total > 0 ? "\(total) song\(total == 1 ? "" : "s")" : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The web's followers line: "1,234 monthly listeners · 567 followers".
+    private var listenersLine: String {
+        var parts: [String] = []
+        if monthlyListeners > 0 {
+            parts.append("\(monthlyListeners.formatted()) monthly listener\(monthlyListeners == 1 ? "" : "s")")
+        }
+        if followerCount > 0 {
+            parts.append("\(followerCount.formatted()) follower\(followerCount == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var originLine: String {
+        [origin, born, genres.isEmpty ? nil : genres.joined(separator: ", ")]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 18.4, weight: .bold))
+            .tracking(-0.7)
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+    }
 
     var body: some View {
         ScrollView {
@@ -44,7 +88,27 @@ struct ArtistView: View {
                         .padding(.horizontal, 18)
                         .padding(.top, 24)
                 } else {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                    if let bio, !bio.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("About")
+                                .font(.system(size: 18.4, weight: .bold))
+                                .tracking(-0.7)
+                                .foregroundStyle(Theme.text)
+                            Text(bio)
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(4)
+                            if !originLine.isEmpty {
+                                Text(originLine)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.dim)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 16)
+                    }
+                    sectionTitle("Popular")
+                    ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { offset, track in
                         ArtistRow(track: track, index: offset + 1,
                                   playing: player.current?.id == track.id) {
                             player.play(tracks, startAt: offset)
@@ -52,10 +116,61 @@ struct ArtistView: View {
                         }
                         .contextMenu { TrackMenu(track: track) }
                     }
-                    // Two shelves, the way the web (and Spotify / Apple Music)
-                    // split a discography.
+                    // The shelves sit right after the top ten, the way the
+                    // web lays them out — not buried under the whole list.
                     ReleaseShelf(title: "Albums", releases: releases.filter(\.isAlbum), open: { openRelease = $0 })
                     ReleaseShelf(title: "Singles & EPs", releases: releases.filter { !$0.isAlbum }, open: { openRelease = $0 })
+                    if tracks.count > 10 {
+                        sectionTitle("All songs")
+                        ForEach(Array(tracks.dropFirst(10).enumerated()), id: \.element.id) { offset, track in
+                            ArtistRow(track: track, index: offset + 11,
+                                      playing: player.current?.id == track.id) {
+                                player.play(tracks, startAt: offset + 10)
+                                showNowPlaying = true
+                            }
+                            .contextMenu { TrackMenu(track: track) }
+                        }
+                    }
+                    if !similar.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Similar artists")
+                                .font(.system(size: 18.4, weight: .bold))
+                                .tracking(-0.7)
+                                .foregroundStyle(Theme.text)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 16)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 14) {
+                                    ForEach(similar, id: \.name) { sim in
+                                        NavigationLink { ArtistView(name: sim.name) } label: {
+                                            VStack(spacing: 8) {
+                                                if let thumb = sim.thumbnail, let url = URL(string: thumb) {
+                                                    Artwork(url: url)
+                                                        .frame(width: 96, height: 96)
+                                                        .clipShape(Circle())
+                                                } else {
+                                                    Circle().fill(Theme.surfaceHi)
+                                                        .frame(width: 96, height: 96)
+                                                        .overlay(
+                                                            Text(String(sim.name.prefix(1)).uppercased())
+                                                                .font(.system(size: 32, weight: .bold))
+                                                                .foregroundStyle(Theme.dim)
+                                                        )
+                                                }
+                                                Text(sim.name)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundStyle(Theme.text)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(width: 96)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+                    }
                 }
             }
             .padding(.bottom, 90)
@@ -71,13 +186,12 @@ struct ArtistView: View {
             ReleaseView(release: rel, artistTracks: tracks)
         }
         .task { if tracks.isEmpty { await load() } }
-        .task { await loadDiscography() }
+        .task { await loadFollow() }
     }
 
-    private func loadDiscography() async {
-        guard releases.isEmpty, let detail = try? await API.shared.artist(name) else { return }
-        releases = detail.releases
-        heroImage = detail.image
+    private func loadFollow() async {
+        isFollowing = (try? await API.shared.follows())?
+            .contains { $0.name.lowercased() == name.lowercased() } ?? false
     }
 
     private var header: some View {
@@ -103,9 +217,43 @@ struct ArtistView: View {
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .multilineTextAlignment(.center)
-                Text("Artist" + (tracks.isEmpty ? "" : " · \(tracks.count) songs"))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.dim)
+                if !metaLine.isEmpty {
+                    Text(metaLine)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.dim)
+                        .multilineTextAlignment(.center)
+                }
+                if !listenersLine.isEmpty {
+                    Text(listenersLine)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.dim)
+                        .multilineTextAlignment(.center)
+                }
+                // The web's Follow button: "+ Follow", "✓ Following".
+                Button {
+                    Task {
+                        if let following = try? await API.shared.toggleFollow(name: name) {
+                            isFollowing = following
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        WebIcon(name: isFollowing ? .checkmark : .add, size: 15)
+                        Text(isFollowing ? "Following" : "Follow")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(isFollowing ? Theme.text : Color.black)
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background(isFollowing ? Theme.surfaceHi : Color.white, in: Capsule())
+                    .overlay {
+                        if isFollowing {
+                            Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
             }
 
             HStack(spacing: 12) {
@@ -115,7 +263,7 @@ struct ArtistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
+                        WebIcon(name: .play, size: 13)
                         Text("Play").font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundStyle(Color.black)
@@ -133,7 +281,7 @@ struct ArtistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "shuffle").font(.system(size: 13, weight: .bold))
+                        WebIcon(name: .shuffle, size: 13)
                         Text("Shuffle").font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundStyle(.white)
@@ -153,8 +301,7 @@ struct ArtistView: View {
                         if making {
                             EqBars(color: .white, height: 11)
                         } else {
-                            Image(systemName: "text.badge.plus")
-                                .font(.system(size: 16, weight: .semibold))
+                            WebIcon(name: .add_circle_outline, size: 18)
                                 .foregroundStyle(.white)
                         }
                     }
@@ -195,6 +342,27 @@ struct ArtistView: View {
         loading = tracks.isEmpty
         error = nil
         do {
+            // The server's /artist returns the whole catalogue, the bio and
+            // the counts. Search only ever returned a top slice, which is
+            // why the page showed 24 songs and no albums.
+            if let detail = try? await API.shared.artist(name) {
+                let playable = detail.tracks.filter(\.isPlayable)
+                if !playable.isEmpty {
+                    tracks = playable
+                    releases = detail.releases
+                    heroImage = detail.image
+                    bio = detail.bio
+                    origin = detail.origin
+                    born = detail.born
+                    genres = detail.genres
+                    followerCount = detail.followerCount
+                    monthlyListeners = detail.monthlyListeners
+                    similar = detail.similar
+                    totalCount = detail.count
+                    loading = false
+                    return
+                }
+            }
             let payload = try await API.shared.search(name, similar: false)
             var seen = Set<String>()
             var merged: [Track] = []
@@ -212,6 +380,7 @@ struct ArtistView: View {
             let target = name.lowercased()
             let own = merged.filter { $0.artist.lowercased().contains(target) }
             tracks = Array((own.count >= 3 ? own : merged).prefix(60))
+            totalCount = tracks.count
         } catch {
             self.error = error.localizedDescription
         }
@@ -263,16 +432,16 @@ private struct ArtistRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
+                WebIcon(name: .ellipsis_horizontal, size: 16)
                     .foregroundStyle(Theme.dim)
-                    .frame(width: 30, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale())
             .accessibilityLabel("More options")
         }
         .padding(.horizontal, 18)
+        .swipeToQueue(track)
         .padding(.vertical, 6)
     }
 }

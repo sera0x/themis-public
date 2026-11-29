@@ -166,8 +166,7 @@ struct EqBars: View {
 /// Small pill that says a track is ready offline.
 struct OfflineBadge: View {
     var body: some View {
-        Image(systemName: "arrow.down.circle.fill")
-            .font(.system(size: 12, weight: .semibold))
+        WebIcon(name: .download_outline, size: 12)
             .foregroundStyle(Theme.dim)
             .accessibilityLabel("Downloaded")
     }

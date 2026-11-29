@@ -58,16 +58,16 @@ enum CoverPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    var symbol: WebIconName {
         switch self {
-        case .sunset: return "sun.horizon.fill"
-        case .ocean: return "water.waves"
-        case .bloom: return "camera.macro"
-        case .ember: return "flame.fill"
-        case .midnight: return "moon.stars.fill"
-        case .citrus: return "leaf.fill"
-        case .candy: return "sparkles"
-        case .mono: return "circle.grid.cross.fill"
+        case .sunset: return .sunny
+        case .ocean: return .water
+        case .bloom: return .image_outline
+        case .ember: return .flame
+        case .midnight: return .moon
+        case .citrus: return .leaf
+        case .candy: return .sparkles_outline
+        case .mono: return .browsers_outline
         }
     }
 
@@ -81,22 +81,20 @@ enum CoverPreset: String, CaseIterable, Identifiable {
 struct PlaylistArt: View {
     let cover: String?
     let preset: String?
-    var symbol: String = "music.note.list"
+    var symbol: WebIconName = .musical_notes
 
     var body: some View {
         ZStack {
             if let value = preset, let builtIn = CoverPreset(rawValue: value) {
                 builtIn.gradient
-                Image(systemName: builtIn.symbol)
-                    .font(.system(size: 30, weight: .semibold))
+                WebIcon(name: builtIn.symbol, size: 30)
                     .foregroundStyle(Color.white.opacity(0.82))
                     .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
             } else if let url = API.mediaURL(cover) {
                 Artwork(url: url)
             } else {
                 Theme.surfaceHi
-                Image(systemName: symbol)
-                    .font(.system(size: 26))
+                WebIcon(name: symbol, size: 26)
                     .foregroundStyle(Theme.dim)
             }
         }
@@ -111,8 +109,7 @@ struct InAppNotice: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
+            WebIcon(name: good ? .checkmark_circle : .warning, size: 13)
             Text(text)
                 .font(.system(size: 12.5))
                 .fixedSize(horizontal: false, vertical: true)
@@ -207,8 +204,7 @@ struct TasteMatchView: View {
                         flash("Link copied. Send it to a friend.", good: true)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 12, weight: .semibold))
+                            WebIcon(name: .copy_outline, size: 12)
                             Text("Copy link")
                                 .font(.system(size: 13, weight: .semibold))
                         }
@@ -694,8 +690,7 @@ struct CoverPickerView: View {
                                         .aspectRatio(1, contentMode: .fit)
                                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     if currentPreset == preset.rawValue {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 16))
+                                        WebIcon(name: .checkmark_circle, size: 16)
                                             .foregroundStyle(.white)
                                             .shadow(radius: 4)
                                             .padding(6)
@@ -712,8 +707,7 @@ struct CoverPickerView: View {
                     HStack(spacing: 10) {
                         PhotosPicker(selection: $photo, matching: .images) {
                             HStack(spacing: 7) {
-                                Image(systemName: "photo.on.rectangle")
-                                    .font(.system(size: 13, weight: .semibold))
+                                WebIcon(name: .image_outline, size: 13)
                                 Text("Choose photo")
                                     .font(.system(size: 14, weight: .semibold))
                             }

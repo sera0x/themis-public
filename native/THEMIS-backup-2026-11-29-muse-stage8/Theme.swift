@@ -1,0 +1,156 @@
+import SwiftUI
+
+/// The palette the web player already uses: near-black ground, one white
+/// accent, a dim grey for secondary text. No second accent colour anywhere.
+enum Theme {
+    static var glass: Bool { Appearance.shared.mode == .glass }
+
+    static var bg: Color { Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255) }
+    static var surface: Color {
+        glass ? Color.white.opacity(0.07)
+              : Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255)
+    }
+    static var surfaceHi: Color {
+        glass ? Color.white.opacity(0.12)
+              : Color(red: 0x1F / 255, green: 0x1F / 255, blue: 0x24 / 255)
+    }
+    static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255)
+    static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF6 / 255)
+    static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x93 / 255)
+    static var hairline: Color { Color.white.opacity(glass ? 0.08 : 0.07) }
+
+    /// Web liquid glass: --glass rgba(24,24,27,.62), --glass-line
+    /// rgba(255,255,255,.08), backdrop blur(24px) saturate(180%). SwiftUI
+    /// has no saturate filter, so the material carries the blur and this
+    /// tint carries the colour.
+    static var glassTint: Color { Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.62) }
+    static var glassLine: Color { Color.white.opacity(0.08) }
+
+    static var radius: CGFloat { glass ? 16 : 10 }
+    static var cardRadius: CGFloat { glass ? 18 : 12 }
+}
+
+extension View {
+    /// Other apps drop the keyboard when you tap anywhere else on the
+    /// screen; the search field is global, so this has to work from any
+    /// tab, not just from the view that owns the field.
+    func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    func screenBackground() -> some View {
+        background(
+            ZStack {
+                Theme.bg
+                if Theme.glass {
+                    // A soft top wash is what makes the translucent panels
+                    // read as glass instead of flat grey.
+                    RadialGradient(colors: [Color.white.opacity(0.07), .clear],
+                                   center: .top, startRadius: 10, endRadius: 620)
+                }
+            }
+            .ignoresSafeArea()
+        )
+    }
+}
+
+/// Row of a horizontally scrolling shelf.
+struct TrackCard: View {
+    let track: Track
+    var width: CGFloat = 148
+    var onPlay: () -> Void
+
+    var body: some View {
+        Button(action: onPlay) {
+            VStack(alignment: .leading, spacing: 8) {
+                Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks)
+                    .frame(width: width, height: width)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Text(track.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onAppear { API.shared.warm(track) }
+    }
+}
+
+/// Track row used in queues, search results and playlists. Tapping plays; the
+/// trailing ellipsis and a long press both open the same actions the web
+/// player offers, so a song never has to be opened full-screen to be queued,
+/// liked or downloaded.
+struct TrackRow: View {
+    let track: Track
+    var playing: Bool = false
+    var onPlay: () -> Void
+    @State private var downloads = DownloadStore.shared
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onPlay) {
+                HStack(spacing: 12) {
+                    Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            if downloads.isDownloaded(track.videoId) {
+                                WebIcon(name: .download_outline, size: 12)
+                                    .foregroundStyle(Theme.text)
+                                    .background(Circle().fill(Theme.bg).padding(-1))
+                                    .offset(x: 3, y: 3)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(playing ? Theme.accent : Theme.text)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if playing {
+                        EqBars(color: Theme.accent)
+                    } else if let ms = track.durationMs, ms > 0 {
+                        Text(Self.clock(Double(ms) / 1000))
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                ActionCenter.shared.present(track)
+            } label: {
+                WebIcon(name: .ellipsis_horizontal, size: 16)
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 34, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More options")
+        }
+        .contextMenu { TrackMenu(track: track) }
+        .swipeToQueue(track)
+        .onAppear { API.shared.warm(track) }
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}

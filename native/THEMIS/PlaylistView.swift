@@ -72,8 +72,7 @@ struct PlaylistView: View {
                 if let value = preset, let builtIn = CoverPreset(rawValue: value) {
                     builtIn.gradient
                         .overlay(
-                            Image(systemName: builtIn.symbol)
-                                .font(.system(size: 44, weight: .semibold))
+                            WebIcon(name: builtIn.symbol, size: 44)
                                 .foregroundStyle(Color.white.opacity(0.85))
                                 .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
                         )
@@ -116,7 +115,7 @@ struct PlaylistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
+                        WebIcon(name: .play, size: 16).font(.system(size: 14, weight: .bold))
                         Text("Play").font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundStyle(Color.black)
@@ -135,7 +134,7 @@ struct PlaylistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "shuffle").font(.system(size: 14, weight: .bold))
+                        WebIcon(name: .shuffle, size: 16).font(.system(size: 14, weight: .bold))
                         Text("Shuffle").font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundStyle(.white)
@@ -153,8 +152,7 @@ struct PlaylistView: View {
                         if downloads.activeCount > 0 {
                             EqBars(color: .white, height: 11)
                         } else {
-                            Image(systemName: "arrow.down.circle")
-                                .font(.system(size: 17, weight: .semibold))
+                            WebIcon(name: .download_outline, size: 17)
                                 .foregroundStyle(.white)
                         }
                     }
@@ -181,8 +179,7 @@ struct PlaylistView: View {
                     } label: {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 17, weight: .semibold))
+                            WebIcon(name: .ellipsis_horizontal, size: 17)
                                 .foregroundStyle(.white)
                         }
                         .frame(width: 44, height: 44)
@@ -290,8 +287,7 @@ struct PlaylistRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
+                WebIcon(name: .ellipsis_horizontal, size: 15)
                     .foregroundStyle(Theme.dim)
                     .frame(width: 34, height: 40)
                     .contentShape(Rectangle())

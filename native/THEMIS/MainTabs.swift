@@ -16,18 +16,23 @@ struct MainTabs: View {
                 HomeView()
                     .tabItem { Label { Text("Home") } icon: { WebIcon(name: .home_outline, size: 20) } }
                     .tag(Navigation.Tab.home)
+                    .toolbar(.hidden, for: .tabBar)
                 DiscoverView()
                     .tabItem { Label { Text("Discover") } icon: { WebIcon(name: .compass_outline, size: 20) } }
                     .tag(Navigation.Tab.discover)
+                    .toolbar(.hidden, for: .tabBar)
                 SearchView()
                     .tabItem { Label { Text("Search") } icon: { WebIcon(name: .search_outline, size: 20) } }
                     .tag(Navigation.Tab.search)
+                    .toolbar(.hidden, for: .tabBar)
                 LibraryView()
                     .tabItem { Label { Text("Library") } icon: { WebIcon(name: .library_outline, size: 20) } }
                     .tag(Navigation.Tab.library)
+                    .toolbar(.hidden, for: .tabBar)
                 ProfileView()
                     .tabItem { Label { Text("You") } icon: { WebIcon(name: .person_outline, size: 20) } }
                     .tag(Navigation.Tab.you)
+                    .toolbar(.hidden, for: .tabBar)
             }
             .toolbar(.hidden, for: .tabBar)
             .viewEnter(on: nav.tab)
@@ -53,6 +58,22 @@ struct MainTabs: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 15)
+
+            // The action sheet is an overlay, not a system sheet, so a tap
+            // on the dimmed area outside it closes it.
+            if let track = actions.track {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { actions.track = nil }
+                VStack {
+                    Spacer()
+                    TrackActionSheet(track: track)
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
@@ -107,9 +128,7 @@ struct MainTabs: View {
             SettingsView(onLibraryChanged: { nav.libraryVersion += 1 })
                 .preferredColorScheme(.dark)
         }
-        .sheet(item: Binding(get: { actions.track }, set: { actions.track = $0 })) { track in
-            TrackActionSheet(track: track)
-        }
+
     }
 }
 
@@ -202,7 +221,7 @@ struct CustomTabBar: View {
         HStack(spacing: 2) {
             tab(.home, "Home", filled: .home, outline: .home_outline)
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
-            tab(.search, "Search", filled: .search, outline: .search_outline)
+            tab(.search, "Search", filled: .search, outline: .search)
             tab(.library, "Library", filled: .library, outline: .library_outline)
             tab(.you, "You", filled: .person, outline: .person_outline)
         }

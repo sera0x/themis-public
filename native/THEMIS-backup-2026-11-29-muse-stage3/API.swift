@@ -1,0 +1,505 @@
+import Foundation
+
+enum APIError: Error, LocalizedError {
+    case unauthorized
+    case status(Int)
+    case message(String)
+    case transport(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unauthorized: return "Not signed in"
+        case .status(let code): return "Server returned \(code)"
+        case .message(let text): return text
+        case .transport(let message): return message
+        }
+    }
+}
+
+struct AuthConfig: Decodable {
+    let google: Bool
+    let email: Bool
+}
+
+struct EmailVerifyResult: Decodable {
+    let ok: Bool
+    let newAccount: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case newAccount = "new_account"
+    }
+}
+
+/// Thin client over the existing FastAPI backend. The recommendation engine,
+/// the yt-dlp resolver and the database all stay where they are; this app is
+/// a native face on the same JSON API the web player uses.
+final class API: @unchecked Sendable {
+    static let shared = API()
+
+    static let base = URL(string: "https://162-35-186-116.sslip.io")!
+
+    private let session: URLSession
+
+    private init() {
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: config)
+    }
+
+    // MARK: - Session
+
+    /// The signed session token. AVPlayer has no cookie jar of its own, so the
+    /// media URL carries the same token the web build keeps in a cookie.
+    nonisolated static func sessionToken() -> String? {
+        let cookies = HTTPCookieStorage.shared.cookies ?? []
+        return cookies.first { $0.name == "themis_session" && !$0.value.isEmpty }?.value
+    }
+
+    nonisolated static func clearSession() {
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] where cookie.name == "themis_session" {
+            HTTPCookieStorage.shared.deleteCookie(cookie)
+        }
+    }
+
+    // MARK: - URLs
+
+    nonisolated static func artURL(videoId: String, size: Int) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("artwork"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "video_id", value: videoId),
+            URLQueryItem(name: "size", value: String(max(64, min(size, 1280)))),
+        ]
+        return components?.url
+    }
+
+    /// What AVPlayer should load. `kind=m4a` because AVFoundation decodes AAC
+    /// but not Opus-in-WebM, and yt-dlp's Opus rendition is the default for a
+    /// browser user agent.
+    nonisolated static func audioURL(videoId: String) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("audio"),
+                                       resolvingAgainstBaseURL: false)
+        var items = [
+            URLQueryItem(name: "video_id", value: videoId),
+            URLQueryItem(name: "kind", value: "m4a"),
+        ]
+        if let token = sessionToken() {
+            items.append(URLQueryItem(name: "t", value: token))
+        }
+        components?.queryItems = items
+        return components?.url
+    }
+
+    /// A square crop of any allowed artwork source. Used for Apple's animated
+    /// cover poster, which is far sharper than a video thumbnail.
+    nonisolated static func artURL(src: String, size: Int) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("artwork"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "src", value: src),
+            URLQueryItem(name: "size", value: String(max(64, min(size, 1280)))),
+        ]
+        return components?.url
+    }
+
+    nonisolated static func motionArtURL(artist: String, album: String) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("motion-art"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "artist", value: artist),
+            URLQueryItem(name: "album", value: album),
+        ]
+        return components?.url
+    }
+
+    /// What sign-in methods this server actually offers.
+    func authConfig() async throws -> AuthConfig {
+        try await get("auth/config")
+    }
+
+    /// The URL to open for Google sign-in. `native=1` makes the callback return
+    /// to `themis://auth?t=…` instead of setting a browser-only cookie.
+    nonisolated static func googleAuthURL() -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("auth/google"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "native", value: "1")]
+        return components?.url
+    }
+
+    /// Pop a session that arrived as a URL token (Google sign-in) into the
+    /// shared cookie jar, so every later request and AVPlayer see it.
+    static func adoptSession(token: String) {
+        guard let host = base.host else { return }
+        let props: [HTTPCookiePropertyKey: Any] = [
+            .name: "themis_session",
+            .value: token,
+            .domain: host,
+            .path: "/",
+            .secure: "TRUE",
+            .expires: Date().addingTimeInterval(60 * 60 * 24 * 30),
+        ]
+        guard let cookie = HTTPCookie(properties: props) else { return }
+        HTTPCookieStorage.shared.setCookie(cookie)
+    }
+
+    // MARK: - Calls
+
+    func login(username: String, password: String) async throws {
+        let _: EmptyReply = try await post("auth/password", body: ["username": username, "password": password])
+        try requireSession()
+    }
+
+    func startEmailCode(email: String, purpose: String = "login") async throws {
+        let _: EmptyReply = try await post("auth/email/start", body: ["email": email, "purpose": purpose])
+    }
+
+    func verifyEmailCode(email: String, code: String,
+                         purpose: String = "login", name: String? = nil) async throws -> EmailVerifyResult {
+        var body: [String: Any] = ["email": email, "code": code, "purpose": purpose]
+        if let name, !name.isEmpty { body["name"] = name }
+        let result: EmailVerifyResult = try await post("auth/email/verify", body: body)
+        try requireSession()
+        return result
+    }
+
+    private func requireSession() throws {
+        // The cookie arrives on the sign-in response; URLSession only keeps it
+        // when the server offers a path/expiry, so verify it landed.
+        if Self.sessionToken() == nil {
+            throw APIError.transport("Signed in, but the session was not saved. Try again.")
+        }
+    }
+
+    /// Rename the account. Returns the stored name (server trims and caps it).
+    func updateDisplayName(_ name: String) async throws -> String {
+        struct Reply: Decodable { let display_name: String }
+        let reply: Reply = try await patch("account", body: ["display_name": name])
+        return reply.display_name
+    }
+
+    /// Playlists already in the linked YouTube Music account.
+    func ytmusicPlaylists() async throws -> YtPlaylistPayload {
+        try await get("ytmusic/library/playlists", query: [
+            URLQueryItem(name: "limit", value: "50"),
+        ])
+    }
+
+    /// Pull one of those playlists into the local library; no link needed.
+    func importYtPlaylist(id: String) async throws -> YtImportPayload {
+        try await post("ytmusic/playlist/import", body: ["url": id])
+    }
+
+    /// Import a playlist from a pasted Spotify / Apple Music / Deezer / YouTube
+    /// Music link. The server reads the link and matches each song, then the
+    /// app polls `importStatus` for progress.
+    func importLink(url: String) async throws -> ImportJob {
+        try await post("import/link", body: ["url": url])
+    }
+
+    func importStatus(jobId: String) async throws -> ImportJob {
+        try await get("import/link/\(jobId)")
+    }
+
+    /// Find public Deezer playlists or albums by name. Importing is a search
+    /// and a tap; there is no link to hunt down and no account to link.
+    func deezerSearch(_ text: String, kind: String) async throws -> [DeezerResult] {
+        let payload: DeezerSearchPayload = try await get("import/deezer/search", query: [
+            URLQueryItem(name: "q", value: text),
+            URLQueryItem(name: "kind", value: kind),
+        ])
+        return payload.results
+    }
+
+    /// Start importing one Deezer result picked from that search.
+    func importDeezer(kind: String, id: String, name: String?) async throws -> ImportJob {
+        var body: [String: Any] = ["kind": kind, "id": id]
+        if let name, !name.isEmpty { body["name"] = name }
+        return try await post("import/deezer", body: body)
+    }
+
+    /// Which services can transfer music in, and how each one is authorized.
+    func importServices() async throws -> [ImportService] {
+        let payload: ImportServicesPayload = try await get("import/services")
+        return payload.services
+    }
+
+    // MARK: - Taste match, collaboration, generated playlists
+
+    /// The listener's reusable share code for comparing taste with a friend.
+    func tasteLink() async throws -> TasteLinkPayload {
+        try await post("taste/link", body: [:])
+    }
+
+    func tasteMatch(code: String) async throws -> TasteMatch {
+        try await get("taste/\(code)")
+    }
+
+    /// Turn sharing on for a playlist and get its invite code.
+    func collabInvite(playlistId: String) async throws -> CollabInvite {
+        try await post("playlists/\(playlistId)/collab", body: [:])
+    }
+
+    func collabPreview(code: String) async throws -> CollabPreview {
+        try await get("collab/\(code)")
+    }
+
+    func joinCollab(code: String) async throws -> PlaylistSummary {
+        try await post("collab/join", body: ["code": code])
+    }
+
+    /// Ask the server to build a playlist from one artist's catalogue.
+    func playlistFromArtist(_ artist: String, name: String? = nil) async throws -> PlaylistSummary {
+        var body: [String: Any] = ["artist": artist, "limit": 20]
+        if let name, !name.isEmpty { body["name"] = name }
+        return try await post("playlists/from-artist", body: body)
+    }
+
+    func setCoverPreset(playlistId: String, preset: String) async throws -> PlaylistSummary {
+        try await post("playlists/\(playlistId)/cover", body: ["preset": preset])
+    }
+
+    func uploadCover(playlistId: String, image: Data) async throws -> PlaylistSummary {
+        let encoded = image.base64EncodedString()
+        return try await post("playlists/\(playlistId)/cover", body: ["image": encoded])
+    }
+
+    func clearCover(playlistId: String) async throws -> PlaylistSummary {
+        try await post("playlists/\(playlistId)/cover", body: [String: Any]())
+    }
+
+    /// Resolve the server's relative cover path (and leave presets/remote
+    /// thumbnails alone).
+    nonisolated static func mediaURL(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty, !path.hasPrefix("preset:") else { return nil }
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: path)
+        }
+        return URL(string: path, relativeTo: base)?.absoluteURL
+    }
+
+    // MARK: - Likes and playlists
+
+    struct LikesPayload: Decodable {
+        let items: [Track]
+    }
+
+    /// The video ids currently in Liked Songs.
+    func likedVideoIds() async throws -> Set<String> {
+        let payload: LikesPayload = try await get("likes")
+        return Set(payload.items.compactMap { $0.videoId })
+    }
+
+    /// The heart: adds when absent, removes when present. Returns the new state.
+    func toggleLike(_ track: Track) async throws -> Bool {
+        // The server answers {"liked": true|false, "count": …}.
+        struct Reply: Decodable { let liked: Bool? }
+        var body: [String: Any] = ["video_id": track.videoId ?? ""]
+        body["title"] = track.title
+        body["artist"] = track.artist
+        if let album = track.album, !album.isEmpty { body["album"] = album }
+        if let ms = track.durationMs { body["duration_ms"] = ms }
+        let reply: Reply = try await post("likes", body: body)
+        return reply.liked ?? true
+    }
+
+    func createPlaylist(name: String) async throws -> PlaylistSummary {
+        try await post("playlists", body: ["name": name])
+    }
+
+    func addToPlaylist(id: String, track: Track) async throws {
+        var body: [String: Any] = ["video_id": track.videoId ?? ""]
+        body["title"] = track.title
+        body["artist"] = track.artist
+        if let album = track.album, !album.isEmpty { body["album"] = album }
+        if let ms = track.durationMs { body["duration_ms"] = ms }
+        let _: [String: AnyDecodable] = try await post("playlists/\(id)/tracks", body: body)
+    }
+
+    func logout() {
+        Self.clearSession()
+    }
+
+    func me() async throws -> Me {
+        try await get("me")
+    }
+
+    func home(userId: String) async throws -> [Shelf] {
+        let payload: HomePayload = try await get("personal/home", query: [
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "k", value: "20"),
+        ])
+        return payload.shelves.filter { !$0.items.isEmpty }
+    }
+
+    func feed(userId: String, section: String, k: Int = 30) async throws -> [Track] {
+        let payload: FeedPayload = try await get("feed", query: [
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "section", value: section),
+            URLQueryItem(name: "k", value: String(k)),
+        ])
+        return payload.items.filter { $0.isPlayable }
+    }
+
+    func search(_ query: String, similar: Bool = true) async throws -> SearchPayload {
+        try await get("search", query: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "k", value: "30"),
+            URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+        ])
+    }
+
+    func library() async throws -> LibraryPayload {
+        try await get("library")
+    }
+
+    func playlist(id: String) async throws -> PlaylistPayload {
+        try await get("playlists/\(id)")
+    }
+
+    func radio(seedVideoId: String, userId: String) async throws -> [Track] {
+        let payload: FeedPayload = try await get("feed", query: [
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "section", value: "radio"),
+            URLQueryItem(name: "seed", value: seedVideoId),
+        ])
+        return payload.items.filter { $0.isPlayable }
+    }
+
+    /// Server-measured per-track gain so a quiet master does not arrive at a
+    /// much lower level than the track before it.
+    func loudness(videoId: String) async -> Double? {
+        struct Payload: Decodable {
+            let ready: Bool?
+            let factor: Double?
+        }
+        guard let payload: Payload = try? await get("loudness", query: [
+            URLQueryItem(name: "video_id", value: videoId),
+        ]) else { return nil }
+        guard payload.ready == true, let factor = payload.factor, factor.isFinite else { return nil }
+        return factor
+    }
+
+    /// Ask the server to fetch the next track before the queue gets to it. A
+    /// cold track is a yt-dlp resolve plus a download on one core, so starting
+    /// that during the current song removes the wait at the next one.
+    func prepare(videoId: String) {
+        var components = URLComponents(url: Self.base.appendingPathComponent("audio/prepare"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "video_id", value: videoId),
+            URLQueryItem(name: "download", value: "1"),
+            URLQueryItem(name: "kind", value: "m4a"),
+        ]
+        guard let url = components?.url else { return }
+        session.dataTask(with: url) { _, _, _ in }.resume()
+    }
+
+    func markPlayed(_ track: Track, msPlayed: Int) {
+        guard let videoId = track.videoId else { return }
+        let body: [String: Any] = [
+            "video_id": videoId,
+            "event_type": "play",
+            "ms_played": msPlayed,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var request = URLRequest(url: Self.base.appendingPathComponent("events"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        session.dataTask(with: request) { _, _, _ in }.resume()
+    }
+
+    // MARK: - Transport
+
+    private struct EmptyReply: Decodable {}
+
+    private func post(_ path: String, body: [String: Any]) async throws -> EmptyReply {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return EmptyReply()
+    }
+
+    private func patch<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Turns the server's `{"detail": "…"}` into something the login screen can
+    /// show instead of a bare status code.
+    private static func validate(data: Data, response: URLResponse) throws {
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            if code == 401 {
+                if let text = detail(data) { throw APIError.message(text) }
+                throw APIError.unauthorized
+            }
+            if let text = detail(data) { throw APIError.message(text) }
+            throw APIError.status(code)
+        }
+    }
+
+    private static func detail(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let text = object["detail"] as? String, !text.isEmpty { return text }
+        return nil
+    }
+
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        var components = URLComponents(url: Self.base.appendingPathComponent(path),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = query.isEmpty ? nil : query
+        guard let url = components?.url else { throw APIError.transport("Bad URL for \(path)") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.transport("Bad payload from \(path): \(error.localizedDescription)")
+        }
+    }
+
+    /// Decodes any JSON object when the fields do not matter (playlist adds).
+    struct AnyDecodable: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+}

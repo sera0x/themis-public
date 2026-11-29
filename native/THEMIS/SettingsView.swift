@@ -201,8 +201,7 @@ struct SettingsView: View {
                             }
                             Spacer(minLength: 8)
                             if Appearance.shared.mode == mode {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .semibold))
+                                WebIcon(name: .checkmark, size: 14)
                                     .foregroundStyle(Theme.text)
                             }
                         }
@@ -240,8 +239,7 @@ struct SettingsView: View {
                     }
                     Spacer(minLength: 8)
                     if animatedArt.enabled {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
+                        WebIcon(name: .checkmark, size: 14)
                             .foregroundStyle(Theme.text)
                     }
                 }
@@ -408,8 +406,7 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
+                    WebIcon(name: .checkmark, size: 13)
                         .foregroundStyle(Theme.text)
                 }
             }
@@ -424,19 +421,19 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Music")
             VStack(spacing: 0) {
-                musicRow(icon: "square.and.arrow.down",
+                musicRow(icon: .download_outline,
                          title: "Transfer music in",
                          subtitle: "Deezer search, public links, Soundiiz and TuneMyMusic") {
                     showImport = true
                 }
                 divider
-                musicRow(icon: "person.badge.plus",
+                musicRow(icon: .person_add,
                          title: "Join a collaborative playlist",
                          subtitle: "Enter a friend's invite code") {
                     showJoin = true
                 }
                 divider
-                musicRow(icon: "wand.and.stars",
+                musicRow(icon: .sparkles_outline,
                          title: "Playlist from an artist",
                          subtitle: "Pick an artist and THEMIS fills a playlist") {
                     showArtist = true
@@ -472,12 +469,11 @@ struct SettingsView: View {
         .task { await refreshLastfm() }
     }
 
-    private func musicRow(icon: String, title: String, subtitle: String,
+    private func musicRow(icon: WebIconName, title: String, subtitle: String,
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                WebIcon(name: icon, size: 15)
                     .foregroundStyle(Theme.text)
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
@@ -490,8 +486,7 @@ struct SettingsView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                WebIcon(name: .chevron_forward, size: 12)
                     .foregroundStyle(Theme.dim)
             }
             .padding(.horizontal, 14)

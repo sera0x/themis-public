@@ -41,11 +41,11 @@ struct ProfileView: View {
 
                     Button { showRecap = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("YOUR YEAR IN MUSIC")
+                            Text("YOUR DAY IN MUSIC")
                                 .font(.system(size: 9, design: .monospaced))
                                 .tracking(1.4)
                                 .foregroundStyle(Theme.dim)
-                            Text("Recap")
+                            Text("Daily recap")
                                 .font(.system(size: 26, weight: .bold))
                                 .tracking(-0.8)
                                 .foregroundStyle(.white)
@@ -210,7 +210,7 @@ struct ProfileView: View {
 
     private func load() async {
         loading = true
-        async let w = API.shared.wrapped()
+        async let w = API.shared.wrapped(days: 1)
         async let h = API.shared.history()
         async let l = API.shared.library()
         wrapped = try? await w
@@ -232,7 +232,7 @@ struct RecapView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if let wrapped {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Your year in music")
+                            Text("Your day in music")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.dim)
                             Text("Recap")

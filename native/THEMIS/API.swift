@@ -357,8 +357,28 @@ final class API: @unchecked Sendable {
         try await get("smart/\(key)")
     }
 
-    func wrapped() async throws -> WrappedPayload {
-        try await get("wrapped")
+    /// POST /follows/toggle, the web artist page's Follow button. Returns
+    /// whether the artist is followed now.
+    func toggleFollow(name: String) async throws -> Bool {
+        struct Reply: Decodable { let following: Bool }
+        var request = URLRequest(url: Self.base.appendingPathComponent("follows/toggle"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name])
+        let (data, response) = try await perform(request)
+        try Self.validate(data: data, response: response)
+        return try JSONDecoder().decode(Reply.self, from: data).following
+    }
+
+    func follows() async throws -> [FollowSummary] {
+        struct Response: Decodable { let follows: [FollowSummary] }
+        let response: Response = try await get("follows")
+        return response.follows
+    }
+
+    func wrapped(days: Int = 365) async throws -> WrappedPayload {
+        try await get("wrapped", query: [URLQueryItem(name: "days", value: String(days))])
     }
 
     func history() async throws -> [HistoryDay] {
@@ -615,6 +635,19 @@ struct GenreBrowseItem: Decodable {
     let genre: String
     let count: Int
     let cover: String?
+    /// Several covers for this genre, most-played first. The tiles rotate
+    /// through them instead of showing one image forever.
+    let covers: [String]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        genre = (try c.decodeIfPresent(String.self, forKey: .genre)) ?? ""
+        count = (try c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        covers = (try c.decodeIfPresent([String].self, forKey: .covers)) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case genre, count, cover, covers }
 }
 
 struct GenreBrowsePayload: Decodable {

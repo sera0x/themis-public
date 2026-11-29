@@ -6,6 +6,8 @@ struct SearchView: View {
     @State private var results: [Track] = []
     @State private var similar: [Track] = []
     @State private var artistTracks: [Track] = []
+    @State private var artistMatch = false
+    @State private var recentTracks: [Track] = []
     @State private var seed: Track?
     @State private var searching = false
     @State private var error: String?
@@ -30,7 +32,7 @@ struct SearchView: View {
                     } else if results.isEmpty {
                         emptyState
                     } else {
-                        if let seed, let artistName {
+                        if let seed, let artistName, artistMatch {
                             ArtistCard(name: artistName, artURL: seed.artURL(size: 480),
                                        count: artistTracks.count + 1)
                                 .padding(.horizontal, 16)
@@ -63,6 +65,37 @@ struct SearchView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 18) {
             if nav.query.isEmpty {
+                if !recentTracks.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Recently played")
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(1.1)
+                            .foregroundStyle(Theme.dim)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(recentTracks, id: \.id) { track in
+                                    Button { player.play([track], startAt: 0) } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Artwork(url: track.artURL(size: 240))
+                                                .frame(width: 120, height: 120)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                            Text(track.title)
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(Theme.text)
+                                                .lineLimit(1)
+                                            Text(track.artist)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Theme.dim)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(width: 120, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
                 if !recent.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Recent searches")
@@ -100,15 +133,7 @@ struct SearchView: View {
                             ForEach(genres, id: \.genre) { item in
                                 Button { nav.query = item.genre } label: {
                                     HStack(spacing: 10) {
-                                        AsyncImage(url: URL(string: item.cover ?? "")) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                            }
-                                        }
-                                        .frame(width: 44, height: 44)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        TrackRow.GenreTileArt(item: item)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(displayGenre(item.genre))
                                                 .font(.system(size: 13.5, weight: .semibold))
@@ -145,9 +170,30 @@ struct SearchView: View {
         .padding(.top, 26)
     }
 
+    private func loadRecentTracks() async {
+        guard recentTracks.isEmpty else { return }
+        guard let days = try? await API.shared.history() else { return }
+        var seen = Set<String>()
+        var out: [Track] = []
+        for day in days {
+            for ht in day.tracks {
+                let t = ht.track
+                guard t.isPlayable else { continue }
+                let key = t.videoId ?? t.id
+                if seen.contains(key) { continue }
+                seen.insert(key)
+                out.append(t)
+                if out.count >= 12 { break }
+            }
+            if out.count >= 12 { break }
+        }
+        recentTracks = out
+    }
+
     private func loadGenres() async {
         guard genres.isEmpty else { return }
         if let items = try? await API.shared.genres() { genres = items }
+        await loadRecentTracks()
     }
 
     /// Web .gb-n uses text-transform: capitalize — first letter of each
@@ -194,6 +240,7 @@ struct SearchView: View {
             results = []
             similar = []
             artistTracks = []
+            artistMatch = false
             seed = nil
             searching = false
             return
@@ -222,6 +269,7 @@ struct SearchView: View {
             results = payload.results
             similar = payload.similar
             artistTracks = payload.artistTracks
+            artistMatch = payload.artistMatch
             seed = payload.seed
             if !recent.contains(text) {
                 recent = [text] + recent.prefix(7)
@@ -268,8 +316,7 @@ struct ArtistCard: View {
                         .foregroundStyle(Theme.dim)
                 }
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                WebIcon(name: .chevron_forward, size: 12)
                     .foregroundStyle(Theme.dim)
             }
             .padding(12)

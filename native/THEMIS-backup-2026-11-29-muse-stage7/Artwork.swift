@@ -1,0 +1,82 @@
+import SwiftUI
+import UIKit
+
+/// Small memory + disk cache for cover art. Covers are the heaviest thing the
+/// app draws and the server already renders them square and cached, so a miss
+/// costs one request and a hit costs nothing.
+final class ImageStore: @unchecked Sendable {
+    static let shared = ImageStore()
+
+    private let memory = NSCache<NSURL, UIImage>()
+    private let session: URLSession
+    private let directory: URL
+
+    private init() {
+        memory.countLimit = 220
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        config.timeoutIntervalForRequest = 20
+        session = URLSession(configuration: config)
+        directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("art", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    func image(for url: URL?) async -> UIImage? {
+        guard let url else { return nil }
+        if let cached = memory.object(forKey: url as NSURL) { return cached }
+        let file = directory.appendingPathComponent(Self.key(url))
+        if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
+            memory.setObject(image, forKey: url as NSURL)
+            return image
+        }
+        guard let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              let image = UIImage(data: data) else { return nil }
+        memory.setObject(image, forKey: url as NSURL)
+        try? data.write(to: file, options: .atomic)
+        return image
+    }
+
+    private static func key(_ url: URL) -> String {
+        let raw = url.absoluteString
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in raw.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16)
+    }
+}
+
+/// Cover image with a flat placeholder, so a shelf never reflows while art
+/// arrives and never shows a spinner over a track.
+struct Artwork: View {
+    let url: URL?
+    /// Tried in order when `url` fails: the server's /artwork 404s for some
+    /// videos, which left a flat black square instead of the cover.
+    var fallbacks: [URL?] = []
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Theme.surfaceHi
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .transition(.opacity)
+            }
+        }
+        .clipped()
+        .task(id: url) {
+            var loaded: UIImage?
+            for candidate in [url] + fallbacks {
+                if Task.isCancelled { return }
+                if let found = await ImageStore.shared.image(for: candidate) { loaded = found; break }
+            }
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.26)) { image = loaded } }
+        }
+    }
+}

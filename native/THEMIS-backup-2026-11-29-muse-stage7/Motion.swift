@@ -1,0 +1,149 @@
+import SwiftUI
+import UIKit
+
+/// The web's small motions, ported by their CSS values (app.css):
+///   .np-like:active   transform: scale(.86)
+///   heartPop          .34s  scale .7 -> 1.22 (55%) -> 1
+///   viewIn            .34s  opacity 0 + translateY(12px) -> rest
+///   rowIn             .3s   opacity 0 + translateY(7px) -> rest, 18ms stagger
+/// All of them stand still when Reduce Motion is on, like the web's
+/// prefers-reduced-motion rules.
+
+/// Press feedback: the control shrinks while the finger is down.
+struct PressScale: ButtonStyle {
+    var scale: CGFloat = 0.86
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+/// The heart pops each time `trigger` flips to liked.
+struct HeartPop: ViewModifier {
+    var trigger: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
+                view.scaleEffect(scale)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    LinearKeyframe(0.7, duration: 0.001)
+                    CubicKeyframe(1.22, duration: 0.19)
+                    CubicKeyframe(1.0, duration: 0.15)
+                }
+            }
+        }
+    }
+}
+
+/// A screen settles in when its tab appears: fade + 12pt rise over .34s.
+struct ViewEnter<T: Equatable>: ViewModifier {
+    var trigger: T
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.keyframeAnimator(initialValue: Enter(opacity: 1, offset: 0), trigger: trigger) { view, v in
+                view.opacity(v.opacity).offset(y: v.offset)
+            } keyframes: { _ in
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(0, duration: 0.001)
+                    CubicKeyframe(1, duration: 0.34)
+                }
+                KeyframeTrack(\.offset) {
+                    LinearKeyframe(12, duration: 0.001)
+                    CubicKeyframe(0, duration: 0.34)
+                }
+            }
+        }
+    }
+
+    struct Enter { var opacity: Double; var offset: CGFloat }
+}
+
+/// A list row settles in once when its screen opens, staggered 18ms a row
+/// (capped, like a human would notice, at the first 12 rows).
+struct RowIn: ViewModifier {
+    var index: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion || shown ? 1 : 0)
+            .offset(y: reduceMotion || shown ? 0 : 7)
+            .onAppear {
+                guard !shown else { return }
+                withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.3)
+                    .delay(Double(min(index, 12)) * 0.018)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    func heartPop(_ liked: Bool) -> some View { modifier(HeartPop(trigger: liked)) }
+    func viewEnter<T: Equatable>(on trigger: T) -> some View { modifier(ViewEnter(trigger: trigger)) }
+    func rowIn(_ index: Int) -> some View { modifier(RowIn(index: index)) }
+}
+
+
+/// The web's swipe-right-to-queue (bindSwipe with `visual: true`): the row
+/// follows the finger at 0.6x up to 88pt, a "+ Queue" tag shows on the left
+/// edge, and releasing after 30pt of mostly-horizontal travel within 0.8s
+/// adds the track. Vertical drags are left alone so lists still scroll.
+struct SwipeToQueue: ViewModifier {
+    let track: Track
+    @State private var dx: CGFloat = 0
+    @State private var startedAt: Date?
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: dx)
+            .background(alignment: .leading) {
+                if dx > 4 {
+                    HStack(spacing: 6) {
+                        WebIcon(name: .add, size: 14)
+                        Text("Queue").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                    .padding(.leading, 4)
+                    .opacity(min(1, Double(dx / 40)))
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { v in
+                        if startedAt == nil { startedAt = Date() }
+                        let x = v.translation.width, y = v.translation.height
+                        guard x > 0, abs(x) > abs(y) * 1.2 else {
+                            if dx != 0 { withAnimation(.easeOut(duration: 0.15)) { dx = 0 } }
+                            return
+                        }
+                        dx = min(88, x * 0.6)
+                    }
+                    .onEnded { v in
+                        let x = v.translation.width, y = v.translation.height
+                        let quick = Date().timeIntervalSince(startedAt ?? Date()) <= 0.8
+                        startedAt = nil
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { dx = 0 }
+                        if quick, x > 30, abs(x) > abs(y) * 1.25 {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Player.shared.addToQueue(track)
+                        }
+                    }
+            )
+    }
+}
+
+extension View {
+    func swipeToQueue(_ track: Track) -> some View { modifier(SwipeToQueue(track: track)) }
+}

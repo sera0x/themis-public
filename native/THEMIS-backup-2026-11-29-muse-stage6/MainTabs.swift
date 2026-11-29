@@ -1,0 +1,236 @@
+import SwiftUI
+
+struct MainTabs: View {
+    @State private var player = Player.shared
+    @State private var nav = Navigation.shared
+    @State private var showNowPlaying = false
+    @State private var actions = ActionCenter.shared
+    @State private var library = LibraryState.shared
+    @State private var tasteCode: SocialCode?
+    @State private var collabCode: SocialCode?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $nav.tab) {
+                HomeView()
+                    .tabItem { Label { Text("Home") } icon: { WebIcon(name: .home_outline, size: 20) } }
+                    .tag(Navigation.Tab.home)
+                DiscoverView()
+                    .tabItem { Label { Text("Discover") } icon: { WebIcon(name: .compass_outline, size: 20) } }
+                    .tag(Navigation.Tab.discover)
+                SearchView()
+                    .tabItem { Label { Text("Search") } icon: { WebIcon(name: .search_outline, size: 20) } }
+                    .tag(Navigation.Tab.search)
+                LibraryView()
+                    .tabItem { Label { Text("Library") } icon: { WebIcon(name: .library_outline, size: 20) } }
+                    .tag(Navigation.Tab.library)
+                ProfileView()
+                    .tabItem { Label { Text("You") } icon: { WebIcon(name: .person_outline, size: 20) } }
+                    .tag(Navigation.Tab.you)
+            }
+            .toolbar(.hidden, for: .tabBar)
+
+            // The web's floating glass bar: it covers the page rather than
+            // pushing it down, and every tab shares the same search text.
+            TopScrim()
+
+            VStack(spacing: 0) {
+                GlassTopBar()
+                    .padding(.top, 8)
+                Spacer(minLength: 0)
+            }
+
+            // The web's bottom is a floating glass capsule tab bar with the
+            // mini player sitting directly on top of it (8px gap).
+            VStack(spacing: 8) {
+                if player.hasTrack {
+                    MiniPlayer { showNowPlaying = true }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                CustomTabBar()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 15)
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
+                             set: { actions.artist = $0?.name })) { ref in
+            NavigationStack {
+                ArtistView(name: ref.name)
+            }
+            .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $showNowPlaying) {
+            NowPlayingView()
+        }
+        .animation(.easeOut(duration: 0.22), value: player.hasTrack)
+        .onOpenURL { url in
+            guard url.scheme == "themis" else { return }
+            let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "c" }?.value ?? ""
+            switch url.host {
+            case "nowplaying":
+                showNowPlaying = true
+            case "taste":
+                if !code.isEmpty { tasteCode = SocialCode(value: code) }
+            case "collab":
+                if !code.isEmpty { collabCode = SocialCode(value: code) }
+            default:
+                break
+            }
+        }
+        .sheet(item: $tasteCode) { ref in
+            TasteMatchView(initialCode: ref.value)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(item: $collabCode) { ref in
+            CollabJoinView(initialCode: ref.value) { playlist in
+                nav.libraryVersion += 1
+                nav.tab = .library
+                nav.query = ""
+                _ = playlist
+            }
+            .preferredColorScheme(.dark)
+        }
+        .task { await library.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from Instagram, a call or the lock screen: if the session
+            // was taken away, this is the moment it is free again.
+            if phase == .active { player.resumeIfInterrupted() }
+        }
+        .onChange(of: nav.showSettings) { _, showing in
+            if !showing { nav.libraryVersion += 1 }
+        }
+        .sheet(isPresented: $nav.showSettings) {
+            SettingsView(onLibraryChanged: { nav.libraryVersion += 1 })
+                .preferredColorScheme(.dark)
+        }
+        .sheet(item: Binding(get: { actions.track }, set: { actions.track = $0 })) { track in
+            TrackActionSheet(track: track)
+        }
+    }
+}
+
+/// The web bar (#bar) at phone width: below 899px the seek row, the
+/// Lyrics/Queue pills, mute + volume, Like, Shuffle and Repeat are all
+/// hidden, so the phone bar is just art + title/artist + Prev/Play/Next,
+/// with the hairline progress underneath. (The old mini player copied the
+/// desktop bar, which is why the pills wrapped and the bar was crowded.)
+struct MiniPlayer: View {
+    @State private var player = Player.shared
+    var onOpen: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    Artwork(url: player.current?.artURL(size: 240))
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(player.current?.title ?? "")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text(player.current?.artist ?? "")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            Button { player.previous() } label: {
+                WebIcon(name: .prev24, size: 20)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Previous track")
+            Button { player.toggle() } label: {
+                WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play or pause")
+            Button { player.next() } label: {
+                WebIcon(name: .next24, size: 20)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Next track")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 56)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Theme.glassTint)
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .stroke(Theme.glassLine, lineWidth: 1)
+        )
+        .overlay(alignment: .bottom) {
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(Color.white.opacity(0.46))
+                    .frame(width: geo.size.width * player.progress, height: 2)
+            }
+            .frame(height: 2)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 1)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+    }
+}
+
+/// The web's floating glass capsule tab bar: left/right 12px, bottom 15px
+/// above the safe area, 26px radius, glass. No pill behind the active tab —
+/// the active tab is the accent colour with its filled icon, the rest are
+/// outline icons (iOS 26's system tab bar draws a pill; the web has none).
+struct CustomTabBar: View {
+    @State private var nav = Navigation.shared
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tab(.home, "Home", filled: .home, outline: .home_outline)
+            tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
+            tab(.search, "Search", filled: .search, outline: .search_outline)
+            tab(.library, "Library", filled: .library, outline: .library_outline)
+            tab(.you, "You", filled: .person, outline: .person_outline)
+        }
+        .padding(4)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.glassTint)
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Theme.glassLine, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+    }
+
+    private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
+        let active = nav.tab == tab
+        return Button { nav.tab = tab } label: {
+            VStack(spacing: 3) {
+                WebIcon(name: active ? filled : outline, size: 23)
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.6))
+            .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .buttonStyle(.plain)
+    }
+}

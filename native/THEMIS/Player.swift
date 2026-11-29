@@ -424,11 +424,20 @@ final class Player {
 
     func playNext(_ track: Track) {
         guard track.isPlayable else { return }
-        queue.removeAll { $0.videoId == track.videoId && $0.id != current?.id }
+        // Already playing: there is nothing to queue, and inserting a second
+        // copy of the current track put two rows with the same id in the
+        // queue, which crashed the app.
+        if track.id == current?.id { return }
+        // Snapshot the current id before mutating: reading `current` inside
+        // the removeAll predicate saw a shifting index as rows were removed.
+        let currentId = current?.id
+        queue.removeAll { $0.videoId == track.videoId && $0.id != currentId }
         if queue.isEmpty {
             play([track])
             return
         }
+        // Already up next: do not stack a second copy behind the current one.
+        if queue.indices.contains(index + 1), queue[index + 1].id == track.id { return }
         queue.insert(track, at: min(index + 1, queue.count))
         publishNowPlaying()
     }
@@ -884,6 +893,14 @@ final class Player {
                 guard let self else { return }
                 let seconds = time.seconds
                 if seconds.isFinite { self.position = max(0, seconds) }
+                // A new track that plays silent while its time still counts
+                // is a volume left at 0 by an interrupted fade (crossfade or
+                // sleep timer). If the user did not mute it and no fade is
+                // running, put the volume back instead of playing mute.
+                if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
+                   self.player.volume == 0 {
+                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
                 if itemDuration.isFinite, itemDuration > 0 {
                     self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
@@ -1002,20 +1019,10 @@ final class Player {
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
                   let square = payload.square else { return }
-            // The server's mp4 is the reliable path: the phone's own export of
-            // the HLS stream fails silently, so a ready-made file wins. The
-            // export stays as the fallback for servers that do not serve one.
-            var local: URL?
-            if let mp4 = payload.mp4 {
-                local = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
-            }
-            if local == nil, let hls = square.hls {
-                local = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
-            }
-            guard let local else { return }
-            // Apple's square poster is 3840 px; the crop at 1280 is the sharpest
-            // square the lock screen can be handed, and it beats a video
-            // thumbnail that only has 720 px of height to crop from.
+            // The motion poster is the still the app shows, so it is the still
+            // the lock screen must show too — set it first, before the video,
+            // so a video that cannot be made (HEVC, no motion cover) no longer
+            // leaves the previous track's sleeve under the new title.
             let posterURL = square.poster.flatMap {
                 API.artURL(src: $0.absoluteString, size: 1280)
             }
@@ -1028,15 +1035,31 @@ final class Player {
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             if let preview {
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: preview.size) { _ in preview }
-                let artwork = MPMediaItemAnimatedArtwork(
-                    artworkID: key,
-                    previewImageRequestHandler: { _ in preview },
-                    videoAssetFileURLRequestHandler: { _ in local }
-                )
-                info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             if let preview { NowPlayingStore.publishArtwork(preview) }
+            // The server's mp4 is the reliable path: the phone's own export of
+            // the HLS stream fails silently, so a ready-made file wins. The
+            // export stays as the fallback for servers that do not serve one.
+            // This runs after the poster, so a failed video only loses the
+            // animation, never the matching still.
+            var local: URL?
+            if let mp4 = payload.mp4 {
+                local = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+            }
+            if local == nil, let hls = square.hls {
+                local = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
+            }
+            guard let self, token == self.motionToken, self.current?.id == track.id,
+                  let local, let preview else { return }
+            var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            let artwork = MPMediaItemAnimatedArtwork(
+                artworkID: key,
+                previewImageRequestHandler: { _ in preview },
+                videoAssetFileURLRequestHandler: { _ in local }
+            )
+            animatedInfo["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
         }
     }
 

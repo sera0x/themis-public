@@ -1,0 +1,281 @@
+import SwiftUI
+
+struct SearchView: View {
+    @State private var player = Player.shared
+    @State private var nav = Navigation.shared
+    @State private var results: [Track] = []
+    @State private var similar: [Track] = []
+    @State private var artistTracks: [Track] = []
+    @State private var seed: Track?
+    @State private var searching = false
+    @State private var error: String?
+    @State private var task: Task<Void, Never>?
+    @State private var genres: [GenreBrowseItem] = []
+    @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "themis.recentSearches") ?? []
+
+    private var artistName: String? {
+        guard let name = seed?.artist, !name.isEmpty else { return nil }
+        return name.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if searching && results.isEmpty {
+                        SkeletonTracks(count: 8)
+                            .padding(.top, 4)
+                    } else if let error {
+                        ErrorNote(message: error) { run(nav.query) }
+                    } else if results.isEmpty {
+                        emptyState
+                    } else {
+                        if let seed, let artistName {
+                            ArtistCard(name: artistName, artURL: seed.artURL(size: 480),
+                                       count: artistTracks.count + 1)
+                                .padding(.horizontal, 16)
+                        }
+                        section("Songs", tracks: results)
+                        if !artistTracks.isEmpty, let artistName {
+                            section("More from \(artistName)", tracks: artistTracks)
+                        }
+                        if !similar.isEmpty {
+                            section("Because of this", tracks: similar)
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+            }
+            .screenBackground()
+            .scrollDismissesKeyboard(.interactively)
+            .onTapGesture { hideKeyboard() }
+            .contentMargins(.top, 58, for: .scrollContent)
+            .contentMargins(.bottom, 145, for: .scrollContent)
+            // Search lives in the floating glass bar, so the tab is only the
+            // results list. Nothing repeats the field or eats a nav bar.
+            .onChange(of: nav.query) { _, newValue in schedule(newValue) }
+            .task { await loadGenres() }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    // Web's empty search: recent searches, then a genre browse grid.
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if nav.query.isEmpty {
+                if !recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Recent searches")
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(1.1)
+                            .foregroundStyle(Theme.dim)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(recent, id: \.self) { item in
+                                    Button { nav.query = item } label: {
+                                        Text(item)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(Theme.text)
+                                            .padding(.horizontal, 12).padding(.vertical, 8)
+                                            .background(Theme.surface, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !genres.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Browse genres")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("\(genres.count) genres")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(genres, id: \.genre) { item in
+                                Button { nav.query = item.genre } label: {
+                                    HStack(spacing: 10) {
+                                        AsyncImage(url: URL(string: item.cover ?? "")) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                            }
+                                        }
+                                        .frame(width: 44, height: 44)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(displayGenre(item.genre))
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(Theme.text)
+                                                .lineLimit(1)
+                                            Text("\(item.count) tracks")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(Color.white.opacity(0.45))
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(9)
+                                    .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Nothing found for “\(nav.query)”")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Try an artist, a song or an album.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 26)
+    }
+
+    private func loadGenres() async {
+        guard genres.isEmpty else { return }
+        if let items = try? await API.shared.genres() { genres = items }
+    }
+
+    /// Web .gb-n uses text-transform: capitalize — first letter of each
+    /// word up, the rest untouched (so "R&B" stays "R&B", unlike
+    /// String.capitalized which would make it "R&b").
+    private func displayGenre(_ s: String) -> String {
+        s.split(separator: " ", omittingEmptySubsequences: false)
+            .map { w in w.prefix(1).uppercased() + String(w.dropFirst()) }
+            .joined(separator: " ")
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, tracks: [Track]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(1.1)
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+            ForEach(tracks) { track in
+                TrackRow(track: track,
+                         playing: player.current?.id == track.id) {
+                    start(track)
+                }
+                .padding(.horizontal, 16)
+                Divider().overlay(Theme.hairline).padding(.leading, 78)
+            }
+        }
+    }
+
+    /// Tapping a search result plays that song, then continues with the
+    /// recommender's radio for it. Queuing the result list itself made the
+    /// next track whichever other song happened to share the words.
+    private func start(_ track: Track) {
+        player.playSingle(track)
+    }
+
+    private func schedule(_ text: String) {
+        task?.cancel()
+        error = nil
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            results = []
+            similar = []
+            artistTracks = []
+            seed = nil
+            searching = false
+            return
+        }
+        task = Task {
+            // One request per pause in typing, not one per keystroke.
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled else { return }
+            await fetch(trimmed)
+        }
+    }
+
+    private func run(_ text: String) {
+        task?.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        task = Task { await fetch(trimmed) }
+    }
+
+    private func fetch(_ text: String) async {
+        searching = true
+        defer { searching = false }
+        do {
+            let payload = try await API.shared.search(text)
+            guard !Task.isCancelled else { return }
+            results = payload.results
+            similar = payload.similar
+            artistTracks = payload.artistTracks
+            seed = payload.seed
+            if !recent.contains(text) {
+                recent = [text] + recent.prefix(7)
+                UserDefaults.standard.set(recent, forKey: "themis.recentSearches")
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// The round artist result that sits above the song list, exactly where the web
+/// player puts it. One tap opens the profile instead of leaving the search.
+struct ArtistCard: View {
+    let name: String
+    let artURL: URL?
+    let count: Int
+
+    var body: some View {
+        NavigationLink {
+            ArtistView(name: name)
+        } label: {
+            HStack(spacing: 13) {
+                ZStack {
+                    Circle().fill(Theme.surfaceHi)
+                    if let artURL {
+                        Artwork(url: artURL)
+                    } else {
+                        Text(String(name.prefix(1)).uppercased())
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text("Artist · open profile" + (count > 1 ? " · \(count) songs" : ""))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

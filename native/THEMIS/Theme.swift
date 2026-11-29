@@ -137,15 +137,56 @@ struct TrackRow: View {
             } label: {
                 WebIcon(name: .ellipsis_horizontal, size: 16)
                     .foregroundStyle(Theme.dim)
-                    .frame(width: 34, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale())
             .accessibilityLabel("More options")
         }
         .contextMenu { TrackMenu(track: track) }
         .swipeToQueue(track)
         .onAppear { API.shared.warm(track) }
+    }
+
+    // MARK: - Genre art
+
+    /// A genre tile's cover that rotates through the genre's art every few
+    /// seconds, so the browse grid does not show one image forever.
+    struct GenreTileArt: View {
+        let item: GenreBrowseItem
+        @State private var idx = 0
+
+        private var urls: [String] {
+            item.covers.isEmpty ? [item.cover].compactMap { $0 } : item.covers
+        }
+
+        var body: some View {
+            ZStack {
+                if let url = urls.isEmpty ? nil : urls[idx % urls.count],
+                   let u = URL(string: url) {
+                    AsyncImage(url: u) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                        }
+                    }
+                    .id(idx)
+                    .transition(.opacity)
+                } else {
+                    RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .task {
+                guard urls.count > 1 else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    withAnimation(.easeInOut(duration: 0.6)) { idx += 1 }
+                }
+            }
+        }
     }
 
     static func clock(_ seconds: Double) -> String {

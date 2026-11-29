@@ -116,18 +116,18 @@ struct TrackActionSheet: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    row("plus", "Add to queue", "end of queue") {
+                    row(.add, "Add to queue", "end of queue") {
                         player.addToQueue(track)
-                        notice = "Added to queue."
+                        ActionCenter.shared.track = nil
                     }
-                    row("text.line.first.and.arrowtriangle.forward", "Play next", "up next") {
+                    row(.play_forward, "Play next", "up next") {
                         player.playNext(track)
-                        notice = "Playing next."
+                        ActionCenter.shared.track = nil
                     }
-                    row(liked ? "heart.fill" : "heart", liked ? "Remove from Liked Songs" : "Like", nil) {
+                    row(liked ? .heart : .heart_outline, liked ? "Remove from Liked Songs" : "Like", nil) {
                         Task { await library.toggleLike(track) }
                     }
-                    row("plus.circle", "Add to playlist", nil) {
+                    row(.add_circle_outline, "Add to playlist", nil) {
                         showPlaylists.toggle()
                         if showPlaylists { Task { await library.refreshPlaylists() } }
                     }
@@ -135,19 +135,19 @@ struct TrackActionSheet: View {
                         playlistPicker
                     }
                     if downloads.isDownloaded(track.videoId) {
-                        row("trash", "Remove download", downloads.sizeText(downloads.items[track.videoId ?? ""]?.bytes ?? 0)) {
+                        row(.trash, "Remove download", downloads.sizeText(downloads.items[track.videoId ?? ""]?.bytes ?? 0)) {
                             downloads.remove(track.videoId ?? "")
                             notice = "Download removed."
                         }
                     } else {
-                        row("arrow.down.circle", "Download", "keep offline") {
+                        row(.download_outline, "Download", "keep offline") {
                             downloads.download(track)
                             notice = "Downloading."
                         }
                     }
-                    row("person", "Go to artist", nil) {
+                    row(.person, "Go to artist", nil) {
                         ActionCenter.shared.openArtist(track.artist)
-                        dismiss()
+                        ActionCenter.shared.track = nil
                     }
 
                     if let notice {
@@ -157,7 +157,7 @@ struct TrackActionSheet: View {
                             .padding(.top, 12)
                     }
 
-                    Button("Close") { dismiss() }
+                    Button("Close") { ActionCenter.shared.track = nil }
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity)
@@ -176,11 +176,10 @@ struct TrackActionSheet: View {
         .onAppear { Task { await library.refresh() } }
     }
 
-    private func row(_ icon: String, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {
+    private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
+                WebIcon(name: icon, size: 18)
                     .foregroundStyle(Theme.text)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {

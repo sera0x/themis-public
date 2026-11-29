@@ -166,9 +166,9 @@ struct NowPlayingArtwork: View {
                                 showVideo = art.enabled && cover != nil
                             }
                         } label: {
-                            Image(systemName: art.enabled ? "livephoto" : "livephoto.slash")
-                                .font(.system(size: 14, weight: .semibold))
+                            WebIcon(name: .videocam_outline, size: 14)
                                 .foregroundStyle(Theme.text)
+                                .opacity(art.enabled ? 1 : 0.45)
                                 .frame(width: 34, height: 34)
                                 .background(.ultraThinMaterial, in: Circle())
                                 .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))

@@ -38,10 +38,10 @@ struct DiscoverView: View {
                                 HStack(spacing: 12) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: 12)
-                                            .fill(LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            .fill(.white)
                                             .frame(width: 56, height: 56)
                                         WebIcon(name: .play24, size: 26)
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(.black)
                                     }
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("Daily mix")
@@ -76,15 +76,7 @@ struct DiscoverView: View {
                                         nav.tab = .search
                                     } label: {
                                         HStack(spacing: 10) {
-                                            AsyncImage(url: URL(string: item.cover ?? "")) { phase in
-                                                if let image = phase.image {
-                                                    image.resizable().scaledToFill()
-                                                } else {
-                                                    RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                                }
-                                            }
-                                            .frame(width: 44, height: 44)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            TrackRow.GenreTileArt(item: item)
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(item.genre)
                                                     .font(.system(size: 13.5, weight: .semibold))

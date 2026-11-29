@@ -83,8 +83,7 @@ struct GlassTopBar: View {
                     nav.query = ""
                     searchFocused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                    WebIcon(name: .close_circle_outline, size: 13)
                         .foregroundStyle(Theme.dim)
                 }
                 .buttonStyle(.plain)

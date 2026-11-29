@@ -121,11 +121,11 @@ struct LibraryView: View {
     private var libraryActions: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                actionCard("Import", icon: "square.and.arrow.down") { showImport = true }
-                actionCard("New playlist", icon: "plus") { showNew = true }
-                actionCard("Join a playlist", icon: "person.badge.plus") { showJoin = true }
-                actionCard("Artist playlist", icon: "wand.and.stars") { showArtist = true }
-                actionCard("Transfer music", icon: "arrow.triangle.2.circlepath") {
+                actionCard("Import", icon: .download_outline) { showImport = true }
+                actionCard("New playlist", icon: .add) { showNew = true }
+                actionCard("Join a playlist", icon: .person_add) { showJoin = true }
+                actionCard("Artist playlist", icon: .sparkles_outline) { showArtist = true }
+                actionCard("Transfer music", icon: .sync) {
                     showTransfer = true
                 }
             }
@@ -133,11 +133,10 @@ struct LibraryView: View {
         }
     }
 
-    private func actionCard(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func actionCard(_ title: String, icon: WebIconName, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                WebIcon(name: icon, size: 14)
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -239,9 +238,16 @@ struct LibraryView: View {
 
     private var albumsSection: some View {
         Group {
+            albumGrid(title: "Albums", albums: albums.filter(\.isAlbum))
+            albumGrid(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+        }
+    }
+
+    private func albumGrid(title: String, albums: [AlbumSummary]) -> some View {
+        Group {
             if !albums.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Albums")
+                    Text(title)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, 18)
@@ -341,12 +347,11 @@ struct LibraryView: View {
                 Button { showTaste = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                            .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .fill(Theme.accent)
                             .aspectRatio(1, contentMode: .fit)
                             .overlay(
-                                Image(systemName: "person.2.wave.2")
-                                    .font(.system(size: 30))
-                                    .foregroundStyle(Theme.bg)
+                                WebIcon(name: .people, size: 34)
+                                    .foregroundStyle(.white)
                             )
                         Text("Taste match")
                             .font(.system(size: 14, weight: .medium))
@@ -414,8 +419,7 @@ struct LibraryView: View {
                                 .font(.system(size: 15))
                                 .foregroundStyle(Theme.text)
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
+                            WebIcon(name: .chevron_forward, size: 12)
                                 .foregroundStyle(Theme.dim)
                         }
                         .padding(.horizontal, 18)
@@ -457,13 +461,12 @@ struct PlaylistTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PlaylistArt(cover: playlist.cover, preset: playlist.preset, symbol: "square.stack")
+            PlaylistArt(cover: playlist.cover, preset: playlist.preset, symbol: .albums)
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if playlist.collab {
-                        Image(systemName: "person.2.fill")
-                            .font(.system(size: 10, weight: .semibold))
+                        WebIcon(name: .people, size: 10)
                             .foregroundStyle(.white)
                             .padding(6)
                             .background(.black.opacity(0.55), in: Circle())
@@ -494,8 +497,7 @@ struct LikedHero: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 84, height: 84)
                 .overlay(
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 30))
+                    WebIcon(name: .heart, size: 30)
                         .foregroundStyle(Theme.bg)
                 )
             VStack(alignment: .leading, spacing: 4) {
@@ -507,8 +509,7 @@ struct LikedHero: View {
                     .foregroundStyle(Theme.dim)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
+            WebIcon(name: .chevron_forward, size: 13)
                 .foregroundStyle(Theme.dim)
         }
         .padding(12)
@@ -524,6 +525,10 @@ struct AlbumSummary: Identifiable {
     let artist: String
     let cover: URL?
     let tracks: [Track]
+
+    /// The server's rule: 1–2 tracks is a single, 3–6 an EP, 7+ an album.
+    /// A one-song "album" is not an album.
+    var isAlbum: Bool { tracks.count >= 7 }
 
     static func group(_ tracks: [Track]) -> [AlbumSummary] {
         var order: [String] = []
