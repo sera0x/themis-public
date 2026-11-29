@@ -423,7 +423,7 @@ private struct FlowText: View {
 /// Enter someone's invite code, see which playlist it is, then join.
 struct CollabJoinView: View {
     var initialCode: String? = nil
-    var onJoined: (PlaylistSummary) -> Void = {}
+    var onJoined: (PlaylistSummary) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
@@ -567,7 +567,7 @@ struct CollabJoinView: View {
 /// Pick an artist and let the server build a playlist from their catalogue.
 struct ArtistMixView: View {
     var initialArtist: String = ""
-    var onCreated: (PlaylistSummary) -> Void = {}
+    var onCreated: (PlaylistSummary) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @State private var artist = ""
@@ -666,7 +666,7 @@ struct ArtistMixView: View {
 struct CoverPickerView: View {
     let playlistId: String
     let currentPreset: String?
-    var onSaved: (PlaylistSummary) -> Void = {}
+    var onSaved: (PlaylistSummary) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
@@ -841,7 +841,7 @@ struct CollabInviteView: View {
     let playlistId: String
     let playlistName: String
     var existingCode: String?
-    var onCode: (String) -> Void = {}
+    var onCode: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @State private var code: String?
