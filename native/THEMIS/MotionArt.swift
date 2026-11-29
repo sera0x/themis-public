@@ -37,8 +37,10 @@ actor MotionCache {
     private var misses: Set<String> = []
 
     func cover(for track: Track) async -> MotionCover? {
-        guard let album = track.album, !album.isEmpty else { return nil }
-        let key = "\(track.artist)|\(album)"
+        // Do not require an album: tracks without one never animated before.
+        // Use a track-specific key so same-album tracks do not share art.
+        let album = track.album ?? ""
+        let key = track.videoId ?? "\(track.artist)|\(album)|\(track.title)"
         if let hit = covers[key] { return hit }
         if misses.contains(key) { return nil }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: album),

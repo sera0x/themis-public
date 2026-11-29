@@ -51,6 +51,15 @@ final class Player {
     private(set) var lastError: String?
     var position: Double = 0
     var duration: Double = 0
+    /// Catalogue length (track.durationMs). The file/stream can be longer than the song
+    /// (different upload, trailing silence) — the clock, scrubber and end-of-track must never run past this.
+    private var catalogueDuration: Double = 0
+    private var loudnessFactor: Float = 1
+    private var fadeTask: Task<Void, Never>?
+    var isShuffled = false
+    enum RepeatMode { case off, all, one }
+    var repeatMode: RepeatMode = .off
+    private var originalQueue: [Track] = []
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasTrack: Bool { current != nil }
@@ -63,7 +72,7 @@ final class Player {
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
-        player.automaticallyWaitsToMinimizeStalling = false
+        player.automaticallyWaitsToMinimizeStalling = true
         activateSession()
         registerRemoteCommands()
         observeSessionEvents()
@@ -230,7 +239,9 @@ final class Player {
         guard player.currentItem != nil else { return }
         userStopped = false
         resumeAfterInterruption = false
+        fadeTask?.cancel(); fadeTask = nil
         activateSession()
+        player.volume = loudnessFactor
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -263,6 +274,7 @@ final class Player {
             retryResumeLater()
             return
         }
+        player.volume = loudnessFactor
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -290,7 +302,29 @@ final class Player {
         }
     }
 
+    func toggleShuffle() {
+        isShuffled.toggle()
+        if isShuffled {
+            originalQueue = queue
+            let cur = current
+            var rest = queue; if !rest.isEmpty { rest.remove(at: index) }
+            rest.shuffle()
+            queue = (cur.map { [$0] } ?? []) + rest; index = 0
+        } else if !originalQueue.isEmpty {
+            let cur = current; queue = originalQueue; originalQueue = []
+            index = cur.flatMap { c in queue.firstIndex { $0.id == c.id } } ?? 0
+        }
+        publishNowPlaying(reloadWidget: true)
+    }
+    func toggleRepeat() {
+        repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
+        publishNowPlaying(reloadWidget: true)
+    }
     func next() {
+        if isShuffled, queue.count > 1 {
+            index = Int.random(in: 0..<queue.count)
+            loadCurrent(autoplay: true); return
+        }
         if index + 1 < queue.count {
             index += 1
             loadCurrent(autoplay: true)
@@ -350,7 +384,8 @@ final class Player {
     }
 
     func seek(_ seconds: Double) {
-        let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
+        let limit = catalogueDuration > 5 ? catalogueDuration : duration
+        let clamped = max(0, min(seconds, limit > 0 ? limit : seconds))
         position = clamped
         // Exact seeking over a stream means waiting on a fresh HTTP range for
         // every drag; a third of a second is inaudible and returns at once.
@@ -406,24 +441,25 @@ final class Player {
         isLoading = true
         position = 0
         duration = Double(track.durationMs ?? 0) / 1000
+        catalogueDuration = duration
+        loudnessFactor = 1
+        fadeTask?.cancel(); fadeTask = nil
+        player.volume = 1
         let item = AVPlayerItem(url: localFile ?? remote!)
-        item.preferredForwardBufferDuration = 4
+        item.preferredForwardBufferDuration = 10
         player.volume = 1
         player.replaceCurrentItem(with: item)
         observe(item)
         applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
-        // never holding the previous song's sleeve under the new title. A new
-        // track also drops any animation left over from the previous one.
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = nil
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // never holding the previous song's sleeve under the new title.
+        // Do NOT clear the animated artwork here: the new animated artwork
+        // replaces it when it is ready, and clearing it first leaves the
+        // lock screen with no animation for this track.
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
-        if localFile == nil {
-            loadAnimatedArtwork(for: track)
-        }
+        loadAnimatedArtwork(for: track)
         // The next track is a cold yt-dlp resolve on a single core. Asking the
         // server to fetch it now means the queue reaches a finished file
         // instead of starting that work when the current song ends.
@@ -440,7 +476,9 @@ final class Player {
             resumeAfterInterruption = false
             activateSession()
             player.play()
-            isPlaying = true
+            // Do not claim playing until AVPlayer actually is: the time
+            // observer flips isPlaying when timeControlStatus == .playing.
+            isPlaying = player.timeControlStatus == .playing
         } else {
             isPlaying = false
             isLoading = false
@@ -498,10 +536,12 @@ final class Player {
 
     private func fadeOutAndPause() {
         let startVolume = player.volume
-        Task { [weak self] in
+        fadeTask?.cancel()
+        fadeTask = Task { [weak self] in
             for step in 1...8 {
                 try? await Task.sleep(nanoseconds: 120_000_000)
-                guard let self, !self.userStopped else { return }
+                guard let self, !Task.isCancelled else { self?.player.volume = startVolume; return }
+                guard !self.userStopped else { self.player.volume = startVolume; return }
                 self.player.volume = startVolume * Float(1 - Double(step) / 8)
             }
             guard let self else { return }
@@ -519,6 +559,12 @@ final class Player {
             pause()
             cancelSleep()
             return
+        }
+        if repeatMode == .one {
+            seek(0); player.play(); isPlaying = true; publishNowPlaying(reloadWidget: true); return
+        }
+        if repeatMode == .all, index + 1 >= queue.count, !queue.isEmpty {
+            index = 0; loadCurrent(autoplay: true); return
         }
         if index + 1 < queue.count {
             index += 1
@@ -563,7 +609,8 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
             guard let self, token == self.loudnessToken, let factor else { return }
-            self.player.volume = Float(max(0.25, min(1.0, factor)))
+            self.loudnessFactor = Float(max(0.25, min(1.0, factor)))
+            self.player.volume = self.loudnessFactor
         }
     }
 
@@ -630,7 +677,12 @@ final class Player {
                 let seconds = time.seconds
                 if seconds.isFinite { self.position = max(0, seconds) }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
-                if itemDuration.isFinite, itemDuration > 0 { self.duration = itemDuration }
+                if itemDuration.isFinite, itemDuration > 0 {
+                    self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
+                }
+                if self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying {
+                    self.advanceAfterEnd()
+                }
                 if self.player.timeControlStatus == .playing {
                     self.isPlaying = true
                     self.isLoading = false
@@ -658,7 +710,9 @@ final class Player {
         }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
-        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        // Lock screen rate must follow the real player, not the isPlaying
+        // flag, or it says Playing while stalled / silent.
+        info[MPNowPlayingInfoPropertyPlaybackRate] = (player.rate > 0 && player.timeControlStatus == .playing) ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
         info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
         // Without these the system can treat the session as something other
@@ -666,7 +720,12 @@ final class Player {
         // bring the app forward.
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
-        info[MPNowPlayingInfoPropertyAssetURL] = API.base
+        // AssetURL must be the track's own audio file, never the server root.
+        if let assetURL = (player.currentItem?.asset as? AVURLAsset)?.url {
+            info[MPNowPlayingInfoPropertyAssetURL] = assetURL
+        } else {
+            info.removeValue(forKey: MPNowPlayingInfoPropertyAssetURL)
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -701,7 +760,10 @@ final class Player {
         let token = motionToken
         guard #available(iOS 26.0, *), AnimatedArt.shared.enabled else { return }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else { return }
-        let key = "\(track.artist)|\(track.album ?? "")"
+        // Track-specific ID: artist|album is shared by a whole album, so iOS
+        // thinks the art has not changed and never updates it. Empty album
+        // used to make every track share the same key.
+        let key = track.videoId ?? track.id
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
                   let square = payload.square, let hls = square.hls else { return }
@@ -809,8 +871,14 @@ final class AnimatedArtworkCache: @unchecked Sendable {
             return await running.value
         }
         if FileManager.default.fileExists(atPath: destination.path) {
-            lock.unlock()
-            return destination
+            // A previous failed / partial export used to be cached forever.
+            // Validate size before reusing it; a tiny file is a bad export.
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+               let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
+                lock.unlock()
+                return destination
+            }
+            try? FileManager.default.removeItem(at: destination)
         }
         let task = Task<URL?, Never> { [destination] in
             await Self.export(hls: hls, to: destination)
@@ -837,7 +905,18 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { continuation.resume() }
         }
-        guard export.status == .completed else { return nil }
+        guard export.status == .completed else {
+            if let error = export.error {
+                print("[AnimatedArtworkCache] export failed: \(error)")
+            }
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+           let size = attrs[.size] as? NSNumber, size.intValue < 1024 {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
         return destination
     }
 

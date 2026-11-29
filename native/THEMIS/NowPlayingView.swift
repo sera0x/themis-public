@@ -23,16 +23,42 @@ struct NowPlayingView: View {
                 // turn it off; the still is now a full 1280 px render.
                 NowPlayingArtwork(track: track, size: 296, color: $wash)
                     .padding(.horizontal, 32)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track?.title ?? "Nothing playing")
-                        .font(.system(size: 23, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                    Text(track?.artist ?? "")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Theme.dim)
-                        .lineLimit(1)
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track?.title ?? "Nothing playing")
+                            .font(.system(size: 23, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Button {
+                            if let name = track?.artist, !name.isEmpty { ActionCenter.shared.openArtist(name) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(track?.artist ?? "")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Theme.dim)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Theme.dim)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(track?.artist.isEmpty ?? true)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        if let track = track { Task { await library.toggleLike(track) } }
+                    } label: {
+                        Image(systemName: track.map { library.isLiked($0) } == true ? "heart.fill" : "heart")
+                            .font(.system(size: 22))
+                            .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : .white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Like")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 32)
@@ -45,6 +71,8 @@ struct NowPlayingView: View {
                 controls
                     .padding(.top, 6)
 
+                extraRow
+
                 Spacer(minLength: 0)
                 if showQueue { upNext }
             }
@@ -52,6 +80,10 @@ struct NowPlayingView: View {
         }
         .screenBackground()
         .statusBarHidden(false)
+        .sheet(isPresented: $showLyrics) {
+            LyricsSheet(track: track)
+                .preferredColorScheme(.dark)
+        }
         .task { await library.refresh() }
     }
 
@@ -83,17 +115,6 @@ struct NowPlayingView: View {
             // Same three glyphs the web player shows next to the queue: the
             // heart, the up-next list and one menu for everything else.
             HStack(spacing: 0) {
-                Button {
-                    if let track = track { Task { await library.toggleLike(track) } }
-                } label: {
-                    Image(systemName: track.map { library.isLiked($0) } == true ? "heart.fill" : "heart")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Like")
-
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
                     Image(systemName: showQueue ? "list.bullet.circle.fill" : "list.bullet")
                         .font(.system(size: 17))
@@ -152,7 +173,7 @@ struct NowPlayingView: View {
             HStack {
                 Text(TrackRow.clock(value))
                 Spacer()
-                Text("-" + TrackRow.clock(max(0, total - value)))
+                Text(TrackRow.clock(total))
             }
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(Theme.dim)
@@ -160,36 +181,91 @@ struct NowPlayingView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 34) {
+        HStack(spacing: 0) {
+            Button { player.toggleShuffle() } label: {
+                ZStack(alignment: .bottom) {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(player.isShuffled ? Theme.accent : .white)
+                    if player.isShuffled { Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8) }
+                }
+                .frame(width: 46, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Shuffle")
+            Spacer()
             Button { player.previous() } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 24))
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-
-            // The transport is always white, never painted with the cover's
-            // colour: a white control reads the same on every sleeve.
+            Spacer()
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(Color.white).frame(width: 70, height: 70)
+                    Circle().fill(Color.white).frame(width: 74, height: 74)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 27, weight: .semibold))
                         .foregroundStyle(Color.black)
                         .offset(x: player.isPlaying ? 0 : 2)
                 }
+                .scaleEffect(player.isPlaying ? 1.0 : 0.96)
+                .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
             }
             .buttonStyle(.plain)
-
+            Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 24))
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
+            Spacer()
+            Button { player.toggleRepeat() } label: {
+                ZStack(alignment: .bottom) {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
+                    if player.repeatMode == .one {
+                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.accent).offset(y: 8)
+                    } else if player.repeatMode == .all {
+                        Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8)
+                    }
+                }
+                .frame(width: 46, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Repeat")
         }
+        .padding(.horizontal, 32)
         .tint(.white)
-        .padding(.top, 18)
+        .padding(.top, 10)
+    }
+
+    private var extraRow: some View {
+        HStack {
+            Button { showLyrics = true } label: {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Lyrics")
+            Spacer()
+            Button {
+                if let track { ActionCenter.shared.present(track) }
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Share track")
+        }
+        .padding(.horizontal, 32)
+        .padding(.top, 10)
     }
 
     private var upNext: some View {
@@ -232,5 +308,39 @@ struct NowPlayingView: View {
         .padding(.horizontal, 32)
         .padding(.top, 18)
         .transition(.opacity)
+    }
+}
+
+struct LyricsSheet: View {
+    let track: Track?
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String? = nil
+    @State private var loading = true
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if loading { ProgressView().padding(.top, 40) }
+                else { Text(text ?? "No lyrics for this one").font(.system(size: 16)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+            }
+            .screenBackground()
+            .navigationTitle("Lyrics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .task { await load() }
+        }
+    }
+    private func load() async {
+        loading = true; defer { loading = false }
+        guard let vid = track?.videoId else { text = "No lyrics for this one"; return }
+        // Server endpoint /lyrics?video_id= — same as web. Fall back gracefully.
+        if let url = URL(string: API.base.absoluteString + "/lyrics?video_id=" + vid),
+           let (data, _) = try? await URLSession.shared.data(from: url),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let lines = obj["lines"] as? [[String: Any]] {
+                text = lines.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            } else if let plain = obj["lyrics"] as? String { text = plain }
+            else if let plain = obj["text"] as? String { text = plain }
+        }
+        if (text ?? "").isEmpty { text = "No lyrics for this one" }
     }
 }

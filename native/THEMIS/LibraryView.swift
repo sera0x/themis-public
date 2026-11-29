@@ -84,7 +84,6 @@ struct LibraryView: View {
     private var libraryActions: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                actionCard("Taste match", icon: "person.2.wave.2") { showTaste = true }
                 actionCard("Join a playlist", icon: "person.badge.plus") { showJoin = true }
                 actionCard("Artist playlist", icon: "wand.and.stars") { showArtist = true }
                 actionCard("Transfer music", icon: "arrow.triangle.2.circlepath") {
@@ -125,8 +124,32 @@ struct LibraryView: View {
             SkeletonGrid(count: 6)
         } else if let error {
             ErrorNote(message: error) { Task { await load() } }
-        } else if !allPlaylists.isEmpty {
+        } else {
+            // Taste Match is always first in the grid, even with no
+            // playlists yet, so it is never hidden by an empty library.
             LazyVGrid(columns: columns, spacing: 18) {
+                // Spotify-style: Taste Match lives in the Playlists grid as
+                // a card, not in Settings and not as a pill above the grid.
+                Button { showTaste = true } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                            .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay(
+                                Image(systemName: "person.2.wave.2")
+                                    .font(.system(size: 30))
+                                    .foregroundStyle(Theme.bg)
+                            )
+                        Text("Taste match")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text("Compare with a friend")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .buttonStyle(.plain)
                 ForEach(allPlaylists) { playlist in
                     NavigationLink {
                         PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)
@@ -137,8 +160,6 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 18)
-        } else {
-            empty("No playlists yet")
         }
     }
 

@@ -13,7 +13,6 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
-    @State private var showTaste = false
     @State private var showJoin = false
     @State private var showArtist = false
     @FocusState private var nameFocused: Bool
@@ -63,9 +62,6 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $showImport) {
                 ImportPlaylistsView { onLibraryChanged() }
             }
-        }
-        .sheet(isPresented: $showTaste) {
-            TasteMatchView { onLibraryChanged() }
         }
         .sheet(isPresented: $showJoin) {
             CollabJoinView { _ in onLibraryChanged() }
@@ -316,12 +312,6 @@ struct SettingsView: View {
                          title: "Transfer music in",
                          subtitle: "Deezer search, public links, Soundiiz and TuneMyMusic") {
                     showImport = true
-                }
-                divider
-                musicRow(icon: "person.2.wave.2",
-                         title: "Taste match",
-                         subtitle: "Compare libraries with a friend by code") {
-                    showTaste = true
                 }
                 divider
                 musicRow(icon: "person.badge.plus",

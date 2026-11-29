@@ -122,6 +122,13 @@ struct MiniPlayer: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
+                Button { player.previous() } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 40)
+                }
+                .buttonStyle(.plain)
                 Button {
                     player.toggle()
                 } label: {
@@ -140,6 +147,20 @@ struct MiniPlayer: View {
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 40)
                         .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button { player.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(player.isShuffled ? Theme.accent : .white)
+                        .frame(width: 30, height: 40)
+                }
+                .buttonStyle(.plain)
+                Button { player.toggleRepeat() } label: {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
+                        .frame(width: 30, height: 40)
                 }
                 .buttonStyle(.plain)
             }

@@ -10,7 +10,10 @@ enum ThemisGroup {
     static let artworkName = "nowplaying.jpg"
 
     static var defaults: UserDefaults? {
-        UserDefaults(suiteName: identifier)
+        // If the App Group is not in the signing profile (e.g. re-signed
+        // with a different bundle ID), suiteName returns nil and the widget
+        // snapshot silently did nothing. Fall back to standard defaults.
+        UserDefaults(suiteName: identifier) ?? .standard
     }
 
     static var container: URL? {
