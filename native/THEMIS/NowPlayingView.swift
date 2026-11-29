@@ -18,45 +18,22 @@ struct NowPlayingView: View {
 
             VStack(spacing: 0) {
                 topBar
-                Spacer(minLength: 0)
-
-                // The moving cover sits on the still, with a one-tap badge to
-                // turn it off; the still is now a full 1280 px render.
-                if showLyrics {
-                    // Web keeps lyrics inside the player sheet (np-lyrics),
-                    // not in a separate popup: the cover swaps for the words.
-                    LyricsPanel(track: track)
-                        .frame(height: 312)
-                        .padding(.horizontal, 32)
-                        .transition(.opacity)
-                } else {
-                    NowPlayingArtwork(track: track, size: 312, color: $wash)
-                        .padding(.horizontal, 32)
-                        .transition(.scale(scale: 0.96).combined(with: .opacity))
-                        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
-                        .gesture(
-                            DragGesture(minimumDistance: 30)
-                                .onEnded { g in
-                                    if g.translation.width < -60 { player.next() }
-                                    else if g.translation.width > 60 { player.previous() }
-                                    else if g.translation.height > 60 { dismiss() }
-                                }
-                        )
-                }
+                stage
 
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing")
-                            .font(.system(size: 23, weight: .semibold))
+                            .font(.system(size: 22, weight: .bold))
+                            .tracking(-0.5)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Button {
                             if let name = track?.artist, !name.isEmpty { ActionCenter.shared.openArtist(name) }
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 7) {
                                 Text(track?.artist ?? "")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Theme.dim)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(Color.white.opacity(0.6))
                                     .lineLimit(1)
                                 WebIcon(name: .chevron_forward, size: 11)
                                     .foregroundStyle(Theme.dim)
@@ -69,29 +46,26 @@ struct NowPlayingView: View {
                     Button {
                         if let track = track { Task { await library.toggleLike(track) } }
                     } label: {
-                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 24)
-                            .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : .white)
+                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 22)
+                            .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : Color.white.opacity(0.62))
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Like")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 32)
                 .padding(.top, 16)
 
                 scrubber
-                    .padding(.horizontal, 30)
                     .padding(.top, 14)
 
                 controls
                     .padding(.top, 6)
 
                 extraRow
-
-                Spacer(minLength: 0)
             }
-            .padding(.bottom, 16)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 14)
         }
         .screenBackground()
         .statusBarHidden(false)
@@ -107,32 +81,27 @@ struct NowPlayingView: View {
         .task { await library.refresh() }
     }
 
+    // Web .np-top at phone width (max-width:520px): the "Now playing"
+    // label is hidden, so the row is just the four buttons. Each button is
+    // a 40px glass circle (.np-icon): white .07 over blur(14px), hairline.
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { dismiss() } label: {
                 WebIcon(name: .chevron_down, size: 18)
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
+                    .npCircle()
             }
             .buttonStyle(.plain)
 
             Spacer()
 
-            // Web's top is just the label: no EQ bars under it.
-            Text(player.isLoading ? "LOADING" : "NOW PLAYING")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(1.6)
-                .foregroundStyle(Theme.dim)
-
-            Spacer()
-
-            // Same three glyphs the web player shows next to the queue: the
-            // heart, the up-next list and one menu for everything else.
-            HStack(spacing: 0) {
+            HStack(spacing: 10) {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
-                    WebIcon(name: .list_outline, size: 21)
+                    WebIcon(name: .list, size: 22)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
-                        .frame(width: 40, height: 44)
+                        .frame(width: 40, height: 40)
+                        .npCircle()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Up next")
@@ -140,30 +109,66 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    WebIcon(name: .ellipsis_horizontal, size: 21)
+                    WebIcon(name: .ellipsis_horizontal, size: 22)
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 44)
+                        .frame(width: 40, height: 40)
+                        .npCircle()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("More options")
             }
         }
-        .padding(.horizontal, 8)
+    }
+
+    // Web .np-art: width min(78vw, 312px).
+    private var artSize: CGFloat { min(UIScreen.main.bounds.width * 0.78, 312) }
+
+    // Web .np-stage: flex:1, the cover centred in the space between the top
+    // bar and the titles — not pushed up against the top bar.
+    private var stage: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            // The moving cover sits on the still, with a one-tap badge to
+            // turn it off; the still is now a full 1280 px render.
+            if showLyrics {
+                // Web keeps lyrics inside the player sheet (np-lyrics),
+                // not in a separate popup: the cover swaps for the words.
+                LyricsPanel(track: track)
+                    .frame(height: artSize)
+                    .transition(.opacity)
+            } else {
+                NowPlayingArtwork(track: track, size: artSize, color: $wash)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
+                    .gesture(
+                        DragGesture(minimumDistance: 30)
+                            .onEnded { g in
+                                if g.translation.width < -60 { player.next() }
+                                else if g.translation.width > 60 { player.previous() }
+                                else if g.translation.height > 60 { dismiss() }
+                            }
+                    )
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity)
     }
 
     private var scrubber: some View {
         let total = max(player.duration, 1)
         let value = scrubbing ?? player.position
-        return VStack(spacing: 6) {
+        return VStack(spacing: 3) {
             GeometryReader { geo in
                 let width = geo.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
+                    Capsule().fill(Color.white.opacity(0.16)).frame(height: 6)
                     Capsule().fill(Color.white)
-                        .frame(width: max(0, min(1, value / total)) * width, height: 4)
+                        .frame(width: max(0, min(1, value / total)) * width, height: 6)
                     Circle()
                         .fill(Color.white)
                         .frame(width: 12, height: 12)
+                        .opacity(scrubbing == nil ? 0 : 1)
+                        .scaleEffect(scrubbing == nil ? 0.5 : 1.15)
                         .offset(x: max(0, min(1, value / total)) * width - 6)
                 }
                 .frame(height: 22)
@@ -187,8 +192,8 @@ struct NowPlayingView: View {
                 Spacer()
                 Text(TrackRow.clock(total))
             }
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(Theme.dim)
+            .font(.system(size: 13, design: .monospaced))
+            .foregroundStyle(Color.white.opacity(0.58))
         }
     }
 
@@ -196,7 +201,7 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .shuffle24, size: 24)
+                    WebIcon(name: .shuffle24, size: 22)
                         .foregroundStyle(player.isShuffled ? Theme.accent : .white)
                     if player.isShuffled { Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8) }
                 }
@@ -206,14 +211,15 @@ struct NowPlayingView: View {
             .accessibilityLabel("Shuffle")
             Spacer()
             Button { player.previous() } label: {
-                WebIcon(name: .prev24, size: 26)
+                WebIcon(name: .play_back, size: 26)
                     .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
             }
             .buttonStyle(.plain)
             Spacer()
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(Color.white).frame(width: 74, height: 74)
+                    Circle().fill(Color.white).frame(width: 66, height: 66)
                     WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 30)
                         .foregroundStyle(Color.black)
                         .offset(x: player.isPlaying ? 0 : 2)
@@ -224,14 +230,15 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
             Spacer()
             Button { player.next() } label: {
-                WebIcon(name: .next24, size: 26)
+                WebIcon(name: .play_forward, size: 26)
                     .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
             }
             .buttonStyle(.plain)
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .repeat24, size: 24)
+                    WebIcon(name: .repeat24, size: 22)
                         .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
                     if player.repeatMode == .one {
                         Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.accent).offset(y: 8)
@@ -244,7 +251,6 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Repeat")
         }
-        .padding(.horizontal, 32)
         .tint(.white)
         .padding(.top, 10)
     }
@@ -252,9 +258,10 @@ struct NowPlayingView: View {
     private var extraRow: some View {
         HStack {
             Button { withAnimation { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 22)
+                WebIcon(name: .lyrics24, size: 21)
                     .foregroundStyle(showLyrics ? Theme.accent : .white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
+                    .npCircle()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Lyrics")
@@ -264,12 +271,12 @@ struct NowPlayingView: View {
             } label: {
                 WebIcon(name: .share24, size: 22)
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
+                    .npCircle()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Share track")
         }
-        .padding(.horizontal, 32)
         .padding(.top, 8)
     }
 
@@ -288,19 +295,23 @@ struct QueuePanel: View {
         let rest = Array(player.queue.dropFirst(player.index + 1))
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Up next")
-                    .font(.system(size: 15, weight: .semibold))
+                Text("UP NEXT")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .tracking(1.7)
                     .foregroundStyle(Theme.text)
                 Text("\(rest.count)")
-                    .font(.system(size: 13))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .tracking(0.8)
                     .foregroundStyle(Theme.dim)
                 Spacer()
-                Button("Close") { onClose() }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Theme.text)
+                Button("CLOSE") { onClose() }
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.dim)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
             List {
                 ForEach(Array(rest.enumerated()), id: \.element.id) { _, track in
                     Button { player.skip(to: track) } label: {
@@ -341,21 +352,27 @@ struct QueuePanel: View {
             .frame(height: 320)
             .environment(\.editMode, .constant(.active))
         }
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.glassTint)
-            }
-        )
+        .background(Color(red: 0x0C / 255, green: 0x0A / 255, blue: 0x08 / 255), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Theme.glassLine, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: -6)
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// Web .np-icon: 40px glass circle, white .07 over blur(14px), hairline.
+private extension View {
+    func npCircle() -> some View {
+        self
+            .background(.ultraThinMaterial, in: Circle())
+            .background(Circle().fill(Color.white.opacity(0.07)))
+            .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+            .clipShape(Circle())
     }
 }
 

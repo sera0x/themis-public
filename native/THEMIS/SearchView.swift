@@ -10,7 +10,7 @@ struct SearchView: View {
     @State private var searching = false
     @State private var error: String?
     @State private var task: Task<Void, Never>?
-    @State private var genres: [String] = []
+    @State private var genres: [GenreBrowseItem] = []
     @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "themis.recentSearches") ?? []
 
     private var artistName: String? {
@@ -33,7 +33,7 @@ struct SearchView: View {
                         if let seed, let artistName {
                             ArtistCard(name: artistName, artURL: seed.artURL(size: 480),
                                        count: artistTracks.count + 1)
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 16)
                         }
                         section("Songs", tracks: results)
                         if !artistTracks.isEmpty, let artistName {
@@ -47,7 +47,10 @@ struct SearchView: View {
                 .padding(.vertical, 10)
             }
             .screenBackground()
+            .scrollDismissesKeyboard(.interactively)
+            .onTapGesture { hideKeyboard() }
             .contentMargins(.top, 58, for: .scrollContent)
+            .contentMargins(.bottom, 145, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
             // results list. Nothing repeats the field or eats a nav bar.
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
@@ -84,18 +87,43 @@ struct SearchView: View {
                 }
                 if !genres.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Browse genres")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                            ForEach(genres, id: \.self) { genre in
-                                Button { nav.query = genre } label: {
-                                    Text(genre)
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(14)
-                                        .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        HStack {
+                            Text("Browse genres")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("\(genres.count) genres")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(genres, id: \.genre) { item in
+                                Button { nav.query = item.genre } label: {
+                                    HStack(spacing: 10) {
+                                        AsyncImage(url: URL(string: item.cover ?? "")) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                            }
+                                        }
+                                        .frame(width: 44, height: 44)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(displayGenre(item.genre))
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(Theme.text)
+                                                .lineLimit(1)
+                                            Text("\(item.count) tracks")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(Color.white.opacity(0.45))
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(9)
+                                    .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -113,13 +141,22 @@ struct SearchView: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.top, 26)
     }
 
     private func loadGenres() async {
         guard genres.isEmpty else { return }
         if let items = try? await API.shared.genres() { genres = items }
+    }
+
+    /// Web .gb-n uses text-transform: capitalize — first letter of each
+    /// word up, the rest untouched (so "R&B" stays "R&B", unlike
+    /// String.capitalized which would make it "R&b").
+    private func displayGenre(_ s: String) -> String {
+        s.split(separator: " ", omittingEmptySubsequences: false)
+            .map { w in w.prefix(1).uppercased() + String(w.dropFirst()) }
+            .joined(separator: " ")
     }
 
     @ViewBuilder
@@ -129,14 +166,14 @@ struct SearchView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 2)
             ForEach(tracks) { track in
                 TrackRow(track: track,
                          playing: player.current?.id == track.id) {
                     start(track)
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 Divider().overlay(Theme.hairline).padding(.leading, 78)
             }
         }

@@ -330,12 +330,11 @@ final class API: @unchecked Sendable {
         try await get("me")
     }
 
-    func genres() async throws -> [String] {
-        // The web's search empty state is a genre grid from GET /genres.
-        struct GenrePayload: Decodable { let items: [GenreItem]? }
-        struct GenreItem: Decodable { let name: String?; let title: String? }
-        let payload: GenrePayload = try await get("genres")
-        return (payload.items ?? []).compactMap { $0.name ?? $0.title }
+    func genres() async throws -> [GenreBrowseItem] {
+        // The web's search empty state is a genre grid from GET /genres:
+        // each item is a family with its track count and a cover.
+        let payload: GenreBrowsePayload = try await get("genres")
+        return payload.items ?? []
     }
 
     func home(userId: String) async throws -> [Shelf] {
@@ -557,4 +556,16 @@ final class API: @unchecked Sendable {
             throw APIError.transport(error.localizedDescription)
         }
     }
+}
+
+/// GET /genres: one entry per genre family, biggest first.
+struct GenreBrowseItem: Decodable {
+    let genre: String
+    let count: Int
+    let cover: String?
+}
+
+struct GenreBrowsePayload: Decodable {
+    let items: [GenreBrowseItem]?
+    let count: Int?
 }

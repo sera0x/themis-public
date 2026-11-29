@@ -1307,7 +1307,7 @@ struct WebIcon: View {
     var size: CGFloat = 20
     var body: some View {
         ZStack {
-            WebIconShape(name: name, kind: .fill).fill()
+            WebIconShape(name: name, kind: .fill).fill(style: FillStyle(eoFill: true))
             WebIconShape(name: name, kind: .stroke)
                 .stroke(style: StrokeStyle(lineWidth: max(1, size * WebIconPaths.strokeRatio(name)), lineCap: .round, lineJoin: .round))
         }

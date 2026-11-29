@@ -27,49 +27,45 @@ struct ProfileView: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(displayName)
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: 27, weight: .semibold))
+                                .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text("signed in")
-                                .font(.system(size: 13))
+                            Text("SIGNED IN")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
                         }
                         Spacer()
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
 
                     Button { showRecap = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Your year in music")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.75))
+                            Text("YOUR YEAR IN MUSIC")
+                                .font(.system(size: 9, design: .monospaced))
+                                .tracking(1.4)
+                                .foregroundStyle(Theme.dim)
                             Text("Recap")
-                                .font(.system(size: 24, weight: .bold))
+                                .font(.system(size: 26, weight: .bold))
+                                .tracking(-0.8)
                                 .foregroundStyle(.white)
                             HStack {
                                 Text("Top artists, tracks, genres and minutes")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.dim)
                                 Spacer()
-                                WebIcon(name: .chevron_forward, size: 16)
-                                    .foregroundStyle(.white)
+                                WebIcon(name: .chevron_forward, size: 14)
+                                    .foregroundStyle(Theme.dim)
                             }
                         }
-                        .padding(16)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(LinearGradient(colors: [.orange, .pink, .purple], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: Theme.radius))
+                        .background(LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
-
-                    if let wrapped {
-                        HStack(spacing: 0) {
-                            statCell(value: "\(wrapped.plays)", label: "Plays")
-                            statCell(value: "\(wrapped.minutes)", label: "Minutes")
-                            statCell(value: "\(wrapped.uniqueArtists)", label: "Artists")
-                            statCell(value: "\(wrapped.uniqueTracks)", label: "Tracks")
-                        }
-                        .padding(.horizontal, 18)
-                    }
+                    .padding(.horizontal, 16)
 
                     if let wrapped, !wrapped.topArtists.isEmpty {
                         sectionTitle("Top artists")
@@ -102,7 +98,7 @@ struct ProfileView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 16)
                         }
                     }
 
@@ -124,7 +120,7 @@ struct ProfileView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 16)
                         }
                     }
 
@@ -135,7 +131,7 @@ struct ProfileView: View {
                                 Text(day.date)
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Theme.dim)
-                                    .padding(.horizontal, 18)
+                                    .padding(.horizontal, 16)
                                 ForEach(day.tracks.prefix(4), id: \.track.id) { entry in
                                     Button {
                                         player.play([entry.track])
@@ -152,20 +148,20 @@ struct ProfileView: View {
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(entry.track.title)
-                                                    .font(.system(size: 15, weight: .medium))
+                                                    .font(.system(size: 14, weight: .semibold))
                                                     .foregroundStyle(Theme.text)
                                                     .lineLimit(1)
                                                 Text(entry.track.artist)
-                                                    .font(.system(size: 13))
+                                                    .font(.system(size: 12))
                                                     .foregroundStyle(Theme.dim)
                                                     .lineLimit(1)
                                             }
                                             Spacer()
                                             Text(entry.plays > 1 ? "×\(entry.plays)" : "")
-                                                .font(.system(size: 12))
+                                                .font(.system(size: 10, design: .monospaced))
                                                 .foregroundStyle(Theme.dim)
                                         }
-                                        .padding(.horizontal, 18)
+                                        .padding(.horizontal, 16)
                                         .padding(.vertical, 5)
                                         .contentShape(Rectangle())
                                     }
@@ -178,20 +174,23 @@ struct ProfileView: View {
                     Button {
                         session.signOut()
                     } label: {
-                        Text("Sign out")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.red)
+                        Text("SIGN OUT")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .tracking(1.5)
+                            .foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+                            .frame(height: 48)
+                            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                 }
                 .padding(.vertical, 12)
             }
             .screenBackground()
+            .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
+            .contentMargins(.bottom, 145, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
         }
@@ -202,22 +201,11 @@ struct ProfileView: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 18)
-    }
-
-    private func statCell(value: String, label: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(Theme.text)
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.dim)
-        }
-        .frame(maxWidth: .infinity)
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(Theme.dim)
+            .padding(.horizontal, 16)
     }
 
     private func load() async {
@@ -259,13 +247,13 @@ struct RecapView: View {
                                     .foregroundStyle(Theme.dim)
                             }
                         }
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, 16)
 
                         if !wrapped.topGenres.isEmpty {
                             Text("Top genres")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 16)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(wrapped.topGenres, id: \.label) { genre in
@@ -277,7 +265,7 @@ struct RecapView: View {
                                             .background(Theme.surface, in: Capsule())
                                     }
                                 }
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 16)
                             }
                         }
 
@@ -285,7 +273,7 @@ struct RecapView: View {
                             Text("Top artists")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 16)
                             ForEach(Array(wrapped.topArtists.enumerated()), id: \.element.name) { index, artist in
                                 Button {
                                     dismiss()
@@ -315,7 +303,7 @@ struct RecapView: View {
                                         }
                                         Spacer()
                                     }
-                                    .padding(.horizontal, 18)
+                                    .padding(.horizontal, 16)
                                     .padding(.vertical, 5)
                                     .contentShape(Rectangle())
                                 }
@@ -327,7 +315,7 @@ struct RecapView: View {
                             Text("Top tracks")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 16)
                             ForEach(Array(wrapped.topTracks.enumerated()), id: \.element.id) { index, track in
                                 Button {
                                     player.play(wrapped.topTracks, startAt: index)
@@ -360,7 +348,7 @@ struct RecapView: View {
                                         WebIcon(name: .play24, size: 18)
                                             .foregroundStyle(Theme.dim)
                                     }
-                                    .padding(.horizontal, 18)
+                                    .padding(.horizontal, 16)
                                     .padding(.vertical, 5)
                                     .contentShape(Rectangle())
                                 }

@@ -24,23 +24,30 @@ struct GlassTopBar: View {
     @State private var nav = Navigation.shared
     @State private var session = Session.shared
     @FocusState private var searchFocused: Bool
-    @State private var breathe = false
 
+    // The web's top nav at phone width is a plain row, not a capsule:
+    // a 32px gear circle on the left, the avatar on the right, and the
+    // search field only on the Search tab (below 899px it is hidden on
+    // every other tab). The gradient scrim behind it is TopScrim.
     var body: some View {
-        HStack(spacing: 6) {
-            Button {
-                searchFocused = false
-                nav.showSettings = true
-            } label: {
-                WebIcon(name: .settings_outline, size: 17)
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
+        HStack(spacing: 8) {
+            if nav.tab == .search {
+                searchField
+            } else {
+                Button {
+                    searchFocused = false
+                    nav.showSettings = true
+                } label: {
+                    WebIcon(name: .settings_outline, size: 18)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                        .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings")
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
-
-            searchField
 
             Button {
                 nav.showSettings = true
@@ -50,32 +57,16 @@ struct GlassTopBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Your profile")
         }
-        .padding(.leading, 7)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background {
-            ZStack {
-                Capsule().fill(.ultraThinMaterial)
-                // Web glass: rgba(24,24,27,.62) over blur(24px) saturate(180%),
-                // hairline rgba(255,255,255,.08).
-                Capsule().fill(Theme.glassTint)
-            }
-        }
-        .overlay(
-            Capsule().stroke(Theme.glassLine, lineWidth: 1)
-        )
-        .clipShape(Capsule())
-        .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
     }
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            WebIcon(name: .search_outline, size: 13)
+            WebIcon(name: .search_outline, size: 15)
                 .foregroundStyle(Theme.dim)
             TextField("Search songs, artists, albums", text: $nav.query)
                 .focused($searchFocused)
-                .font(.system(size: 13.5))
+                .font(.system(size: 14))
                 .foregroundStyle(Theme.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -99,23 +90,9 @@ struct GlassTopBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
-            // The web puts a small breathing dot next to the avatar; it reads
-            // as "this account is in sync" without spending a word on it.
-            Circle()
-                .fill(Theme.accent)
-                .frame(width: 5, height: 5)
-                .opacity(breathe ? 0.45 : 1)
-                .scaleEffect(breathe ? 1.35 : 1)
-                .padding(.leading, 1)
-                .onAppear {
-                    withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                        breathe = true
-                    }
-                }
-                .accessibilityHidden(true)
         }
         .padding(.horizontal, 11)
-        .frame(height: 34)
+        .frame(height: 36)
         .background(Capsule().fill(Color.white.opacity(0.06)))
         .contentShape(Capsule())
         .onTapGesture {
@@ -126,7 +103,7 @@ struct GlassTopBar: View {
 
     private var avatar: some View {
         ZStack {
-            Circle().fill(Theme.surfaceHi)
+            Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
             if let picture = session.me?.picture, let url = URL(string: picture), !picture.isEmpty {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
@@ -137,14 +114,14 @@ struct GlassTopBar: View {
                 initial
             }
         }
-        .frame(width: 30, height: 30)
+        .frame(width: 34, height: 34)
         .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 1))
     }
 
     private var initial: some View {
         Text(String((session.me?.displayName ?? "?").prefix(1)).uppercased())
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 13, weight: .bold))
             .foregroundStyle(Theme.text)
     }
 }

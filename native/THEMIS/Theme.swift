@@ -31,6 +31,13 @@ enum Theme {
 }
 
 extension View {
+    /// Other apps drop the keyboard when you tap anywhere else on the
+    /// screen; the search field is global, so this has to work from any
+    /// tab, not just from the view that owns the field.
+    func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     func screenBackground() -> some View {
         background(
             ZStack {
@@ -58,7 +65,7 @@ struct TrackCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Artwork(url: track.artURL(size: 640))
                     .frame(width: width, height: width)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(track.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)
@@ -90,8 +97,8 @@ struct TrackRow: View {
             Button(action: onPlay) {
                 HStack(spacing: 12) {
                     Artwork(url: track.artURL(size: 240))
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             if downloads.isDownloaded(track.videoId) {
                                 WebIcon(name: .download_outline, size: 12)
@@ -102,7 +109,7 @@ struct TrackRow: View {
                         }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(playing ? Theme.accent : Theme.text)
                             .lineLimit(1)
                         Text(track.artist)
@@ -115,7 +122,7 @@ struct TrackRow: View {
                         EqBars(color: Theme.accent)
                     } else if let ms = track.durationMs, ms > 0 {
                         Text(Self.clock(Double(ms) / 1000))
-                            .font(.system(size: 12).monospacedDigit())
+                            .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(Theme.dim)
                     }
                 }

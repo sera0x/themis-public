@@ -112,7 +112,9 @@ struct DiscoverView: View {
                 .padding(.vertical, 12)
             }
             .screenBackground()
+            .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
+            .contentMargins(.bottom, 145, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
         }
