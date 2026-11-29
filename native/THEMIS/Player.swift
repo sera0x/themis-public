@@ -1050,7 +1050,7 @@ final class Player {
             if local == nil, let hls = square.hls {
                 local = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
             }
-            guard let self, token == self.motionToken, self.current?.id == track.id,
+            guard token == self.motionToken, self.current?.id == track.id,
                   let local, let preview else { return }
             var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             let artwork = MPMediaItemAnimatedArtwork(
