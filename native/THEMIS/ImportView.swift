@@ -16,7 +16,7 @@ struct ImportPlaylistsView: View {
             case .deezer: return "Deezer"
             case .spotify: return "Spotify"
             case .apple: return "Apple"
-            case .youtube: return "YouTube"
+            case .youtube: return "Account"
             }
         }
 
@@ -56,6 +56,8 @@ struct ImportPlaylistsView: View {
     @State private var loadingLists = false
     @State private var importing: String?
     @State private var imported: Set<String> = []
+    @State private var showHelp = false
+    @State private var services: [ImportService] = []
 
     var onImported: () -> Void = {}
 
@@ -77,6 +79,8 @@ struct ImportPlaylistsView: View {
                     }
                 }
 
+                transferHint
+
                 if source == .deezer {
                     deezerImport
                 } else if source == .youtube {
@@ -92,13 +96,57 @@ struct ImportPlaylistsView: View {
         .navigationTitle("Import playlists")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showHelp) {
+            TransferHelpView(services: services) { picked in
+                showHelp = false
+                source = picked
+            }
+            .preferredColorScheme(.dark)
+        }
         .task {
             if source == .youtube, playlists.isEmpty { await loadLists() }
+            if services.isEmpty {
+                services = (try? await API.shared.importServices()) ?? []
+            }
         }
         .onDisappear {
             pollTask?.cancel()
             searchTask?.cancel()
         }
+    }
+
+    /// The Soundiiz / TuneMyMusic path, stated where the choice is made: sign
+    /// in over there, move the library to a public playlist, then bring that
+    /// link here. No password is ever typed into THEMIS.
+    private var transferHint: some View {
+        Button {
+            showHelp = true
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Coming from another app?")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("Transfer with Soundiiz or TuneMyMusic, or paste a public link. THEMIS never asks for another app's password.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 2)
+            }
+            .padding(14)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Deezer search
@@ -551,6 +599,182 @@ struct ImportPlaylistsView: View {
             }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// How a library moves from another service. The third-party transfer tools
+/// are the ones that can authorize both sides; THEMIS then reads the public
+/// destination playlist, which needs no password and no OAuth app.
+struct TransferHelpView: View {
+    let services: [ImportService]
+    var pick: (ImportPlaylistsView.Source) -> Void = { _ in }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var notice: String?
+
+    private var direct: [ImportService] {
+        services.filter { $0.method == "search" || $0.method == "link" || $0.method == "account" }
+    }
+
+    private var guides: [ImportService] {
+        services.filter { $0.method == "guide" }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Three steps, no password sharing")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                        Text("THEMIS does not ask you to sign in to another music service. Use a transfer tool to move the playlist to a public one, then import that link.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    VStack(spacing: 10) {
+                        step(1, "Connect your old service",
+                             "Open Soundiiz or TuneMyMusic and sign in to the service you are leaving. Those tools talk to the service directly.")
+                        step(2, "Send the playlist somewhere public",
+                             "Transfer it to Spotify, Apple Music or Deezer and make the playlist public. This is the copy THEMIS can read.")
+                        step(3, "Bring the link to THEMIS",
+                             "Copy the public playlist link and paste it here, or search for it on Deezer. Every song is matched to a playable recording.")
+                    }
+
+                    if !direct.isEmpty {
+                        section("Import directly")
+                        VStack(spacing: 0) {
+                            ForEach(direct) { service in
+                                Button {
+                                    if let source = source(for: service) { pick(source) }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(service.name)
+                                                .font(.system(size: 14.5, weight: .medium))
+                                                .foregroundStyle(Theme.text)
+                                            Text(service.detail)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Theme.dim)
+                                                .lineLimit(2)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 58)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if service.id != direct.last?.id {
+                                    Rectangle().fill(Theme.hairline).frame(height: 1)
+                                        .padding(.leading, 14)
+                                }
+                            }
+                        }
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+
+                    if !guides.isEmpty {
+                        section("Transfer tools")
+                        VStack(spacing: 0) {
+                            ForEach(guides) { service in
+                                Button {
+                                    if let url = service.guideUrl {
+                                        UIPasteboard.general.string = url
+                                        notice = "\(service.name) link copied. Open it in your browser."
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(service.name)
+                                                .font(.system(size: 14.5, weight: .medium))
+                                                .foregroundStyle(Theme.text)
+                                            Text("\(service.detail) · copy link")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Theme.dim)
+                                                .lineLimit(2)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Image(systemName: "link")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 58)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if service.id != guides.last?.id {
+                                    Rectangle().fill(Theme.hairline).frame(height: 1)
+                                        .padding(.leading, 14)
+                                }
+                            }
+                        }
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+
+                    if let notice {
+                        InAppNotice(text: notice)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
+            }
+            .screenBackground()
+            .navigationTitle("Transfer music")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func section(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 10.5, weight: .semibold))
+            .tracking(1.2)
+            .foregroundStyle(Theme.dim)
+    }
+
+    private func step(_ number: Int, _ title: String, _ body: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(number)")
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.bg)
+                .frame(width: 24, height: 24)
+                .background(Color.white, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(body)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func source(for service: ImportService) -> ImportPlaylistsView.Source? {
+        switch service.id {
+        case "deezer": return .deezer
+        case "spotify": return .spotify
+        case "apple": return .apple
+        case "youtube": return .youtube
+        default: return nil
         }
     }
 }

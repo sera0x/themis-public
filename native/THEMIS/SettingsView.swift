@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
+    @State private var showTaste = false
+    @State private var showJoin = false
+    @State private var showArtist = false
     @FocusState private var nameFocused: Bool
 
     var onLibraryChanged: () -> Void = {}
@@ -60,6 +63,15 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $showImport) {
                 ImportPlaylistsView { onLibraryChanged() }
             }
+        }
+        .sheet(isPresented: $showTaste) {
+            TasteMatchView { onLibraryChanged() }
+        }
+        .sheet(isPresented: $showJoin) {
+            CollabJoinView { _ in onLibraryChanged() }
+        }
+        .sheet(isPresented: $showArtist) {
+            ArtistMixView { _ in onLibraryChanged() }
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -299,34 +311,62 @@ struct SettingsView: View {
     private var musicSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Music")
-            Button {
-                showImport = true
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "square.and.arrow.down")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Import playlists")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.text)
-                        Text("Search Deezer, or paste a Spotify or Apple link")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.dim)
+            VStack(spacing: 0) {
+                musicRow(icon: "square.and.arrow.down",
+                         title: "Transfer music in",
+                         subtitle: "Deezer search, public links, Soundiiz and TuneMyMusic") {
+                    showImport = true
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 62)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                .contentShape(Rectangle())
+                divider
+                musicRow(icon: "person.2.wave.2",
+                         title: "Taste match",
+                         subtitle: "Compare libraries with a friend by code") {
+                    showTaste = true
+                }
+                divider
+                musicRow(icon: "person.badge.plus",
+                         title: "Join a collaborative playlist",
+                         subtitle: "Enter a friend's invite code") {
+                    showJoin = true
+                }
+                divider
+                musicRow(icon: "wand.and.stars",
+                         title: "Playlist from an artist",
+                         subtitle: "Pick an artist and THEMIS fills a playlist") {
+                    showArtist = true
+                }
             }
-            .buttonStyle(.plain)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
+    }
+
+    private func musicRow(icon: String, title: String, subtitle: String,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// What is actually on the phone. Downloads live outside the server's

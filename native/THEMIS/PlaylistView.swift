@@ -17,6 +17,12 @@ struct PlaylistView: View {
     @State private var wash: Color?
     @State private var showNowPlaying = false
     @State private var downloads = DownloadStore.shared
+    @State private var cover: String?
+    @State private var preset: String?
+    @State private var collabCode: String?
+    @State private var owner = true
+    @State private var showCover = false
+    @State private var showInvite = false
 
     private var totalSeconds: Int {
         tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
@@ -62,19 +68,45 @@ struct PlaylistView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HeroArtwork(url: tracks.first?.artURL(size: 1200) ?? nil,
-                        size: 152,
-                        color: $wash)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if let value = preset, let builtIn = CoverPreset(rawValue: value) {
+                    builtIn.gradient
+                        .overlay(
+                            Image(systemName: builtIn.symbol)
+                                .font(.system(size: 44, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+                        )
+                } else {
+                    HeroArtwork(url: API.mediaURL(cover) ?? tracks.first?.artURL(size: 1200),
+                                size: 152,
+                                color: $wash)
+                }
+            }
+            .frame(width: 152, height: 152)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(name.isEmpty ? fallbackName : name)
                     .font(.system(size: 27, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
-                Text("\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.dim)
+                HStack(spacing: 7) {
+                    Text("\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                    if collabCode != nil {
+                        Label(owner ? "Collaborative" : "Shared with you",
+                              systemImage: "person.2.fill")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 8)
+                            .frame(height: 22)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                    }
+                }
             }
 
             HStack(spacing: 12) {
@@ -132,10 +164,55 @@ struct PlaylistView: View {
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
+
+                if !isLiked {
+                    Menu {
+                        Button {
+                            showCover = true
+                        } label: {
+                            Label("Change cover", systemImage: "photo")
+                        }
+                        Button {
+                            showInvite = true
+                        } label: {
+                            Label(owner ? "Invite friends" : "Share this playlist",
+                                  systemImage: "person.badge.plus")
+                        }
+                    } label: {
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi)
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Playlist options")
+                }
             }
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
+        .task(id: preset) {
+            if let value = preset, let builtIn = CoverPreset(rawValue: value) {
+                wash = builtIn.colors.first
+            }
+        }
+        .sheet(isPresented: $showCover) {
+            CoverPickerView(playlistId: playlistId, currentPreset: preset) { saved in
+                cover = saved.cover
+                preset = saved.preset
+            }
+            .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showInvite) {
+            CollabInviteView(playlistId: playlistId,
+                             playlistName: name.isEmpty ? fallbackName : name,
+                             existingCode: collabCode) { code in
+                collabCode = code
+            }
+            .preferredColorScheme(.dark)
+        }
     }
 
     /// Downloads every song that is not already on disk. Copies go through the
@@ -153,6 +230,10 @@ struct PlaylistView: View {
             let payload = try await API.shared.playlist(id: playlistId)
             tracks = payload.items.filter { $0.isPlayable }
             if name.isEmpty { name = payload.name }
+            cover = payload.cover
+            preset = payload.preset
+            collabCode = payload.collabCode
+            owner = payload.owner
         } catch APIError.unauthorized {
             Session.shared.signOut()
         } catch {

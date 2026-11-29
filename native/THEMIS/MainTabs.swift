@@ -6,6 +6,8 @@ struct MainTabs: View {
     @State private var showNowPlaying = false
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
+    @State private var tasteCode: SocialCode?
+    @State private var collabCode: SocialCode?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -52,7 +54,31 @@ struct MainTabs: View {
         }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
         .onOpenURL { url in
-            if url.scheme == "themis", url.host == "nowplaying" { showNowPlaying = true }
+            guard url.scheme == "themis" else { return }
+            let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "c" }?.value ?? ""
+            switch url.host {
+            case "nowplaying":
+                showNowPlaying = true
+            case "taste":
+                if !code.isEmpty { tasteCode = SocialCode(value: code) }
+            case "collab":
+                if !code.isEmpty { collabCode = SocialCode(value: code) }
+            default:
+                break
+            }
+        }
+        .sheet(item: $tasteCode) { ref in
+            TasteMatchView(initialCode: ref.value)
+        }
+        .sheet(item: $collabCode) { ref in
+            CollabJoinView(initialCode: ref.value) { playlist in
+                nav.libraryVersion += 1
+                nav.tab = .library
+                nav.query = ""
+                _ = playlist
+            }
+            .preferredColorScheme(.dark)
         }
         .task { await library.refresh() }
         .onChange(of: scenePhase) { _, phase in

@@ -105,14 +105,22 @@ struct RootView: View {
         ZStack {
             Theme.bg.ignoresSafeArea()
             if session.checking {
-                VStack(spacing: 14) {
+                // The system launch screen already shows the same mark on the
+                // same black plate; this carries it through while the session
+                // is restored, so opening the app never flashes a blank page.
+                VStack(spacing: 18) {
+                    Image("LaunchLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 132, height: 132)
                     Text("THEMIS")
-                        .font(.system(size: 24, weight: .bold))
-                        .tracking(1.5)
-                        .foregroundStyle(Theme.text)
-                    EqBars(color: Theme.accent, height: 14)
+                        .font(.system(size: 17, weight: .semibold))
+                        .tracking(4)
+                        .foregroundStyle(Theme.text.opacity(0.9))
+                    EqBars(color: Theme.accent, height: 11)
+                        .padding(.top, 2)
                 }
-                .shimmer()
+                .transition(.opacity)
             } else if session.signedIn {
                 MainTabs()
             } else {

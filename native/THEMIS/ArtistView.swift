@@ -19,6 +19,8 @@ struct ArtistView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var showNowPlaying = false
+    @State private var making = false
+    @State private var notice: String?
 
     private var artURL: URL? { tracks.first?.artURL(size: 1280) }
 
@@ -125,11 +127,51 @@ struct ArtistView: View {
                 .buttonStyle(.plain)
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
+
+                Button {
+                    Task { await makePlaylist() }
+                } label: {
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        if making {
+                            EqBars(color: .white, height: 11)
+                        } else {
+                            Image(systemName: "text.badge.plus")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(making || tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+                .accessibilityLabel("Make a playlist from this artist")
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 6)
+
+            if let notice {
+                InAppNotice(text: notice, good: !notice.lowercased().contains("could not"))
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 6)
+            }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// The server searches the artist's catalogue and writes a real playlist,
+    /// so the result survives a restart and is in the Library tab immediately.
+    private func makePlaylist() async {
+        guard !making else { return }
+        making = true
+        notice = nil
+        defer { making = false }
+        do {
+            let playlist = try await API.shared.playlistFromArtist(name)
+            notice = "\(playlist.name) added to your library — \(playlist.count) songs."
+        } catch {
+            notice = error.localizedDescription
+        }
     }
 
     private func load() async {

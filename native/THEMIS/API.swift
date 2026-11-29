@@ -224,6 +224,66 @@ final class API: @unchecked Sendable {
         return try await post("import/deezer", body: body)
     }
 
+    /// Which services can transfer music in, and how each one is authorized.
+    func importServices() async throws -> [ImportService] {
+        let payload: ImportServicesPayload = try await get("import/services")
+        return payload.services
+    }
+
+    // MARK: - Taste match, collaboration, generated playlists
+
+    /// The listener's reusable share code for comparing taste with a friend.
+    func tasteLink() async throws -> TasteLinkPayload {
+        try await post("taste/link", body: [:])
+    }
+
+    func tasteMatch(code: String) async throws -> TasteMatch {
+        try await get("taste/\(code)")
+    }
+
+    /// Turn sharing on for a playlist and get its invite code.
+    func collabInvite(playlistId: String) async throws -> CollabInvite {
+        try await post("playlists/\(playlistId)/collab", body: [:])
+    }
+
+    func collabPreview(code: String) async throws -> CollabPreview {
+        try await get("collab/\(code)")
+    }
+
+    func joinCollab(code: String) async throws -> PlaylistSummary {
+        try await post("collab/join", body: ["code": code])
+    }
+
+    /// Ask the server to build a playlist from one artist's catalogue.
+    func playlistFromArtist(_ artist: String, name: String? = nil) async throws -> PlaylistSummary {
+        var body: [String: Any] = ["artist": artist, "limit": 20]
+        if let name, !name.isEmpty { body["name"] = name }
+        return try await post("playlists/from-artist", body: body)
+    }
+
+    func setCoverPreset(playlistId: String, preset: String) async throws -> PlaylistSummary {
+        try await post("playlists/\(playlistId)/cover", body: ["preset": preset])
+    }
+
+    func uploadCover(playlistId: String, image: Data) async throws -> PlaylistSummary {
+        let encoded = image.base64EncodedString()
+        return try await post("playlists/\(playlistId)/cover", body: ["image": encoded])
+    }
+
+    func clearCover(playlistId: String) async throws -> PlaylistSummary {
+        try await post("playlists/\(playlistId)/cover", body: [String: Any]())
+    }
+
+    /// Resolve the server's relative cover path (and leave presets/remote
+    /// thumbnails alone).
+    nonisolated static func mediaURL(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty, !path.hasPrefix("preset:") else { return nil }
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: path)
+        }
+        return URL(string: path, relativeTo: base)?.absoluteURL
+    }
+
     // MARK: - Likes and playlists
 
     struct LikesPayload: Decodable {
