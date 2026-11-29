@@ -13,6 +13,10 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
+    @State private var showEqualiser = false
+    @State private var showSpotifyHistory = false
+    @State private var showAddAccount = false
+    @State private var lastfmText = "Checking…"
     @State private var showJoin = false
     @State private var showArtist = false
     @FocusState private var nameFocused: Bool
@@ -254,6 +258,29 @@ struct SettingsView: View {
     /// that fades the music out, or stop when this song ends.
     private var playbackSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Playback")
+            VStack(spacing: 0) {
+                crossfadeRow
+                divider
+                toggleRow(icon: .checkmark, title: "Normalise volume",
+                          subtitle: "Match loudness across tracks",
+                          isOn: Binding(get: { player.normaliseOn }, set: { player.normaliseOn = $0 }))
+                divider
+                toggleRow(icon: .download_outline, title: "Low data mode",
+                          subtitle: "Smaller artwork, no background downloads",
+                          isOn: Binding(get: { player.lowDataOn }, set: { player.lowDataOn = $0 }))
+                divider
+                toggleRow(icon: .mute24, title: "Mute",
+                          subtitle: "Silence playback without losing your volume",
+                          isOn: Binding(get: { player.muted }, set: { value in
+                              player.muted = value
+                              player.setVolume(value ? 0 : 0.8)
+                          }))
+                divider
+                webMusicRow(icon: .reorder_three_outline, title: "Equaliser",
+                            subtitle: "Presets and five bands") { showEqualiser = true }
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             sectionTitle("Sleep timer")
             VStack(spacing: 0) {
                 sleepRow("Off", selected: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
@@ -276,6 +303,95 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
             }
+        }
+        .sheet(isPresented: $showEqualiser) { EqualiserView() }
+    }
+
+    private var crossfadeRow: some View {
+        HStack(spacing: 12) {
+            WebIcon(name: .repeat_outline, size: 15)
+                .foregroundStyle(Theme.text)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Crossfade")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Text("Blend into the next track")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+            }
+            Spacer()
+            Picker("", selection: Binding(get: { player.crossfadeSeconds }, set: { player.crossfadeSeconds = $0 })) {
+                Text("Off").tag(0.0)
+                Text("2 s").tag(2.0)
+                Text("4 s").tag(4.0)
+                Text("6 s").tag(6.0)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 170)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 58)
+    }
+
+    private func toggleRow(icon: WebIconName, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            WebIcon(name: icon, size: 15)
+                .foregroundStyle(Theme.text)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Toggle("", isOn: isOn).labelsHidden()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 58)
+    }
+
+    private func webMusicRow(icon: WebIconName, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                WebIcon(name: icon, size: 15)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                WebIcon(name: .chevron_forward, size: 12)
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func refreshLastfm() async {
+        if let status = try? await API.shared.lastfmStatus() {
+            if status.connected {
+                lastfmText = "Connected — scrobbling your plays"
+            } else if status.configured {
+                lastfmText = "Configured — finish connecting on the server"
+            } else {
+                lastfmText = "Not connected — add your Last.fm keys on the server"
+            }
+        } else {
+            lastfmText = "Not connected"
         }
     }
 
@@ -325,9 +441,35 @@ struct SettingsView: View {
                          subtitle: "Pick an artist and THEMIS fills a playlist") {
                     showArtist = true
                 }
+                divider
+                webMusicRow(icon: .document_text_outline, title: "Import Spotify history",
+                            subtitle: "Your Extended streaming history JSON") {
+                    showSpotifyHistory = true
+                }
+                divider
+                webMusicRow(icon: .sparkles_outline, title: "Last.fm",
+                            subtitle: lastfmText) {
+                    Task { await refreshLastfm() }
+                }
+                divider
+                webMusicRow(icon: .close_circle_outline, title: "Reset recommendations",
+                            subtitle: "Forget what the recommender learned, keep your plays") {
+                    Task {
+                        try? await API.shared.resetRecommendations()
+                        notice = "Recommendations reset. Your plays are kept."
+                    }
+                }
+                divider
+                webMusicRow(icon: .person_outline, title: "Add another account",
+                            subtitle: "Sign in as a different user") {
+                    showAddAccount = true
+                }
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
+        .sheet(isPresented: $showSpotifyHistory) { SpotifyHistoryImportView() }
+        .sheet(isPresented: $showAddAccount) { NavigationStack { LoginView() } }
+        .task { await refreshLastfm() }
     }
 
     private func musicRow(icon: String, title: String, subtitle: String,

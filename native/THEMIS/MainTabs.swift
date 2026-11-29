@@ -16,12 +16,18 @@ struct MainTabs: View {
                 HomeView()
                     .tabItem { Label { Text("Home") } icon: { WebIcon(name: .home_outline, size: 20) } }
                     .tag(Navigation.Tab.home)
+                DiscoverView()
+                    .tabItem { Label { Text("Discover") } icon: { WebIcon(name: .compass_outline, size: 20) } }
+                    .tag(Navigation.Tab.discover)
                 SearchView()
                     .tabItem { Label { Text("Search") } icon: { WebIcon(name: .search_outline, size: 20) } }
                     .tag(Navigation.Tab.search)
                 LibraryView()
                     .tabItem { Label { Text("Library") } icon: { WebIcon(name: .library_outline, size: 20) } }
                     .tag(Navigation.Tab.library)
+                ProfileView()
+                    .tabItem { Label { Text("You") } icon: { WebIcon(name: .person_outline, size: 20) } }
+                    .tag(Navigation.Tab.you)
             }
 
             // The web's floating glass bar: it covers the page rather than

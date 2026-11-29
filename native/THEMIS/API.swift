@@ -346,6 +346,53 @@ final class API: @unchecked Sendable {
         return payload.shelves.filter { !$0.items.isEmpty }
     }
 
+    // MARK: - Stage 4: Spotify placements
+
+    func smart() async throws -> [SmartList] {
+        struct Response: Decodable { let lists: [SmartList] }
+        let response: Response = try await get("smart")
+        return response.lists
+    }
+
+    func smartPlaylist(key: String) async throws -> SmartPayload {
+        try await get("smart/\(key)")
+    }
+
+    func wrapped() async throws -> WrappedPayload {
+        try await get("wrapped")
+    }
+
+    func history() async throws -> [HistoryDay] {
+        struct Response: Decodable { let days: [HistoryDay] }
+        let response: Response = try await get("history")
+        return response.days
+    }
+
+    func homeStats() async throws -> FeedStats {
+        let response: FeedStatsPayload = try await get("feed", query: [
+            URLQueryItem(name: "section", value: "home"),
+            URLQueryItem(name: "k", value: "1"),
+        ])
+        return response.stats ?? FeedStats()
+    }
+
+    func resetRecommendations() async throws {
+        let _: EmptyReply = try await post("algorithm/reset", body: [:])
+    }
+
+    func lastfmStatus() async throws -> LastfmStatus {
+        try await get("lastfm/status")
+    }
+
+    func importSpotifyHistory(entries: [[String: Any]]) async throws {
+        guard let data = try? JSONSerialization.data(withJSONObject: entries) else { return }
+        var request = URLRequest(url: Self.base.appendingPathComponent("import/spotify"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        _ = try await perform(request)
+    }
+
     func feed(userId: String, section: String, k: Int = 30) async throws -> [Track] {
         let payload: FeedPayload = try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),

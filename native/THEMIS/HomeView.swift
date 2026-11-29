@@ -4,6 +4,42 @@ struct HomeView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
     @State private var shelves: [Shelf] = []
+    @State private var stats: FeedStats?
+
+    private var heroSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Home")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(Theme.text)
+            Text("Made from what you actually play.")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.dim)
+            if let stats {
+                VStack(spacing: 0) {
+                    ledgerRow("Tracks", "\(stats.tracks)")
+                    ledgerRow("Plays", "\(stats.plays)")
+                    ledgerRow("Artists", "\(stats.artists)")
+                    ledgerRow("Updated", "hourly")
+                }
+                .padding(12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+            }
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private func ledgerRow(_ key: String, _ value: String) -> some View {
+        HStack {
+            Text(key)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+            Spacer()
+            Text(value)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.text)
+        }
+        .padding(.vertical, 3)
+    }
     @State private var loading = true
     @State private var error: String?
 
@@ -16,6 +52,7 @@ struct HomeView: View {
                     } else if let error {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
+                        heroSection
                         ForEach(shelves) { shelf in
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(alignment: .firstTextBaseline) {
@@ -57,6 +94,7 @@ struct HomeView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .task { if shelves.isEmpty { await load() } }
+        .task { if stats == nil { stats = try? await API.shared.homeStats() } }
     }
 
     private var skeleton: some View {

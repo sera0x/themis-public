@@ -15,7 +15,34 @@ import WidgetKit
 final class Player {
     static let shared = Player()
 
-    private let player = AVPlayer()
+    // Two players, like the web's two audio elements: a real crossfade
+    // needs two sounds at once. `player` is always the active one, so every
+    // existing call site keeps working unchanged.
+    private let playerA = AVPlayer()
+    private let playerB = AVPlayer()
+    private var activeIsA = true
+    private var player: AVPlayer { activeIsA ? playerA : playerB }
+    private var idlePlayer: AVPlayer { activeIsA ? playerB : playerA }
+    private var timeObserverPlayer: AVPlayer?
+    private var isCrossfading = false
+    private var crossfadeTask: Task<Void, Never>?
+
+    var crossfadeSeconds: Double {
+        get { UserDefaults.standard.double(forKey: "themis.crossfade") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
+    }
+    var normaliseOn: Bool {
+        get { UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.normalise") }
+    }
+    var lowDataOn: Bool {
+        get { UserDefaults.standard.bool(forKey: "themis.lowData") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.lowData") }
+    }
+    var muted: Bool {
+        get { UserDefaults.standard.bool(forKey: "themis.muted") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.muted") }
+    }
     private var timeObserver: Any?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
@@ -245,6 +272,7 @@ final class Player {
     }
 
     func pause() {
+        cancelCrossfade()
         userStopped = true
         resumeAfterInterruption = false
         player.pause()
@@ -338,6 +366,11 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
+        // A skip is a signal too: under 30s (or under half the track) counts
+        // as an early skip, which the server's artist penalties use.
+        if let t = current, position > 3, position < 30 || position < duration * 0.5 {
+            API.shared.markPlayed(t, msPlayed: Int(position * 1000))
+        }
         if isShuffled, queue.count > 1 {
             index = Int.random(in: 0..<queue.count)
             loadCurrent(autoplay: true); return
@@ -413,6 +446,9 @@ final class Player {
     }
 
     func skip(to track: Track) {
+        if let t = current, position > 3, position < 30 || position < duration * 0.5 {
+            API.shared.markPlayed(t, msPlayed: Int(position * 1000))
+        }
         if let found = queue.firstIndex(where: { $0.id == track.id }) {
             index = found
             loadCurrent(autoplay: true)
@@ -444,7 +480,78 @@ final class Player {
         queue.insert(contentsOf: fresh, at: at)
     }
 
+
+    // MARK: - Crossfade
+
+    private func cancelCrossfade() {
+        guard isCrossfading else { return }
+        crossfadeTask?.cancel()
+        crossfadeTask = nil
+        isCrossfading = false
+        idlePlayer.pause()
+        player.volume = Float(manualVolume ?? loudnessFactor)
+    }
+
+    private func beginCrossfade() {
+        guard !isCrossfading, crossfadeSeconds > 0, index + 1 < queue.count else { return }
+        let nextTrack = queue[index + 1]
+        guard let vid = nextTrack.videoId, let url = API.audioURL(videoId: vid) else { return }
+        isCrossfading = true
+        let outgoing = player
+        let incoming = idlePlayer
+        let fade = crossfadeSeconds
+        let startVolume = manualVolume ?? loudnessFactor
+        incoming.volume = 0
+        incoming.replaceCurrentItem(with: AVPlayerItem(url: url))
+        incoming.play()
+        crossfadeTask = Task { @MainActor in
+            let steps = 20
+            for i in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
+                if Task.isCancelled { break }
+                let k = Double(i) / Double(steps)
+                outgoing.volume = Float(startVolume * (1 - k))
+                incoming.volume = Float(startVolume * k)
+            }
+            if Task.isCancelled { return }
+            self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
+        }
+    }
+
+    private func finishCrossfade(outgoing: AVPlayer, incoming: AVPlayer, nextTrack: Track, startVolume: Double) {
+        crossfadeTask = nil
+        guard isCrossfading else { return }
+        isCrossfading = false
+        if let finished = current {
+            API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000))
+        }
+        index += 1
+        outgoing.pause()
+        outgoing.volume = Float(startVolume)
+        activeIsA.toggle()
+        installTimeObserver()
+        player.volume = Float(startVolume)
+        // The next track is already playing on the new active player; only
+        // the state around it needs updating, not a fresh load.
+        catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
+        duration = catalogueDuration
+        position = 0
+        advancingFor = nil
+        prefetchedFor = nil
+        isPlaying = true
+        isLoading = false
+        applyLoudness(for: nextTrack)
+        loadArtwork(for: nextTrack)
+        loadAnimatedArtwork(for: nextTrack)
+        publishNowPlaying(reloadWidget: true)
+        saveLastPlayed()
+        if index + 1 < queue.count, let nid = queue[index + 1].videoId {
+            API.shared.prepare(videoId: nid)
+        }
+    }
+
     private func loadCurrent(autoplay: Bool) {
+        cancelCrossfade()
         guard let track = current else { return }
         guard let videoId = track.videoId else {
             // A track with no audio id can never play: move on instead of
@@ -644,6 +751,11 @@ final class Player {
     }
 
     private func advanceAfterEnd() {
+        // The recommender only learns from events: a finished play is a
+        // complete (+1), sent the moment the track ends.
+        if let t = current {
+            API.shared.markPlayed(t, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000))
+        }
         // One advance per track end (web: _advancedFor). The clock and the
         // end notification both call this; without the guard the queue can
         // skip two tracks at once and land on a cold resolve.
@@ -692,6 +804,7 @@ final class Player {
     /// only (never above unity), so nothing clips; a track that has not been
     /// measured yet simply plays at its own level.
     private func applyLoudness(for track: Track) {
+        guard normaliseOn else { return }
         loudnessToken += 1
         let token = loudnessToken
         guard let videoId = track.videoId else { return }
@@ -760,9 +873,10 @@ final class Player {
     // MARK: - Clock
 
     private func installTimeObserver() {
-        if let timeObserver {
-            player.removeTimeObserver(timeObserver)
+        if let timeObserver, let owner = timeObserverPlayer {
+            owner.removeTimeObserver(timeObserver)
         }
+        timeObserverPlayer = player
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
@@ -775,13 +889,20 @@ final class Player {
                     self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
-                if endAt > 5, self.position >= endAt - 0.5, self.isPlaying {
+                if !self.isCrossfading, endAt > 5, self.position >= endAt - 0.5, self.isPlaying {
                     self.advanceAfterEnd()
+                }
+                // Web crossfade: the next track starts on the second element
+                // fade-seconds before this one ends, and the two volumes swap.
+                if !self.isCrossfading, self.crossfadeSeconds > 0, endAt > self.crossfadeSeconds + 5,
+                   self.position >= endAt - self.crossfadeSeconds, self.isPlaying,
+                   self.index + 1 < self.queue.count {
+                    self.beginCrossfade()
                 }
                 // Web prefetches the next file at dur-30 and tops the queue
                 // up before it runs out, so the next song is already on the
                 // server instead of starting a cold resolve at the last second.
-                if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                if !self.lowDataOn, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid) }
@@ -850,7 +971,7 @@ final class Player {
         let token = artworkToken
         Task { [weak self] in
             var image: UIImage?
-            for url in [track.artURL(size: 1280),
+            for url in [track.artURL(size: lowDataOn ? 320 : 1280),
                         track.thumbnailHD.flatMap(URL.init(string:)),
                         track.thumbnail.flatMap(URL.init(string:))] {
                 if let u = url, let found = await ImageStore.shared.image(for: u) { image = found; break }
@@ -889,7 +1010,7 @@ final class Player {
                 API.artURL(src: $0.absoluteString, size: 1280)
             }
             var preview = await ImageStore.shared.image(for: posterURL)
-            if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: 1280)) }
+            if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280)) }
             if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
             if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
             guard let self, token == self.motionToken, self.current?.id == track.id else { return }

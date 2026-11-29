@@ -7,7 +7,7 @@ import Observation
 final class Navigation {
     static let shared = Navigation()
 
-    enum Tab: Hashable { case home, search, library }
+    enum Tab: Hashable { case home, discover, search, library, you }
 
     var tab: Tab = .home
     var query = ""

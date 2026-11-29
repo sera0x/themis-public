@@ -157,11 +157,27 @@ struct PlaylistSummary: Identifiable, Codable, Hashable {
     }
 }
 
+/// The server sends follows as objects ({"name": ...}); older payloads
+/// sent plain strings. Accept both, so a follow can never break the library.
+struct FollowSummary: Codable, Hashable {
+    let name: String
+    init(name: String) { self.name = name }
+    init(from decoder: Decoder) throws {
+        if let c = try? decoder.singleValueContainer(), let s = try? c.decode(String.self) {
+            name = s
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    }
+    enum CodingKeys: String, CodingKey { case name }
+}
+
 struct LibraryPayload: Codable {
     let liked: PlaylistSummary?
     let playlists: [PlaylistSummary]
     let shared: [PlaylistSummary]
-    let follows: [String]
+    let follows: [FollowSummary]
 
     enum CodingKeys: String, CodingKey { case liked, playlists, shared, follows }
 
@@ -170,7 +186,7 @@ struct LibraryPayload: Codable {
         liked = try c.decodeIfPresent(PlaylistSummary.self, forKey: .liked)
         playlists = (try c.decodeIfPresent([PlaylistSummary].self, forKey: .playlists)) ?? []
         shared = (try c.decodeIfPresent([PlaylistSummary].self, forKey: .shared)) ?? []
-        follows = (try c.decodeIfPresent([String].self, forKey: .follows)) ?? []
+        follows = (try? c.decodeIfPresent([FollowSummary].self, forKey: .follows)) ?? (try? c.decodeIfPresent([String].self, forKey: .follows))?.map { FollowSummary(name: $0) } ?? []
     }
 }
 
@@ -461,5 +477,180 @@ struct DeezerSearchPayload: Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         results = (try c.decodeIfPresent([DeezerResult].self, forKey: .results)) ?? []
+    }
+}
+
+// MARK: - Stage 4: Spotify placements
+
+struct SmartList: Codable, Identifiable, Hashable {
+    let key: String
+    let name: String
+    let sub: String?
+    let count: Int
+    let cover: String?
+    var id: String { key }
+    enum CodingKeys: String, CodingKey { case key, name, sub, count, cover }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try c.decodeIfPresent(String.self, forKey: .key)) ?? ""
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? "Smart playlist"
+        sub = try c.decodeIfPresent(String.self, forKey: .sub)
+        count = (try c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+    }
+}
+
+struct SmartPayload: Codable {
+    let key: String
+    let name: String
+    let sub: String?
+    let count: Int
+    let items: [Track]
+    let cover: String?
+    enum CodingKeys: String, CodingKey { case key, name, sub, count, items, cover }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try c.decodeIfPresent(String.self, forKey: .key)) ?? ""
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? "Smart playlist"
+        sub = try c.decodeIfPresent(String.self, forKey: .sub)
+        count = (try c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+    }
+}
+
+struct WrappedArtist: Codable, Hashable {
+    let name: String
+    let plays: Int
+    let minutes: Int
+    let thumbnail: String?
+    enum CodingKeys: String, CodingKey { case name, plays, minutes, thumbnail }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+        minutes = (try c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 0
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+    }
+}
+
+struct WrappedGenre: Codable, Hashable {
+    let family: String
+    let label: String
+    let plays: Int
+    enum CodingKeys: String, CodingKey { case family, label, plays }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        family = (try c.decodeIfPresent(String.self, forKey: .family)) ?? ""
+        label = (try c.decodeIfPresent(String.self, forKey: .label)) ?? family
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+    }
+}
+
+struct BusiestDay: Codable {
+    let date: String
+    let plays: Int
+    enum CodingKeys: String, CodingKey { case date, plays }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = (try c.decodeIfPresent(String.self, forKey: .date)) ?? ""
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+    }
+}
+
+struct WrappedPayload: Codable {
+    let days: Int
+    let plays: Int
+    let minutes: Int
+    let uniqueTracks: Int
+    let uniqueArtists: Int
+    let topArtists: [WrappedArtist]
+    let topTracks: [Track]
+    let topGenres: [WrappedGenre]
+    let busiestDay: BusiestDay?
+    enum CodingKeys: String, CodingKey {
+        case days, plays, minutes
+        case uniqueTracks = "unique_tracks"
+        case uniqueArtists = "unique_artists"
+        case topArtists = "top_artists"
+        case topTracks = "top_tracks"
+        case topGenres = "top_genres"
+        case busiestDay = "busiest_day"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        days = (try c.decodeIfPresent(Int.self, forKey: .days)) ?? 0
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+        minutes = (try c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 0
+        uniqueTracks = (try c.decodeIfPresent(Int.self, forKey: .uniqueTracks)) ?? 0
+        uniqueArtists = (try c.decodeIfPresent(Int.self, forKey: .uniqueArtists)) ?? 0
+        topArtists = (try c.decodeIfPresent([WrappedArtist].self, forKey: .topArtists)) ?? []
+        topTracks = (try c.decodeIfPresent([Track].self, forKey: .topTracks)) ?? []
+        topGenres = (try c.decodeIfPresent([WrappedGenre].self, forKey: .topGenres)) ?? []
+        busiestDay = try c.decodeIfPresent(BusiestDay.self, forKey: .busiestDay)
+    }
+}
+
+struct HistoryTrack: Codable {
+    let track: Track
+    let plays: Int
+    enum CodingKeys: String, CodingKey { case track, plays }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        track = try c.decode(Track.self, forKey: .track)
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 1
+    }
+}
+
+struct HistoryDay: Codable {
+    let date: String
+    let plays: Int
+    let ms: Int
+    let tracks: [HistoryTrack]
+    let artists: [String]
+    enum CodingKeys: String, CodingKey { case date, plays, ms, tracks, artists }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = (try c.decodeIfPresent(String.self, forKey: .date)) ?? ""
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+        ms = (try c.decodeIfPresent(Int.self, forKey: .ms)) ?? 0
+        tracks = (try c.decodeIfPresent([HistoryTrack].self, forKey: .tracks)) ?? []
+        artists = (try c.decodeIfPresent([String].self, forKey: .artists)) ?? []
+    }
+}
+
+struct FeedStats: Codable {
+    var tracks: Int
+    var plays: Int
+    var artists: Int
+    init(tracks: Int = 0, plays: Int = 0, artists: Int = 0) {
+        self.tracks = tracks; self.plays = plays; self.artists = artists
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tracks = (try c.decodeIfPresent(Int.self, forKey: .tracks)) ?? 0
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+        artists = (try c.decodeIfPresent(Int.self, forKey: .artists)) ?? 0
+    }
+    enum CodingKeys: String, CodingKey { case tracks, plays, artists }
+}
+
+struct FeedStatsPayload: Codable {
+    let stats: FeedStats?
+    enum CodingKeys: String, CodingKey { case stats }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stats = try c.decodeIfPresent(FeedStats.self, forKey: .stats)
+    }
+}
+
+struct LastfmStatus: Codable {
+    let configured: Bool
+    let connected: Bool
+    enum CodingKeys: String, CodingKey { case configured, connected }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        configured = (try c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
+        connected = (try c.decodeIfPresent(Bool.self, forKey: .connected)) ?? false
     }
 }
