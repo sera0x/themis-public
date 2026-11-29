@@ -6,6 +6,7 @@ struct NowPlayingView: View {
     @State private var wash: Color?
     @State private var scrubbing: Double?
     @State private var showQueue = false
+    @State private var showLyrics = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
 
@@ -100,7 +101,7 @@ struct NowPlayingView: View {
             Spacer()
 
             VStack(spacing: 3) {
-                Text(player.isLoading ? "LOADING" : "PLAYING")
+                Text(player.isLoading ? "LOADING" : "NOW PLAYING")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(1.6)
                     .foregroundStyle(Theme.dim)
