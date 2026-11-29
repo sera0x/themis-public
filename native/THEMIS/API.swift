@@ -474,12 +474,19 @@ final class API: @unchecked Sendable {
     /// the first tracks of every painted list, which is why its first tap is
     /// instant and the app's was not.
     func warm(_ track: Track) {
-        guard let id = track.videoId, !DownloadStore.shared.isDownloaded(id) else { return }
+        guard let id = track.videoId else { return }
         warmLock.lock()
         let isNew = warmed.insert(id).inserted
         if warmed.count > 400 { warmed.removeAll() }
         warmLock.unlock()
-        if isNew { prepare(videoId: id) }
+        guard isNew else { return }
+        // DownloadStore is @MainActor, so the downloaded check hops there;
+        // warm() itself stays callable from any thread.
+        Task { @MainActor in
+            if !DownloadStore.shared.isDownloaded(id) {
+                self.prepare(videoId: id)
+            }
+        }
     }
 
     /// The web's artist page data: image plus the whole discography.
