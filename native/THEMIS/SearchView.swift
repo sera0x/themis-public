@@ -21,7 +21,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $nav.searchPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if searching && results.isEmpty {

@@ -11,6 +11,10 @@ final class Navigation {
 
     var tab: Tab = .home
     var query = ""
+    /// The Search tab's navigation path. The search field only shows on the
+    /// Search page itself (the root); once an artist or album page is pushed
+    /// on top of it, the field hides.
+    var searchPath = NavigationPath()
     var showSettings = false
     /// Bumped when settings closes, so Library picks up imports and likes.
     var libraryVersion = 0
@@ -27,11 +31,12 @@ struct GlassTopBar: View {
 
     // The web's top nav at phone width is a plain row, not a capsule:
     // a 32px gear circle on the left, the avatar on the right, and the
-    // search field only on the Search tab (below 899px it is hidden on
-    // every other tab). The gradient scrim behind it is TopScrim.
+    // search field only on the Search page itself — not on an artist or
+    // album page opened from the search results, and not on any other tab.
+    // The gradient scrim behind it is TopScrim.
     var body: some View {
         HStack(spacing: 8) {
-            if nav.tab == .search {
+            if nav.tab == .search && nav.searchPath.isEmpty {
                 searchField
             } else {
                 Button {
