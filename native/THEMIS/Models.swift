@@ -58,6 +58,16 @@ struct Track: Identifiable, Codable, Hashable {
         return API.artURL(videoId: videoId, size: size)
     }
 
+    /// Covers to try when the server's /artwork has none for this video.
+    var artFallbacks: [URL?] {
+        var list: [URL?] = [thumbnailHD.flatMap(URL.init(string:)),
+                            thumbnail.flatMap(URL.init(string:))]
+        if let videoId, !videoId.isEmpty {
+            list.append(URL(string: "https://i.ytimg.com/vi/\(videoId)/mqdefault.jpg"))
+        }
+        return list
+    }
+
     var isPlayable: Bool { !(videoId ?? "").isEmpty }
 }
 
@@ -653,4 +663,71 @@ struct LastfmStatus: Codable {
         configured = (try c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
         connected = (try c.decodeIfPresent(Bool.self, forKey: .connected)) ?? false
     }
+}
+
+
+// MARK: - Artist discography (the web's `/artist?name=` payload)
+
+/// One album, single or EP on an artist page. Every field but the name is
+/// optional because the web treats them that way (`rel.year ? ... : ''`).
+struct Release: Identifiable, Hashable, Decodable {
+    let name: String
+    let type: String
+    let year: Int?
+    let count: Int?
+    let cover: URL?
+    let items: [Track]
+
+    var id: String { "\(type)|\(name)|\(year ?? 0)" }
+    var isAlbum: Bool { type == "Album" }
+    var subtitle: String {
+        var parts = [type.isEmpty ? "Album" : type]
+        if let year { parts.append(String(year)) }
+        if let count { parts.append("\(count)") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func == (a: Release, b: Release) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+
+    private enum Keys: String, CodingKey { case name, type, year, count, cover, items }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: .name)
+        type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? "Album"
+        year = Self.flexibleInt(c, .year)
+        count = Self.flexibleInt(c, .count)
+        cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0 }.flatMap(URL.init(string:))
+        items = (try? c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+    }
+
+    private static func flexibleInt(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> Int? {
+        if let i = try? c.decodeIfPresent(Int.self, forKey: key) { return i }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
+        return nil
+    }
+}
+
+struct ArtistDetail: Decodable {
+    let image: URL?
+    let releases: [Release]
+
+    private enum Keys: String, CodingKey { case image, releases }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        image = (try? c.decodeIfPresent(String.self, forKey: .image)).flatMap { $0 }.flatMap(URL.init(string:))
+        // One malformed release must not hide the rest of the discography.
+        var list: [Release] = []
+        if var arr = try? c.nestedUnkeyedContainer(forKey: .releases) {
+            while !arr.isAtEnd {
+                if let rel = try? arr.decode(Release.self) { list.append(rel) }
+                else { _ = try? arr.decode(Skip.self) }
+            }
+        }
+        releases = list
+    }
+
+    private struct Skip: Decodable {}
 }

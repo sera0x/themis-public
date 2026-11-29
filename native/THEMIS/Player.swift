@@ -546,7 +546,7 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
-            API.shared.prepare(videoId: nid)
+            API.shared.prepare(videoId: nid, download: true)
         }
     }
 
@@ -601,7 +601,7 @@ final class Player {
         for ahead in 1...3 where index + ahead < queue.count {
             if let nextId = queue[index + ahead].videoId,
                !DownloadStore.shared.isDownloaded(nextId) {
-                API.shared.prepare(videoId: nextId)
+                API.shared.prepare(videoId: nextId, download: true)
             }
         }
         // A single-track play only tops the queue up with radio after the
@@ -905,7 +905,7 @@ final class Player {
                 if !self.lowDataOn, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
-                        if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid) }
+                        if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid, download: true) }
                     } else if let seed = self.current?.videoId {
                         self.topUpRadio(seed: seed)
                     }

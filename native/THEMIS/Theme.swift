@@ -63,7 +63,7 @@ struct TrackCard: View {
     var body: some View {
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
-                Artwork(url: track.artURL(size: 640))
+                Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks)
                     .frame(width: width, height: width)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(track.title)
@@ -79,6 +79,7 @@ struct TrackCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onAppear { API.shared.warm(track) }
     }
 }
 
@@ -96,7 +97,7 @@ struct TrackRow: View {
         HStack(spacing: 6) {
             Button(action: onPlay) {
                 HStack(spacing: 12) {
-                    Artwork(url: track.artURL(size: 240))
+                    Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
@@ -143,6 +144,8 @@ struct TrackRow: View {
             .accessibilityLabel("More options")
         }
         .contextMenu { TrackMenu(track: track) }
+        .swipeToQueue(track)
+        .onAppear { API.shared.warm(track) }
     }
 
     static func clock(_ seconds: Double) -> String {

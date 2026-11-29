@@ -1306,10 +1306,11 @@ struct WebIcon: View {
     let name: WebIconName
     var size: CGFloat = 20
     var body: some View {
-        ZStack {
+        let width = size * WebIconPaths.strokeRatio(name)
+        return ZStack {
             WebIconShape(name: name, kind: .fill).fill(style: FillStyle(eoFill: true))
             WebIconShape(name: name, kind: .stroke)
-                .stroke(style: StrokeStyle(lineWidth: max(1, size * WebIconPaths.strokeRatio(name)), lineCap: .round, lineJoin: .round))
+                .stroke(style: StrokeStyle(lineWidth: max(1, width), lineCap: .round, lineJoin: .round))
         }
         .frame(width: size, height: size)
     }

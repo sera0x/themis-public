@@ -54,6 +54,9 @@ final class ImageStore: @unchecked Sendable {
 /// arrives and never shows a spinner over a track.
 struct Artwork: View {
     let url: URL?
+    /// Tried in order when `url` fails: the server's /artwork 404s for some
+    /// videos, which left a flat black square instead of the cover.
+    var fallbacks: [URL?] = []
     @State private var image: UIImage?
 
     var body: some View {
@@ -63,12 +66,17 @@ struct Artwork: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .transition(.opacity)
             }
         }
         .clipped()
         .task(id: url) {
-            let loaded = await ImageStore.shared.image(for: url)
-            if !Task.isCancelled { image = loaded }
+            var loaded: UIImage?
+            for candidate in [url] + fallbacks {
+                if Task.isCancelled { return }
+                if let found = await ImageStore.shared.image(for: candidate) { loaded = found; break }
+            }
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.26)) { image = loaded } }
         }
     }
 }

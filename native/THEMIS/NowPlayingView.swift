@@ -49,8 +49,9 @@ struct NowPlayingView: View {
                         WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 22)
                             .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : Color.white.opacity(0.62))
                             .frame(width: 44, height: 44)
+                            .heartPop(track.map { library.isLiked($0) } == true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScale())
                     .accessibilityLabel("Like")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,7 +208,7 @@ struct NowPlayingView: View {
                 }
                 .frame(width: 46, height: 46)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.9))
             .accessibilityLabel("Shuffle")
             Spacer()
             Button { player.previous() } label: {
@@ -215,7 +216,7 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.9))
             Spacer()
             Button { player.toggle() } label: {
                 ZStack {
@@ -227,14 +228,14 @@ struct NowPlayingView: View {
                 .scaleEffect(player.isPlaying ? 1.0 : 0.96)
                 .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.9))
             Spacer()
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 26)
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.9))
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
@@ -248,7 +249,7 @@ struct NowPlayingView: View {
                 }
                 .frame(width: 46, height: 46)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.9))
             .accessibilityLabel("Repeat")
         }
         .tint(.white)

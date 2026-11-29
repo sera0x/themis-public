@@ -440,19 +440,51 @@ final class API: @unchecked Sendable {
         return factor
     }
 
-    /// Ask the server to fetch the next track before the queue gets to it. A
-    /// cold track is a yt-dlp resolve plus a download on one core, so starting
-    /// that during the current song removes the wait at the next one.
-    func prepare(videoId: String) {
+    /// Ask the server to resolve a track before anyone taps it. This is resolve
+    /// only by default, exactly like the web's `warmSlot(t, false)`: the web
+    /// dropped background downloads because on the one-core server a download
+    /// of a track nobody asked for starves the stream that is playing.
+    func prepare(videoId: String, download: Bool = false) {
         var components = URLComponents(url: Self.base.appendingPathComponent("audio/prepare"),
                                        resolvingAgainstBaseURL: false)
-        components?.queryItems = [
+        var items = [
             URLQueryItem(name: "video_id", value: videoId),
-            URLQueryItem(name: "download", value: "1"),
             URLQueryItem(name: "kind", value: "m4a"),
         ]
+        if download { items.append(URLQueryItem(name: "download", value: "1")) }
+        components?.queryItems = items
         guard let url = components?.url else { return }
-        session.dataTask(with: url) { _, _, _ in }.resume()
+        session.dataTask(with: url) { [weak self] _, response, error in
+            // A failed warm is forgotten so the next appearance retries it,
+            // instead of leaving that track cold for the whole session.
+            let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if error != nil || !ok { self?.forgetWarm(videoId) }
+        }.resume()
+    }
+
+    private let warmLock = NSLock()
+    private var warmed = Set<String>()
+
+    private func forgetWarm(_ videoId: String) {
+        warmLock.lock(); warmed.remove(videoId); warmLock.unlock()
+    }
+
+    /// Warm a track the user can see and may tap next (a row or card that has
+    /// just appeared). Once per track per session; the web does the same for
+    /// the first tracks of every painted list, which is why its first tap is
+    /// instant and the app's was not.
+    func warm(_ track: Track) {
+        guard let id = track.videoId, !DownloadStore.shared.isDownloaded(id) else { return }
+        warmLock.lock()
+        let isNew = warmed.insert(id).inserted
+        if warmed.count > 400 { warmed.removeAll() }
+        warmLock.unlock()
+        if isNew { prepare(videoId: id) }
+    }
+
+    /// The web's artist page data: image plus the whole discography.
+    func artist(_ name: String) async throws -> ArtistDetail {
+        try await get("artist", query: [URLQueryItem(name: "name", value: name)])
     }
 
     func markPlayed(_ track: Track, msPlayed: Int) {

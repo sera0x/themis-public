@@ -1,6 +1,6 @@
 {
   "name": "themis-mobile",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "private": true,
   "description": "Native iOS and Android shell around the THEMIS web app",
   "scripts": {

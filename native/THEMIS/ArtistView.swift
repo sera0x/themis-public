@@ -21,8 +21,11 @@ struct ArtistView: View {
     @State private var showNowPlaying = false
     @State private var making = false
     @State private var notice: String?
+    @State private var releases: [Release] = []
+    @State private var heroImage: URL?
+    @State private var openRelease: Release?
 
-    private var artURL: URL? { tracks.first?.artURL(size: 1280) }
+    private var artURL: URL? { heroImage ?? tracks.first?.artURL(size: 1280) }
 
     var body: some View {
         ScrollView {
@@ -49,6 +52,10 @@ struct ArtistView: View {
                         }
                         .contextMenu { TrackMenu(track: track) }
                     }
+                    // Two shelves, the way the web (and Spotify / Apple Music)
+                    // split a discography.
+                    ReleaseShelf(title: "Albums", releases: releases.filter(\.isAlbum), open: { openRelease = $0 })
+                    ReleaseShelf(title: "Singles & EPs", releases: releases.filter { !$0.isAlbum }, open: { openRelease = $0 })
                 }
             }
             .padding(.bottom, 90)
@@ -60,7 +67,17 @@ struct ArtistView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
+        .navigationDestination(item: $openRelease) { rel in
+            ReleaseView(release: rel, artistTracks: tracks)
+        }
         .task { if tracks.isEmpty { await load() } }
+        .task { await loadDiscography() }
+    }
+
+    private func loadDiscography() async {
+        guard releases.isEmpty, let detail = try? await API.shared.artist(name) else { return }
+        releases = detail.releases
+        heroImage = detail.image
     }
 
     private var header: some View {
@@ -257,5 +274,138 @@ private struct ArtistRow: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 6)
+    }
+}
+
+
+/// A horizontal shelf of albums or singles under an artist's songs.
+private struct ReleaseShelf: View {
+    let title: String
+    let releases: [Release]
+    var open: (Release) -> Void
+
+    var body: some View {
+        if !releases.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 18.4, weight: .bold))
+                    .tracking(-0.7)
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 13) {
+                        ForEach(releases) { rel in
+                            Button { open(rel) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Artwork(url: rel.cover)
+                                        .frame(width: 148, height: 148)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    Text(rel.name)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text(rel.subtitle)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.dim)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 148, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressScale(scale: 0.96))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.top, 26)
+        }
+    }
+}
+
+/// One album / single / EP: cover, Play + Shuffle, and its songs. Falls back
+/// to the artist's songs from that album when the server sent no item list,
+/// like the web's `rel.items || catalog`.
+struct ReleaseView: View {
+    let release: Release
+    let artistTracks: [Track]
+
+    @State private var player = Player.shared
+    @State private var showNowPlaying = false
+
+    private var songs: [Track] {
+        let own = release.items.filter(\.isPlayable)
+        if !own.isEmpty { return own }
+        return artistTracks.filter { ($0.album ?? "").lowercased() == release.name.lowercased() }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 14) {
+                    Artwork(url: release.cover)
+                        .frame(width: 220, height: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.top, 12)
+                    VStack(spacing: 4) {
+                        Text(release.name)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.center)
+                        Text(release.subtitle)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    HStack(spacing: 12) {
+                        Button {
+                            guard !songs.isEmpty else { return }
+                            player.play(songs, startAt: 0); showNowPlaying = true
+                        } label: {
+                            Text("Play").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(Color.white, in: Capsule())
+                        }
+                        Button {
+                            guard !songs.isEmpty else { return }
+                            player.play(songs.shuffled(), startAt: 0); showNowPlaying = true
+                        } label: {
+                            Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(Theme.surfaceHi, in: Capsule())
+                        }
+                    }
+                    .buttonStyle(PressScale(scale: 0.96))
+                    .disabled(songs.isEmpty)
+                    .opacity(songs.isEmpty ? 0.4 : 1)
+                    .padding(.horizontal, 18)
+                }
+                .frame(maxWidth: .infinity)
+
+                if songs.isEmpty {
+                    Text("No songs listed for this release.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 18).padding(.top, 24)
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { offset, track in
+                        TrackRow(track: track, playing: player.current?.id == track.id) {
+                            player.play(songs, startAt: offset); showNowPlaying = true
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.top, 18)
+                }
+            }
+            .padding(.bottom, 90)
+        }
+        .scrollIndicators(.hidden)
+        .screenBackground()
+        .navigationTitle(release.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
     }
 }

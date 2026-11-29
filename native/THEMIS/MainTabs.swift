@@ -30,6 +30,7 @@ struct MainTabs: View {
                     .tag(Navigation.Tab.you)
             }
             .toolbar(.hidden, for: .tabBar)
+            .viewEnter(on: nav.tab)
 
             // The web's floating glass bar: it covers the page rather than
             // pushing it down, and every tab shares the same search text.
