@@ -170,11 +170,12 @@ struct TasteMatchView: View {
         }
         .preferredColorScheme(.dark)
         .task {
+            // Always load the viewer's own code, even when the screen opened
+            // from a friend's link, so they can send one back.
+            await loadLink()
             if let initialCode, !initialCode.isEmpty {
                 codeInput = initialCode
                 await compare(initialCode)
-            } else {
-                await loadLink()
             }
         }
     }

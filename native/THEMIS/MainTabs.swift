@@ -70,6 +70,7 @@ struct MainTabs: View {
         }
         .sheet(item: $tasteCode) { ref in
             TasteMatchView(initialCode: ref.value)
+                .preferredColorScheme(.dark)
         }
         .sheet(item: $collabCode) { ref in
             CollabJoinView(initialCode: ref.value) { playlist in
