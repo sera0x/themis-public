@@ -130,8 +130,7 @@ struct ArtistView: View {
                             player.play(tracks, startAt: offset)
                             showNowPlaying = true
                         }
-                        .contextMenu { TrackMenu(track: track) }
-                    }
+                                    }
                     // The shelves sit right after the top ten, the way the
                     // web lays them out — not buried under the whole list.
                     ReleaseShelf(title: "Albums", releases: releases.filter(\.isAlbum), open: { openRelease = $0 })
@@ -144,8 +143,7 @@ struct ArtistView: View {
                                 player.play(tracks, startAt: offset + 10)
                                 showNowPlaying = true
                             }
-                            .contextMenu { TrackMenu(track: track) }
-                        }
+                                            }
                     }
                     if !similar.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {

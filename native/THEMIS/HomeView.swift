@@ -69,7 +69,6 @@ struct HomeView: View {
                                             TrackCard(track: track, width: cardWidth) {
                                                 player.play(shelf.items, startAt: offset)
                                             }
-                                            .contextMenu { TrackMenu(track: track) }
                                         }
                                     }
                                     .padding(.horizontal, 16)

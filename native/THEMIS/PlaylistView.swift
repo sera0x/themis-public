@@ -306,6 +306,5 @@ struct PlaylistRow: View {
             .accessibilityLabel("More options")
             .padding(.trailing, 12)
         }
-        .contextMenu { TrackMenu(track: track) }
     }
 }

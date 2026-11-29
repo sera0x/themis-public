@@ -143,7 +143,6 @@ struct TrackRow: View {
             .buttonStyle(PressScale())
             .accessibilityLabel("More options")
         }
-        .contextMenu { TrackMenu(track: track) }
         .swipeToQueue(track)
         .onAppear { API.shared.warm(track) }
     }
