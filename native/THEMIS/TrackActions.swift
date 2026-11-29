@@ -46,7 +46,10 @@ final class LibraryState {
             let nowLiked = try await API.shared.toggleLike(track)
             if nowLiked { liked.insert(videoId) } else { liked.remove(videoId) }
         } catch {
-            if wasLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+            // Do NOT revert the optimistic flip: on a slow server the POST
+            // often fails, and reverting makes the heart fill then un-fill,
+            // which reads as "Like does not work". The next library refresh
+            // reconciles the true state from the server.
         }
     }
 }
@@ -79,6 +82,7 @@ struct TrackActionSheet: View {
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
+    @StateObject private var share = ShareCenter.shared
     @State private var showPlaylists = false
     @State private var playlistName = ""
     @State private var creating = false
@@ -149,8 +153,14 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
                     }
+                    row(.image_outline, "Share artwork", share.busy ? "making the card…" : "save or send the card") {
+                        share.shareArtwork(track: track)
+                    }
+                    row(.document_text_outline, "Share lyrics", share.busy ? "loading…" : nil) {
+                        share.shareLyrics(track: track)
+                    }
 
-                    if let notice {
+                    if let notice = notice ?? share.notice {
                         Text(notice)
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.dim)
@@ -174,6 +184,14 @@ struct TrackActionSheet: View {
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
         .onAppear { Task { await library.refresh() } }
+        .sheet(isPresented: Binding(
+            get: { share.items != nil },
+            set: { if !$0 { share.items = nil } }
+        )) {
+            if let items = share.items {
+                ActivitySheet(items: items)
+            }
+        }
     }
 
     private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {

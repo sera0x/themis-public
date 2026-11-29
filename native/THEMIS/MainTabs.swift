@@ -69,6 +69,9 @@ struct MainTabs: View {
                     Spacer()
                     TrackActionSheet(track: track)
                         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        // The sheet's ScrollView takes all the height it is
+                        // offered, which stretched it to the full screen.
+                        .frame(maxHeight: UIScreen.main.bounds.height * 0.72)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
                 }
@@ -221,7 +224,7 @@ struct CustomTabBar: View {
         HStack(spacing: 2) {
             tab(.home, "Home", filled: .home, outline: .home_outline)
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
-            tab(.search, "Search", filled: .search, outline: .search)
+            tab(.search, "Search", filled: .search_outline, outline: .search_outline)
             tab(.library, "Library", filled: .library, outline: .library_outline)
             tab(.you, "You", filled: .person, outline: .person_outline)
         }
@@ -242,9 +245,15 @@ struct CustomTabBar: View {
 
     private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
         let active = nav.tab == tab
-        return Button { nav.tab = tab } label: {
+        return Button {
+            if active, tab == .search {
+                // Already on Search: pop back to the Search page itself.
+                nav.searchPath = NavigationPath()
+            }
+            nav.tab = tab
+        } label: {
             VStack(spacing: 3) {
-                WebIcon(name: active ? filled : outline, size: 23)
+                WebIcon(name: active ? filled : outline, size: tab == .search ? 26 : 23)
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
             }

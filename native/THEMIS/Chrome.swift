@@ -67,7 +67,7 @@ struct GlassTopBar: View {
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            WebIcon(name: .search_outline, size: 15)
+            WebIcon(name: .search_outline, size: 18)
                 .foregroundStyle(Theme.dim)
             TextField("Search songs, artists, albums", text: $nav.query)
                 .focused($searchFocused)

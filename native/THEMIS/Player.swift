@@ -56,6 +56,11 @@ final class Player {
     private var tickCounter = 0
     private var retryCount = 0
     private var retryTrackId: String?
+    /// Stall detector: the last position that actually advanced, and when.
+    private var lastAdvanceAt = Date()
+    private var lastAdvancePosition = 0.0
+    /// When the player has been waiting for data this long, it is stuck.
+    private var stalledSince: Date?
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
@@ -127,6 +132,15 @@ final class Player {
                 guard let self,
                       let item = note.object as? AVPlayerItem,
                       item === self.player.currentItem else { return }
+                // The stream ended well before the song should: the tailer
+                // gave up on a slow download, so the song was cut short.
+                // Retry it (a fresh resolve restarts the download) instead
+                // of silently moving on as if it had finished.
+                let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : 0
+                if endAt > 30, self.position < endAt * 0.7 {
+                    self.handleFailure(nil)
+                    return
+                }
                 self.advanceAfterEnd()
             }
         }
@@ -911,6 +925,30 @@ final class Player {
                 if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
                    self.player.volume == 0 {
                     self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                }
+                // Stall detector: a first-play stream that cannot keep
+                // up goes silent while the clock runs. If the player is
+                // waiting for data, or the clock has not moved at all,
+                // for 10s while it claims to be playing, retry the track.
+                if self.isPlaying, !self.userStopped {
+                    let waiting = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    if waiting {
+                        if self.stalledSince == nil { self.stalledSince = Date() }
+                    } else {
+                        self.stalledSince = nil
+                    }
+                    if self.position > self.lastAdvancePosition + 0.5 {
+                        self.lastAdvancePosition = self.position
+                        self.lastAdvanceAt = Date()
+                    }
+                    let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > 10 } ?? false)
+                        || Date().timeIntervalSince(self.lastAdvanceAt) > 10
+                    if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {
+                        self.stalledSince = nil
+                        self.lastAdvanceAt = Date()
+                        self.lastAdvancePosition = self.position
+                        self.handleFailure(nil)
+                    }
                 }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
                 if itemDuration.isFinite, itemDuration > 0 {

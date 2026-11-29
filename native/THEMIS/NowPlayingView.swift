@@ -44,6 +44,7 @@ struct NowPlayingView: View {
                     }
                     Spacer(minLength: 0)
                     Button {
+                        Haptics.medium()
                         if let track = track { Task { await library.toggleLike(track) } }
                     } label: {
                         WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 22)
@@ -115,10 +116,10 @@ struct NowPlayingView: View {
                 } label: {
                     WebIcon(name: .ellipsis_horizontal, size: 22)
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .npCircle()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScale(scale: 0.88))
                 .accessibilityLabel("More options")
             }
         }

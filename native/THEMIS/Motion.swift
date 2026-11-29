@@ -9,13 +9,35 @@ import UIKit
 /// All of them stand still when Reduce Motion is on, like the web's
 /// prefers-reduced-motion rules.
 
-/// Press feedback: the control shrinks while the finger is down.
+/// Haptics, one place: a light tap when a control is pressed, so the
+/// app answers the finger even before the screen changes.
+enum Haptics {
+    static func light() {
+        let g = UIImpactFeedbackGenerator(style: .light)
+        g.prepare()
+        g.impactOccurred()
+    }
+    static func medium() {
+        let g = UIImpactFeedbackGenerator(style: .medium)
+        g.prepare()
+        g.impactOccurred()
+    }
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+/// Press feedback: the control shrinks while the finger is down, and gives
+/// a light haptic so the tap is felt instantly.
 struct PressScale: ButtonStyle {
     var scale: CGFloat = 0.86
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { Haptics.light() }
+            }
     }
 }
 
