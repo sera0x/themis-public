@@ -8,7 +8,7 @@ struct DiscoverView: View {
     @State private var nav = Navigation.shared
     @State private var feed: [Track] = []
     @State private var dailyMix: [Track] = []
-    @State private var genres: [String] = []
+    @State private var genres: [GenreBrowseItem] = []
     @State private var loading = true
     @State private var error: String?
 
@@ -66,26 +66,45 @@ struct DiscoverView: View {
                     if !genres.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Browse genres")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                                ForEach(genres, id: \.self) { genre in
+                                .padding(.horizontal, 16)
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                                ForEach(genres, id: \.genre) { item in
                                     Button {
-                                        nav.query = genre
+                                        nav.query = item.genre
                                         nav.tab = .search
                                     } label: {
-                                        Text(genre)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(Theme.text)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(14)
-                                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+                                        HStack(spacing: 10) {
+                                            AsyncImage(url: URL(string: item.cover ?? "")) { phase in
+                                                if let image = phase.image {
+                                                    image.resizable().scaledToFill()
+                                                } else {
+                                                    RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                                }
+                                            }
+                                            .frame(width: 44, height: 44)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(item.genre)
+                                                    .font(.system(size: 13.5, weight: .semibold))
+                                                    .foregroundStyle(Theme.text)
+                                                    .lineLimit(1)
+                                                Text("\(item.count) tracks")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(Color.white.opacity(0.45))
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(9)
+                                        .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 16)
                         }
                     }
 
