@@ -145,15 +145,13 @@ struct ArtistView: View {
                 seen.insert(key)
                 merged.append(track)
             }
-            // Prefer this artist's own recordings when the search also returned
-            // covers or features.
+            // Keep this artist's own recordings. The search also returns
+            // covers, features and same-word songs, and a profile made of
+            // those is not a profile; if there are too few, show the list as
+            // the server ranked it rather than an empty page.
             let target = name.lowercased()
-            merged.sort { a, b in
-                let aHas = a.artist.lowercased().contains(target)
-                let bHas = b.artist.lowercased().contains(target)
-                return aHas && !bHas
-            }
-            tracks = Array(merged.prefix(60))
+            let own = merged.filter { $0.artist.lowercased().contains(target) }
+            tracks = Array((own.count >= 3 ? own : merged).prefix(60))
         } catch {
             self.error = error.localizedDescription
         }
