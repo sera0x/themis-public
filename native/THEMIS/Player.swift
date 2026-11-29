@@ -37,6 +37,22 @@ final class Player {
     /// or the music never comes back on its own.
     private var userStopped = false
     private var extending = false
+    /// Guard so one track end advances the queue exactly once (web's
+    /// _advancedFor). Without it the 0.25s clock and the end notification
+    /// can both fire for the same ending and skip tracks into silence.
+    private var advancingFor: String?
+    /// Last static artwork, re-applied on every publish so a later publish
+    /// can never lose the lock-screen cover.
+    private var lastArtwork: UIImage?
+    /// Next-track prefetch, once per track (web prefetches at dur-30).
+    private var prefetchedFor: String?
+    /// A volume the listener set by hand; the server loudness gain must not
+    /// overwrite it mid-song.
+    private var manualVolume: Float?
+    /// The mini player can ask the full player to open with lyrics or the
+    /// queue already showing, like the web bar's pills do.
+    var presentLyrics = false
+    var presentQueue = false
 
     /// Sleep timer, the same one the web player has: either a countdown that
     /// fades out, or "at the end of this track".
@@ -76,6 +92,7 @@ final class Player {
         activateSession()
         registerRemoteCommands()
         observeSessionEvents()
+        restoreLastPlayed()
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] note in
@@ -428,7 +445,13 @@ final class Player {
     }
 
     private func loadCurrent(autoplay: Bool) {
-        guard let track = current, let videoId = track.videoId else { return }
+        guard let track = current else { return }
+        guard let videoId = track.videoId else {
+            // A track with no audio id can never play: move on instead of
+            // sitting silent on it, exactly like the web's next() does.
+            Task { @MainActor in self.advanceAfterEnd() }
+            return
+        }
         // A downloaded track plays from disk: no CDN, no resolve, no network.
         let localFile = DownloadStore.shared.localURL(videoId)
         let remote = localFile == nil ? API.audioURL(videoId: videoId) : nil
@@ -438,6 +461,7 @@ final class Player {
             retryCount = 0
         }
         lastError = nil
+        advancingFor = nil
         isLoading = true
         position = 0
         duration = Double(track.durationMs ?? 0) / 1000
@@ -446,7 +470,9 @@ final class Player {
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
         let item = AVPlayerItem(url: localFile ?? remote!)
-        item.preferredForwardBufferDuration = 10
+        // The web starts the next song as soon as it can play; waiting for
+        // 10s of buffer first is the silence gap between tracks.
+        item.preferredForwardBufferDuration = 4
         player.volume = 1
         player.replaceCurrentItem(with: item)
         observe(item)
@@ -471,6 +497,9 @@ final class Player {
                 API.shared.prepare(videoId: nextId)
             }
         }
+        // A single-track play only tops the queue up with radio after the
+        // song starts; warm that next file now, not when this one ends.
+        if index + 1 >= queue.count, let seed = track.videoId { topUpRadio(seed: seed) }
         if autoplay {
             userStopped = false
             resumeAfterInterruption = false
@@ -490,6 +519,66 @@ final class Player {
             guard let self else { return }
             if self.player.timeControlStatus != .playing { self.isLoading = true }
         }
+        saveLastPlayed()
+    }
+
+    // MARK: - Last played (the mini player keeps the song that was there
+    // before the app closed, like the web bar does on reload)
+    private static let savedQueueKey = "themis.savedQueue"
+    private static let savedIndexKey = "themis.savedIndex"
+    private static let savedPositionKey = "themis.savedPosition"
+
+    private func saveLastPlayed() {
+        guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
+        let d = UserDefaults.standard
+        d.set(data, forKey: Self.savedQueueKey)
+        d.set(index, forKey: Self.savedIndexKey)
+        d.set(position, forKey: Self.savedPositionKey)
+    }
+
+    private func restoreLastPlayed() {
+        guard API.sessionToken() != nil,
+              let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
+              let saved = try? JSONDecoder().decode([Track].self, from: data),
+              !saved.isEmpty else { return }
+        queue = saved
+        index = min(UserDefaults.standard.integer(forKey: Self.savedIndexKey), saved.count - 1)
+        let savedPosition = UserDefaults.standard.double(forKey: Self.savedPositionKey)
+        loadCurrent(autoplay: false)
+        if savedPosition > 1, savedPosition < duration - 2 {
+            player.seek(to: CMTime(seconds: savedPosition, preferredTimescale: 600))
+            position = savedPosition
+        }
+        publishNowPlaying(reloadWidget: true)
+    }
+
+    func setVolume(_ value: Double) {
+        manualVolume = Float(max(0, min(1, value)))
+        loudnessFactor = manualVolume ?? 1
+        player.volume = loudnessFactor
+    }
+
+    var volume: Double { Double(player.volume) }
+
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        var items = queue
+        let moving = source.map { items[$0] }
+        for i in source.sorted(by: >) { items.remove(at: i) }
+        let dest = max(0, min(destination, items.count))
+        items.insert(contentsOf: moving, at: dest)
+        queue = items
+        if let cur = current, let found = queue.firstIndex(where: { $0.id == cur.id }) { index = found }
+        saveLastPlayed()
+        publishNowPlaying()
+    }
+
+    func removeFromQueue(at offsets: IndexSet) {
+        let cur = current
+        for i in offsets.sorted(by: >) where queue.indices.contains(i) { queue.remove(at: i) }
+        if let cur, let found = queue.firstIndex(where: { $0.id == cur.id }) { index = found }
+        else if !queue.isEmpty { index = min(index, queue.count - 1) }
+        saveLastPlayed()
+        publishNowPlaying()
     }
 
     // MARK: - Sleep timer
@@ -555,6 +644,11 @@ final class Player {
     }
 
     private func advanceAfterEnd() {
+        // One advance per track end (web: _advancedFor). The clock and the
+        // end notification both call this; without the guard the queue can
+        // skip two tracks at once and land on a cold resolve.
+        if let id = current?.id, advancingFor == id { return }
+        advancingFor = current?.id
         if sleepAtTrackEnd {
             pause()
             cancelSleep()
@@ -610,7 +704,7 @@ final class Player {
             }
             guard let self, token == self.loudnessToken, let factor else { return }
             self.loudnessFactor = Float(max(0.25, min(1.0, factor)))
-            self.player.volume = self.loudnessFactor
+            if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
         }
     }
 
@@ -680,15 +774,27 @@ final class Player {
                 if itemDuration.isFinite, itemDuration > 0 {
                     self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
                 }
-                if self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying {
+                let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
+                if endAt > 5, self.position >= endAt - 0.5, self.isPlaying {
                     self.advanceAfterEnd()
+                }
+                // Web prefetches the next file at dur-30 and tops the queue
+                // up before it runs out, so the next song is already on the
+                // server instead of starting a cold resolve at the last second.
+                if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                    self.prefetchedFor = self.current?.id
+                    if self.index + 1 < self.queue.count {
+                        if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid) }
+                    } else if let seed = self.current?.videoId {
+                        self.topUpRadio(seed: seed)
+                    }
                 }
                 if self.player.timeControlStatus == .playing {
                     self.isPlaying = true
                     self.isLoading = false
                 }
                 self.tickCounter += 1
-                if self.tickCounter % 8 == 0 { self.publishNowPlaying() }
+                if self.tickCounter % 8 == 0 { self.publishNowPlaying(); self.saveLastPlayed() }
             }
         }
     }
@@ -726,6 +832,9 @@ final class Player {
         } else {
             info.removeValue(forKey: MPNowPlayingInfoPropertyAssetURL)
         }
+        if let art = lastArtwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -739,10 +848,15 @@ final class Player {
     private func loadArtwork(for track: Track) {
         artworkToken += 1
         let token = artworkToken
-        guard let url = track.artURL(size: 1280) else { return }
         Task { [weak self] in
-            guard let image = await ImageStore.shared.image(for: url) else { return }
-            guard let self, token == self.artworkToken else { return }
+            var image: UIImage?
+            for url in [track.artURL(size: 1280),
+                        track.thumbnailHD.flatMap(URL.init(string:)),
+                        track.thumbnail.flatMap(URL.init(string:))] {
+                if let u = url, let found = await ImageStore.shared.image(for: u) { image = found; break }
+            }
+            guard let image, let self, token == self.artworkToken else { return }
+            self.lastArtwork = image
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -776,17 +890,20 @@ final class Player {
             }
             var preview = await ImageStore.shared.image(for: posterURL)
             if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: 1280)) }
+            if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
+            if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
             guard let self, token == self.motionToken, self.current?.id == track.id else { return }
+            if let preview { self.lastArtwork = preview }
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             if let preview {
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: preview.size) { _ in preview }
+                let artwork = MPMediaItemAnimatedArtwork(
+                    artworkID: key,
+                    previewImageRequestHandler: { _ in preview },
+                    videoAssetFileURLRequestHandler: { _ in local }
+                )
+                info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
             }
-            let artwork = MPMediaItemAnimatedArtwork(
-                artworkID: key,
-                previewImageRequestHandler: { _ in preview },
-                videoAssetFileURLRequestHandler: { _ in local }
-            )
-            info["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             if let preview { NowPlayingStore.publishArtwork(preview) }
         }

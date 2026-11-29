@@ -10,6 +10,8 @@ struct SearchView: View {
     @State private var searching = false
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    @State private var genres: [String] = []
+    @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "themis.recentSearches") ?? []
 
     private var artistName: String? {
         guard let name = seed?.artist, !name.isEmpty else { return nil }
@@ -49,21 +51,75 @@ struct SearchView: View {
             // Search lives in the floating glass bar, so the tab is only the
             // results list. Nothing repeats the field or eats a nav bar.
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
+            .task { await loadGenres() }
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
+    // Web's empty search: recent searches, then a genre browse grid.
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(nav.query.isEmpty ? "Search your library" : "Nothing found for “\(nav.query)”")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.text)
-            Text("Try an artist, a song or an album.")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.dim)
+        VStack(alignment: .leading, spacing: 18) {
+            if nav.query.isEmpty {
+                if !recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Recent searches")
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(1.1)
+                            .foregroundStyle(Theme.dim)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(recent, id: \.self) { item in
+                                    Button { nav.query = item } label: {
+                                        Text(item)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(Theme.text)
+                                            .padding(.horizontal, 12).padding(.vertical, 8)
+                                            .background(Theme.surface, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !genres.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Browse genres")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            ForEach(genres, id: \.self) { genre in
+                                Button { nav.query = genre } label: {
+                                    Text(genre)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(14)
+                                        .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Nothing found for “\(nav.query)”")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Try an artist, a song or an album.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
         }
         .padding(.horizontal, 18)
         .padding(.top, 26)
+    }
+
+    private func loadGenres() async {
+        guard genres.isEmpty else { return }
+        if let items = try? await API.shared.genres() { genres = items }
     }
 
     @ViewBuilder
@@ -130,6 +186,10 @@ struct SearchView: View {
             similar = payload.similar
             artistTracks = payload.artistTracks
             seed = payload.seed
+            if !recent.contains(text) {
+                recent = [text] + recent.prefix(7)
+                UserDefaults.standard.set(recent, forKey: "themis.recentSearches")
+            }
         } catch {
             self.error = error.localizedDescription
         }

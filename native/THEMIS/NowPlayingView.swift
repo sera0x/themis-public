@@ -22,10 +22,27 @@ struct NowPlayingView: View {
 
                 // The moving cover sits on the still, with a one-tap badge to
                 // turn it off; the still is now a full 1280 px render.
-                NowPlayingArtwork(track: track, size: 296, color: $wash)
-                    .padding(.horizontal, 32)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
-                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
+                if showLyrics {
+                    // Web keeps lyrics inside the player sheet (np-lyrics),
+                    // not in a separate popup: the cover swaps for the words.
+                    LyricsPanel(track: track)
+                        .frame(height: 312)
+                        .padding(.horizontal, 32)
+                        .transition(.opacity)
+                } else {
+                    NowPlayingArtwork(track: track, size: 312, color: $wash)
+                        .padding(.horizontal, 32)
+                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
+                        .gesture(
+                            DragGesture(minimumDistance: 30)
+                                .onEnded { g in
+                                    if g.translation.width < -60 { player.next() }
+                                    else if g.translation.width > 60 { player.previous() }
+                                    else if g.translation.height > 60 { dismiss() }
+                                }
+                        )
+                }
 
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -41,8 +58,7 @@ struct NowPlayingView: View {
                                     .font(.system(size: 16))
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
+                                WebIcon(name: .chevron_forward, size: 11)
                                     .foregroundStyle(Theme.dim)
                             }
                         }
@@ -53,8 +69,7 @@ struct NowPlayingView: View {
                     Button {
                         if let track = track { Task { await library.toggleLike(track) } }
                     } label: {
-                        Image(systemName: track.map { library.isLiked($0) } == true ? "heart.fill" : "heart")
-                            .font(.system(size: 22))
+                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 24)
                             .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : .white)
                             .frame(width: 44, height: 44)
                     }
@@ -63,11 +78,11 @@ struct NowPlayingView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 32)
-                .padding(.top, 26)
+                .padding(.top, 16)
 
                 scrubber
                     .padding(.horizontal, 30)
-                    .padding(.top, 16)
+                    .padding(.top, 14)
 
                 controls
                     .padding(.top, 6)
@@ -75,15 +90,19 @@ struct NowPlayingView: View {
                 extraRow
 
                 Spacer(minLength: 0)
-                if showQueue { upNext }
             }
             .padding(.bottom, 16)
         }
         .screenBackground()
         .statusBarHidden(false)
-        .sheet(isPresented: $showLyrics) {
-            LyricsSheet(track: track)
-                .preferredColorScheme(.dark)
+        .overlay(alignment: .bottom) {
+            if showQueue {
+                QueuePanel(onClose: { withAnimation { showQueue = false } })
+            }
+        }
+        .onAppear {
+            if player.presentLyrics { showLyrics = true; player.presentLyrics = false }
+            if player.presentQueue { showQueue = true; player.presentQueue = false }
         }
         .task { await library.refresh() }
     }
@@ -91,8 +110,7 @@ struct NowPlayingView: View {
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .semibold))
+                WebIcon(name: .chevron_down, size: 18)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
@@ -100,16 +118,11 @@ struct NowPlayingView: View {
 
             Spacer()
 
-            VStack(spacing: 3) {
-                Text(player.isLoading ? "LOADING" : "NOW PLAYING")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(1.6)
-                    .foregroundStyle(Theme.dim)
-                if player.isLoading || player.isPlaying {
-                    EqBars(color: .white, height: 9)
-                        .opacity(player.isLoading ? 1 : 0.55)
-                }
-            }
+            // Web's top is just the label: no EQ bars under it.
+            Text(player.isLoading ? "LOADING" : "NOW PLAYING")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.6)
+                .foregroundStyle(Theme.dim)
 
             Spacer()
 
@@ -117,9 +130,8 @@ struct NowPlayingView: View {
             // heart, the up-next list and one menu for everything else.
             HStack(spacing: 0) {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
-                    Image(systemName: showQueue ? "list.bullet.circle.fill" : "list.bullet")
-                        .font(.system(size: 17))
-                        .foregroundStyle(.white)
+                    WebIcon(name: .list_outline, size: 21)
+                        .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 44)
                 }
                 .buttonStyle(.plain)
@@ -128,8 +140,7 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 17, weight: .semibold))
+                    WebIcon(name: .ellipsis_horizontal, size: 21)
                         .foregroundStyle(.white)
                         .frame(width: 40, height: 44)
                 }
@@ -185,8 +196,7 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    Image(systemName: "shuffle")
-                        .font(.system(size: 22, weight: .medium))
+                    WebIcon(name: .shuffle24, size: 24)
                         .foregroundStyle(player.isShuffled ? Theme.accent : .white)
                     if player.isShuffled { Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8) }
                 }
@@ -196,8 +206,7 @@ struct NowPlayingView: View {
             .accessibilityLabel("Shuffle")
             Spacer()
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 24))
+                WebIcon(name: .prev24, size: 26)
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
@@ -205,8 +214,7 @@ struct NowPlayingView: View {
             Button { player.toggle() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 74, height: 74)
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 27, weight: .semibold))
+                    WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 30)
                         .foregroundStyle(Color.black)
                         .offset(x: player.isPlaying ? 0 : 2)
                 }
@@ -216,16 +224,14 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
             Spacer()
             Button { player.next() } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 24))
+                WebIcon(name: .next24, size: 26)
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    Image(systemName: "repeat")
-                        .font(.system(size: 22, weight: .medium))
+                    WebIcon(name: .repeat24, size: 24)
                         .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
                     if player.repeatMode == .one {
                         Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.accent).offset(y: 8)
@@ -245,10 +251,9 @@ struct NowPlayingView: View {
 
     private var extraRow: some View {
         HStack {
-            Button { showLyrics = true } label: {
-                Image(systemName: "quote.bubble")
-                    .font(.system(size: 19))
-                    .foregroundStyle(.white)
+            Button { withAnimation { showLyrics.toggle() } } label: {
+                WebIcon(name: .lyrics24, size: 22)
+                    .foregroundStyle(showLyrics ? Theme.accent : .white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -257,8 +262,7 @@ struct NowPlayingView: View {
             Button {
                 if let track { ActionCenter.shared.present(track) }
             } label: {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 19))
+                WebIcon(name: .share24, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
@@ -266,82 +270,153 @@ struct NowPlayingView: View {
             .accessibilityLabel("Share track")
         }
         .padding(.horizontal, 32)
-        .padding(.top, 10)
+        .padding(.top, 8)
     }
 
-    private var upNext: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("UP NEXT")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(1.5)
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 4)
-            let rest = player.queue.dropFirst(player.index + 1).prefix(4)
-            if rest.isEmpty {
-                Text("Nothing queued")
+    // Queue overlay, like the web's np-queue: "Up next" + count + Close,
+    // the whole remaining queue, tap to play, drag to reorder (long-press
+    // handle, like the web's "Press and hold to reorder"), swipe to remove.
+    // (The old inline next-4 list had none of that.)
+    private var upNext: some View { EmptyView() }
+}
+
+struct QueuePanel: View {
+    @State private var player = Player.shared
+    var onClose: () -> Void
+
+    var body: some View {
+        let rest = Array(player.queue.dropFirst(player.index + 1))
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Up next")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("\(rest.count)")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.dim)
-            } else {
-                ForEach(Array(rest)) { next in
-                    Button { player.skip(to: next) } label: {
+                Spacer()
+                Button("Close") { onClose() }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.text)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            List {
+                ForEach(Array(rest.enumerated()), id: \.element.id) { _, track in
+                    Button { player.skip(to: track) } label: {
                         HStack(spacing: 10) {
-                            Artwork(url: next.artURL(size: 240))
+                            Artwork(url: track.artURL(size: 240))
                                 .frame(width: 36, height: 36)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(next.title)
+                                Text(track.title)
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
-                                Text(next.artist)
+                                Text(track.artist)
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
                             Spacer()
+                            WebIcon(name: .reorder_three_outline, size: 18)
+                                .foregroundStyle(Theme.dim)
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                }
+                .onMove { source, destination in
+                    player.moveQueue(from: IndexSet(source.map { $0 + player.index + 1 }),
+                                     to: destination + player.index + 1)
+                }
+                .onDelete { offsets in
+                    player.removeFromQueue(at: IndexSet(offsets.map { $0 + player.index + 1 }))
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(height: 320)
+            .environment(\.editMode, .constant(.active))
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 18)
-        .transition(.opacity)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.glassTint)
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Theme.glassLine, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.5), radius: 24, y: -6)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
-struct LyricsSheet: View {
+/// Lyrics inside the player, like the web's np-lyrics: timed lines from
+/// /lyrics (startMs/endMs), the line playing now highlighted and kept in
+/// view, instead of a separate popup sheet.
+struct LyricsPanel: View {
     let track: Track?
-    @Environment(\.dismiss) private var dismiss
-    @State private var text: String? = nil
+    @State private var player = Player.shared
+    @State private var lines: [(start: Double, text: String)] = []
+    @State private var plain: String? = nil
     @State private var loading = true
+
     var body: some View {
-        NavigationStack {
+        ScrollViewReader { proxy in
             ScrollView {
-                if loading { ProgressView().padding(.top, 40) }
-                else { Text(text ?? "No lyrics for this one").font(.system(size: 16)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                VStack(alignment: .leading, spacing: 10) {
+                    if loading {
+                        ProgressView().padding(.top, 120)
+                    } else if lines.isEmpty {
+                        Text(plain ?? "No lyrics for this one")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Theme.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                            let active = player.position >= line.start
+                                && (i + 1 >= lines.count || player.position < lines[i + 1].start)
+                            Text(line.text)
+                                .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
+                                .foregroundStyle(active ? Theme.text : Theme.dim)
+                                .id(i)
+                                .onChange(of: active) { _, now in
+                                    if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                                }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 12)
             }
-            .screenBackground()
-            .navigationTitle("Lyrics")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task { await load() }
         }
+        .task(id: track?.id) { await load() }
     }
+
     private func load() async {
-        loading = true; defer { loading = false }
-        guard let vid = track?.videoId else { text = "No lyrics for this one"; return }
-        // Server endpoint /lyrics?video_id= — same as web. Fall back gracefully.
+        loading = true
+        defer { loading = false }
+        guard let vid = track?.videoId else { plain = "No lyrics for this one"; return }
         if let url = URL(string: API.base.absoluteString + "/lyrics?video_id=" + vid),
            let (data, _) = try? await URLSession.shared.data(from: url),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let lines = obj["lines"] as? [[String: Any]] {
-                text = lines.compactMap { $0["text"] as? String }.joined(separator: "\n")
-            } else if let plain = obj["lyrics"] as? String { text = plain }
-            else if let plain = obj["text"] as? String { text = plain }
+            if let raw = obj["lines"] as? [[String: Any]] {
+                lines = raw.compactMap { item in
+                    guard let t = item["text"] as? String, !t.isEmpty else { return nil }
+                    let ms = (item["startMs"] as? Double) ?? Double(item["startMs"] as? Int ?? 0)
+                    return (start: ms / 1000, text: t)
+                }
+            } else if let p = obj["lyrics"] as? String { plain = p }
+            else if let p = obj["text"] as? String { plain = p }
         }
-        if (text ?? "").isEmpty { text = "No lyrics for this one" }
+        if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
     }
 }

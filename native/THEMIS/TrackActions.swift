@@ -18,11 +18,15 @@ final class LibraryState {
     }
 
     func refresh() async {
-        if let ids = try? await API.shared.likedVideoIds() {
+        // Liked ids and the library do not depend on each other: run them
+        // together, like the web loads its library in parallel.
+        async let ids = API.shared.likedVideoIds()
+        async let payload = API.shared.library()
+        if let ids = try? await ids {
             liked = ids
             loadedLikes = true
         }
-        if let payload = try? await API.shared.library() {
+        if let payload = try? await payload {
             playlists = payload.playlists
         }
     }

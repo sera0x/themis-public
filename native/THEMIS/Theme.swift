@@ -17,7 +17,14 @@ enum Theme {
     static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255)
     static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF6 / 255)
     static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x93 / 255)
-    static var hairline: Color { Color.white.opacity(glass ? 0.10 : 0.07) }
+    static var hairline: Color { Color.white.opacity(glass ? 0.08 : 0.07) }
+
+    /// Web liquid glass: --glass rgba(24,24,27,.62), --glass-line
+    /// rgba(255,255,255,.08), backdrop blur(24px) saturate(180%). SwiftUI
+    /// has no saturate filter, so the material carries the blur and this
+    /// tint carries the colour.
+    static var glassTint: Color { Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.62) }
+    static var glassLine: Color { Color.white.opacity(0.08) }
 
     static var radius: CGFloat { glass ? 16 : 10 }
     static var cardRadius: CGFloat { glass ? 18 : 12 }
@@ -87,8 +94,7 @@ struct TrackRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             if downloads.isDownloaded(track.videoId) {
-                                Image(systemName: "arrow.down.circle.fill")
-                                    .font(.system(size: 12, weight: .semibold))
+                                WebIcon(name: .download_outline, size: 12)
                                     .foregroundStyle(Theme.text)
                                     .background(Circle().fill(Theme.bg).padding(-1))
                                     .offset(x: 3, y: 3)
@@ -121,8 +127,7 @@ struct TrackRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
+                WebIcon(name: .ellipsis_horizontal, size: 16)
                     .foregroundStyle(Theme.dim)
                     .frame(width: 34, height: 44)
                     .contentShape(Rectangle())

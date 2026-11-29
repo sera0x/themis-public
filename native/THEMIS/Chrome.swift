@@ -32,8 +32,7 @@ struct GlassTopBar: View {
                 searchFocused = false
                 nav.showSettings = true
             } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15.5, weight: .medium))
+                WebIcon(name: .settings_outline, size: 17)
                     .foregroundStyle(Theme.text)
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())
@@ -57,11 +56,13 @@ struct GlassTopBar: View {
         .background {
             ZStack {
                 Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(Theme.bg.opacity(0.42))
+                // Web glass: rgba(24,24,27,.62) over blur(24px) saturate(180%),
+                // hairline rgba(255,255,255,.08).
+                Capsule().fill(Theme.glassTint)
             }
         }
         .overlay(
-            Capsule().stroke(Color.white.opacity(Theme.glass ? 0.14 : 0.08), lineWidth: 1)
+            Capsule().stroke(Theme.glassLine, lineWidth: 1)
         )
         .clipShape(Capsule())
         .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
@@ -70,8 +71,7 @@ struct GlassTopBar: View {
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12.5, weight: .semibold))
+            WebIcon(name: .search_outline, size: 13)
                 .foregroundStyle(Theme.dim)
             TextField("Search songs, artists, albums", text: $nav.query)
                 .focused($searchFocused)

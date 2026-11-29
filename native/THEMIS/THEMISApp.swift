@@ -35,9 +35,12 @@ final class Session {
         guard API.sessionToken() != nil else { return }
         do {
             me = try await API.shared.me()
-        } catch {
+        } catch APIError.unauthorized {
             API.clearSession()
             me = nil
+        } catch {
+            // Offline or a slow server must not log the user out: keep the
+            // token and let the tabs load from cache in the meantime.
         }
     }
 
@@ -104,7 +107,11 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if session.checking {
+            if session.signedIn || API.sessionToken() != nil {
+                // A saved token means the tabs open at once; /me refreshes
+                // in the background instead of holding the launch screen.
+                MainTabs()
+            } else if session.checking {
                 // The system launch screen already shows the same mark on the
                 // same black plate; this carries it through while the session
                 // is restored, so opening the app never flashes a blank page.
@@ -121,8 +128,6 @@ struct RootView: View {
                         .padding(.top, 2)
                 }
                 .transition(.opacity)
-            } else if session.signedIn {
-                MainTabs()
             } else {
                 LoginView()
             }

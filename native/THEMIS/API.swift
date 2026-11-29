@@ -330,6 +330,14 @@ final class API: @unchecked Sendable {
         try await get("me")
     }
 
+    func genres() async throws -> [String] {
+        // The web's search empty state is a genre grid from GET /genres.
+        struct GenrePayload: Decodable { let items: [GenreItem]? }
+        struct GenreItem: Decodable { let name: String?; let title: String? }
+        let payload: GenrePayload = try await get("genres")
+        return (payload.items ?? []).compactMap { $0.name ?? $0.title }
+    }
+
     func home(userId: String) async throws -> [Shelf] {
         let payload: HomePayload = try await get("personal/home", query: [
             URLQueryItem(name: "user_id", value: userId),
