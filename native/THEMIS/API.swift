@@ -209,14 +209,15 @@ final class API: @unchecked Sendable {
 
     /// The heart: adds when absent, removes when present. Returns the new state.
     func toggleLike(_ track: Track) async throws -> Bool {
-        struct Reply: Decodable { let added: Bool? }
+        // The server answers {"liked": true|false, "count": …}.
+        struct Reply: Decodable { let liked: Bool? }
         var body: [String: Any] = ["video_id": track.videoId ?? ""]
         body["title"] = track.title
         body["artist"] = track.artist
         if let album = track.album, !album.isEmpty { body["album"] = album }
         if let ms = track.durationMs { body["duration_ms"] = ms }
         let reply: Reply = try await post("likes", body: body)
-        return reply.added ?? true
+        return reply.liked ?? true
     }
 
     func createPlaylist(name: String) async throws -> PlaylistSummary {
