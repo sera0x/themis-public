@@ -529,10 +529,16 @@ final class API: @unchecked Sendable {
 
     func markPlayed(_ track: Track, msPlayed: Int) {
         guard let videoId = track.videoId else { return }
+        // Send the title/artist/duration the app already knows, so the
+        // server never mints a "Track <video id>" / "API Artist" stub for
+        // a play it could have named.
         let body: [String: Any] = [
             "video_id": videoId,
             "event_type": "play",
             "ms_played": msPlayed,
+            "title": track.title,
+            "artist": track.artist,
+            "duration_ms": track.durationMs ?? 0,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         var request = URLRequest(url: Self.base.appendingPathComponent("events"))

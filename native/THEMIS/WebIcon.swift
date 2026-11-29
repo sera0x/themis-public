@@ -227,6 +227,16 @@ private enum WebIconPaths {
         case .mute24: return 0.0833
         }
     }
+
+    /// Icons whose SVG uses fill-rule="evenodd" (the website's lyrics
+    /// symbol): the inner subpaths punch holes instead of filling solid.
+    static func evenOdd(_ n: WebIconName) -> Bool {
+        switch n {
+        case .lyrics24: return true
+        default: return false
+        }
+    }
+
     static func fillPath(_ n: WebIconName) -> Path {
         var p = Path()
         switch n {
@@ -1849,7 +1859,11 @@ struct WebIcon: View {
     var size: CGFloat = 20
     var body: some View {
         ZStack {
-            WebIconShape(name: name, kind: .fill).fill()
+            // The website's lyrics symbol is fill-rule="evenodd": the line
+            // rectangles punch holes in the bubble. Non-zero fill made it
+            // one solid white blob.
+            WebIconShape(name: name, kind: .fill)
+                .fill(style: FillStyle(eoFill: WebIconPaths.evenOdd(name)))
             WebIconShape(name: name, kind: .stroke)
                 .stroke(style: StrokeStyle(lineWidth: max(1, size * WebIconPaths.strokeRatio(name)), lineCap: .round, lineJoin: .round))
         }
