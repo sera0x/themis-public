@@ -68,39 +68,69 @@ struct TrackCard: View {
     }
 }
 
-/// Track row used in queues, search results and playlists.
+/// Track row used in queues, search results and playlists. Tapping plays; the
+/// trailing ellipsis and a long press both open the same actions the web
+/// player offers, so a song never has to be opened full-screen to be queued,
+/// liked or downloaded.
 struct TrackRow: View {
     let track: Track
     var playing: Bool = false
     var onPlay: () -> Void
+    @State private var downloads = DownloadStore.shared
 
     var body: some View {
-        Button(action: onPlay) {
-            HStack(spacing: 12) {
-                Artwork(url: track.artURL(size: 240))
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(playing ? Theme.accent : Theme.text)
-                        .lineLimit(1)
-                    Text(track.artist)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.dim)
-                        .lineLimit(1)
+        HStack(spacing: 6) {
+            Button(action: onPlay) {
+                HStack(spacing: 12) {
+                    Artwork(url: track.artURL(size: 240))
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            if downloads.isDownloaded(track.videoId) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
+                                    .background(Circle().fill(Theme.bg).padding(-1))
+                                    .offset(x: 3, y: 3)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(playing ? Theme.accent : Theme.text)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if playing {
+                        EqBars(color: Theme.accent)
+                    } else if let ms = track.durationMs, ms > 0 {
+                        Text(Self.clock(Double(ms) / 1000))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                    }
                 }
-                Spacer(minLength: 8)
-                if let ms = track.durationMs, ms > 0 {
-                    Text(Self.clock(Double(ms) / 1000))
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(Theme.dim)
-                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button {
+                ActionCenter.shared.present(track)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 34, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More options")
         }
-        .buttonStyle(.plain)
+        .contextMenu { TrackMenu(track: track) }
     }
 
     static func clock(_ seconds: Double) -> String {

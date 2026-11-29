@@ -184,6 +184,54 @@ final class API: @unchecked Sendable {
         try await post("ytmusic/playlist/import", body: ["url": id])
     }
 
+    /// Import a playlist from a pasted Spotify / Apple Music / Deezer / YouTube
+    /// Music link. The server reads the link and matches each song, then the
+    /// app polls `importStatus` for progress.
+    func importLink(url: String) async throws -> ImportJob {
+        try await post("import/link", body: ["url": url])
+    }
+
+    func importStatus(jobId: String) async throws -> ImportJob {
+        try await get("import/link/\(jobId)")
+    }
+
+    // MARK: - Likes and playlists
+
+    struct LikesPayload: Decodable {
+        let items: [Track]
+    }
+
+    /// The video ids currently in Liked Songs.
+    func likedVideoIds() async throws -> Set<String> {
+        let payload: LikesPayload = try await get("likes")
+        return Set(payload.items.compactMap { $0.videoId })
+    }
+
+    /// The heart: adds when absent, removes when present. Returns the new state.
+    func toggleLike(_ track: Track) async throws -> Bool {
+        struct Reply: Decodable { let added: Bool? }
+        var body: [String: Any] = ["video_id": track.videoId ?? ""]
+        body["title"] = track.title
+        body["artist"] = track.artist
+        if let album = track.album, !album.isEmpty { body["album"] = album }
+        if let ms = track.durationMs { body["duration_ms"] = ms }
+        let reply: Reply = try await post("likes", body: body)
+        return reply.added ?? true
+    }
+
+    func createPlaylist(name: String) async throws -> PlaylistSummary {
+        try await post("playlists", body: ["name": name])
+    }
+
+    func addToPlaylist(id: String, track: Track) async throws {
+        var body: [String: Any] = ["video_id": track.videoId ?? ""]
+        body["title"] = track.title
+        body["artist"] = track.artist
+        if let album = track.album, !album.isEmpty { body["album"] = album }
+        if let ms = track.durationMs { body["duration_ms"] = ms }
+        let _: [String: AnyDecodable] = try await post("playlists/\(id)/tracks", body: body)
+    }
+
     func logout() {
         Self.clearSession()
     }
@@ -209,10 +257,11 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
-    func search(_ query: String) async throws -> SearchPayload {
+    func search(_ query: String, similar: Bool = true) async throws -> SearchPayload {
         try await get("search", query: [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "k", value: "30"),
+            URLQueryItem(name: "similar", value: similar ? "12" : "0"),
         ])
     }
 
@@ -349,6 +398,11 @@ final class API: @unchecked Sendable {
         } catch {
             throw APIError.transport("Bad payload from \(path): \(error.localizedDescription)")
         }
+    }
+
+    /// Decodes any JSON object when the fields do not matter (playlist adds).
+    struct AnyDecodable: Decodable {
+        init(from decoder: Decoder) throws {}
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {

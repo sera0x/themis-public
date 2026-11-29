@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Account and app settings. The name here is the one the app shows; the
 /// sign-in identity (email or username) is fixed by however you signed up.
@@ -6,6 +7,7 @@ struct SettingsView: View {
     @State private var session = Session.shared
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var downloads = DownloadStore.shared
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
@@ -34,6 +36,7 @@ struct SettingsView: View {
                     details
                     appearanceSection
                     musicSection
+                    offlineSection
                     appSection
                 }
                 .padding(.horizontal, 20)
@@ -123,7 +126,7 @@ struct SettingsView: View {
                         RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                             .fill(Theme.accent)
                         if saving {
-                            ProgressView().tint(Theme.bg)
+                            EqBars(color: Theme.bg, height: 10)
                         } else {
                             Text("Save")
                                 .font(.system(size: 14, weight: .semibold))
@@ -217,7 +220,7 @@ struct SettingsView: View {
                         Text("Import playlists")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(Theme.text)
-                        Text("From your connected YouTube Music account")
+                        Text("Spotify, Apple Music, Deezer or YouTube Music")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.dim)
                     }
@@ -232,6 +235,40 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    /// What is actually on the phone. Downloads live outside the server's
+    /// cache, so this is the only place that knows the true offline library.
+    private var offlineSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Offline")
+            VStack(spacing: 0) {
+                infoRow("Downloaded", "\(downloads.downloaded.count) songs")
+                divider
+                infoRow("On this iPhone", downloads.sizeText(downloads.totalBytes))
+                if !downloads.downloaded.isEmpty {
+                    divider
+                    Button {
+                        downloads.removeAll()
+                    } label: {
+                        HStack {
+                            Text("Remove all downloads")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 50)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            Text("Download a song from its ⋯ menu, or tap the download button on a playlist header.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
         }
     }
 
@@ -319,62 +356,272 @@ struct SettingsView: View {
     }
 }
 
-/// Picker over the playlists already in the linked YouTube Music account.
-/// Nothing is pasted: pick one, it is pulled into the local library.
+/// Import a playlist the way Soundiiz moves one between services: choose the
+/// platform, paste a public link, and the server matches every song to a
+/// YouTube Music recording. The connected YouTube Music account is still here
+/// as a picker for anyone who already has their playlists there.
 struct ImportPlaylistsView: View {
+    enum Source: String, CaseIterable, Identifiable {
+        case spotify, apple, deezer, youtube
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .spotify: return "Spotify"
+            case .apple: return "Apple"
+            case .deezer: return "Deezer"
+            case .youtube: return "YouTube"
+            }
+        }
+
+        var hint: String {
+            switch self {
+            case .spotify: return "open.spotify.com/playlist/…"
+            case .apple: return "music.apple.com/…/playlist/…"
+            case .deezer: return "deezer.com/playlist/…"
+            case .youtube: return "Pick from your connected account"
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
-    @State private var playlists: [YtPlaylist] = []
-    @State private var loading = true
+    @State private var source: Source = .spotify
+    @State private var link = ""
+    @State private var starting = false
+    @State private var job: ImportJob?
+    @State private var pollTask: Task<Void, Never>?
     @State private var error: String?
+
+    @State private var playlists: [YtPlaylist] = []
+    @State private var loadingLists = false
     @State private var importing: String?
     @State private var imported: Set<String> = []
-    @State private var result: String?
 
     var onImported: () -> Void = {}
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if loading {
-                    ProgressView()
-                        .tint(Theme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                } else if let error {
-                    ErrorNote(message: error) { Task { await load() } }
-                        .padding(.horizontal, 18)
-                        .padding(.top, 20)
-                } else if playlists.isEmpty {
-                    Text("No playlists found in the connected account.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.dim)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 24)
-                } else {
-                    if let result {
-                        Text(result)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.dim)
-                            .padding(.horizontal, 18)
-                            .padding(.top, 12)
-                    }
-                    ForEach(playlists) { playlist in
-                        row(playlist)
-                        Rectangle()
-                            .fill(Theme.hairline)
-                            .frame(height: 1)
-                            .padding(.leading, 76)
+            VStack(alignment: .leading, spacing: 18) {
+                Picker("Source", selection: $source) {
+                    ForEach(Source.allCases) { item in
+                        Text(item.title).tag(item)
                     }
                 }
+                .pickerStyle(.segmented)
+                .onChange(of: source) { _, _ in
+                    error = nil
+                    job = nil
+                }
+
+                if source == .youtube {
+                    youtubePicker
+                } else {
+                    linkImport
+                }
             }
-            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
         }
         .screenBackground()
         .navigationTitle("Import playlists")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .refreshable { await load() }
-        .task { if playlists.isEmpty { await load() } }
+        .task {
+            if source == .youtube, playlists.isEmpty { await loadLists() }
+        }
+        .onChange(of: source) { _, newValue in
+            if newValue == .youtube, playlists.isEmpty {
+                Task { await loadLists() }
+            }
+        }
+        .onDisappear { pollTask?.cancel() }
+    }
+
+    // MARK: - Link import
+
+    private var linkImport: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Paste a public playlist link from \(source == .apple ? "Apple Music" : source.title). Every song is matched to a playable recording here — nothing is linked to your account on the other service.")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+
+            VStack(alignment: .leading, spacing: 10) {
+                TextField(source.hint, text: $link)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                            .stroke(Theme.hairline, lineWidth: 1)
+                    )
+
+                HStack(spacing: 10) {
+                    Button {
+                        if let text = UIPasteboard.general.string { link = text }
+                    } label: {
+                        Text("Paste")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: start) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                                .fill(Theme.accent)
+                            if starting {
+                                EqBars(color: Theme.bg, height: 10)
+                            } else {
+                                Text("Import")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Theme.bg)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(starting || link.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .opacity(link.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
+                }
+            }
+
+            if let error {
+                Text(error)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+            }
+
+            if let job {
+                jobCard(job)
+            }
+        }
+    }
+
+    private func jobCard(_ job: ImportJob) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(statusLine(job))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                }
+                Spacer(minLength: 8)
+                if job.isRunning {
+                    EqBars(color: Theme.text, height: 12)
+                }
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12)).frame(height: 3)
+                    Capsule().fill(Color.white)
+                        .frame(width: max(2, geo.size.width * job.progress), height: 3)
+                }
+            }
+            .frame(height: 3)
+
+            if !job.isRunning {
+                if job.state == "error" {
+                    Text(job.detail ?? "The import stopped.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                } else {
+                    Text(job.imported > 0
+                         ? "Imported \(job.imported) new songs into your library."
+                         : "Everything in that playlist was already in your library.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.text)
+                    if !job.unmatched.isEmpty {
+                        Text("\(job.unmatched.count) song\(job.unmatched.count == 1 ? "" : "s") could not be matched.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    }
+
+    private func statusLine(_ job: ImportJob) -> String {
+        if job.state == "error" { return "Import failed" }
+        if job.isRunning { return "Matching \(job.done) of \(job.total) songs" }
+        return "\(job.total) songs · \(job.sourceName)"
+    }
+
+    private func start() {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !starting else { return }
+        starting = true
+        error = nil
+        job = nil
+        Task {
+            defer { starting = false }
+            do {
+                let started = try await API.shared.importLink(url: trimmed)
+                job = started
+                guard let id = started.jobId else {
+                    error = "The server did not start that import."
+                    return
+                }
+                poll(id)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func poll(_ id: String) {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let fresh = try? await API.shared.importStatus(jobId: id) else { continue }
+                job = fresh
+                if !fresh.isRunning {
+                    onImported()
+                    link = ""
+                    return
+                }
+            }
+        }
+    }
+
+    // MARK: - YouTube Music account
+
+    private var youtubePicker: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if loadingLists {
+                SkeletonTracks(count: 6)
+            } else if playlists.isEmpty {
+                Text("No playlists found in the connected account.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 10)
+            } else {
+                ForEach(playlists) { playlist in
+                    row(playlist)
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 1)
+                        .padding(.leading, 62)
+                }
+            }
+        }
     }
 
     private func row(_ playlist: YtPlaylist) -> some View {
@@ -389,7 +636,7 @@ struct ImportPlaylistsView: View {
                         .foregroundStyle(Theme.dim)
                 }
             }
-            .frame(width: 50, height: 50)
+            .frame(width: 48, height: 48)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
@@ -408,7 +655,7 @@ struct ImportPlaylistsView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.text)
             } else if importing == playlist.id {
-                ProgressView().tint(Theme.accent)
+                EqBars(color: Theme.text, height: 11)
             } else {
                 Button("Import") { Task { await importPlaylist(playlist) } }
                     .font(.system(size: 14, weight: .semibold))
@@ -417,39 +664,38 @@ struct ImportPlaylistsView: View {
                     .disabled(importing != nil)
             }
         }
-        .padding(.horizontal, 18)
-        .frame(height: 68)
+        .padding(.horizontal, 2)
+        .frame(height: 66)
     }
 
-    private func load() async {
-        loading = playlists.isEmpty
+    private func loadLists() async {
+        loadingLists = true
         error = nil
         do {
             let payload = try await API.shared.ytmusicPlaylists()
-            if payload.available {
-                playlists = payload.items
-            } else {
+            playlists = payload.available ? payload.items : []
+            if !payload.available {
                 error = "The connected YouTube Music account is not reachable right now."
             }
         } catch {
             self.error = error.localizedDescription
         }
-        loading = false
+        loadingLists = false
     }
 
     private func importPlaylist(_ playlist: YtPlaylist) async {
         importing = playlist.id
-        result = nil
+        error = nil
         defer { importing = nil }
         do {
             let payload = try await API.shared.importYtPlaylist(id: playlist.id)
             imported.insert(playlist.id)
-            result = payload.imported > 0
-                ? "Imported \(payload.imported) new songs from \(payload.playlist.title)."
-                : "\(payload.playlist.title) was already in your library."
             onImported()
+            if payload.imported == 0 {
+                error = "\(payload.playlist.title) was already in your library."
+            }
         } catch {
-            result = error.localizedDescription
+            self.error = error.localizedDescription
         }
     }
 }

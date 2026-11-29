@@ -37,6 +37,7 @@ struct HomeView: View {
                                             TrackCard(track: track) {
                                                 player.play(shelf.items, startAt: offset)
                                             }
+                                            .contextMenu { TrackMenu(track: track) }
                                         }
                                     }
                                     .padding(.horizontal, 18)
@@ -71,22 +72,9 @@ struct HomeView: View {
     private var skeleton: some View {
         VStack(alignment: .leading, spacing: 26) {
             ForEach(0..<3, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 12) {
-                    RoundedRectangle(cornerRadius: 4).fill(Theme.surface)
-                        .frame(width: 150, height: 18)
-                        .padding(.horizontal, 18)
-                    HStack(spacing: 14) {
-                        ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                                .fill(Theme.surface)
-                                .frame(width: 148, height: 148)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                }
+                SkeletonShelf()
             }
         }
-        .redacted(reason: .placeholder)
     }
 
     private func load() async {

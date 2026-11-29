@@ -202,7 +202,12 @@ struct LoginView: View {
                 RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .stroke(Theme.hairline, lineWidth: 1)
                 if googleBusy {
-                    ProgressView().tint(Theme.accent)
+                    HStack(spacing: 9) {
+                        EqBars(color: Theme.text, height: 12)
+                        Text("Opening Google")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                    }
                 } else {
                     Text("Continue with Google")
                         .font(.system(size: 15, weight: .semibold))
@@ -241,7 +246,7 @@ struct LoginView: View {
                 RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .fill(Theme.accent)
                 if busy {
-                    ProgressView().tint(Theme.bg)
+                    EqBars(color: Theme.bg, height: 12)
                 } else {
                     Text(title)
                         .font(.system(size: 16, weight: .semibold))

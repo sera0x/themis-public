@@ -16,6 +16,7 @@ struct PlaylistView: View {
     @State private var error: String?
     @State private var wash: Color?
     @State private var showNowPlaying = false
+    @State private var downloads = DownloadStore.shared
 
     private var totalSeconds: Int {
         tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
@@ -31,9 +32,8 @@ struct PlaylistView: View {
                         .padding(.bottom, 10)
 
                     if loading {
-                        ProgressView().tint(Theme.accent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
+                        SkeletonTracks(count: 9)
+                            .padding(.top, 10)
                     } else if let error {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
@@ -113,10 +113,36 @@ struct PlaylistView: View {
                 .buttonStyle(.plain)
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
+
+                Button(action: downloadAll) {
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        if downloads.activeCount > 0 {
+                            EqBars(color: .white, height: 11)
+                        } else {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+                .accessibilityLabel("Download this playlist")
             }
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
+    }
+
+    /// Downloads every song that is not already on disk. Copies go through the
+    /// same store the row menu uses, so progress shows in both places.
+    private func downloadAll() {
+        for track in tracks where !downloads.isDownloaded(track.videoId) {
+            downloads.download(track)
+        }
     }
 
     private func load() async {
@@ -140,35 +166,58 @@ struct PlaylistRow: View {
     let track: Track
     var playing: Bool
     var onPlay: () -> Void
+    @State private var downloads = DownloadStore.shared
 
     var body: some View {
-        Button(action: onPlay) {
-            HStack(spacing: 12) {
-                Text("\(index)")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(playing ? Theme.accent : Theme.dim)
-                    .frame(width: 20, alignment: .trailing)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(playing ? Theme.accent : Theme.text)
-                        .lineLimit(1)
-                    Text(track.artist)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.dim)
-                        .lineLimit(1)
+        HStack(spacing: 6) {
+            Text("\(index)")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(playing ? Theme.accent : Theme.dim)
+                .frame(width: 20, alignment: .trailing)
+                .padding(.leading, 18)
+
+            Button(action: onPlay) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(playing ? Theme.accent : Theme.text)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if downloads.isDownloaded(track.videoId) {
+                        OfflineBadge()
+                    }
+                    if playing {
+                        EqBars(color: Theme.accent)
+                    } else if let ms = track.durationMs, ms > 0 {
+                        Text(TrackRow.clock(Double(ms) / 1000))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                    }
                 }
-                Spacer(minLength: 8)
-                if let ms = track.durationMs, ms > 0 {
-                    Text(TrackRow.clock(Double(ms) / 1000))
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(Theme.dim)
-                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button {
+                ActionCenter.shared.present(track)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 34, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More options")
+            .padding(.trailing, 12)
         }
-        .buttonStyle(.plain)
+        .contextMenu { TrackMenu(track: track) }
     }
 }

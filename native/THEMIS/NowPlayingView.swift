@@ -6,6 +6,8 @@ struct NowPlayingView: View {
     @State private var wash: Color?
     @State private var scrubbing: Double?
     @State private var showQueue = false
+    @State private var library = LibraryState.shared
+    @State private var downloads = DownloadStore.shared
 
     private var track: Track? { player.current }
 
@@ -48,10 +50,11 @@ struct NowPlayingView: View {
         }
         .screenBackground()
         .statusBarHidden(false)
+        .task { await library.refresh() }
     }
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 0) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .semibold))
@@ -62,27 +65,53 @@ struct NowPlayingView: View {
 
             Spacer()
 
-            VStack(spacing: 2) {
-                Text("PLAYING")
+            VStack(spacing: 3) {
+                Text(player.isLoading ? "LOADING" : "PLAYING")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(1.6)
                     .foregroundStyle(Theme.dim)
-                if player.isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white)
+                if player.isLoading || player.isPlaying {
+                    EqBars(color: .white, height: 9)
+                        .opacity(player.isLoading ? 1 : 0.55)
                 }
             }
 
             Spacer()
 
-            Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
-                Image(systemName: showQueue ? "list.bullet.circle.fill" : "list.bullet")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+            // Same three glyphs the web player shows next to the queue: the
+            // heart, the up-next list and one menu for everything else.
+            HStack(spacing: 0) {
+                Button {
+                    if let track = track { Task { await library.toggleLike(track) } }
+                } label: {
+                    Image(systemName: track.map { library.isLiked($0) } == true ? "heart.fill" : "heart")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Like")
+
+                Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
+                    Image(systemName: showQueue ? "list.bullet.circle.fill" : "list.bullet")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Up next")
+
+                Button {
+                    if let track { ActionCenter.shared.present(track) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More options")
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 8)
     }

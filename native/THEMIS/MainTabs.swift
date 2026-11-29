@@ -4,6 +4,9 @@ struct MainTabs: View {
     @State private var player = Player.shared
     @State private var tab: Tab = .home
     @State private var showNowPlaying = false
+    @State private var actions = ActionCenter.shared
+    @State private var library = LibraryState.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Tab: Hashable { case home, search, library }
 
@@ -20,6 +23,13 @@ struct MainTabs: View {
                     .tabItem { Label("Library", systemImage: "square.stack.3d.up.fill") }
                     .tag(Tab.library)
             }
+            .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
+                                 set: { actions.artist = $0?.name })) { ref in
+                NavigationStack {
+                    ArtistView(name: ref.name)
+                }
+                .preferredColorScheme(.dark)
+            }
 
             if player.hasTrack {
                 MiniPlayer { showNowPlaying = true }
@@ -35,6 +45,15 @@ struct MainTabs: View {
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
         .onOpenURL { url in
             if url.scheme == "themis", url.host == "nowplaying" { showNowPlaying = true }
+        }
+        .task { await library.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from Instagram, a call or the lock screen: if the session
+            // was taken away, this is the moment it is free again.
+            if phase == .active { player.resumeIfInterrupted() }
+        }
+        .sheet(item: Binding(get: { actions.track }, set: { actions.track = $0 })) { track in
+            TrackActionSheet(track: track)
         }
     }
 }

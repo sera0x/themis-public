@@ -105,7 +105,14 @@ struct RootView: View {
         ZStack {
             Theme.bg.ignoresSafeArea()
             if session.checking {
-                ProgressView().tint(Theme.accent)
+                VStack(spacing: 14) {
+                    Text("THEMIS")
+                        .font(.system(size: 24, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(Theme.text)
+                    EqBars(color: Theme.accent, height: 14)
+                }
+                .shimmer()
             } else if session.signedIn {
                 MainTabs()
             } else {

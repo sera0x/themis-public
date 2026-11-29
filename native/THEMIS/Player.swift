@@ -21,6 +21,7 @@ final class Player {
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
     private var artworkToken = 0
@@ -30,6 +31,11 @@ final class Player {
     private var retryTrackId: String?
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
+    private var resumeRetries = 0
+    /// True only when the listener pressed pause. A phone call, a video in
+    /// another app or a route change must not count as "they wanted silence",
+    /// or the music never comes back on its own.
+    private var userStopped = false
     private var extending = false
 
     private(set) var queue: [Track] = []
@@ -91,6 +97,21 @@ final class Player {
     /// app in a state the lock screen agrees with; otherwise the phone shows
     /// "playing" while nothing comes out.
     private func observeSessionEvents() {
+        // A media-services reset (a crash in the audio daemon, a Bluetooth
+        // stack restart) deactivates everyone's session without an
+        // interruption notification. Without this the app went quiet for good.
+        mediaResetObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.activateSession()
+                if self.resumeAfterInterruption || (self.isPlaying && !self.userStopped) {
+                    self.resumeRetries = 0
+                    self.attemptResume()
+                }
+            }
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -99,17 +120,20 @@ final class Player {
                       let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 if type == .began {
-                    self.resumeAfterInterruption = self.isPlaying
+                    // Remember the intent before pausing; whether iOS offers
+                    // `.shouldResume` afterwards depends on which app took the
+                    // session, and it is usually absent when another player
+                    // grabbed it and has since gone away.
+                    self.resumeAfterInterruption = self.isPlaying && !self.userStopped
                     self.player.pause()
                     self.isPlaying = false
                     self.publishNowPlaying(reloadWidget: true)
                 } else {
-                    let options = AVAudioSession.InterruptionOptions(
-                        rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-                    if options.contains(.shouldResume), self.resumeAfterInterruption {
-                        self.resume()
-                    }
-                    self.resumeAfterInterruption = false
+                    // The session is not always ready the instant the
+                    // interruption ends; retry activation instead of giving up
+                    // and leaving the app silent until the next tap.
+                    self.resumeRetries = 0
+                    self.attemptResume()
                 }
             }
         }
@@ -189,6 +213,8 @@ final class Player {
     }
 
     func pause() {
+        userStopped = true
+        resumeAfterInterruption = false
         player.pause()
         isPlaying = false
         publishNowPlaying(reloadWidget: true)
@@ -196,11 +222,66 @@ final class Player {
 
     func resume() {
         guard player.currentItem != nil else { return }
+        userStopped = false
+        resumeAfterInterruption = false
         activateSession()
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
         publishNowPlaying(reloadWidget: true)
+    }
+
+    /// Called when the app comes back to the foreground. Some apps release the
+    /// audio session without sending an ``.ended`` interruption, so the only
+    /// reliable moment to notice the music should be playing again is this one.
+    func resumeIfInterrupted() {
+        guard hasTrack, !userStopped, !isPlaying else { return }
+        resumeRetries = 0
+        attemptResume()
+    }
+
+    /// Reactivate and retry: session activation can fail for a second or two
+    /// after another app lets go, and one failed attempt used to leave the app
+    /// paused until it was tapped.
+    private func attemptResume() {
+        guard hasTrack, !userStopped else { return }
+        guard resumeRetries < 6 else {
+            resumeAfterInterruption = false
+            return
+        }
+        resumeRetries += 1
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setActive(true)
+        } catch {
+            retryResumeLater()
+            return
+        }
+        player.play()
+        isPlaying = true
+        isLoading = player.timeControlStatus != .playing
+        publishNowPlaying(reloadWidget: true)
+        resumeAfterInterruption = false
+        // If the player did not actually start (the route is still owned by
+        // the other app), try again shortly instead of pretending to play.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self else { return }
+            if self.player.rate == 0, !self.userStopped {
+                self.retryResumeLater()
+            } else {
+                self.resumeRetries = 0
+            }
+        }
+    }
+
+    private func retryResumeLater() {
+        guard resumeRetries < 6 else { return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !self.userStopped else { return }
+            self.attemptResume()
+        }
     }
 
     func next() {
@@ -240,6 +321,26 @@ final class Player {
         }
         index -= 1
         loadCurrent(autoplay: true)
+    }
+
+    func addToQueue(_ track: Track) {
+        guard track.isPlayable else { return }
+        if let videoId = track.videoId,
+           queue.contains(where: { $0.videoId == videoId }) { return }
+        queue.append(track)
+        if queue.count == 1 { play(queue, startAt: 0); return }
+        publishNowPlaying()
+    }
+
+    func playNext(_ track: Track) {
+        guard track.isPlayable else { return }
+        queue.removeAll { $0.videoId == track.videoId && $0.id != current?.id }
+        if queue.isEmpty {
+            play([track])
+            return
+        }
+        queue.insert(track, at: min(index + 1, queue.count))
+        publishNowPlaying()
     }
 
     func seek(_ seconds: Double) {
@@ -286,8 +387,11 @@ final class Player {
     }
 
     private func loadCurrent(autoplay: Bool) {
-        guard let track = current, let videoId = track.videoId,
-              let url = API.audioURL(videoId: videoId) else { return }
+        guard let track = current, let videoId = track.videoId else { return }
+        // A downloaded track plays from disk: no CDN, no resolve, no network.
+        let localFile = DownloadStore.shared.localURL(videoId)
+        let remote = localFile == nil ? API.audioURL(videoId: videoId) : nil
+        guard localFile != nil || remote != nil else { return }
         if retryTrackId != track.id {
             retryTrackId = track.id
             retryCount = 0
@@ -296,7 +400,7 @@ final class Player {
         isLoading = true
         position = 0
         duration = Double(track.durationMs ?? 0) / 1000
-        let item = AVPlayerItem(url: url)
+        let item = AVPlayerItem(url: localFile ?? remote!)
         item.preferredForwardBufferDuration = 4
         player.volume = 1
         player.replaceCurrentItem(with: item)
@@ -307,18 +411,23 @@ final class Player {
         // never holding the previous song's sleeve under the new title.
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
-        loadAnimatedArtwork(for: track)
+        if localFile == nil {
+            loadAnimatedArtwork(for: track)
+        }
         // The next track is a cold yt-dlp resolve on a single core. Asking the
         // server to fetch it now means the queue reaches a finished file
         // instead of starting that work when the current song ends.
         // Warm a few tracks ahead: a cold track is a resolve plus a download,
         // and one track of lead time was not enough when the queue skipped.
         for ahead in 1...3 where index + ahead < queue.count {
-            if let nextId = queue[index + ahead].videoId {
+            if let nextId = queue[index + ahead].videoId,
+               !DownloadStore.shared.isDownloaded(nextId) {
                 API.shared.prepare(videoId: nextId)
             }
         }
         if autoplay {
+            userStopped = false
+            resumeAfterInterruption = false
             activateSession()
             player.play()
             isPlaying = true

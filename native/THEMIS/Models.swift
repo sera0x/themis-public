@@ -101,13 +101,22 @@ struct FeedPayload: Codable {
 struct SearchPayload: Codable {
     let results: [Track]
     let similar: [Track]
+    /// The best match the server ranked, which is what the artist card and the
+    /// "more from this artist" section are built from.
+    let seed: Track?
+    let artistTracks: [Track]
 
-    enum CodingKeys: String, CodingKey { case results, similar }
+    enum CodingKeys: String, CodingKey {
+        case results, similar, seed
+        case artistTracks = "artist_tracks"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         results = (try c.decodeIfPresent([Track].self, forKey: .results)) ?? []
         similar = (try c.decodeIfPresent([Track].self, forKey: .similar)) ?? []
+        seed = try c.decodeIfPresent(Track.self, forKey: .seed)
+        artistTracks = (try c.decodeIfPresent([Track].self, forKey: .artistTracks)) ?? []
     }
 }
 
@@ -221,6 +230,46 @@ struct YtPlaylistPayload: Codable {
         available = (try c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
         items = (try c.decodeIfPresent([YtPlaylist].self, forKey: .items)) ?? []
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
+    }
+}
+
+/// A playlist import that runs on the server while the app polls it.
+struct ImportJob: Codable {
+    let jobId: String?
+    let state: String
+    let title: String
+    let sourceName: String
+    let total: Int
+    let done: Int
+    let imported: Int
+    let items: [Track]
+    let unmatched: [String]
+    let detail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case state, title, total, done, imported, items, unmatched, detail
+        case jobId = "job_id"
+        case sourceName = "source_name"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        jobId = try c.decodeIfPresent(String.self, forKey: .jobId)
+        state = (try c.decodeIfPresent(String.self, forKey: .state)) ?? "running"
+        title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Playlist"
+        sourceName = (try c.decodeIfPresent(String.self, forKey: .sourceName)) ?? ""
+        total = (try c.decodeIfPresent(Int.self, forKey: .total)) ?? 0
+        done = (try c.decodeIfPresent(Int.self, forKey: .done)) ?? 0
+        imported = (try c.decodeIfPresent(Int.self, forKey: .imported)) ?? 0
+        items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+        unmatched = (try c.decodeIfPresent([String].self, forKey: .unmatched)) ?? []
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+    }
+
+    var isRunning: Bool { state == "running" }
+    var progress: Double {
+        guard total > 0 else { return 0 }
+        return min(1, Double(done) / Double(total))
     }
 }
 

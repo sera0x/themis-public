@@ -57,7 +57,7 @@ struct LibraryView: View {
     @ViewBuilder
     private var playlistsGrid: some View {
         if loading {
-            ProgressView().tint(Theme.accent).frame(maxWidth: .infinity).padding(.top, 30)
+            SkeletonGrid(count: 6)
         } else if let error {
             ErrorNote(message: error) { Task { await load() } }
         } else if let list = payload?.playlists, !list.isEmpty {
@@ -88,7 +88,9 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 18)
         } else if loading {
-            ProgressView().tint(Theme.accent).frame(maxWidth: .infinity).padding(.top, 30)
+            SkeletonBlock(height: 108, radius: Theme.cardRadius, fill: Theme.surface)
+                .padding(.horizontal, 18)
+                .shimmer()
         } else {
             empty("Nothing liked yet")
         }
@@ -102,22 +104,31 @@ struct LibraryView: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(follows, id: \.self) { name in
-                    HStack(spacing: 12) {
-                        Circle()
-                            .fill(Theme.surfaceHi)
-                            .frame(width: 42, height: 42)
-                            .overlay(
-                                Text(String(name.prefix(1)).uppercased())
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Theme.text)
-                            )
-                        Text(name)
-                            .font(.system(size: 15))
-                            .foregroundStyle(Theme.text)
-                        Spacer()
+                    NavigationLink {
+                        ArtistView(name: name)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(Theme.surfaceHi)
+                                .frame(width: 42, height: 42)
+                                .overlay(
+                                    Text(String(name.prefix(1)).uppercased())
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(Theme.text)
+                                )
+                            Text(name)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
+                    .buttonStyle(.plain)
                     Divider().overlay(Theme.hairline).padding(.leading, 72)
                 }
             }

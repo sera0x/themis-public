@@ -1,0 +1,318 @@
+import SwiftUI
+
+/// Liked Songs and the user's playlists, shared by every row instead of being
+/// fetched once per screen. The heart has to look right on Home, in Search, in
+/// a playlist and on the full player at the same moment.
+@MainActor
+@Observable
+final class LibraryState {
+    static let shared = LibraryState()
+
+    private(set) var liked: Set<String> = []
+    private(set) var playlists: [PlaylistSummary] = []
+    private var loadedLikes = false
+
+    func isLiked(_ track: Track) -> Bool {
+        guard let videoId = track.videoId else { return false }
+        return liked.contains(videoId)
+    }
+
+    func refresh() async {
+        if let ids = try? await API.shared.likedVideoIds() {
+            liked = ids
+            loadedLikes = true
+        }
+        if let payload = try? await API.shared.library() {
+            playlists = payload.playlists
+        }
+    }
+
+    func refreshPlaylists() async {
+        if let payload = try? await API.shared.library() {
+            playlists = payload.playlists
+        }
+    }
+
+    /// Optimistic, then reconciled with what the server stored.
+    func toggleLike(_ track: Track) async {
+        guard let videoId = track.videoId else { return }
+        let wasLiked = liked.contains(videoId)
+        if wasLiked { liked.remove(videoId) } else { liked.insert(videoId) }
+        do {
+            let nowLiked = try await API.shared.toggleLike(track)
+            if nowLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+        } catch {
+            if wasLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+        }
+    }
+}
+
+/// One place that decides which track the action sheet is about, so a row in
+/// any tab can open the same sheet the web player opens on long-press.
+@MainActor
+@Observable
+final class ActionCenter {
+    static let shared = ActionCenter()
+    var track: Track?
+    var artist: String?
+
+    func present(_ track: Track) {
+        self.track = track
+    }
+
+    func openArtist(_ name: String) {
+        let trimmed = name.split(separator: ",").first.map(String.init) ?? name
+        artist = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Sheet
+
+struct TrackActionSheet: View {
+    let track: Track
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var library = LibraryState.shared
+    @State private var downloads = DownloadStore.shared
+    @State private var player = Player.shared
+    @State private var showPlaylists = false
+    @State private var playlistName = ""
+    @State private var creating = false
+    @State private var notice: String?
+
+    private var liked: Bool { library.isLiked(track) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Capsule()
+                .fill(Theme.hairline)
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+
+            HStack(spacing: 12) {
+                Artwork(url: track.artURL(size: 240))
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    row("plus", "Add to queue", "end of queue") {
+                        player.addToQueue(track)
+                        notice = "Added to queue."
+                    }
+                    row("text.line.first.and.arrowtriangle.forward", "Play next", "up next") {
+                        player.playNext(track)
+                        notice = "Playing next."
+                    }
+                    row(liked ? "heart.fill" : "heart", liked ? "Remove from Liked Songs" : "Like", nil) {
+                        Task { await library.toggleLike(track) }
+                    }
+                    row("plus.circle", "Add to playlist", nil) {
+                        showPlaylists.toggle()
+                        if showPlaylists { Task { await library.refreshPlaylists() } }
+                    }
+                    if showPlaylists {
+                        playlistPicker
+                    }
+                    if downloads.isDownloaded(track.videoId) {
+                        row("trash", "Remove download", downloads.sizeText(downloads.items[track.videoId ?? ""]?.bytes ?? 0)) {
+                            downloads.remove(track.videoId ?? "")
+                            notice = "Download removed."
+                        }
+                    } else {
+                        row("arrow.down.circle", "Download", "keep offline") {
+                            downloads.download(track)
+                            notice = "Downloading."
+                        }
+                    }
+                    row("person", "Go to artist", nil) {
+                        ActionCenter.shared.openArtist(track.artist)
+                        dismiss()
+                    }
+
+                    if let notice {
+                        Text(notice)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.top, 12)
+                    }
+
+                    Button("Close") { dismiss() }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 14)
+                        .padding(.bottom, 20)
+                }
+            }
+        }
+        .background(Theme.bg)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.hidden)
+        .preferredColorScheme(.dark)
+        .onAppear { Task { await library.refresh() } }
+    }
+
+    private func row(_ icon: String, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 55)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var playlistPicker: some View {
+        VStack(spacing: 6) {
+            ForEach(library.playlists) { playlist in
+                Button {
+                    Task {
+                        try? await API.shared.addToPlaylist(id: playlist.id, track: track)
+                        notice = "Added to \(playlist.name)."
+                        showPlaylists = false
+                    }
+                } label: {
+                    HStack {
+                        Text(playlist.name)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Text("\(playlist.count)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(spacing: 8) {
+                TextField("New playlist", text: $playlistName)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                Button {
+                    createAndAdd()
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Theme.accent)
+                        if creating {
+                            EqBars(color: Theme.bg, height: 9)
+                        } else {
+                            Text("Create")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.bg)
+                        }
+                    }
+                    .frame(width: 82, height: 40)
+                }
+                .buttonStyle(.plain)
+                .disabled(playlistName.trimmingCharacters(in: .whitespaces).isEmpty || creating)
+                .opacity(playlistName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func createAndAdd() {
+        let name = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        creating = true
+        Task {
+            defer { creating = false }
+            do {
+                let playlist = try await API.shared.createPlaylist(name: name)
+                try await API.shared.addToPlaylist(id: playlist.id, track: track)
+                await library.refreshPlaylists()
+                playlistName = ""
+                showPlaylists = false
+                notice = "Added to \(playlist.name)."
+            } catch {
+                notice = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// The long-press menu every track row gets. It carries the same actions as
+/// the sheet so nothing needs a trip to the full player.
+struct TrackMenu: View {
+    let track: Track
+    @State private var library = LibraryState.shared
+    @State private var downloads = DownloadStore.shared
+
+    var body: some View {
+        Button {
+            Player.shared.playNext(track)
+        } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+
+        Button {
+            Player.shared.addToQueue(track)
+        } label: { Label("Add to queue", systemImage: "plus") }
+
+        Button {
+            Task { await library.toggleLike(track) }
+        } label: {
+            Label(library.isLiked(track) ? "Remove from Liked Songs" : "Like",
+                  systemImage: library.isLiked(track) ? "heart.fill" : "heart")
+        }
+
+        Button {
+            ActionCenter.shared.present(track)
+        } label: { Label("Add to playlist", systemImage: "plus.circle") }
+
+        if downloads.isDownloaded(track.videoId) {
+            Button {
+                downloads.remove(track.videoId ?? "")
+            } label: { Label("Remove download", systemImage: "trash") }
+        } else {
+            Button {
+                downloads.download(track)
+            } label: { Label("Download", systemImage: "arrow.down.circle") }
+        }
+
+        Button {
+            ActionCenter.shared.openArtist(track.artist)
+        } label: { Label("Go to artist", systemImage: "person") }
+    }
+}
