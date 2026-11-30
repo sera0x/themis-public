@@ -83,12 +83,13 @@ final class API: @unchecked Sendable {
     /// What AVPlayer should load. `kind=m4a` because AVFoundation decodes AAC
     /// but not Opus-in-WebM, and yt-dlp's Opus rendition is the default for a
     /// browser user agent.
-    nonisolated static func audioURL(videoId: String) -> URL? {
+    nonisolated static func audioURL(videoId: String, quality: String = "high") -> URL? {
         var components = URLComponents(url: base.appendingPathComponent("audio"),
                                        resolvingAgainstBaseURL: false)
         var items = [
             URLQueryItem(name: "video_id", value: videoId),
             URLQueryItem(name: "kind", value: "m4a"),
+            URLQueryItem(name: "quality", value: quality),
         ]
         if let token = sessionToken() {
             items.append(URLQueryItem(name: "t", value: token))
@@ -533,18 +534,21 @@ final class API: @unchecked Sendable {
         ])
     }
 
-    func markPlayed(_ track: Track, msPlayed: Int) {
+    func markPlayed(_ track: Track, msPlayed: Int, learnedDurationMs: Int? = nil) {
         guard let videoId = track.videoId else { return }
         // Send the title/artist/duration the app already knows, so the
         // server never mints a "Track <video id>" / "API Artist" stub for
-        // a play it could have named.
+        // a play it could have named. When the player measured the real
+        // length from the file, send that instead of the catalogue value:
+        // the server corrects the catalogue from it, so a wrong duration
+        // never comes back on the next play.
         let body: [String: Any] = [
             "video_id": videoId,
             "event_type": "play",
             "ms_played": msPlayed,
             "title": track.title,
             "artist": track.artist,
-            "duration_ms": track.durationMs ?? 0,
+            "duration_ms": learnedDurationMs ?? track.durationMs ?? 0,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         var request = URLRequest(url: Self.base.appendingPathComponent("events"))

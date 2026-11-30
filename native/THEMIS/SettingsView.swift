@@ -268,6 +268,23 @@ struct SettingsView: View {
                           subtitle: "Smaller artwork, no background downloads",
                           isOn: Binding(get: { player.lowDataOn }, set: { player.lowDataOn = $0 }))
                 divider
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Audio quality")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Auto is high quality on Wi-Fi, data saver on mobile data")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                    Picker("Audio quality", selection: Binding(get: { player.audioQuality }, set: { player.audioQuality = $0 })) {
+                        Text("Auto").tag(0)
+                        Text("High").tag(1)
+                        Text("Data saver").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                divider
                 toggleRow(icon: .mute24, title: "Mute",
                           subtitle: "Silence playback without losing your volume",
                           isOn: Binding(get: { player.muted }, set: { value in

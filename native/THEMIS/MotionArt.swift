@@ -43,9 +43,18 @@ actor MotionCache {
         let key = track.videoId ?? "\(track.artist)|\(album)|\(track.title)"
         if let hit = covers[key] { return hit }
         if misses.contains(key) { return nil }
-        guard let apiURL = API.motionArtURL(artist: track.artist, album: album),
-              let payload = await MotionPayload.fetch(apiURL),
-              payload.available else {
+        guard let apiURL = API.motionArtURL(artist: track.artist, album: album) else {
+            return nil
+        }
+        guard let payload = await MotionPayload.fetch(apiURL) else {
+            // The fetch itself failed (slow network, timeout). Do NOT cache
+            // a miss: the next track change retries, instead of the
+            // animation being gone for the rest of the session because of
+            // one bad fetch on 3G.
+            return nil
+        }
+        guard payload.available else {
+            // The server definitively says there is no animated cover.
             misses.insert(key)
             return nil
         }

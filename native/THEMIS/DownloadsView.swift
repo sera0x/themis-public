@@ -8,11 +8,15 @@ import Network
 final class Connectivity {
     static let shared = Connectivity()
     var isOffline = false
+    /// True on cellular / personal hotspot (a metered connection). Auto
+    /// audio quality uses this to pick the data-saver stream.
+    var isExpensive = false
     private let monitor = NWPathMonitor()
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 self?.isOffline = path.status != .satisfied
+                self?.isExpensive = path.isExpensive
             }
         }
         monitor.start(queue: DispatchQueue(label: "themis.connectivity"))

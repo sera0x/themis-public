@@ -39,6 +39,43 @@ final class Player {
         get { UserDefaults.standard.bool(forKey: "themis.lowData") }
         set { UserDefaults.standard.set(newValue, forKey: "themis.lowData") }
     }
+
+    /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
+    /// Wi-Fi and Data saver on mobile data (an expensive network).
+    var audioQuality: Int {
+        get { UserDefaults.standard.integer(forKey: "themis.audioQuality") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.audioQuality") }
+    }
+    /// True when the current quality choice means a low-bitrate stream.
+    var isDataSaver: Bool {
+        if audioQuality == 2 { return true }
+        if audioQuality == 1 { return false }
+        return Connectivity.shared.isExpensive
+    }
+
+    /// Durations the player measured from the real audio file, keyed by
+    /// video id. Once a duration is learned it sticks: a replay never shows
+    /// the catalogue's wrong value (0:01, or 5m for a 2m song) again.
+    private static let learnedDurationsKey = "themis.learnedDurations"
+    func learnedDuration(for videoId: String) -> Double? {
+        (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double])?[videoId]
+    }
+    func saveLearnedDuration(_ seconds: Double, for videoId: String) {
+        guard seconds.isFinite, seconds > 5 else { return }
+        var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
+        dict[videoId] = seconds
+        UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
+    }
+    /// The duration to report to the server for the current track: the real
+    /// length measured from the file when we have it, else the learned one.
+    private var currentLearnedDurationMs: Int? {
+        guard let vid = current?.videoId else { return nil }
+        if let item = player.currentItem?.duration.seconds, item.isFinite, item > 5 {
+            return Int(item * 1000)
+        }
+        if let learned = learnedDuration(for: vid) { return Int(learned * 1000) }
+        return nil
+    }
     var muted: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.muted") }
         set { UserDefaults.standard.set(newValue, forKey: "themis.muted") }
@@ -237,6 +274,10 @@ final class Player {
                     self.isPlaying = false
                     self.publishNowPlaying(reloadWidget: true)
                 } else {
+                    // Only resume when the interruption began while music was
+                    // playing. An interruption that began while paused must
+                    // not start playback on its own.
+                    guard self.resumeAfterInterruption else { return }
                     // The session is not always ready the instant the
                     // interruption ends; retry activation instead of giving up
                     // and leaving the app silent until the next tap.
@@ -345,11 +386,13 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
 
-    /// Called when the app comes back to the foreground. Some apps release the
-    /// audio session without sending an ``.ended`` interruption, so the only
-    /// reliable moment to notice the music should be playing again is this one.
+    /// Called when the app comes back to the foreground. This only resumes
+    /// when an interruption actually began while music was playing and its
+    /// ``.ended`` never arrived (some apps release the session without one).
+    /// A plain return to the app must NOT start playback: reopening THEMIS
+    /// leaves the song on rest until the play button is tapped.
     func resumeIfInterrupted() {
-        guard hasTrack, !userStopped, !isPlaying else { return }
+        guard hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
         resumeRetries = 0
         attemptResume()
     }
@@ -429,7 +472,7 @@ final class Player {
         // A skip is a signal too: under 30s (or under half the track) counts
         // as an early skip, which the server's artist penalties use.
         if let t = current, position > 3, position < 30 || position < duration * 0.5 {
-            API.shared.markPlayed(t, msPlayed: Int(position * 1000))
+            API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
         if isShuffled, queue.count > 1 {
             // Never "next" onto the song already playing: a random pick
@@ -523,7 +566,7 @@ final class Player {
 
     func skip(to track: Track) {
         if let t = current, position > 3, position < 30 || position < duration * 0.5 {
-            API.shared.markPlayed(t, msPlayed: Int(position * 1000))
+            API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
         if let found = queue.firstIndex(where: { $0.id == track.id }) {
             index = found
@@ -599,7 +642,7 @@ final class Player {
         guard isCrossfading else { return }
         isCrossfading = false
         if let finished = current {
-            API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000))
+            API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
         index += 1
         outgoing.pause()
@@ -609,7 +652,13 @@ final class Player {
         player.volume = Float(startVolume)
         // The next track is already playing on the new active player; only
         // the state around it needs updating, not a fresh load.
-        catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
+        // A duration learned from the real file beats the catalogue value,
+        // which is where the wrong totals (0:01, 5m for a 2m song) came from.
+        if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
+            catalogueDuration = learned
+        } else {
+            catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
+        }
         duration = catalogueDuration
         position = 0
         resetStallClock()
@@ -638,7 +687,7 @@ final class Player {
         }
         // A downloaded track plays from disk: no CDN, no resolve, no network.
         let localFile = DownloadStore.shared.localURL(videoId)
-        let remote = localFile == nil ? API.audioURL(videoId: videoId) : nil
+        let remote = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
         guard localFile != nil || remote != nil else { return }
         if retryTrackId != track.id {
             retryTrackId = track.id
@@ -650,7 +699,11 @@ final class Player {
         isLoading = true
         position = 0
         resetStallClock()
-        duration = Double(track.durationMs ?? 0) / 1000
+        if let vid = track.videoId, let learned = learnedDuration(for: vid) {
+            duration = learned
+        } else {
+            duration = Double(track.durationMs ?? 0) / 1000
+        }
         catalogueDuration = duration
         loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
@@ -833,7 +886,7 @@ final class Player {
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
         if let t = current {
-            API.shared.markPlayed(t, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000))
+            API.shared.markPlayed(t, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
         // One advance per track end (web: _advancedFor). The clock and the
         // end notification both call this; without the guard the queue can
@@ -1033,6 +1086,13 @@ final class Player {
                 if itemDuration.isFinite, itemDuration > 0 {
                     let catalogueTooShort = self.catalogueDuration > 5 && itemDuration > self.catalogueDuration + 2
                     self.duration = (self.catalogueDuration > 5 && !catalogueTooShort) ? min(itemDuration, self.catalogueDuration) : itemDuration
+                    // Remember the real length the file reports, once we have
+                    // been playing a few seconds (the header is parsed and
+                    // the duration is the file's own, not a buffering guess).
+                    if itemDuration > 5, self.isPlaying, self.position > 3,
+                       let vid = self.current?.videoId {
+                        self.saveLearnedDuration(itemDuration, for: vid)
+                    }
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
                 // Only a known catalogue duration may end the song. The
@@ -1054,7 +1114,7 @@ final class Player {
                 // Web prefetches the next file at dur-30 and tops the queue
                 // up before it runs out, so the next song is already on the
                 // server instead of starting a cold resolve at the last second.
-                if !self.lowDataOn, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                if !self.lowDataOn, !self.isDataSaver, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid, download: true) }
