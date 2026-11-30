@@ -92,6 +92,10 @@ final class Player {
     private var motionToken = 0
     private var tickCounter = 0
     private var retryCount = 0
+    /// Tracks in a row that would not play. The second one in a row stops
+    /// the queue instead of spinning through songs that will all fail the
+    /// same way. Reset the moment a track really plays.
+    private var consecutiveFailures = 0
     private var retryTrackId: String?
     /// Where to resume after a retry. An early end is a stream hiccup, not
     /// a finished song, so the retry picks up where it stopped (1s before,
@@ -203,10 +207,12 @@ final class Player {
                     endAt = 0
                 }
                 if endAt == 0 {
-                    // No length is known at all: the audio ended,
-                    // so the song is done. Advance instead of
-                    // looping through a retry and then a skip.
-                    self.advanceAfterEnd()
+                    // No length is known at all: the file never really
+                    // loaded, so this "end" is a failed load, not a
+                    // finished song. Route it through handleFailure
+                    // (retry + circuit breaker) instead of advancing
+                    // straight to the next track.
+                    self.handleFailure(nil)
                     return
                 }
                 if endAt > 30, self.position < endAt * 0.7 {
@@ -1020,6 +1026,15 @@ final class Player {
             return
         }
         lastError = "This track would not play"
+        if consecutiveFailures >= 1 {
+            // Two tracks in a row would not play: this is the network, not
+            // the songs. Stop instead of spinning through the whole queue.
+            isLoading = false
+            lastError = "Connection is slow — tap play to try again"
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
+        consecutiveFailures += 1
         if index + 1 < queue.count {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -1045,6 +1060,9 @@ final class Player {
                 guard let self else { return }
                 let seconds = time.seconds
                 if seconds.isFinite { self.position = max(0, seconds) }
+                // The track is really playing: clear the failure streak, so
+                // one genuinely broken song can still be skipped later.
+                if self.position > 5 { self.consecutiveFailures = 0 }
                 // A new track that plays silent while its time still counts
                 // is a volume left at 0 by an interrupted fade (crossfade or
                 // sleep timer). If the user did not mute it and no fade is
