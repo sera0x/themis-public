@@ -905,6 +905,14 @@ final class Player {
     /// hours ago fails exactly once, and rebuilding the URL picks up the fresh
     /// token; a genuinely dead upload should not hold the queue hostage.
     private func handleFailure(_ error: Error?) {
+        // Offline: retrying a dead connection only burns battery and
+        // spins the queue through tracks that will all fail the same
+        // way. Stop here; the Downloads playlist is the offline answer.
+        if Connectivity.shared.isOffline {
+            isPlaying = false
+            lastError = "You're offline — play your downloads"
+            return
+        }
         isLoading = false
         let failedId = current?.id
         guard let failedId else { return }

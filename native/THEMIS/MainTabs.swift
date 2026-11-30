@@ -4,6 +4,7 @@ struct MainTabs: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var showNowPlaying = false
+    @State private var showDownloads = false
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
     @StateObject private var share = ShareCenter.shared
@@ -76,6 +77,26 @@ struct MainTabs: View {
             .contentShape(Rectangle())
             .onTapGesture {}
 
+            // Offline: stop hiding it and offer the downloads instead
+            // of letting every screen retry a dead connection.
+            if Connectivity.shared.isOffline {
+                Button { showDownloads = true } label: {
+                    HStack(spacing: 8) {
+                        WebIcon(name: .download_outline, size: 16)
+                            .foregroundStyle(.black)
+                        Text("You're offline — your downloads are ready")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.black)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ShareCenter.peachSwift, in: Capsule())
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 150)
+            }
+
             // The confirmation toast: "Added to X", "Downloaded", ...
             // It sits above the tab bar so it is seen after the sheet closes.
             if let message = ToastCenter.shared.message {
@@ -130,6 +151,10 @@ struct MainTabs: View {
                 ArtistView(name: ref.name)
             }
             .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showDownloads) {
+            DownloadsView()
+                .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()

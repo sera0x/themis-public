@@ -1,0 +1,109 @@
+import SwiftUI
+import Network
+
+/// Reachability, so the app can stop retrying a dead connection and
+/// show the downloads instead.
+@MainActor
+@Observable
+final class Connectivity {
+    static let shared = Connectivity()
+    var isOffline = false
+    private let monitor = NWPathMonitor()
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                self?.isOffline = path.status != .satisfied
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "themis.connectivity"))
+    }
+}
+
+/// The downloaded songs, as a playlist: playable from the local file,
+/// no network needed. Shown from the Library card and from the offline
+/// banner.
+struct DownloadsView: View {
+    @State private var downloads = DownloadStore.shared
+    @State private var player = Player.shared
+    @Environment(\.dismiss) private var dismiss
+
+    private var tracks: [Track] {
+        downloads.downloaded.map { item in
+            Track(id: item.videoId, videoId: item.videoId, title: item.title,
+                  artist: item.artist, album: nil, durationMs: nil,
+                  thumbnail: nil, thumbnailHD: nil, reason: nil)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if tracks.isEmpty {
+                    VStack(spacing: 12) {
+                        WebIcon(name: .download_outline, size: 44)
+                            .foregroundStyle(Theme.dim)
+                        Text("No downloads yet")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text("Download a song from its \u22ef menu and it will be here, ready when you have no internet.")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        Section(header: Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s") on this iPhone")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.dim)) {
+                            ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                                Button {
+                                    player.play(tracks, startAt: offset)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text(track.title)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(Theme.text)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(track.artist)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(Theme.dim)
+                                            .lineLimit(1)
+                                        WebIcon(name: .download_outline, size: 16)
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .onDelete { indexSet in
+                                for idx in indexSet { downloads.remove(tracks[idx].videoId ?? "") }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .screenBackground()
+            .navigationTitle("Downloads")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { dismiss() } label: {
+                        WebIcon(name: .chevron_back, size: 20)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.white.opacity(0.06)))
+                            .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                    }
+                    .buttonStyle(PressScale(scale: 0.9))
+                    .accessibilityLabel("Back")
+                }
+            }
+            .navigationBarBackButtonHidden(true)
+        }
+    }
+}
