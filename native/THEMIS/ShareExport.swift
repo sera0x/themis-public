@@ -80,7 +80,6 @@ final class ShareCenter: ObservableObject {
     }
     /// Held so the document interaction controller is not deallocated
     /// while WhatsApp is opening.
-    private var whatsAppDoc: UIDocumentInteractionController?
 
     /// Copy a link to the song (its YouTube page) to the clipboard.
     func copyLink() {
@@ -90,23 +89,18 @@ final class ShareCenter: ObservableObject {
     }
 
     /// Hand the card image to WhatsApp directly (no system share menu).
+    /// UIDocumentInteractionController with net.whatsapp.image kept
+    /// falling back to the full system share sheet on iOS 26, so this
+    /// uses the route WhatsApp documents: put the image on the
+    /// pasteboard as net.whatsapp.image, then open whatsapp://app,
+    /// which jumps straight into WhatsApp with the image attached.
     func shareToWhatsApp() {
         guard let image = preview?.image,
               let data = image.jpegData(compressionQuality: 0.92) else { return }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("themis-card.jpg")
-        do { try data.write(to: url) } catch { notice = "Could not prepare the image."; return }
-        guard let vc = topViewController() else { return }
-        let doc = UIDocumentInteractionController(url: url)
-        doc.uti = "net.whatsapp.image"
-        whatsAppDoc = doc
-        // A zero rect makes iOS 26 fall back to the full system share
-        // sheet. Anchor it to the middle of the screen so it shows the
-        // WhatsApp-only menu and opens WhatsApp directly.
-        let mid = CGRect(x: vc.view.bounds.midX - 1, y: vc.view.bounds.midY - 1,
-                         width: 2, height: 2)
-        if doc.presentOpenInMenu(from: mid, in: vc.view, animated: true) {
-            notice = nil
+        UIPasteboard.general.setData(data, forPasteboardType: "net.whatsapp.image")
+        if let url = URL(string: "whatsapp://app"),
+           UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
         } else {
             notice = "WhatsApp is not installed."
         }
@@ -570,13 +564,22 @@ struct SharePreviewView: View {
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                         .padding(.top, 2)
-                    // The share targets, like Spotify's row of circles.
+                    // The share targets. Brand targets wear their real
+                    // colours: WhatsApp green, the Instagram gradient,
+                    // iMessage green — the white brand glyph on top is
+                    // the real logo, not a handmade outline.
                     HStack(spacing: 18) {
                         target("Copy link", .link) { share.copyLink() }
                         target("Save image", .download_outline) { share.savePreviewImage() }
-                        target("WhatsApp", .logo_whatsapp) { share.shareToWhatsApp() }
-                        target("Stories", .logo_instagram) { share.shareToInstagramStories() }
-                        target("Messages", .chatbubble_outline) { showMessages = true }
+                        target("WhatsApp", .logo_whatsapp,
+                               background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),
+                               foreground: .white) { share.shareToWhatsApp() }
+                        target("Stories", .logo_instagram,
+                               background: AnyView(Circle().fill(instagramGradient)),
+                               foreground: .white) { share.shareToInstagramStories() }
+                        target("Messages", .chatbubble_outline,
+                               background: AnyView(Circle().fill(Color(red: 0.204, green: 0.780, blue: 0.349))),
+                               foreground: .white) { showMessages = true }
                     }
                     .padding(.top, 20)
                     if let notice = share.notice {
@@ -605,13 +608,27 @@ struct SharePreviewView: View {
         }
     }
 
-    private func target(_ label: String, _ icon: WebIconName, action: @escaping () -> Void) -> some View {
+    /// The real Instagram brand gradient (yellow-orange-pink-purple-blue).
+    private var instagramGradient: LinearGradient {
+        LinearGradient(colors: [
+            Color(red: 0.980, green: 0.851, blue: 0.459),
+            Color(red: 0.980, green: 0.494, blue: 0.118),
+            Color(red: 0.839, green: 0.161, blue: 0.463),
+            Color(red: 0.588, green: 0.184, blue: 0.749),
+            Color(red: 0.310, green: 0.357, blue: 0.839),
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private func target(_ label: String, _ icon: WebIconName,
+                        background: AnyView = AnyView(Circle().fill(Theme.surface)),
+                        foreground: Color = Theme.text,
+                        action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 WebIcon(name: icon, size: 22)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(foreground)
                     .frame(width: 52, height: 52)
-                    .background(Circle().fill(Theme.surface))
+                    .background(background)
                 Text(label)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.text)

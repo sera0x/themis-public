@@ -1162,10 +1162,14 @@ final class Player {
             clearStaleAnimatedArtwork()
             return
         }
-        // Track-specific ID: artist|album is shared by a whole album, so iOS
-        // thinks the art has not changed and never updates it. Empty album
-        // used to make every track share the same key.
-        let key = track.videoId ?? track.id
+        // The motion art is per album, so the ID is per album too:
+        // iOS caches the video per ID, and a track-specific ID made it
+        // re-process the same video for every song on one album. When
+        // the album is empty the art is not shared, so fall back to
+        // the track. The static sleeve is set per track separately,
+        // so it still updates between songs on one album.
+        let albumName = (track.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = albumName.isEmpty ? (track.videoId ?? track.id) : "\(track.artist)|\(albumName)"
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
                   let square = payload.square else {
@@ -1236,15 +1240,18 @@ final class Player {
             var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
             animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-            let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
-            if let localSquare, supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+            // Apple: the system ignores an animated key it does not
+            // support, so both keys are set unconditionally. Gating on
+            // supportedAnimatedArtworkKeys could only lose — if that
+            // set is ever empty, no animation is set and nothing says so.
+            if let localSquare {
                 animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
                     artworkID: key,
                     previewImageRequestHandler: { _ in preview },
                     videoAssetFileURLRequestHandler: { _ in localSquare }
                 )
             }
-            if let localTall, supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+            if let localTall {
                 animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
                     artworkID: key + "|tall",
                     previewImageRequestHandler: { _ in tallPreview },
