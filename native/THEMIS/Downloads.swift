@@ -184,8 +184,10 @@ final class DownloadStore {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
             item.bytes = size
             item.state = .done
+            ToastCenter.shared.show("Downloaded.")
         } else {
             item.state = .failed(failure ?? "Download failed.")
+            ToastCenter.shared.show(failure ?? "Download failed.")
         }
         items[videoId] = item
         save()

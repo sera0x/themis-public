@@ -2,6 +2,25 @@ import SwiftUI
 
 /// The palette the web player already uses: near-black ground, one white
 /// accent, a dim grey for secondary text. No second accent colour anywhere.
+/// One short confirmation, shown above the tab bar after the sheet
+/// that started it has closed (Spotify's "Added to playlist" / "Downloaded").
+@MainActor
+@Observable
+final class ToastCenter {
+    static let shared = ToastCenter()
+    var message: String?
+    private var task: Task<Void, Never>?
+    private init() {}
+    func show(_ text: String) {
+        task?.cancel()
+        message = text
+        task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { message = nil }
+        }
+    }
+}
+
 enum Theme {
     static var glass: Bool { Appearance.shared.mode == .glass }
 

@@ -142,11 +142,13 @@ struct TrackActionSheet: View {
                         row(.trash, "Remove download", downloads.sizeText(downloads.items[track.videoId ?? ""]?.bytes ?? 0)) {
                             downloads.remove(track.videoId ?? "")
                             notice = "Download removed."
+                            ToastCenter.shared.show("Download removed.")
                         }
                     } else {
                         row(.download_outline, "Download", "keep offline") {
                             downloads.download(track)
                             notice = "Downloading."
+                            ToastCenter.shared.show("Downloading…")
                         }
                     }
                     row(.person, "Go to artist", nil) {
@@ -218,6 +220,7 @@ struct TrackActionSheet: View {
                     Task {
                         try? await API.shared.addToPlaylist(id: playlist.id, track: track)
                         notice = "Added to \(playlist.name)."
+                        ToastCenter.shared.show("Added to \(playlist.name).")
                         showPlaylists = false
                     }
                 } label: {
@@ -280,6 +283,7 @@ struct TrackActionSheet: View {
                 playlistName = ""
                 showPlaylists = false
                 notice = "Added to \(playlist.name)."
+                ToastCenter.shared.show("Added to \(playlist.name).")
             } catch {
                 notice = error.localizedDescription
             }

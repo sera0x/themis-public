@@ -76,6 +76,20 @@ struct MainTabs: View {
             .contentShape(Rectangle())
             .onTapGesture {}
 
+            // The confirmation toast: "Added to X", "Downloaded", ...
+            // It sits above the tab bar so it is seen after the sheet closes.
+            if let message = ToastCenter.shared.message {
+                Text(message)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(Theme.surfaceHi, in: Capsule())
+                    .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+                    .padding(.bottom, 150)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             // The action sheet is an overlay, not a system sheet, so a tap
             // on the dimmed area outside it closes it.
             if let track = actions.track {
