@@ -90,6 +90,9 @@ final class API: @unchecked Sendable {
             URLQueryItem(name: "video_id", value: videoId),
             URLQueryItem(name: "kind", value: "m4a"),
             URLQueryItem(name: "quality", value: quality),
+            // SimpMusic-style: stream straight from the CDN (the server
+            // 302s to the address) instead of through the VPS proxy.
+            URLQueryItem(name: "direct", value: "1"),
         ]
         if let token = sessionToken() {
             items.append(URLQueryItem(name: "t", value: token))
