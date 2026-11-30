@@ -45,7 +45,7 @@ struct DownloadsView: View {
                         Text("No downloads yet")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Theme.text)
-                        Text("Download a song from its \u22ef menu and it will be here, ready when you have no internet.")
+                        Text("Download a song from its … menu and it will be here, ready when you have no internet.")
                             .font(.system(size: 14))
                             .foregroundStyle(Theme.dim)
                             .multilineTextAlignment(.center)
