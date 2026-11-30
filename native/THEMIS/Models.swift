@@ -21,6 +21,24 @@ struct Track: Identifiable, Codable, Hashable {
         case thumbnailHD = "thumbnail_hd"
     }
 
+    /// Build a Track from local data (e.g. a downloaded file), where
+    /// there is no JSON to decode. The custom Decodable init below
+    /// suppresses the memberwise init, so this restores it.
+    init(id: String, videoId: String?, title: String, artist: String,
+         album: String? = nil, durationMs: Int? = nil,
+         thumbnail: String? = nil, thumbnailHD: String? = nil,
+         reason: String? = nil) {
+        self.id = id
+        self.videoId = videoId
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.durationMs = durationMs
+        self.thumbnail = thumbnail
+        self.thumbnailHD = thumbnailHD
+        self.reason = reason
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawId = try c.decodeIfPresent(String.self, forKey: .id)

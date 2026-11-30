@@ -10,8 +10,6 @@ struct LibraryView: View {
     @State private var showTaste = false
     @State private var showDownloads = false
     @State private var downloads = DownloadStore.shared
-    @State private var showDownloads = false
-    @State private var downloads = DownloadStore.shared
     @State private var showJoin = false
     @State private var showArtist = false
     @State private var showTransfer = false
@@ -79,10 +77,6 @@ struct LibraryView: View {
                 ImportPlaylistsView { bump() }
             }
             .sheet(isPresented: $showDownloads) {
-            DownloadsView()
-                .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $showDownloads) {
             DownloadsView()
                 .preferredColorScheme(.dark)
         }
@@ -372,27 +366,6 @@ struct LibraryView: View {
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text("Compare with a friend")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                }
-                .buttonStyle(.plain)
-                // Downloads: the offline playlist. Always first after
-                // Taste Match, so it is there when the internet is not.
-                Button { showDownloads = true } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                            .fill(Theme.surfaceHi)
-                            .aspectRatio(1, contentMode: .fit)
-                            .overlay(
-                                WebIcon(name: .download_outline, size: 34)
-                                    .foregroundStyle(Theme.text)
-                            )
-                        Text("Downloads")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text(downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.dim)
                     }
