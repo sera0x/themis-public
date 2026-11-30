@@ -152,7 +152,7 @@ struct LibraryView: View {
             .background(Theme.surface, in: Capsule())
             .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     // MARK: - Stage 4 sections
@@ -190,7 +190,7 @@ struct LibraryView: View {
                                     }
                                     .frame(width: 140, alignment: .leading)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
                         .padding(.horizontal, 18)
@@ -232,7 +232,7 @@ struct LibraryView: View {
                                     }
                                     .frame(width: 140, alignment: .leading)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
                         .padding(.horizontal, 18)
@@ -285,7 +285,7 @@ struct LibraryView: View {
                                         .lineLimit(1)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                         }
                     }
                     .padding(.horizontal, 18)
@@ -315,7 +315,7 @@ struct LibraryView: View {
                                         .frame(height: 36)
                                         .background(Theme.surface, in: Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
                         .padding(.horizontal, 18)
@@ -370,7 +370,7 @@ struct LibraryView: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 // Downloads: the offline playlist. Always first after
                 // Taste Match, so it is there when the internet is not.
                 Button { showDownloads = true } label: {
@@ -391,14 +391,14 @@ struct LibraryView: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 ForEach(allPlaylists) { playlist in
                     NavigationLink {
                         PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)
                     } label: {
                         PlaylistTile(playlist: playlist)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                 }
             }
             .padding(.horizontal, 18)
@@ -413,7 +413,7 @@ struct LibraryView: View {
             } label: {
                 LikedHero(playlist: liked)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .padding(.horizontal, 18)
         } else if loading {
             SkeletonBlock(height: 108, radius: Theme.cardRadius, fill: Theme.surface)
@@ -455,7 +455,7 @@ struct LibraryView: View {
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     Divider().overlay(Theme.hairline).padding(.leading, 72)
                 }
             }
@@ -628,7 +628,7 @@ struct SmartPlaylistView: View {
                                 .padding(.vertical, 6)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                         }
                     }
                 }

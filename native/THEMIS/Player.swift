@@ -65,6 +65,17 @@ final class Player {
     private var lastAdvancePosition = 0.0
     /// When the player has been waiting for data this long, it is stuck.
     private var stalledSince: Date?
+
+    /// The stall detector compares the clock with the last position that
+    /// moved. That bookkeeping belongs to one song: carrying it over made a
+    /// new song (position 0) look frozen against the old one's 200s, so ~10s
+    /// into every following track it "stalled", reloaded the song (the 2s
+    /// restart) and used up the single retry, so the next real hiccup skipped.
+    private func resetStallClock() {
+        lastAdvancePosition = 0
+        lastAdvanceAt = Date()
+        stalledSince = nil
+    }
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
@@ -500,6 +511,8 @@ final class Player {
         let limit = catalogueDuration > 5 ? catalogueDuration : duration
         let clamped = max(0, min(seconds, limit > 0 ? limit : seconds))
         position = clamped
+        resetStallClock()
+        lastAdvancePosition = clamped
         // Exact seeking over a stream means waiting on a fresh HTTP range for
         // every drag; a third of a second is inaudible and returns at once.
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
@@ -599,6 +612,7 @@ final class Player {
         catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
         duration = catalogueDuration
         position = 0
+        resetStallClock()
         advancingFor = nil
         prefetchedFor = nil
         isPlaying = true
@@ -635,6 +649,7 @@ final class Player {
         advancingFor = nil
         isLoading = true
         position = 0
+        resetStallClock()
         duration = Double(track.durationMs ?? 0) / 1000
         catalogueDuration = duration
         loudnessFactor = 1
@@ -917,7 +932,7 @@ final class Player {
     /// One retry, then move on. A stale session token in a queue that was built
     /// hours ago fails exactly once, and rebuilding the URL picks up the fresh
     /// token; a genuinely dead upload should not hold the queue hostage.
-    private func handleFailure(_ error: Error?) {
+    private func handleFailure(_ error: Error?, autoSkip: Bool = true) {
         // Offline: retrying a dead connection only burns battery and
         // spins the queue through tracks that will all fail the same
         // way. Stop here; the Downloads playlist is the offline answer.
@@ -943,6 +958,14 @@ final class Player {
             return
         }
         isPlaying = false
+        if !autoSkip {
+            // A slow connection is not a broken song: stop and say so
+            // instead of throwing the song away.
+            isLoading = false
+            lastError = "Connection is slow — tap play to try again"
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
         lastError = "This track would not play"
         if index + 1 < queue.count {
             Task { [weak self] in
@@ -988,29 +1011,36 @@ final class Player {
                     } else {
                         self.stalledSince = nil
                     }
-                    if self.position > self.lastAdvancePosition + 0.5 {
+                    if abs(self.position - self.lastAdvancePosition) > 0.5 {
                         self.lastAdvancePosition = self.position
                         self.lastAdvanceAt = Date()
                     }
-                    let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > 10 } ?? false)
-                        || Date().timeIntervalSince(self.lastAdvanceAt) > 10
+                    // A cold song is a server-side download that can take
+                    // most of a minute before the first byte; retrying at
+                    // 10s only restarts that wait. Be patient until the song
+                    // has actually started, strict once it is playing.
+                    let patience: TimeInterval = self.position < 1 ? 60 : 12
+                    let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > patience } ?? false)
+                        || Date().timeIntervalSince(self.lastAdvanceAt) > patience
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {
                         self.stalledSince = nil
                         self.lastAdvanceAt = Date()
                         self.lastAdvancePosition = self.position
-                        self.handleFailure(nil)
+                        self.handleFailure(nil, autoSkip: false)
                     }
                 }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
                 if itemDuration.isFinite, itemDuration > 0 {
-                    self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
+                    let catalogueTooShort = self.catalogueDuration > 5 && itemDuration > self.catalogueDuration + 2
+                    self.duration = (self.catalogueDuration > 5 && !catalogueTooShort) ? min(itemDuration, self.catalogueDuration) : itemDuration
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
                 // Only a known catalogue duration may end the song. The
                 // item's own duration is short while it is still buffering,
                 // and using it here moved on to the next track a few seconds
                 // into the song, on its own.
-                if !self.isCrossfading, self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying {
+                if !self.isCrossfading, self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying,
+                   !(itemDuration.isFinite && itemDuration > self.catalogueDuration + 2) {
                     self.advanceAfterEnd()
                 }
                 // Web crossfade: the next track starts on the second element
@@ -1112,18 +1142,39 @@ final class Player {
     /// the lock-screen artwork, and the server already proxies Apple's own
     /// animated covers. The video has to be a local file, so it is exported
     /// once per release and reused from the cache.
+    /// The lock screen keeps whatever animated artwork is in the now-playing
+    /// info until it is replaced. A track with no motion cover, or one with
+    /// only the square variant, used to inherit the previous song's animation
+    /// under its own title — the "wrong song's art" on the lock screen.
+    @available(iOS 26.0, *)
+    private func clearStaleAnimatedArtwork() {
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
         guard #available(iOS 26.0, *), AnimatedArt.shared.enabled else { return }
-        guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else { return }
+        guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else {
+            clearStaleAnimatedArtwork()
+            return
+        }
         // Track-specific ID: artist|album is shared by a whole album, so iOS
         // thinks the art has not changed and never updates it. Empty album
         // used to make every track share the same key.
         let key = track.videoId ?? track.id
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
-                  let square = payload.square else { return }
+                  let square = payload.square else {
+                // This track has no motion cover: drop the last song's.
+                if let self, token == self.motionToken, self.current?.id == track.id {
+                    self.clearStaleAnimatedArtwork()
+                }
+                return
+            }
             // The motion poster is the still the app shows, so it is the still
             // the lock screen must show too — set it first, before the video,
             // so a video that cannot be made (HEVC, no motion cover) no longer
@@ -1138,6 +1189,10 @@ final class Player {
             guard let self, token == self.motionToken, self.current?.id == track.id else { return }
             if let preview { self.lastArtwork = preview }
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            // The previous song's animation must not stay under this song's
+            // title while this song's video is being fetched.
+            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
             if let preview {
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: preview.size) { _ in preview }
             }
@@ -1169,7 +1224,18 @@ final class Player {
             }
             guard token == self.motionToken, self.current?.id == track.id,
                   let preview else { return }
+            // Apple: the preview image's aspect ratio must match the key's.
+            // The tall (3:4) key was being given the square poster. Use the
+            // tall poster, or a centre crop of the square one.
+            var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
+            if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
+               let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
+                tallPreview = tallPoster
+            }
+            guard token == self.motionToken, self.current?.id == track.id else { return }
             var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+            animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
             let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
             if let localSquare, supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
                 animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
@@ -1181,7 +1247,7 @@ final class Player {
             if let localTall, supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
                 animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
                     artworkID: key + "|tall",
-                    previewImageRequestHandler: { _ in preview },
+                    previewImageRequestHandler: { _ in tallPreview },
                     videoAssetFileURLRequestHandler: { _ in localTall }
                 )
             }

@@ -39,7 +39,7 @@ struct EqualiserView: View {
                                     .frame(height: 40)
                                     .background(preset == item.name ? Theme.text : Theme.surface, in: RoundedRectangle(cornerRadius: 10))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                         }
                     }
 

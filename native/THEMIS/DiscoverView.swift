@@ -58,7 +58,7 @@ struct DiscoverView: View {
                                 .padding(12)
                                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                             .padding(.horizontal, 18)
                         }
                     }
@@ -93,7 +93,7 @@ struct DiscoverView: View {
                                         .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -183,6 +183,6 @@ private struct DiscoverRow: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 }

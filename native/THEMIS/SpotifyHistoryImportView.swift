@@ -33,7 +33,7 @@ struct SpotifyHistoryImportView: View {
                         .frame(height: 50)
                         .background(Theme.text, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .disabled(importing)
 
                     if importing {

@@ -64,7 +64,7 @@ struct GlassTopBar: View {
                         .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .accessibilityLabel("Settings")
                 Spacer(minLength: 0)
             } else {
@@ -77,7 +77,7 @@ struct GlassTopBar: View {
             } label: {
                 avatar
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Your profile")
         }
         .padding(.horizontal, 14)
@@ -113,7 +113,7 @@ struct GlassTopBar: View {
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .accessibilityLabel("Clear search")
             }
         }

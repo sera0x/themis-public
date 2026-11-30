@@ -73,9 +73,15 @@ struct MainTabs: View {
             // owns every tap inside its frame, buttons included, so nothing
             // reaches the list below it. (A Button's action still fires —
             // the gesture here does nothing, it only stops the fall-through.)
-            .background(Color.clear)
-            .contentShape(Rectangle())
-            .onTapGesture {}
+            // The claim lives on a clear *background*, behind the buttons.
+            // As a gesture on the stack itself it competed with every
+            // tab and mini-player button inside it, which is why they
+            // sometimes needed a second press.
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+            }
 
             // Offline: stop hiding it and offer the downloads instead
             // of letting every screen retry a dead connection.
@@ -93,7 +99,7 @@ struct MainTabs: View {
                     .background(ShareCenter.peachSwift, in: Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .padding(.bottom, 150)
             }
 
@@ -233,28 +239,28 @@ struct MiniPlayer: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             Spacer(minLength: 0)
             Button { Haptics.light(); player.previous() } label: {
                 WebIcon(name: .prev24, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Previous track")
             Button { Haptics.light(); player.toggle() } label: {
                 WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Play or pause")
             Button { Haptics.light(); player.next() } label: {
                 WebIcon(name: .next24, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Next track")
         }
         .padding(.horizontal, 12)
@@ -331,6 +337,6 @@ struct CustomTabBar: View {
             .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.6))
             .frame(maxWidth: .infinity, minHeight: 48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 }

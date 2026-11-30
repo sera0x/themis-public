@@ -147,7 +147,7 @@ struct PlaylistView: View {
                     .frame(height: 44)
                     .background(Color.white, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
 
@@ -166,7 +166,7 @@ struct PlaylistView: View {
                     .frame(height: 44)
                     .background(Theme.surfaceHi, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
 
@@ -182,7 +182,7 @@ struct PlaylistView: View {
                     }
                     .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
@@ -313,7 +313,7 @@ struct PlaylistRow: View {
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
 
             Button {
                 ActionCenter.shared.present(track)
@@ -323,7 +323,7 @@ struct PlaylistRow: View {
                     .frame(width: 34, height: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("More options")
             .padding(.trailing, 12)
         }

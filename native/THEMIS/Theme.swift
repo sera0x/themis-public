@@ -99,7 +99,7 @@ struct TrackCard: View {
             .frame(width: width, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
         .onAppear { API.shared.warm(track) }
     }
 }
@@ -151,7 +151,7 @@ struct TrackRow: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
 
             Button {
                 ActionCenter.shared.present(track)

@@ -41,7 +41,7 @@ struct NowPlayingView: View {
                                     .foregroundStyle(Theme.dim)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .disabled(track?.artist.isEmpty ?? true)
                     }
                     Spacer(minLength: 0)
@@ -130,7 +130,7 @@ struct NowPlayingView: View {
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
 
             Spacer()
 
@@ -141,7 +141,7 @@ struct NowPlayingView: View {
                         .frame(width: 40, height: 40)
                         .npCircle()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .accessibilityLabel("Up next")
 
                 Button {
@@ -301,7 +301,7 @@ struct NowPlayingView: View {
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
             Spacer()
             Button {
@@ -312,7 +312,7 @@ struct NowPlayingView: View {
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .accessibilityLabel("Share track")
         }
         .padding(.top, 8)
@@ -390,7 +390,7 @@ struct QueuePanel: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
                     // Swipe left to remove, the way Spotify does it — no red

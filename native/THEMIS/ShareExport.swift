@@ -466,7 +466,7 @@ struct LyricsPickerView: View {
                             .foregroundStyle(.black)
                             .frame(width: 40, height: 40)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     Spacer()
                     VStack(spacing: 2) {
                         Text("Select lyrics")
@@ -498,7 +498,7 @@ struct LyricsPickerView: View {
                                     .background(selected.contains(idx) ? Color.black : Color.clear,
                                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                         }
                     }
                     .padding(.horizontal, 16)
@@ -525,7 +525,7 @@ struct LyricsPickerView: View {
                             .background(selected.isEmpty ? Color.white.opacity(0.45) : Color.white,
                                         in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .disabled(selected.isEmpty)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 28)

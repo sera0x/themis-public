@@ -162,7 +162,7 @@ struct ArtistView: View {
                                             }
                                             .frame(width: 96)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(PlainHit())
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -264,7 +264,7 @@ struct ArtistView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .padding(.top, 6)
             }
 
@@ -283,7 +283,7 @@ struct ArtistView: View {
                     .frame(height: 44)
                     .background(Color.white, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
 
@@ -301,7 +301,7 @@ struct ArtistView: View {
                     .frame(height: 44)
                     .background(Theme.surfaceHi, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
 
@@ -319,7 +319,7 @@ struct ArtistView: View {
                     }
                     .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(making || tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
                 .accessibilityLabel("Make a playlist from this artist")
@@ -439,7 +439,7 @@ private struct ArtistRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
 
             Button {
                 ActionCenter.shared.present(track)

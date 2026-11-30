@@ -213,7 +213,7 @@ struct TasteMatchView: View {
                         .frame(height: 36)
                         .background(Theme.surfaceHi, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                 }
                 Text(link.url)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -270,7 +270,7 @@ struct TasteMatchView: View {
                     }
                     .frame(width: 100, height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(busy || codeInput.trimmingCharacters(in: .whitespaces).isEmpty)
                 .opacity(codeInput.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
             }
@@ -468,7 +468,7 @@ struct CollabJoinView: View {
                             }
                             .frame(width: 82, height: 46)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
 
@@ -495,7 +495,7 @@ struct CollabJoinView: View {
                                         .frame(height: 44)
                                         .background(Theme.accent, in: Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                                 .disabled(busy)
                             }
                         }
@@ -611,7 +611,7 @@ struct ArtistMixView: View {
                         }
                         .frame(height: 48)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .disabled(!canCreate || busy)
                     .opacity(canCreate ? 1 : 0.45)
 
@@ -697,7 +697,7 @@ struct CoverPickerView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                             .disabled(busy)
                             .accessibilityLabel(preset.title)
                         }
@@ -728,7 +728,7 @@ struct CoverPickerView: View {
                                 .frame(height: 46)
                                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .disabled(busy)
                     }
 
@@ -873,7 +873,7 @@ struct CollabInviteView: View {
                                     .frame(height: 44)
                                     .background(Theme.accent, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PlainHit())
                         }
                         .padding(16)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -894,7 +894,7 @@ struct CollabInviteView: View {
                             }
                             .frame(height: 48)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .disabled(busy)
                     }
 

@@ -173,7 +173,7 @@ struct NowPlayingArtwork: View {
                                 .background(.ultraThinMaterial, in: Circle())
                                 .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .accessibilityLabel(art.enabled ? "Turn off animated artwork" : "Turn on animated artwork")
                     }
                 }

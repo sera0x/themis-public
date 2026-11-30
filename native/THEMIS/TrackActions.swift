@@ -211,7 +211,7 @@ struct TrackActionSheet: View {
             .frame(height: 55)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     private var playlistPicker: some View {
@@ -238,7 +238,7 @@ struct TrackActionSheet: View {
                     .frame(height: 40)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
             }
             HStack(spacing: 8) {
                 TextField("New playlist", text: $playlistName)
@@ -262,7 +262,7 @@ struct TrackActionSheet: View {
                     }
                     .frame(width: 82, height: 40)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(playlistName.trimmingCharacters(in: .whitespaces).isEmpty || creating)
                 .opacity(playlistName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
             }

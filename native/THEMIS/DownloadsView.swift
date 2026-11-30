@@ -76,7 +76,7 @@ struct DownloadsView: View {
                                             .foregroundStyle(Theme.dim)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                             .onDelete { indexSet in
                                 for idx in indexSet { downloads.remove(tracks[idx].videoId ?? "") }

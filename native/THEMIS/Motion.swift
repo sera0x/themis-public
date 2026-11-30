@@ -33,6 +33,10 @@ struct PressScale: ButtonStyle {
     var scale: CGFloat = 0.86
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            // The icons are thin strokes inside a 40-44pt frame. Without a
+            // content shape only the stroke itself was tappable, so a press
+            // that landed beside the glyph did nothing: "press several times".
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
@@ -166,4 +170,34 @@ struct SwipeToQueue: ViewModifier {
 
 extension View {
     func swipeToQueue(_ track: Track) -> some View { modifier(SwipeToQueue(track: track)) }
+}
+
+
+/// SwiftUI's `.plain` button style only hit-tests the drawn pixels of its
+/// label, so thin icon strokes and padded text were hard to hit. This is the
+/// same look with the whole label frame tappable.
+struct PlainHit: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle())
+    }
+}
+
+
+extension UIImage {
+    /// A centred crop to width/height = `aspect`. Apple requires an animated
+    /// artwork's preview image to match the aspect ratio of its key.
+    func centerCropped(toAspect aspect: CGFloat) -> UIImage {
+        guard let cg = cgImage, aspect > 0 else { return self }
+        let w = CGFloat(cg.width), h = CGFloat(cg.height)
+        var rect = CGRect(x: 0, y: 0, width: w, height: h)
+        if w / h > aspect {
+            let nw = h * aspect
+            rect = CGRect(x: (w - nw) / 2, y: 0, width: nw, height: h)
+        } else {
+            let nh = w / aspect
+            rect = CGRect(x: 0, y: (h - nh) / 2, width: w, height: nh)
+        }
+        guard let out = cg.cropping(to: rect.integral) else { return self }
+        return UIImage(cgImage: out, scale: scale, orientation: imageOrientation)
+    }
 }

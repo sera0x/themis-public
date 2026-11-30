@@ -144,7 +144,7 @@ struct ImportPlaylistsView: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     // MARK: - Deezer search
@@ -185,7 +185,7 @@ struct ImportPlaylistsView: View {
                         WebIcon(name: .close_circle_outline, size: 13)
                             .foregroundStyle(Theme.dim)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .accessibilityLabel("Clear search")
                 }
             }
@@ -274,7 +274,7 @@ struct ImportPlaylistsView: View {
             .frame(height: 66)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
         .disabled(picked != nil)
     }
 
@@ -369,7 +369,7 @@ struct ImportPlaylistsView: View {
                             .frame(height: 44)
                             .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
 
                     Button(action: start) {
                         ZStack {
@@ -386,7 +386,7 @@ struct ImportPlaylistsView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .disabled(starting || link.trimmingCharacters(in: .whitespaces).isEmpty)
                     .opacity(link.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
                 }
@@ -555,7 +555,7 @@ struct ImportPlaylistsView: View {
                 Button("Import") { Task { await importPlaylist(playlist) } }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .disabled(importing != nil)
             }
         }
@@ -661,7 +661,7 @@ struct TransferHelpView: View {
                                     .frame(minHeight: 58)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                                 if service.id != direct.last?.id {
                                     Rectangle().fill(Theme.hairline).frame(height: 1)
                                         .padding(.leading, 14)
@@ -699,7 +699,7 @@ struct TransferHelpView: View {
                                     .frame(minHeight: 58)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                                 if service.id != guides.last?.id {
                                     Rectangle().fill(Theme.hairline).frame(height: 1)
                                         .padding(.leading, 14)

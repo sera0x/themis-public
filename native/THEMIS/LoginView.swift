@@ -73,7 +73,7 @@ struct LoginView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Theme.dim)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .padding(.top, 22)
                 .disabled(busy)
 
@@ -114,7 +114,7 @@ struct LoginView: View {
             }
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Theme.dim)
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .padding(.top, 18)
         } else {
             field("Email", text: $email, secure: false, keyboard: .emailAddress, contentType: .emailAddress)
@@ -216,7 +216,7 @@ struct LoginView: View {
             }
             .frame(height: 50)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
         .disabled(busy)
     }
 

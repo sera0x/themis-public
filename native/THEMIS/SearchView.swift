@@ -93,7 +93,7 @@ struct SearchView: View {
                                         }
                                         .frame(width: 120, alignment: .leading)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                         }
@@ -115,7 +115,7 @@ struct SearchView: View {
                                             .padding(.horizontal, 12).padding(.vertical, 8)
                                             .background(Theme.surface, in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                         }
@@ -153,7 +153,7 @@ struct SearchView: View {
                                     .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
                     }
@@ -326,6 +326,6 @@ struct ArtistCard: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 }

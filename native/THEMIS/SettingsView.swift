@@ -151,7 +151,7 @@ struct SettingsView: View {
                     }
                     .frame(width: 78, height: 46)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
                 .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.45)
             }
@@ -209,7 +209,7 @@ struct SettingsView: View {
                         .frame(height: 58)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     if offset == 0 { divider }
                 }
             }
@@ -247,7 +247,7 @@ struct SettingsView: View {
                 .frame(height: 58)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainHit())
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
     }
@@ -376,7 +376,7 @@ struct SettingsView: View {
             .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     private func refreshLastfm() async {
@@ -414,7 +414,7 @@ struct SettingsView: View {
             .frame(height: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     private var musicSection: some View {
@@ -493,7 +493,7 @@ struct SettingsView: View {
             .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainHit())
     }
 
     /// What is actually on the phone. Downloads live outside the server's
@@ -520,7 +520,7 @@ struct SettingsView: View {
                         .frame(height: 50)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                 }
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -552,7 +552,7 @@ struct SettingsView: View {
                     .frame(height: 50)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainHit())
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }

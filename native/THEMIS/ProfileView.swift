@@ -53,7 +53,7 @@ struct ProfileView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
                         .disabled(avatarBusy)
                         .onChange(of: avatarItem) { _, item in
                             guard let item else { return }
@@ -113,7 +113,7 @@ struct ProfileView: View {
                         .background(LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .padding(.horizontal, 16)
 
                     if let wrapped, !wrapped.topArtists.isEmpty {
@@ -144,7 +144,7 @@ struct ProfileView: View {
                                                 .foregroundStyle(Theme.dim)
                                         }
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -166,7 +166,7 @@ struct ProfileView: View {
                                             .frame(height: 36)
                                             .background(Theme.surface, in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -214,7 +214,7 @@ struct ProfileView: View {
                                         .padding(.vertical, 5)
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PlainHit())
                                 }
                             }
                         }
@@ -231,7 +231,7 @@ struct ProfileView: View {
                             .frame(height: 48)
                             .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainHit())
                     .padding(.horizontal, 16)
                 }
                 .padding(.vertical, 12)
@@ -356,7 +356,7 @@ struct RecapView: View {
                                     .padding(.vertical, 5)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
 
@@ -401,7 +401,7 @@ struct RecapView: View {
                                     .padding(.vertical, 5)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainHit())
                             }
                         }
                     } else {
