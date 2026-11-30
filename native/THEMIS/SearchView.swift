@@ -49,8 +49,11 @@ struct SearchView: View {
                 .padding(.vertical, 10)
             }
             .screenBackground()
-            .scrollDismissesKeyboard(.interactively)
-            .onTapGesture { hideKeyboard() }
+            .scrollDismissesKeyboard(.immediately)
+            // A plain onTapGesture loses to the rows' own taps, so a
+            // tap on a result never resigned the field. A simultaneous
+            // tap fires alongside the row tap and hides the keyboard.
+            .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the

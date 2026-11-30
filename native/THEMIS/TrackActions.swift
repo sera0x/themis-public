@@ -68,6 +68,7 @@ final class ActionCenter {
     }
 
     func openArtist(_ name: String) {
+        hideKeyboard()
         let trimmed = name.split(separator: ",").first.map(String.init) ?? name
         artist = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
     }

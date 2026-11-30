@@ -38,6 +38,7 @@ final class Navigation {
 /// which is what the web does and what keeps the screen tall.
 struct GlassTopBar: View {
     @State private var nav = Navigation.shared
+    @State private var actions = ActionCenter.shared
     @State private var session = Session.shared
     @FocusState private var searchFocused: Bool
 
@@ -49,7 +50,7 @@ struct GlassTopBar: View {
     // back button. The gradient scrim behind it is TopScrim.
     var body: some View {
         HStack(spacing: 8) {
-            if nav.tab == .search && nav.searchPath.isEmpty {
+            if nav.tab == .search && nav.searchPath.isEmpty && ActionCenter.shared.artist == nil {
                 searchField
             } else if nav.tab == .home {
                 Button {
@@ -87,6 +88,8 @@ struct GlassTopBar: View {
                 .foregroundStyle(Theme.dim)
             TextField("Search songs, artists, albums", text: $nav.query)
                 .focused($searchFocused)
+                .onChange(of: actions.artist) { _, new in if new != nil { searchFocused = false } }
+                .onChange(of: nav.searchPath) { _, _ in searchFocused = false }
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.text)
                 .textInputAutocapitalization(.never)
