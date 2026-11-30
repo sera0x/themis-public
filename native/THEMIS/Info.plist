@@ -43,6 +43,11 @@
 	<string>Pick a photo to use as a playlist cover.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save the artwork and lyrics cards you share.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+		<string>instagram-stories</string>
+	</array>
 	<key>UIRequiresFullScreen</key>
 	<true/>
 	<key>UIStatusBarStyle</key>

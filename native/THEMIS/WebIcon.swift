@@ -56,6 +56,8 @@ enum WebIconName: String, CaseIterable {
     case albums = "albums"
     case musical_notes = "musical-notes"
     case link = "link"
+    case logo_whatsapp = "logo-whatsapp"
+    case logo_instagram = "logo-instagram"
     case people = "people"
     case person_add = "person-add"
     case trash = "trash"
@@ -131,6 +133,8 @@ private enum WebIconPaths {
         case .albums: return 512
         case .musical_notes: return 512
         case .link: return 512
+        case .logo_whatsapp: return 512
+        case .logo_instagram: return 512
         case .people: return 512
         case .person_add: return 512
         case .trash: return 512
@@ -205,6 +209,8 @@ private enum WebIconPaths {
         case .albums: return 0.0625
         case .musical_notes: return 0.0625
         case .link: return 0.0625
+        case .logo_whatsapp: return 0.0000
+        case .logo_instagram: return 0.0000
         case .people: return 0.0625
         case .person_add: return 0.0625
         case .trash: return 0.0625
@@ -1269,6 +1275,92 @@ private enum WebIconPaths {
             p.addLine(to: CGPoint(x: 6.40, y: 15.40))
             p.addLine(to: CGPoint(x: 11, y: 19.20))
             p.closeSubpath()
+        case .logo_whatsapp:
+            p.move(to: CGPoint(x: 414.73, y: 97.10))
+            p.addCurve(to: CGPoint(x: 256.94, y: 32), control1: CGPoint(x: 372.90, y: 55.25), control2: CGPoint(x: 316.11, y: 31.82))
+            p.addCurve(to: CGPoint(x: 33.87, y: 254), control1: CGPoint(x: 134, y: 32), control2: CGPoint(x: 33.92, y: 131.58))
+            p.addCurve(to: CGPoint(x: 63.65, y: 365), control1: CGPoint(x: 33.82, y: 292.98), control2: CGPoint(x: 44.09, y: 331.28))
+            p.addLine(to: CGPoint(x: 32, y: 480))
+            p.addLine(to: CGPoint(x: 150.25, y: 449.13))
+            p.addCurve(to: CGPoint(x: 256.85, y: 476.13), control1: CGPoint(x: 182.98, y: 466.86), control2: CGPoint(x: 219.62, y: 476.14))
+            p.addLine(to: CGPoint(x: 256.94, y: 476.13))
+            p.addCurve(to: CGPoint(x: 480, y: 254.13), control1: CGPoint(x: 379.87, y: 476.13), control2: CGPoint(x: 479.94, y: 376.54))
+            p.addCurve(to: CGPoint(x: 414.73, y: 97.10), control1: CGPoint(x: 480.15, y: 195.16), control2: CGPoint(x: 456.64, y: 138.59))
+            p.closeSubpath()
+            p.move(to: CGPoint(x: 256.94, y: 438.66))
+            p.addLine(to: CGPoint(x: 256.86, y: 438.66))
+            p.addCurve(to: CGPoint(x: 162.50, y: 412.94), control1: CGPoint(x: 223.67, y: 438.67), control2: CGPoint(x: 191.09, y: 429.79))
+            p.addLine(to: CGPoint(x: 155.73, y: 408.94))
+            p.addLine(to: CGPoint(x: 85.56, y: 427.26))
+            p.addLine(to: CGPoint(x: 104.29, y: 359.17))
+            p.addLine(to: CGPoint(x: 99.88, y: 352.17))
+            p.addCurve(to: CGPoint(x: 71.53, y: 254), control1: CGPoint(x: 81.32, y: 322.79), control2: CGPoint(x: 71.49, y: 288.75))
+            p.addCurve(to: CGPoint(x: 257.01, y: 69.50), control1: CGPoint(x: 71.53, y: 152.27), control2: CGPoint(x: 154.74, y: 69.50))
+            p.addCurve(to: CGPoint(x: 442.34, y: 254.14), control1: CGPoint(x: 359.17, y: 69.32), control2: CGPoint(x: 442.14, y: 151.98))
+            p.addCurve(to: CGPoint(x: 256.94, y: 438.66), control1: CGPoint(x: 442.30, y: 355.88), control2: CGPoint(x: 359.13, y: 438.66))
+            p.closeSubpath()
+            p.move(to: CGPoint(x: 358.63, y: 300.47))
+            p.addCurve(to: CGPoint(x: 320.55, y: 282.42), control1: CGPoint(x: 353.06, y: 297.69), control2: CGPoint(x: 325.63, y: 284.27))
+            p.addCurve(to: CGPoint(x: 308.01, y: 285.20), control1: CGPoint(x: 315.47, y: 280.57), control2: CGPoint(x: 311.72, y: 279.64))
+            p.addCurve(to: CGPoint(x: 290.36, y: 306.95), control1: CGPoint(x: 304.30, y: 290.76), control2: CGPoint(x: 293.61, y: 303.20))
+            p.addCurve(to: CGPoint(x: 278.29, y: 308.33), control1: CGPoint(x: 287.11, y: 310.70), control2: CGPoint(x: 283.86, y: 311.11))
+            p.addCurve(to: CGPoint(x: 233.46, y: 280.80), control1: CGPoint(x: 272.72, y: 305.55), control2: CGPoint(x: 254.75, y: 299.70))
+            p.addCurve(to: CGPoint(x: 202.46, y: 242.38), control1: CGPoint(x: 216.89, y: 266.09), control2: CGPoint(x: 205.71, y: 247.93))
+            p.addCurve(to: CGPoint(x: 204.90, y: 231.06), control1: CGPoint(x: 199.21, y: 236.83), control2: CGPoint(x: 202.11, y: 233.82))
+            p.addCurve(to: CGPoint(x: 213.26, y: 221.34), control1: CGPoint(x: 207.41, y: 228.57), control2: CGPoint(x: 210.47, y: 224.58))
+            p.addCurve(to: CGPoint(x: 218.83, y: 212.08), control1: CGPoint(x: 216.05, y: 218.10), control2: CGPoint(x: 216.98, y: 215.78))
+            p.addCurve(to: CGPoint(x: 218.37, y: 202.37), control1: CGPoint(x: 220.68, y: 208.38), control2: CGPoint(x: 219.76, y: 205.14))
+            p.addCurve(to: CGPoint(x: 201.19, y: 161.18), control1: CGPoint(x: 216.98, y: 199.60), control2: CGPoint(x: 205.83, y: 172.29))
+            p.addCurve(to: CGPoint(x: 188.65, y: 151.66), control1: CGPoint(x: 196.66, y: 150.36), control2: CGPoint(x: 192.07, y: 151.83))
+            p.addCurve(to: CGPoint(x: 177.96, y: 151.46), control1: CGPoint(x: 185.40, y: 151.50), control2: CGPoint(x: 181.65, y: 151.46))
+            p.addCurve(to: CGPoint(x: 163.10, y: 158.40), control1: CGPoint(x: 172.26, y: 151.61), control2: CGPoint(x: 166.87, y: 154.12))
+            p.addCurve(to: CGPoint(x: 143.59, y: 204.68), control1: CGPoint(x: 157.99, y: 163.96), control2: CGPoint(x: 143.59, y: 177.40))
+            p.addCurve(to: CGPoint(x: 166.35, y: 262.06), control1: CGPoint(x: 143.59, y: 231.96), control2: CGPoint(x: 163.59, y: 258.36))
+            p.addCurve(to: CGPoint(x: 261.56, y: 345.82), control1: CGPoint(x: 169.11, y: 265.76), control2: CGPoint(x: 205.65, y: 321.79))
+            p.addCurve(to: CGPoint(x: 293.34, y: 357.50), control1: CGPoint(x: 271.94, y: 350.27), control2: CGPoint(x: 282.55, y: 354.16))
+            p.addCurve(to: CGPoint(x: 328.44, y: 359.70), control1: CGPoint(x: 306.69, y: 361.72), control2: CGPoint(x: 318.84, y: 361.13))
+            p.addCurve(to: CGPoint(x: 366.07, y: 333.32), control1: CGPoint(x: 339.15, y: 358.11), control2: CGPoint(x: 361.44, y: 346.28))
+            p.addCurve(to: CGPoint(x: 369.32, y: 306.95), control1: CGPoint(x: 370.70, y: 320.36), control2: CGPoint(x: 370.71, y: 309.26))
+            p.addCurve(to: CGPoint(x: 358.63, y: 300.47), control1: CGPoint(x: 367.93, y: 304.64), control2: CGPoint(x: 364.21, y: 303.24))
+            p.closeSubpath()
+        case .logo_instagram:
+            p.move(to: CGPoint(x: 349.33, y: 69.33))
+            p.addCurve(to: CGPoint(x: 442.67, y: 162.67), control1: CGPoint(x: 400.82, y: 69.48), control2: CGPoint(x: 442.52, y: 111.18))
+            p.addLine(to: CGPoint(x: 442.67, y: 349.33))
+            p.addCurve(to: CGPoint(x: 349.33, y: 442.67), control1: CGPoint(x: 442.52, y: 400.82), control2: CGPoint(x: 400.82, y: 442.52))
+            p.addLine(to: CGPoint(x: 162.67, y: 442.67))
+            p.addCurve(to: CGPoint(x: 69.33, y: 349.33), control1: CGPoint(x: 111.18, y: 442.52), control2: CGPoint(x: 69.48, y: 400.82))
+            p.addLine(to: CGPoint(x: 69.33, y: 162.67))
+            p.addCurve(to: CGPoint(x: 162.67, y: 69.33), control1: CGPoint(x: 69.48, y: 111.18), control2: CGPoint(x: 111.18, y: 69.48))
+            p.addLine(to: CGPoint(x: 349.33, y: 69.33))
+            p.move(to: CGPoint(x: 349.33, y: 32))
+            p.addLine(to: CGPoint(x: 162.67, y: 32))
+            p.addCurve(to: CGPoint(x: 32, y: 162.67), control1: CGPoint(x: 90.80, y: 32), control2: CGPoint(x: 32, y: 90.80))
+            p.addLine(to: CGPoint(x: 32, y: 349.33))
+            p.addCurve(to: CGPoint(x: 162.67, y: 480), control1: CGPoint(x: 32, y: 421.20), control2: CGPoint(x: 90.80, y: 480))
+            p.addLine(to: CGPoint(x: 349.33, y: 480))
+            p.addCurve(to: CGPoint(x: 480, y: 349.33), control1: CGPoint(x: 421.20, y: 480), control2: CGPoint(x: 480, y: 421.20))
+            p.addLine(to: CGPoint(x: 480, y: 162.67))
+            p.addCurve(to: CGPoint(x: 349.33, y: 32), control1: CGPoint(x: 480, y: 90.80), control2: CGPoint(x: 421.20, y: 32))
+            p.closeSubpath()
+            p.move(to: CGPoint(x: 377.33, y: 162.67))
+            p.addCurve(to: CGPoint(x: 349.33, y: 134.67), control1: CGPoint(x: 361.87, y: 162.67), control2: CGPoint(x: 349.33, y: 150.13))
+            p.addCurve(to: CGPoint(x: 405.33, y: 134.67), control1: CGPoint(x: 392.79, y: 106.67), control2: CGPoint(x: 405.33, y: 119.21))
+            p.addCurve(to: CGPoint(x: 377.33, y: 106.67), control1: CGPoint(x: 349.33, y: 119.21), control2: CGPoint(x: 361.87, y: 106.67))
+            p.addCurve(to: CGPoint(x: 397.15, y: 154.49), control1: CGPoint(x: 405.35, y: 142.10), control2: CGPoint(x: 402.40, y: 149.23))
+            p.addCurve(to: CGPoint(x: 357.55, y: 154.40), control1: CGPoint(x: 369.90, y: 162.65), control2: CGPoint(x: 362.78, y: 159.68))
+            p.closeSubpath()
+            p.move(to: CGPoint(x: 256, y: 181.33))
+            p.addCurve(to: CGPoint(x: 330.67, y: 256), control1: CGPoint(x: 297.24, y: 181.33), control2: CGPoint(x: 330.67, y: 214.76))
+            p.addCurve(to: CGPoint(x: 181.33, y: 256), control1: CGPoint(x: 214.76, y: 330.67), control2: CGPoint(x: 181.33, y: 297.24))
+            p.addCurve(to: CGPoint(x: 256, y: 330.67), control1: CGPoint(x: 330.67, y: 297.24), control2: CGPoint(x: 297.24, y: 330.67))
+            p.addCurve(to: CGPoint(x: 256, y: 181.33), control1: CGPoint(x: 181.37, y: 214.78), control2: CGPoint(x: 214.78, y: 181.37))
+            p.move(to: CGPoint(x: 256, y: 144))
+            p.addCurve(to: CGPoint(x: 144, y: 256), control1: CGPoint(x: 194.14, y: 144), control2: CGPoint(x: 144, y: 194.14))
+            p.addCurve(to: CGPoint(x: 368, y: 256), control1: CGPoint(x: 317.86, y: 368), control2: CGPoint(x: 368, y: 317.86))
+            p.addCurve(to: CGPoint(x: 256, y: 368), control1: CGPoint(x: 144, y: 317.86), control2: CGPoint(x: 194.14, y: 368))
+            p.addCurve(to: CGPoint(x: 256, y: 144), control1: CGPoint(x: 368, y: 194.14), control2: CGPoint(x: 317.86, y: 144))
+            p.closeSubpath()
         }
         return p
     }
@@ -1308,11 +1400,15 @@ private enum WebIconPaths {
         case .compass:
             break
         case .search_outline:
+            // The website's Ionicons search-outline.svg: a clean circle
+            // (four quadrants, k = 0.5522847498 * 157.09 = 86.75) and the
+            // handle. The old path crossed its own curves, which is why it
+            // read as a flower instead of a magnifier.
             p.move(to: CGPoint(x: 221.09, y: 64))
-            p.addCurve(to: CGPoint(x: 64, y: 221.09), control1: CGPoint(x: 134.33, y: 64), control2: CGPoint(x: 64, y: 134.33))
-            p.addCurve(to: CGPoint(x: 378.18, y: 221.09), control1: CGPoint(x: 307.85, y: 378.18), control2: CGPoint(x: 378.18, y: 307.85))
-            p.addCurve(to: CGPoint(x: 221.09, y: 378.18), control1: CGPoint(x: 64, y: 307.85), control2: CGPoint(x: 134.33, y: 378.18))
-            p.addCurve(to: CGPoint(x: 221.09, y: 64), control1: CGPoint(x: 378.17, y: 134.33), control2: CGPoint(x: 307.85, y: 64.01))
+            p.addCurve(to: CGPoint(x: 64, y: 221.09), control1: CGPoint(x: 134.34, y: 64), control2: CGPoint(x: 64, y: 134.34))
+            p.addCurve(to: CGPoint(x: 221.09, y: 378.18), control1: CGPoint(x: 64, y: 307.84), control2: CGPoint(x: 134.34, y: 378.18))
+            p.addCurve(to: CGPoint(x: 378.18, y: 221.09), control1: CGPoint(x: 307.84, y: 378.18), control2: CGPoint(x: 378.18, y: 307.84))
+            p.addCurve(to: CGPoint(x: 221.09, y: 64), control1: CGPoint(x: 378.18, y: 134.34), control2: CGPoint(x: 307.84, y: 64))
             p.closeSubpath()
             p.move(to: CGPoint(x: 338.29, y: 338.29))
             p.addLine(to: CGPoint(x: 448, y: 448))
@@ -1848,6 +1944,10 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 15.20, y: 14.60), control1: CGPoint(x: 16.40, y: 10.92), control2: CGPoint(x: 16.40, y: 13.08))
             p.move(to: CGPoint(x: 17.80, y: 6.60))
             p.addCurve(to: CGPoint(x: 17.80, y: 17.40), control1: CGPoint(x: 20.60, y: 9.66), control2: CGPoint(x: 20.60, y: 14.34))
+        case .logo_whatsapp:
+            break
+        case .logo_instagram:
+            break
         }
         return p
     }

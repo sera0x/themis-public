@@ -42,15 +42,16 @@ struct GlassTopBar: View {
     @FocusState private var searchFocused: Bool
 
     // The web's top nav at phone width is a plain row, not a capsule:
-    // a 32px gear circle on the left, the avatar on the right, and the
-    // search field only on the Search page itself — not on an artist or
-    // album page opened from the search results, and not on any other tab.
-    // The gradient scrim behind it is TopScrim.
+    // the search field only on the Search page itself — not on an artist or
+    // album page opened from the search results — the avatar on the right,
+    // and the settings gear on the Home tab alone. The gear used to float
+    // over every tab, where on a pushed page it sat right on the navigation
+    // back button. The gradient scrim behind it is TopScrim.
     var body: some View {
         HStack(spacing: 8) {
             if nav.tab == .search && nav.searchPath.isEmpty {
                 searchField
-            } else {
+            } else if nav.tab == .home {
                 Button {
                     searchFocused = false
                     nav.showSettings = true
@@ -63,6 +64,9 @@ struct GlassTopBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
+                Spacer(minLength: 0)
+            } else {
+                // No settings gear here: it lives on Home alone.
                 Spacer(minLength: 0)
             }
 

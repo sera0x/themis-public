@@ -195,7 +195,7 @@ struct PlaylistView: View {
                     } label: {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
-                            WebIcon(name: .ellipsis_horizontal, size: 17)
+                            WebIcon(name: .ellipsis_horizontal, size: 20)
                                 .foregroundStyle(.white)
                         }
                         .frame(width: 44, height: 44)
@@ -303,7 +303,7 @@ struct PlaylistRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                WebIcon(name: .ellipsis_horizontal, size: 15)
+                WebIcon(name: .ellipsis_horizontal, size: 20)
                     .foregroundStyle(Theme.dim)
                     .frame(width: 34, height: 40)
                     .contentShape(Rectangle())

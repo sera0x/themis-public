@@ -56,6 +56,10 @@ final class Player {
     private var tickCounter = 0
     private var retryCount = 0
     private var retryTrackId: String?
+    /// Where to resume after a retry. An early end is a stream hiccup, not
+    /// a finished song, so the retry picks up where it stopped (1s before,
+    /// for a smooth overlap) instead of starting the song over.
+    private var pendingResumeAt: Double?
     /// Stall detector: the last position that actually advanced, and when.
     private var lastAdvanceAt = Date()
     private var lastAdvancePosition = 0.0
@@ -605,6 +609,7 @@ final class Player {
         if retryTrackId != track.id {
             retryTrackId = track.id
             retryCount = 0
+            pendingResumeAt = nil
         }
         lastError = nil
         advancingFor = nil
@@ -874,6 +879,12 @@ final class Player {
                 switch item.status {
                 case .readyToPlay:
                     self.isLoading = false
+                    if let resumeAt = self.pendingResumeAt {
+                        self.pendingResumeAt = nil
+                        if resumeAt > 1 {
+                            self.seek(resumeAt)
+                        }
+                    }
                 case .failed:
                     self.handleFailure(item.error)
                 default:
@@ -893,6 +904,8 @@ final class Player {
         if retryCount < 1 {
             retryCount += 1
             lastError = nil
+            // Resume where it stopped, not from the start.
+            pendingResumeAt = max(0, position - 1)
             isLoading = true
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 500_000_000)

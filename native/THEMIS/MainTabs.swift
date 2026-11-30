@@ -184,21 +184,21 @@ struct MiniPlayer: View {
             }
             .buttonStyle(.plain)
             Spacer(minLength: 0)
-            Button { player.previous() } label: {
+            Button { Haptics.light(); player.previous() } label: {
                 WebIcon(name: .prev24, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Previous track")
-            Button { player.toggle() } label: {
+            Button { Haptics.light(); player.toggle() } label: {
                 WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Play or pause")
-            Button { player.next() } label: {
+            Button { Haptics.light(); player.next() } label: {
                 WebIcon(name: .next24, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
@@ -265,6 +265,7 @@ struct CustomTabBar: View {
     private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
         let active = nav.tab == tab
         return Button {
+            Haptics.light()
             if active, tab == .search {
                 // Already on Search: pop back to the Search page itself.
                 nav.searchPath = NavigationPath()
@@ -272,7 +273,7 @@ struct CustomTabBar: View {
             nav.tab = tab
         } label: {
             VStack(spacing: 3) {
-                WebIcon(name: active ? filled : outline, size: tab == .search ? 26 : 23)
+                WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
             }

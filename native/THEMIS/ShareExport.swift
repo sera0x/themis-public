@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import CoreImage
 import Photos
+import MessageUI
 
 /// Share / export, redesigned: the ··· menu's "Share artwork" draws a
 /// vinyl-style 1080x1080 card (art as a record, big title, accent
@@ -75,6 +76,61 @@ final class ShareCenter: ObservableObject {
             } catch {
                 notice = "Could not load the lyrics."
             }
+        }
+    }
+
+    /// The top view controller, for presenting a UIKit share controller.
+    private func topViewController() -> UIViewController? {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let window = scene.windows.first(where: { $0.isKeyWindow }) else { return nil }
+        var vc = window.rootViewController
+        while let presented = vc?.presentedViewController { vc = presented }
+        return vc
+    }
+    /// Held so the document interaction controller is not deallocated
+    /// while WhatsApp is opening.
+    private var whatsAppDoc: UIDocumentInteractionController?
+
+    /// Copy a link to the song (its YouTube page) to the clipboard.
+    func copyLink() {
+        guard let videoId = preview?.track.videoId else { return }
+        UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+        notice = "Link copied."
+    }
+
+    /// Hand the card image to WhatsApp directly (no system share menu).
+    func shareToWhatsApp() {
+        guard let image = preview?.image,
+              let data = image.jpegData(compressionQuality: 0.92) else { return }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("themis-card.jpg")
+        do { try data.write(to: url) } catch { notice = "Could not prepare the image."; return }
+        guard let vc = topViewController() else { return }
+        let doc = UIDocumentInteractionController(url: url)
+        doc.uti = "net.whatsapp.image"
+        whatsAppDoc = doc
+        if doc.presentOpenInMenu(from: .zero, in: vc.view, animated: true) {
+            notice = nil
+        } else {
+            notice = "WhatsApp is not installed."
+        }
+    }
+
+    /// Hand the card to Instagram Stories directly (no system share menu).
+    func shareToInstagramStories() {
+        guard let image = preview?.image,
+              let data = image.jpegData(compressionQuality: 0.92) else { return }
+        var item: [String: Any] = ["com.instagram.sharedSticker.backgroundImage": data]
+        if let videoId = preview?.track.videoId {
+            item["com.instagram.sharedSticker.contentURL"] =
+                "https://www.youtube.com/watch?v=\(videoId)"
+        }
+        UIPasteboard.general.items = [item]
+        if let url = URL(string: "instagram-stories://share"),
+           UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+        } else {
+            notice = "Instagram is not installed."
         }
     }
 
@@ -334,12 +390,13 @@ struct SharePreview: Identifiable {
     let kind: Kind
 }
 
-/// The in-app share page, like Spotify: the card big in the middle, Save
-/// image and Share below it. The system share sheet only appears from the
-/// Share button here, never straight from the ··· menu.
+/// The in-app share page, like Spotify: the card big in the middle and a
+/// row of share targets below it (Copy link, Save image, WhatsApp, Stories,
+/// Messages). No system share menu appears at all.
 struct SharePreviewView: View {
     let preview: SharePreview
     @StateObject private var share = ShareCenter.shared
+    @State private var showMessages = false
 
     var body: some View {
         ZStack {
@@ -370,28 +427,15 @@ struct SharePreviewView: View {
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                         .padding(.top, 2)
-                    Button { share.savePreviewImage() } label: {
-                        Text("Save image")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.bg)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    // The share targets, like Spotify's row of circles.
+                    HStack(spacing: 18) {
+                        target("Copy link", .link) { share.copyLink() }
+                        target("Save image", .download_outline) { share.savePreviewImage() }
+                        target("WhatsApp", .logo_whatsapp) { share.shareToWhatsApp() }
+                        target("Stories", .logo_instagram) { share.shareToInstagramStories() }
+                        target("Messages", .chatbubble_outline) { showMessages = true }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 18)
-                    Button { share.shareFromPreview() } label: {
-                        Text("Share…")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
+                    .padding(.top, 20)
                     if preview.kind == .lyrics, let text = preview.text {
                         Button {
                             UIPasteboard.general.string = text
@@ -406,7 +450,7 @@ struct SharePreviewView: View {
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 20)
-                        .padding(.top, 10)
+                        .padding(.top, 14)
                     }
                     if let notice = share.notice {
                         Text(notice)
@@ -427,13 +471,51 @@ struct SharePreviewView: View {
                 .padding(.bottom, 12)
             }
         }
-        .sheet(isPresented: Binding(
-            get: { share.items != nil },
-            set: { if !$0 { share.items = nil } }
-        )) {
-            if let items = share.items {
-                ActivitySheet(items: items)
+        .sheet(isPresented: $showMessages) {
+            if MFMessageComposeViewController.canSendText() {
+                MessageComposer(image: preview.image)
             }
+        }
+    }
+
+    private func target(_ label: String, _ icon: WebIconName, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                WebIcon(name: icon, size: 22)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(Theme.surface))
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/// The in-app Messages composer, with the card attached.
+struct MessageComposer: UIViewControllerRepresentable {
+    let image: UIImage
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> MFMessageComposeViewController {
+        let vc = MFMessageComposeViewController()
+        vc.messageComposeDelegate = context.coordinator
+        if let data = image.jpegData(compressionQuality: 0.92) {
+            vc.addAttachmentData(data, typeIdentifier: "public.jpeg", filename: "themis-card.jpg")
+        }
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: MFMessageComposeViewController, context: Context) {}
+
+    final class Coordinator: NSObject, MFMessageComposeViewControllerDelegate {
+        func messageComposeViewController(_ controller: MFMessageComposeViewController,
+                                          didFinishWith result: MessageComposeResult) {
+            controller.dismiss(animated: true)
         }
     }
 }

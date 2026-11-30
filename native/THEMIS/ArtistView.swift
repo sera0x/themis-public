@@ -446,7 +446,7 @@ private struct ArtistRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                WebIcon(name: .ellipsis_horizontal, size: 16)
+                WebIcon(name: .ellipsis_horizontal, size: 20)
                     .foregroundStyle(Theme.dim)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
