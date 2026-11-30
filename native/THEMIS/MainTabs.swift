@@ -6,6 +6,7 @@ struct MainTabs: View {
     @State private var showNowPlaying = false
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
+    @StateObject private var share = ShareCenter.shared
     @State private var tasteCode: SocialCode?
     @State private var collabCode: SocialCode?
     @Environment(\.scenePhase) private var scenePhase
@@ -97,7 +98,7 @@ struct MainTabs: View {
             // The in-app share preview page (Spotify-style), above the
             // action sheet. It lives here and in the player, so sharing
             // works from either place.
-            if let preview = ShareCenter.shared.preview {
+            if let preview = share.preview {
                 SharePreviewView(preview: preview)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
