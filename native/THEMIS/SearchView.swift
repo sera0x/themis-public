@@ -61,6 +61,9 @@ struct SearchView: View {
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
             .task { await loadGenres() }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: SearchRoute.self) { route in
+                ArtistView(name: route.artist)
+            }
         }
     }
 
@@ -284,6 +287,14 @@ struct SearchView: View {
     }
 }
 
+/// A push destination on the Search tab's bound path. Pushing through the
+/// path (not a plain NavigationLink destination) is what makes
+/// nav.searchPath non-empty, which is what hides the floating search field
+/// while an artist page is open.
+private struct SearchRoute: Hashable {
+    let artist: String
+}
+
 /// The round artist result that sits above the song list, exactly where the web
 /// player puts it. One tap opens the profile instead of leaving the search.
 struct ArtistCard: View {
@@ -292,9 +303,7 @@ struct ArtistCard: View {
     let count: Int
 
     var body: some View {
-        NavigationLink {
-            ArtistView(name: name)
-        } label: {
+        NavigationLink(value: SearchRoute(artist: name)) {
             HStack(spacing: 13) {
                 ZStack {
                     Circle().fill(Theme.surfaceHi)
