@@ -116,7 +116,12 @@ struct TrackRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: onPlay) {
+            Button {
+                // A swipe-to-queue that just fired arms this for a moment;
+                // without it the same touch-up both queued and played.
+                if Date() < Player.shared.suppressPlayUntil { return }
+                onPlay()
+            } label: {
                 HStack(spacing: 12) {
                     Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
                         .frame(width: 44, height: 44)

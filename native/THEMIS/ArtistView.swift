@@ -413,7 +413,10 @@ private struct ArtistRow: View {
                 .foregroundStyle(playing ? Theme.accent : Theme.dim)
                 .frame(width: 20, alignment: .trailing)
 
-            Button(action: onPlay) {
+            Button {
+                if Date() < Player.shared.suppressPlayUntil { return }
+                onPlay()
+            } label: {
                 HStack(spacing: 12) {
                     Artwork(url: track.artURL(size: 240))
                         .frame(width: 44, height: 44)

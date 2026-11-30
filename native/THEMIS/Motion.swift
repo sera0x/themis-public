@@ -153,6 +153,12 @@ struct SwipeToQueue: ViewModifier {
                             return
                         }
                         dx = min(88, x * 0.6)
+                        // Arm the tap suppression now, while the finger is
+                        // still down: the row's Button fires on the lift,
+                        // which is the same touch-up that ends this drag.
+                        if x > 30, abs(x) > abs(y) * 1.25 {
+                            Player.shared.suppressPlayUntil = Date().addingTimeInterval(0.6)
+                        }
                     }
                     .onEnded { v in
                         let x = v.translation.width, y = v.translation.height
@@ -161,6 +167,7 @@ struct SwipeToQueue: ViewModifier {
                         // counts however long it took, so slow swipes work.
                         if x > 30, abs(x) > abs(y) * 1.25 {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Player.shared.suppressPlayUntil = Date().addingTimeInterval(0.6)
                             Player.shared.addToQueue(track)
                         }
                     }
