@@ -104,8 +104,10 @@ struct GlassTopBar: View {
                     nav.query = ""
                     searchFocused = true
                 } label: {
-                    WebIcon(name: .close_circle_outline, size: 13)
+                    WebIcon(name: .close_circle_outline, size: 18)
                         .foregroundStyle(Theme.dim)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
