@@ -423,6 +423,18 @@ extension ShareCenter {
 
 struct SharePreview: Identifiable {
 
+
+    enum Kind { case artwork, lyrics }
+    let id = UUID()
+    let image: UIImage
+    let text: String?
+    let track: Track
+    let kind: Kind
+}
+
+/// The in-app share page, like Spotify: the card big in the middle and a
+/// row of share targets below it (Copy link, Save image, WhatsApp, Stories,
+/// Messages). No system share menu appears at all.
 /// The data for the lyrics picker: the track and its lines.
 struct LyricsPickerData: Identifiable {
     let id = UUID()
@@ -524,17 +536,6 @@ struct LyricsPickerView: View {
     }
 }
 
-    enum Kind { case artwork, lyrics }
-    let id = UUID()
-    let image: UIImage
-    let text: String?
-    let track: Track
-    let kind: Kind
-}
-
-/// The in-app share page, like Spotify: the card big in the middle and a
-/// row of share targets below it (Copy link, Save image, WhatsApp, Stories,
-/// Messages). No system share menu appears at all.
 struct SharePreviewView: View {
     let preview: SharePreview
     @StateObject private var share = ShareCenter.shared

@@ -49,13 +49,15 @@ enum Theme {
     static var cardRadius: CGFloat { glass ? 18 : 12 }
 }
 
+/// Drop the keyboard from anywhere, including non-View code
+/// (ActionCenter). Other apps drop the keyboard when you tap anywhere
+/// else on the screen; the search field is global, so this has to
+/// work from any tab, not just from the view that owns the field.
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
 extension View {
-    /// Other apps drop the keyboard when you tap anywhere else on the
-    /// screen; the search field is global, so this has to work from any
-    /// tab, not just from the view that owns the field.
-    func hideKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
 
     func screenBackground() -> some View {
         background(
