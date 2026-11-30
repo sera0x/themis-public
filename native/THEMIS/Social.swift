@@ -863,7 +863,7 @@ struct CollabInviteView: View {
                                 .tracking(3)
                                 .foregroundStyle(Theme.text)
                             Button {
-                                UIPasteboard.general.string = "themis://collab?c=\(code)"
+                                UIPasteboard.general.string = "https://162-35-186-116.sslip.io/collab?c=\(code)"
                                 notice = "Invite copied. Send it to a friend."
                             } label: {
                                 Text("Copy invite link")
