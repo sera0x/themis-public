@@ -57,11 +57,12 @@ struct GlassTopBar: View {
                     searchFocused = false
                     nav.showSettings = true
                 } label: {
-                    WebIcon(name: .settings_outline, size: 18)
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.white.opacity(0.06)))
-                        .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                    WebIcon(name: .settings_outline, size: 24)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.white.opacity(0.16)))
+                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
