@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// Your profile, the way the web does it: avatar, Recap card, stats, top
 /// artists, following, listening history, sign out.
@@ -10,6 +11,9 @@ struct ProfileView: View {
     @State private var follows: [FollowSummary] = []
     @State private var showRecap = false
     @State private var loading = true
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var avatarBusy = false
+    @State private var avatarNotice: String?
 
     private var displayName: String { session.me?.displayName ?? session.me?.username ?? "Listener" }
     private var initial: String { String(displayName.prefix(1)).uppercased() }
@@ -19,11 +23,56 @@ struct ProfileView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 14) {
-                        ZStack {
-                            Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
-                            Text(initial)
-                                .font(.system(size: 26, weight: .bold))
-                                .foregroundStyle(Theme.text)
+                        // Tap the avatar to change your profile picture.
+                        PhotosPicker(selection: $avatarItem, matching: .images) {
+                            ZStack {
+                                Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
+                                if let pic = session.me?.picture, !pic.isEmpty,
+                                   let url = API.mediaURL(pic) {
+                                    AsyncImage(url: url) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            Text(initial)
+                                                .font(.system(size: 26, weight: .bold))
+                                                .foregroundStyle(Theme.text)
+                                        }
+                                    }
+                                    .frame(width: 64, height: 64)
+                                    .clipShape(Circle())
+                                } else {
+                                    Text(initial)
+                                        .font(.system(size: 26, weight: .bold))
+                                        .foregroundStyle(Theme.text)
+                                }
+                                if avatarBusy {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .frame(width: 64, height: 64)
+                                        .background(Circle().fill(Color.black.opacity(0.4)))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(avatarBusy)
+                        .onChange(of: avatarItem) { _, item in
+                            guard let item else { return }
+                            avatarBusy = true
+                            Task {
+                                defer { avatarBusy = false; avatarItem = nil }
+                                do {
+                                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                                        avatarNotice = "Could not read that photo."
+                                        return
+                                    }
+                                    _ = try await API.shared.uploadAvatar(image: data)
+                                    await session.refreshMe()
+                                    avatarNotice = "Profile picture updated."
+                                    ToastCenter.shared.show("Profile picture updated.")
+                                } catch {
+                                    avatarNotice = error.localizedDescription
+                                }
+                            }
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(displayName)

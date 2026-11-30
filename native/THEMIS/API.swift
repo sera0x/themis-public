@@ -270,6 +270,12 @@ final class API: @unchecked Sendable {
         return try await post("playlists/\(playlistId)/cover", body: ["image": encoded])
     }
 
+    /// Upload a profile picture. Returns {"picture": "/avatar/<user>.jpg?v=..."}.
+    func uploadAvatar(image: Data) async throws -> [String: String] {
+        let encoded = image.base64EncodedString()
+        return try await post("profile/avatar", body: ["image": encoded])
+    }
+
     func clearCover(playlistId: String) async throws -> PlaylistSummary {
         try await post("playlists/\(playlistId)/cover", body: [String: Any]())
     }
