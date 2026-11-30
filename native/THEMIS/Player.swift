@@ -136,16 +136,29 @@ final class Player {
                 guard let self,
                       let item = note.object as? AVPlayerItem,
                       item === self.player.currentItem else { return }
-                // The stream ended well before the song should: the tailer
-                // gave up on a slow download, so the song was cut short.
-                // Retry it (a fresh resolve restarts the download) instead
-                // of silently moving on as if it had finished.
-                let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : 0
+                // The stream ended. The catalogue duration is NULL
+                // for most tracks and wrong for duplicates, so it
+                // cannot say whether the song was cut short. The
+                // audio itself can: its own duration, when known,
+                // is the ground truth. Only retry when the audio
+                // ended well before its own (or the catalogue's)
+                // length; otherwise the song is done, move on.
+                // Retrying a finished song is what made it replay
+                // and then skip to the next track.
+                let itemDur = self.player.currentItem?.duration.seconds ?? 0
+                let endAt: Double
+                if itemDur.isFinite, itemDur > 5 {
+                    endAt = itemDur
+                } else if self.catalogueDuration > 5 {
+                    endAt = self.catalogueDuration
+                } else {
+                    endAt = 0
+                }
                 if endAt == 0 {
-                    // No catalogue duration: an end here is as likely a
-                    // cut-off stream as a finished song. Retry (which
-                    // resumes where it stopped) instead of changing track.
-                    self.handleFailure(nil)
+                    // No length is known at all: the audio ended,
+                    // so the song is done. Advance instead of
+                    // looping through a retry and then a skip.
+                    self.advanceAfterEnd()
                     return
                 }
                 if endAt > 30, self.position < endAt * 0.7 {
