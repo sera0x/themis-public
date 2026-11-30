@@ -49,7 +49,7 @@ struct NowPlayingView: View {
                         Haptics.medium()
                         if let track = track { Task { await library.toggleLike(track) } }
                     } label: {
-                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 22)
+                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
                             .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : Color.white.opacity(0.62))
                             .frame(width: 44, height: 44)
                             .heartPop(track.map { library.isLiked($0) } == true)
@@ -119,7 +119,7 @@ struct NowPlayingView: View {
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { dismiss() } label: {
-                WebIcon(name: .chevron_down, size: 18)
+                WebIcon(name: .chevron_down, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
@@ -130,7 +130,7 @@ struct NowPlayingView: View {
 
             HStack(spacing: 10) {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
-                    WebIcon(name: .list, size: 22)
+                    WebIcon(name: .list, size: 26)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 40)
                         .npCircle()
@@ -141,7 +141,7 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    WebIcon(name: .ellipsis_horizontal, size: 22)
+                    WebIcon(name: .ellipsis_horizontal, size: 26)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .npCircle()
@@ -233,7 +233,7 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .shuffle24, size: 22)
+                    WebIcon(name: .shuffle24, size: 26)
                         .foregroundStyle(player.isShuffled ? Theme.accent : .white)
                     if player.isShuffled { Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8) }
                 }
@@ -243,7 +243,7 @@ struct NowPlayingView: View {
             .accessibilityLabel("Shuffle")
             Spacer()
             Button { player.previous() } label: {
-                WebIcon(name: .play_back, size: 26)
+                WebIcon(name: .play_back, size: 30)
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
             }
@@ -252,7 +252,7 @@ struct NowPlayingView: View {
             Button { player.toggle() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
-                    WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 30)
+                    WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 34)
                         .foregroundStyle(Color.black)
                         .offset(x: player.isPlaying ? 0 : 2)
                 }
@@ -262,7 +262,7 @@ struct NowPlayingView: View {
             .buttonStyle(PressScale(scale: 0.9))
             Spacer()
             Button { player.next() } label: {
-                WebIcon(name: .play_forward, size: 26)
+                WebIcon(name: .play_forward, size: 30)
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
             }
@@ -270,7 +270,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .repeat24, size: 22)
+                    WebIcon(name: .repeat24, size: 26)
                         .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
                     if player.repeatMode == .one {
                         Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.accent).offset(y: 8)
@@ -290,7 +290,7 @@ struct NowPlayingView: View {
     private var extraRow: some View {
         HStack {
             Button { withAnimation { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 21)
+                WebIcon(name: .lyrics24, size: 26)
                     .foregroundStyle(showLyrics ? Theme.accent : .white)
                     .frame(width: 40, height: 40)
                     .npCircle()
@@ -301,7 +301,7 @@ struct NowPlayingView: View {
             Button {
                 if let track { ActionCenter.shared.present(track) }
             } label: {
-                WebIcon(name: .share24, size: 22)
+                WebIcon(name: .share24, size: 26)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
