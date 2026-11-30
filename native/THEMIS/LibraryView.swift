@@ -353,7 +353,7 @@ struct LibraryView: View {
                             .aspectRatio(1, contentMode: .fit)
                             .overlay(
                                 WebIcon(name: .people, size: 34)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(.black)
                             )
                         Text("Taste match")
                             .font(.system(size: 14, weight: .medium))

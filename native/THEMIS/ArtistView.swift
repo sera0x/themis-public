@@ -74,22 +74,6 @@ struct ArtistView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // The Search tab hides the navigation bar, so a pushed
-                // artist page had no back button at all.
-                HStack {
-                    Button { dismiss() } label: {
-                        WebIcon(name: .chevron_back, size: 20)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.white.opacity(0.06)))
-                            .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
-                    }
-                    .buttonStyle(PressScale(scale: 0.9))
-                    .accessibilityLabel("Back")
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
                 header
                 if loading {
                     SkeletonTracks(count: 8)
@@ -195,6 +179,19 @@ struct ArtistView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { dismiss() } label: {
+                    WebIcon(name: .chevron_back, size: 20)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                        .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                }
+                .buttonStyle(PressScale(scale: 0.9))
+                .accessibilityLabel("Back")
+            }
+        }
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .navigationDestination(item: $openRelease) { rel in
             ReleaseView(release: rel, artistTracks: tracks)
