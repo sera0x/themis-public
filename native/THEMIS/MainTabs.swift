@@ -63,12 +63,17 @@ struct MainTabs: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 15)
-            // The margins and the gap between the bar and the tab bar are
+            // The margins, the gap and the padding around the bar are
             // transparent, so a tap there used to fall through to the list
             // underneath and switch to whatever track was below it. A clear
-            // background over the whole padded area swallows those taps.
+            // background over the whole padded area swallows those taps,
+            // and the empty tap gesture makes the claim explicit: this stack
+            // owns every tap inside its frame, buttons included, so nothing
+            // reaches the list below it. (A Button's action still fires —
+            // the gesture here does nothing, it only stops the fall-through.)
             .background(Color.clear)
             .contentShape(Rectangle())
+            .onTapGesture {}
 
             // The action sheet is an overlay, not a system sheet, so a tap
             // on the dimmed area outside it closes it.

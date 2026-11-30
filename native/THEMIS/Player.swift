@@ -141,6 +141,13 @@ final class Player {
                 // Retry it (a fresh resolve restarts the download) instead
                 // of silently moving on as if it had finished.
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : 0
+                if endAt == 0 {
+                    // No catalogue duration: an end here is as likely a
+                    // cut-off stream as a finished song. Retry (which
+                    // resumes where it stopped) instead of changing track.
+                    self.handleFailure(nil)
+                    return
+                }
                 if endAt > 30, self.position < endAt * 0.7 {
                     self.handleFailure(nil)
                     return
@@ -978,13 +985,18 @@ final class Player {
                     self.duration = self.catalogueDuration > 5 ? min(itemDuration, self.catalogueDuration) : itemDuration
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
-                if !self.isCrossfading, endAt > 5, self.position >= endAt - 0.5, self.isPlaying {
+                // Only a known catalogue duration may end the song. The
+                // item's own duration is short while it is still buffering,
+                // and using it here moved on to the next track a few seconds
+                // into the song, on its own.
+                if !self.isCrossfading, self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying {
                     self.advanceAfterEnd()
                 }
                 // Web crossfade: the next track starts on the second element
                 // fade-seconds before this one ends, and the two volumes swap.
-                if !self.isCrossfading, self.crossfadeSeconds > 0, endAt > self.crossfadeSeconds + 5,
-                   self.position >= endAt - self.crossfadeSeconds, self.isPlaying,
+                if !self.isCrossfading, self.crossfadeSeconds > 0, self.catalogueDuration > 5,
+                   self.catalogueDuration > self.crossfadeSeconds + 5,
+                   self.position >= self.catalogueDuration - self.crossfadeSeconds, self.isPlaying,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()
                 }
@@ -1115,22 +1127,43 @@ final class Player {
             // export stays as the fallback for servers that do not serve one.
             // This runs after the poster, so a failed video only loses the
             // animation, never the matching still.
-            var local: URL?
+            // Square (1:1) via the server mp4, tall (3:4) via the server
+            // tall mp4. The lock screen's full-screen animation is the tall
+            // variant; the app used to set only the square key, so the system
+            // ignored it there and showed the still. Each key is only set
+            // when the system says it supports it.
+            var localSquare: URL?
             if let mp4 = payload.mp4 {
-                local = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+                localSquare = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
             }
-            if local == nil, let hls = square.hls {
-                local = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
+            if localSquare == nil, let hls = square.hls {
+                localSquare = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
+            }
+            var localTall: URL?
+            if let mp4Tall = payload.mp4_tall {
+                localTall = await AnimatedArtworkCache.shared.download(for: key + "|tall", mp4: mp4Tall)
+            }
+            if localTall == nil, let tallHLS = payload.tall?.hls {
+                localTall = await AnimatedArtworkCache.shared.video(for: key + "|tall", hls: tallHLS)
             }
             guard token == self.motionToken, self.current?.id == track.id,
-                  let local, let preview else { return }
+                  let preview else { return }
             var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            let artwork = MPMediaItemAnimatedArtwork(
-                artworkID: key,
-                previewImageRequestHandler: { _ in preview },
-                videoAssetFileURLRequestHandler: { _ in local }
-            )
-            animatedInfo["MPNowPlayingInfoProperty1x1AnimatedArtwork"] = artwork
+            let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+            if let localSquare, supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                    artworkID: key,
+                    previewImageRequestHandler: { _ in preview },
+                    videoAssetFileURLRequestHandler: { _ in localSquare }
+                )
+            }
+            if let localTall, supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                    artworkID: key + "|tall",
+                    previewImageRequestHandler: { _ in preview },
+                    videoAssetFileURLRequestHandler: { _ in localTall }
+                )
+            }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
         }
     }
@@ -1182,6 +1215,9 @@ struct MotionPayload: Codable {
     /// the server serves one. Absent on older servers; the HLS export below
     /// is the fallback then.
     let mp4: URL?
+    /// The same, for the tall (3:4) variant the lock screen's full-screen
+    /// animation uses. Absent on older servers.
+    let mp4_tall: URL?
 
     static func fetch(_ url: URL) async -> MotionPayload? {
         var request = URLRequest(url: url)
