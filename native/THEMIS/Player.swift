@@ -630,7 +630,7 @@ final class Player {
         let item = AVPlayerItem(url: localFile ?? remote!)
         // The web starts the next song as soon as it can play; waiting for
         // 10s of buffer first is the silence gap between tracks.
-        item.preferredForwardBufferDuration = 4
+        item.preferredForwardBufferDuration = 10
         player.volume = 1
         player.replaceCurrentItem(with: item)
         observe(item)

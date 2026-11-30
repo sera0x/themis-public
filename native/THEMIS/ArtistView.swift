@@ -179,14 +179,15 @@ struct ArtistView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button { dismiss() } label: {
-                    WebIcon(name: .chevron_back, size: 20)
-                        .foregroundStyle(Theme.text)
+                    WebIcon(name: .chevron_back, size: 22)
+                        .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.white.opacity(0.06)))
-                        .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                        .background(Circle().fill(Color.white.opacity(0.16)))
+                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
                 }
                 .buttonStyle(PressScale(scale: 0.9))
                 .accessibilityLabel("Back")
