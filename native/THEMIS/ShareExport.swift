@@ -15,6 +15,7 @@ final class ShareCenter: ObservableObject {
     static let shared = ShareCenter()
     @Published var items: [Any]?
     @Published var preview: SharePreview?
+    @Published var lyricsPicker: LyricsPickerData?
     @Published var busy = false
     @Published var notice: String?
 
@@ -58,21 +59,11 @@ final class ShareCenter: ObservableObject {
                     notice = "No lyrics for this one."
                     return
                 }
-                // The designed lyrics image on the preview page, the plain
-                // text alongside it so the lyrics stay copyable.
-                let header = "\(track.title)\n\(track.artist)\n\n"
-                if let url = track.artURL(size: 768),
-                   let (data, _) = try? await URLSession.shared.data(from: url),
-                   let art = UIImage(data: data),
-                   let card = Self.makeLyricsCard(track: track, art: art, lyrics: text) {
-                    preview = SharePreview(image: card, text: header + text,
-                                           track: track, kind: .lyrics)
-                    ActionCenter.shared.track = nil
-                } else {
-                    // No art to draw the card with: share the text directly.
-                    items = [header + text]
-                    ActionCenter.shared.track = nil
-                }
+                // Pick the lines first (Spotify-style), then build the
+                // card from only the lines chosen. No art is downloaded
+                // here, so the picker opens at once.
+                lyricsPicker = LyricsPickerData(track: track, text: text)
+                ActionCenter.shared.track = nil
             } catch {
                 notice = "Could not load the lyrics."
             }
@@ -109,7 +100,12 @@ final class ShareCenter: ObservableObject {
         let doc = UIDocumentInteractionController(url: url)
         doc.uti = "net.whatsapp.image"
         whatsAppDoc = doc
-        if doc.presentOpenInMenu(from: .zero, in: vc.view, animated: true) {
+        // A zero rect makes iOS 26 fall back to the full system share
+        // sheet. Anchor it to the middle of the screen so it shows the
+        // WhatsApp-only menu and opens WhatsApp directly.
+        let mid = CGRect(x: vc.view.bounds.midX - 1, y: vc.view.bounds.midY - 1,
+                         width: 2, height: 2)
+        if doc.presentOpenInMenu(from: mid, in: vc.view, animated: true) {
             notice = nil
         } else {
             notice = "WhatsApp is not installed."
@@ -381,7 +377,153 @@ private extension UIImage {
 }
 
 /// One card to preview, on the in-app share page.
+extension ShareCenter {
+    /// THEMIS peach as a SwiftUI colour (the lyrics picker background).
+    nonisolated static var peachSwift: Color { Color(red: 1.0, green: 0.54, blue: 0.36) }
+
+    /// The lyrics card, fast: a solid peach 1080x1350 sheet with the
+    /// title, artist and ONLY the lines the user picked. No art is
+    /// downloaded and nothing is blurred, so it draws at once.
+    nonisolated static func makeLyricsCardFast(track: Track, lines: [String]) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1350
+        let body = lines.map { $0.count > 46 ? String($0.prefix(44)).trimmingCharacters(in: .whitespaces) + "…" : $0 }
+            .joined(separator: "\n")
+        guard !body.isEmpty else { return nil }
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(peach.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let titleFont = UIFont.systemFont(ofSize: 44, weight: .bold)
+            let artistFont = UIFont.systemFont(ofSize: 30, weight: .medium)
+            let bodyFont = UIFont.systemFont(ofSize: 40, weight: .bold)
+            let title = track.title as NSString
+            let artist = track.artist as NSString
+            let para = NSMutableParagraphStyle()
+            para.alignment = .left
+            para.lineSpacing = 14
+            title.draw(in: CGRect(x: 90, y: 110, width: W - 180, height: 60),
+                       withAttributes: [.font: titleFont, .foregroundColor: ink,
+                                        .paragraphStyle: para])
+            artist.draw(in: CGRect(x: 90, y: 175, width: W - 180, height: 44),
+                        withAttributes: [.font: artistFont, .foregroundColor: ink.withAlphaComponent(0.75),
+                                         .paragraphStyle: para])
+            cg.setFillColor(ink.withAlphaComponent(0.55).cgColor)
+            cg.fill(CGRect(x: 90, y: 235, width: 72, height: 5))
+            (body as NSString).draw(in: CGRect(x: 90, y: 280, width: W - 180, height: H - 420),
+                                    withAttributes: [.font: bodyFont, .foregroundColor: ink,
+                                                     .paragraphStyle: para])
+            let word = "THEMIS" as NSString
+            word.draw(in: CGRect(x: 90, y: H - 110, width: 300, height: 40),
+                      withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .bold),
+                                       .foregroundColor: ink.withAlphaComponent(0.8)])
+        }
+    }
+}
+
 struct SharePreview: Identifiable {
+
+/// The data for the lyrics picker: the track and its lines.
+struct LyricsPickerData: Identifiable {
+    let id = UUID()
+    let track: Track
+    let lines: [String]
+    init(track: Track, text: String) {
+        self.track = track
+        self.lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+}
+
+/// Spotify-style lyrics picker: tap lines to select them, Continue
+/// builds the card from only the chosen lines.
+struct LyricsPickerView: View {
+    let data: LyricsPickerData
+    @StateObject private var share = ShareCenter.shared
+    @State private var selected: Set<Int> = []
+
+    var body: some View {
+        ZStack {
+            ShareCenter.peachSwift
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Button { share.lyricsPicker = nil } label: {
+                        WebIcon(name: .chevron_down, size: 22)
+                            .foregroundStyle(.black)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    VStack(spacing: 2) {
+                        Text("Select lyrics")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.black)
+                        Text("\(selected.count) line\(selected.count == 1 ? "" : "s") selected")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.black.opacity(0.7))
+                    }
+                    Spacer()
+                    Color.clear.frame(width: 40, height: 40)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(data.lines.enumerated()), id: \.offset) { idx, line in
+                            Button {
+                                if selected.contains(idx) { selected.remove(idx) }
+                                else { selected.insert(idx) }
+                            } label: {
+                                Text(line)
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(selected.contains(idx) ? ShareCenter.peachSwift : .black)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 14)
+                                    .background(selected.contains(idx) ? Color.black : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 110)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                VStack {
+                    Button {
+                        let chosen = selected.sorted().map { data.lines[$0] }
+                        guard !chosen.isEmpty else { return }
+                        if let card = ShareCenter.makeLyricsCardFast(track: data.track, lines: chosen) {
+                            let header = "\(data.track.title)\n\(data.track.artist)\n\n"
+                            share.preview = SharePreview(image: card, text: header + chosen.joined(separator: "\n"),
+                                                         track: data.track, kind: .lyrics)
+                        }
+                        share.lyricsPicker = nil
+                    } label: {
+                        Text("Continue")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(selected.isEmpty ? Color.white.opacity(0.45) : Color.white,
+                                        in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selected.isEmpty)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 28)
+                }
+                .background(ShareCenter.peachSwift)
+            }
+        }
+    }
+}
+
     enum Kind { case artwork, lyrics }
     let id = UUID()
     let image: UIImage
@@ -436,22 +578,6 @@ struct SharePreviewView: View {
                         target("Messages", .chatbubble_outline) { showMessages = true }
                     }
                     .padding(.top, 20)
-                    if preview.kind == .lyrics, let text = preview.text {
-                        Button {
-                            UIPasteboard.general.string = text
-                            share.notice = "Lyrics copied."
-                        } label: {
-                            Text("Copy lyrics")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Theme.text)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 50)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 14)
-                    }
                     if let notice = share.notice {
                         Text(notice)
                             .font(.system(size: 12.5))

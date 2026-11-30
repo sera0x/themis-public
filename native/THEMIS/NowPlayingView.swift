@@ -105,6 +105,12 @@ struct NowPlayingView: View {
                 SharePreviewView(preview: preview)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            // The lyrics picker, above the share preview.
+            if let picker = share.lyricsPicker {
+                LyricsPickerView(data: picker)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .onAppear {
             if player.presentLyrics { showLyrics = true; player.presentLyrics = false }

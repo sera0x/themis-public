@@ -102,6 +102,12 @@ struct MainTabs: View {
                 SharePreviewView(preview: preview)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            // The lyrics picker, above the share preview.
+            if let picker = share.lyricsPicker {
+                LyricsPickerView(data: picker)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
