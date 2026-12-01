@@ -321,11 +321,11 @@ struct NowPlayingView: View {
                     Button {
                         player.setPlaybackRate(rate)
                     } label: {
-                        Text(rate == 1.0 ? "1x (Normal)" : "\(rate.formatted(.number.precision(.fractionLength(0...2))))x")
+                        Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
                     }
                 }
             } label: {
-                Text("\(player.playbackRate.formatted(.number.precision(.fractionLength(0...2))))x")
+                Text("\(String(format: "%g", player.playbackRate))x")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)

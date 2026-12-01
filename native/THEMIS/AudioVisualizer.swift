@@ -43,13 +43,14 @@ final class AudioVisualizer: ObservableObject {
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            guard let itemTrack, item === Player.shared.player.currentItem else { return }
-            self.installTap(on: item, track: itemTrack)
+            guard let itemTrack, item === Player.shared.currentItem else { return }
+            guard let assetTrack = itemTrack.assetTrack else { return }
+            self.installTap(on: item, track: assetTrack)
             self.startTimer()
         }
     }
 
-    private func installTap(on item: AVPlayerItem, track: AVPlayerItemTrack) {
+    private func installTap(on item: AVPlayerItem, track: AVAssetTrack) {
         let params = AVMutableAudioMixInputParameters(track: track)
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
@@ -57,8 +58,8 @@ final class AudioVisualizer: ObservableObject {
             init: AudioVisualizer.tapInit,
             finalize: AudioVisualizer.tapFinalize,
             prepare: AudioVisualizer.tapPrepare,
-            process: AudioVisualizer.tapProcess,
-            unprepare: AudioVisualizer.tapUnprepare
+            unprepare: AudioVisualizer.tapUnprepare,
+            process: AudioVisualizer.tapProcess
         )
         var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(

@@ -83,6 +83,10 @@ final class Player {
         return Connectivity.shared.isExpensive
     }
 
+    /// The item now playing, for the visualizer tap to check it is
+    /// still current before installing.
+    var currentItem: AVPlayerItem? { player.currentItem }
+
     /// Durations the player measured from the real audio file, keyed by
     /// video id. Once a duration is learned it sticks: a replay never shows
     /// the catalogue's wrong value (0:01, or 5m for a 2m song) again.
