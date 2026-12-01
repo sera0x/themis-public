@@ -194,7 +194,11 @@ struct NowPlayingArtwork: View {
         .task(id: track?.id) {
             cover = nil
             showVideo = false
-            guard art.enabled, let track else { return }
+            guard let track else { return }
+            // Fetch the cover even when animation is off: the toggle only
+            // appears when a cover exists, so gating the fetch on the
+            // setting meant turning it off once removed the way back.
+            // Only the video itself is gated on the setting, below.
             let found = await MotionCache.shared.cover(for: track)
             guard !Task.isCancelled else { return }
             cover = found

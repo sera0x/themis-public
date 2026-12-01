@@ -43,19 +43,83 @@ final class ImageStore: @unchecked Sendable {
         Task { _ = await self.image(for: url) }
     }
 
+    /// Trim near-black borders (the letterbox bars baked into YouTube
+    /// thumbnails) and center-crop to square. A cover that is already
+    /// square with no black border comes back unchanged.
+    nonisolated static func squareTrimmed(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0 else { return image }
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let raw = ctx.data else { return image }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = raw.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        // A pixel is "content" when it is not near-black. Sample across
+        // each row/column: a letterbox bar is black across its whole span.
+        let samples = 16
+        func rowHasContent(_ y: Int) -> Bool {
+            for i in 0..<samples {
+                let x = min(w - 1, i * w / samples)
+                let o = (y * w + x) * 4
+                if bytes[o] > 24 || bytes[o + 1] > 24 || bytes[o + 2] > 24 { return true }
+            }
+            return false
+        }
+        func colHasContent(_ x: Int) -> Bool {
+            for i in 0..<samples {
+                let y = min(h - 1, i * h / samples)
+                let o = (y * w + x) * 4
+                if bytes[o] > 24 || bytes[o + 1] > 24 || bytes[o + 2] > 24 { return true }
+            }
+            return false
+        }
+        var top = 0
+        while top < h && !rowHasContent(top) { top += 1 }
+        var bottom = h - 1
+        while bottom > top && !rowHasContent(bottom) { bottom -= 1 }
+        var left = 0
+        while left < w && !colHasContent(left) { left += 1 }
+        var right = w - 1
+        while right > left && !colHasContent(right) { right -= 1 }
+        // Nothing but black: leave it alone rather than cropping to nothing.
+        guard bottom > top, right > left else { return image }
+        let cw = right - left + 1, ch = bottom - top + 1
+        let side = min(cw, ch)
+        let cx = left + (cw - side) / 2, cy = top + (ch - side) / 2
+        guard side != w || side != h || cx != 0 || cy != 0,
+              let cropped = cg.cropping(to: CGRect(x: cx, y: cy, width: side, height: side)) else {
+            return image
+        }
+        return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
+    }
+
     func image(for url: URL?) async -> UIImage? {
         guard let url else { return nil }
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
-        if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
+        if let data = try? Data(contentsOf: file), let raw = UIImage(data: data) {
+            // An old disk copy may be the raw letterboxed thumbnail: repair
+            // it once and re-save the clean square.
+            let image = Self.squareTrimmed(raw)
             memory.setObject(image, forKey: url as NSURL)
+            if image !== raw, let fixed = image.jpegData(compressionQuality: 0.92) {
+                try? fixed.write(to: file, options: .atomic)
+            }
             return image
         }
         guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-              let image = UIImage(data: data) else { return nil }
+              let raw = UIImage(data: data) else { return nil }
+        let image = Self.squareTrimmed(raw)
         memory.setObject(image, forKey: url as NSURL)
-        try? data.write(to: file, options: .atomic)
+        if let fixed = image.jpegData(compressionQuality: 0.92) {
+            try? fixed.write(to: file, options: .atomic)
+        } else {
+            try? data.write(to: file, options: .atomic)
+        }
         return image
     }
 
