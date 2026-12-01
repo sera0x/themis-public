@@ -501,6 +501,7 @@ struct ReleaseView: View {
     let artistTracks: [Track]
 
     @State private var player = Player.shared
+    @State private var library = LibraryState.shared
     @State private var showNowPlaying = false
 
     private var songs: [Track] {
@@ -545,6 +546,23 @@ struct ReleaseView: View {
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Theme.surfaceHi, in: Capsule())
                         }
+
+                        // Liking an album likes every song on it, so they
+                        // all land in Liked Songs.
+                        Button {
+                            guard !songs.isEmpty else { return }
+                            let allLiked = library.allLiked(songs)
+                            Task { await library.setLikedAll(songs, to: !allLiked) }
+                        } label: {
+                            WebIcon(name: library.allLiked(songs) ? .heart : .heart_outline, size: 18)
+                                .foregroundStyle(library.allLiked(songs) ? Color.red : .white)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.surfaceHi, in: Circle())
+                        }
+                        .buttonStyle(PressScale(scale: 0.96))
+                        .disabled(songs.isEmpty)
+                        .opacity(songs.isEmpty ? 0.4 : 1)
+                        .accessibilityLabel(library.allLiked(songs) ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
                     }
                     .buttonStyle(PressScale(scale: 0.96))
                     .disabled(songs.isEmpty)

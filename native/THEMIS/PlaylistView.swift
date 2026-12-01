@@ -18,6 +18,7 @@ struct PlaylistView: View {
     @State private var wash: Color?
     @State private var showNowPlaying = false
     @State private var downloads = DownloadStore.shared
+    @State private var library = LibraryState.shared
     @State private var cover: String?
     @State private var preset: String?
     @State private var collabCode: String?
@@ -27,6 +28,14 @@ struct PlaylistView: View {
 
     private var totalSeconds: Int {
         tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
+    }
+
+    /// One artist only: every track names the same artist. A playlist
+    /// like that carries no music art in the list; a mixed one shows
+    /// each song's cover.
+    private var isSingleArtist: Bool {
+        let artists = Set(tracks.map { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        return artists.count == 1 && !(artists.first ?? "").isEmpty
     }
 
     var body: some View {
@@ -47,7 +56,8 @@ struct PlaylistView: View {
                         ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
                             PlaylistRow(index: offset + 1,
                                         track: track,
-                                        playing: player.current?.id == track.id) {
+                                        playing: player.current?.id == track.id,
+                                        showArt: !isSingleArtist) {
                                 player.play(tracks, startAt: offset)
                             }
                         }
@@ -173,6 +183,27 @@ struct PlaylistView: View {
                 .opacity(tracks.isEmpty ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
 
+                // Liking a playlist likes every song in it, so they all
+                // land in Liked Songs. Not shown on Liked Songs itself.
+                if !isLiked {
+                    Button {
+                        guard !tracks.isEmpty else { return }
+                        let allLiked = library.allLiked(tracks)
+                        Task { await library.setLikedAll(tracks, to: !allLiked) }
+                    } label: {
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi)
+                            WebIcon(name: library.allLiked(tracks) ? .heart : .heart_outline, size: 17)
+                                .foregroundStyle(library.allLiked(tracks) ? Color.red : .white)
+                        }
+                        .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(PlainHit())
+                    .disabled(tracks.isEmpty)
+                    .opacity(tracks.isEmpty ? 0.4 : 1)
+                    .accessibilityLabel(library.allLiked(tracks) ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
+                }
+
                 if !isLiked {
                     Menu {
                         Button {
@@ -261,16 +292,26 @@ struct PlaylistRow: View {
     let index: Int
     let track: Track
     var playing: Bool
+    var showArt: Bool = false
     var onPlay: () -> Void
     @State private var downloads = DownloadStore.shared
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("\(index)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(playing ? Theme.accent : Theme.dim)
-                .frame(width: 20, alignment: .trailing)
-                .padding(.leading, 18)
+            if showArt {
+                // A mixed playlist shows each song's cover in the list.
+                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.leading, 18)
+            } else {
+                // One artist: no music art in the list, just the number.
+                Text("\(index)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(playing ? Theme.accent : Theme.dim)
+                    .frame(width: 20, alignment: .trailing)
+                    .padding(.leading, 18)
+            }
 
             Button(action: onPlay) {
                 HStack(spacing: 10) {
