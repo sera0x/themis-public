@@ -90,9 +90,10 @@ final class API: @unchecked Sendable {
             URLQueryItem(name: "video_id", value: videoId),
             URLQueryItem(name: "kind", value: "m4a"),
             URLQueryItem(name: "quality", value: quality),
-            // SimpMusic-style: stream straight from the CDN (the server
-            // 302s to the address) instead of through the VPS proxy.
-            URLQueryItem(name: "direct", value: "1"),
+            // No direct=1: the phone gets the Google address fine but its
+            // AVPlayer never plays from it (carrier path to googlevideo
+            // stalls), so the song sits at 0:00. The VPS proxy returns
+            // real audio bytes and is the reliable path for this phone.
         ]
         if let token = sessionToken() {
             items.append(URLQueryItem(name: "t", value: token))
