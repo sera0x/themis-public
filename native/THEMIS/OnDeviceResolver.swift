@@ -74,7 +74,9 @@ enum OnDeviceResolver {
         var request = URLRequest(url: url)
         request.setValue(safariUA, forHTTPHeaderField: "User-Agent")
         request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        request.timeoutInterval = 8
+        // 3G needs longer than 8s for a full watch page; the session is
+        // cached after the first success, so this is only slow once.
+        request.timeoutInterval = 15
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
         let body = String(data: data, encoding: .utf8) ?? ""
         let visitorData = extract(body, after: "\"visitorData\":\"", until: "\"")
@@ -151,7 +153,10 @@ enum OnDeviceResolver {
         if let v = s?.visitorInfo { cookieParts.append("VISITOR_INFO1_LIVE=\(v)") }
         request.setValue(cookieParts.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         request.httpBody = data
-        request.timeoutInterval = 8
+        // The request that returns the stream URL. On 3G it routinely
+        // takes longer than 8s; failing fast here is what threw the
+        // phone back to the slow server proxy (20 min to start playing).
+        request.timeoutInterval = 30
         guard let (payload, _) = try? await URLSession.shared.data(for: request),
               let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
         if let playability = json["playabilityStatus"] as? [String: Any],
