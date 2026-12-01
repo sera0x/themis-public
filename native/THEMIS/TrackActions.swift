@@ -37,6 +37,27 @@ final class LibraryState {
         }
     }
 
+    /// True when every song in the list is already in Liked Songs.
+    func allLiked(_ tracks: [Track]) -> Bool {
+        let ids = tracks.compactMap(\.videoId)
+        return !ids.isEmpty && ids.allSatisfy { liked.contains($0) }
+    }
+
+    /// Like (or unlike) a whole album / playlist at once. Optimistic,
+    /// then reconciled on the next library refresh, like the single toggle.
+    func setLikedAll(_ tracks: [Track], to liked: Bool) async {
+        let ids = tracks.compactMap(\.videoId)
+        guard !ids.isEmpty else { return }
+        if liked { ids.forEach { self.liked.insert($0) } }
+        else { ids.forEach { self.liked.remove($0) } }
+        do {
+            try await API.shared.setLiked(tracks, liked: liked)
+        } catch {
+            // Same rule as the single toggle: do not revert the optimistic
+            // flip on a failed POST; the next refresh reconciles it.
+        }
+    }
+
     /// Optimistic, then reconciled with what the server stored.
     func toggleLike(_ track: Track) async {
         guard let videoId = track.videoId else { return }

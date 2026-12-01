@@ -320,6 +320,19 @@ final class API: @unchecked Sendable {
         return reply.liked ?? true
     }
 
+    /// Like (or unlike) a whole album / playlist in one request.
+    func setLiked(_ tracks: [Track], liked: Bool) async throws {
+        struct Reply: Decodable { let liked: Bool? }
+        let items: [[String: Any]] = tracks.compactMap { t in
+            guard let vid = t.videoId, !vid.isEmpty else { return nil }
+            var item: [String: Any] = ["video_id": vid, "title": t.title, "artist": t.artist]
+            if let album = t.album, !album.isEmpty { item["album"] = album }
+            if let ms = t.durationMs { item["duration_ms"] = ms }
+            return item
+        }
+        let _: Reply = try await post("likes/batch", body: ["tracks": items, "like": liked])
+    }
+
     func createPlaylist(name: String) async throws -> PlaylistSummary {
         try await post("playlists", body: ["name": name])
     }
