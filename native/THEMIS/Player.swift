@@ -696,8 +696,8 @@ final class Player {
         }
         // A downloaded track plays from disk: no CDN, no resolve, no network.
         let localFile = DownloadStore.shared.localURL(videoId)
-        let remote = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
-        guard localFile != nil || remote != nil else { return }
+        let serverURL = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
+        guard localFile != nil || serverURL != nil else { return }
         if retryTrackId != track.id {
             retryTrackId = track.id
             retryCount = 0
@@ -717,13 +717,23 @@ final class Player {
         loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
-        let item = AVPlayerItem(url: localFile ?? remote!)
-        // The web starts the next song as soon as it can play; waiting for
-        // 10s of buffer first is the silence gap between tracks.
-        item.preferredForwardBufferDuration = 10
-        player.volume = 1
-        player.replaceCurrentItem(with: item)
-        observe(item)
+        // The item needs a URL. A downloaded file plays at once. Otherwise
+        // resolve on the phone first (SimpMusic-style: the link belongs to
+        // the phone, so Google accepts it) and fall back to the server
+        // proxy when the on-device resolve fails.
+        if let localFile {
+            setCurrentItem(url: localFile, track: track, autoplay: autoplay)
+        } else {
+            let quality = isDataSaver ? "low" : "high"
+            let fallback = serverURL
+            let trackId = track.id
+            Task { @MainActor in
+                let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+                guard self.current?.id == trackId else { return }
+                guard let url = direct ?? fallback else { return }
+                self.setCurrentItem(url: url, track: track, autoplay: autoplay)
+            }
+        }
         applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
@@ -748,15 +758,7 @@ final class Player {
         // A single-track play only tops the queue up with radio after the
         // song starts; warm that next file now, not when this one ends.
         if index + 1 >= queue.count, let seed = track.videoId { topUpRadio(seed: seed) }
-        if autoplay {
-            userStopped = false
-            resumeAfterInterruption = false
-            activateSession()
-            player.play()
-            // Do not claim playing until AVPlayer actually is: the time
-            // observer flips isPlaying when timeControlStatus == .playing.
-            isPlaying = player.timeControlStatus == .playing
-        } else {
+        if !autoplay {
             isPlaying = false
             isLoading = false
         }
@@ -768,6 +770,28 @@ final class Player {
             if self.player.timeControlStatus != .playing { self.isLoading = true }
         }
         saveLastPlayed()
+    }
+
+    /// Sets the AVPlayerItem for the current track and starts it when asked.
+    /// Called synchronously for a downloaded file, and from the resolve Task
+    /// for a remote URL (on-device direct link, else the server proxy).
+    private func setCurrentItem(url: URL, track: Track, autoplay: Bool) {
+        let item = AVPlayerItem(url: url)
+        // The web starts the next song as soon as it can play; waiting for
+        // 10s of buffer first is the silence gap between tracks.
+        item.preferredForwardBufferDuration = 10
+        player.volume = 1
+        player.replaceCurrentItem(with: item)
+        observe(item)
+        if autoplay {
+            userStopped = false
+            resumeAfterInterruption = false
+            activateSession()
+            player.play()
+            // Do not claim playing until AVPlayer actually is: the time
+            // observer flips isPlaying when timeControlStatus == .playing.
+            isPlaying = player.timeControlStatus == .playing
+        }
     }
 
     // MARK: - Last played (the mini player keeps the song that was there
