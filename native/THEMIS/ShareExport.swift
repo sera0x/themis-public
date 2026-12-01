@@ -23,6 +23,40 @@ final class ShareCenter: ObservableObject {
     @Published var lyricsTheme: CardTheme = .ink
     @Published var artTheme: CardTheme = .paper
 
+    /// Plain lyrics text by video id, filled in the background when a
+    /// track starts so Share lyrics opens at once instead of fetching.
+    private var lyricsCache: [String: String] = [:]
+
+    /// Fetch a track's lyrics in the background and cache them. Called
+    /// when the track starts; cheap (a few KB) and makes the share picker
+    /// instant. No-op when already cached.
+    func prefetchLyrics(track: Track) {
+        guard let videoId = track.videoId, lyricsCache[videoId] == nil else { return }
+        Task {
+            guard let payload = try? await API.shared.lyrics(
+                videoId: videoId, title: track.title, artist: track.artist,
+                durationMs: track.durationMs ?? 0),
+                  payload.available,
+                  let text = payload.plain?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return }
+            self.lyricsCache[videoId] = text
+        }
+    }
+
+    /// The track's cover already on the device, if any. Tries the sizes
+    /// the app already loads (1280 lockscreen, 768 share, 320 low-data,
+    /// 240 Now Playing) and returns the first one in the image cache.
+    /// Synchronous and network-free: a miss returns nil, never a download.
+    func cachedArt(for track: Track) -> UIImage? {
+        for size in [1280, 768, 320, 240] {
+            if let url = track.artURL(size: size),
+               let image = ImageStore.shared.cachedImage(for: url) {
+                return image
+            }
+        }
+        return nil
+    }
+
     /// THEMIS peach, still used by the toast in MainTabs.
     nonisolated static var peachSwift: Color { Color(red: 1.0, green: 0.54, blue: 0.36) }
 
@@ -30,6 +64,15 @@ final class ShareCenter: ObservableObject {
 
     func shareArtwork(track: Track) {
         guard !busy else { return }
+        // The cover is already on the device once Now Playing has shown
+        // it: render from the cache and open the preview at once, with no
+        // "making the card..." wait. Only a cold miss downloads.
+        if let art = cachedArt(for: track),
+           let card = Self.makeArtCard(track: track, art: art, theme: artTheme) {
+            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
+            ActionCenter.shared.track = nil
+            return
+        }
         busy = true
         Task {
             defer { busy = false }
@@ -53,6 +96,15 @@ final class ShareCenter: ObservableObject {
 
     func shareLyrics(track: Track) {
         guard !busy else { return }
+        // Prefetched when the track started: open the picker at once.
+        if let videoId = track.videoId, let text = lyricsCache[videoId] {
+            lyricsPicker = LyricsPickerData(track: track, text: text)
+            ActionCenter.shared.track = nil
+            // Fetch the cover into the cache while the user picks lines,
+            // so Continue finds it and renders at once.
+            if let url = track.artURL(size: 768) { ImageStore.shared.warm(url) }
+            return
+        }
         busy = true
         Task {
             defer { busy = false }
@@ -66,11 +118,13 @@ final class ShareCenter: ObservableObject {
                     notice = "No lyrics for this one."
                     return
                 }
+                lyricsCache[videoId] = text
                 // Pick the lines first, then build the card from only the
                 // lines chosen. No art is downloaded here, so the picker
                 // opens at once.
                 lyricsPicker = LyricsPickerData(track: track, text: text)
                 ActionCenter.shared.track = nil
+                if let url = track.artURL(size: 768) { ImageStore.shared.warm(url) }
             } catch {
                 notice = "Could not load the lyrics."
             }
@@ -407,7 +461,6 @@ struct LyricsPickerView: View {
     let data: LyricsPickerData
     @StateObject private var share = ShareCenter.shared
     @State private var selected: Set<Int> = []
-    @State private var building = false
 
     var body: some View {
         NavigationStack {
@@ -456,27 +509,19 @@ struct LyricsPickerView: View {
                 }
                 Button {
                     let chosen = selected.sorted().map { data.lines[$0] }
-                    guard !chosen.isEmpty, !building else { return }
-                    building = true
-                    Task {
-                        // The card carries the artwork, so fetch it now.
-                        // If it fails, the card still builds with a
-                        // placeholder square.
-                        var art: UIImage?
-                        if let url = data.track.artURL(size: 768),
-                           let (d, _) = try? await URLSession.shared.data(from: url) {
-                            art = UIImage(data: d)
-                        }
-                        if let card = ShareCenter.makeLyricsCard(track: data.track, lines: chosen, art: art, theme: share.lyricsTheme) {
-                            let header = "\(data.track.title)\n\(data.track.artist)\n\n"
-                            share.preview = SharePreview(image: card, text: header + chosen.joined(separator: "\n"),
-                                                         track: data.track, kind: .lyrics, lines: chosen, art: art)
-                        }
-                        share.lyricsPicker = nil
-                        building = false
+                    guard !chosen.isEmpty else { return }
+                    // The cover was warmed into the image cache when the
+                    // picker opened, so this is a cache hit and the card
+                    // renders at once. No download, no "Making the card...".
+                    let art = share.cachedArt(for: data.track)
+                    if let card = ShareCenter.makeLyricsCard(track: data.track, lines: chosen, art: art, theme: share.lyricsTheme) {
+                        let header = "\(data.track.title)\n\(data.track.artist)\n\n"
+                        share.preview = SharePreview(image: card, text: header + chosen.joined(separator: "\n"),
+                                                     track: data.track, kind: .lyrics, lines: chosen, art: art)
                     }
+                    share.lyricsPicker = nil
                 } label: {
-                    Text(building ? "Making the card…" : "Continue")
+                    Text("Continue")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -485,7 +530,7 @@ struct LyricsPickerView: View {
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(PlainHit())
-                .disabled(selected.isEmpty || building)
+                .disabled(selected.isEmpty)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 28)
             }

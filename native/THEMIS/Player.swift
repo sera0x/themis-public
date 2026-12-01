@@ -730,8 +730,11 @@ final class Player {
             Task { @MainActor in
                 let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
                 guard self.current?.id == trackId else { return }
-                guard let url = direct ?? fallback else { return }
-                self.setCurrentItem(url: url, track: track, autoplay: autoplay)
+                if let direct {
+                    self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                } else if let fallback {
+                    self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
+                }
             }
         }
         applyLoudness(for: track)
@@ -744,6 +747,9 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
         loadAnimatedArtwork(for: track)
+        // The lyrics for this track, fetched in the background so Share
+        // lyrics opens at once instead of loading on tap.
+        ShareCenter.shared.prefetchLyrics(track: track)
         // The next track is a cold yt-dlp resolve on a single core. Asking the
         // server to fetch it now means the queue reaches a finished file
         // instead of starting that work when the current song ends.
@@ -775,8 +781,18 @@ final class Player {
     /// Sets the AVPlayerItem for the current track and starts it when asked.
     /// Called synchronously for a downloaded file, and from the resolve Task
     /// for a remote URL (on-device direct link, else the server proxy).
-    private func setCurrentItem(url: URL, track: Track, autoplay: Bool) {
-        let item = AVPlayerItem(url: url)
+    private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil) {
+        let item: AVPlayerItem
+        if let headers {
+            // The URL was resolved on the phone by the ANDROID_VR client.
+            // googlevideo checks the User-Agent / Origin / Referer against
+            // that client; a bare URL makes AVPlayer send Apple's default
+            // UA and Google can 403 the stream. Inject them on the asset.
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            item = AVPlayerItem(asset: asset)
+        } else {
+            item = AVPlayerItem(url: url)
+        }
         // The web starts the next song as soon as it can play; waiting for
         // 10s of buffer first is the silence gap between tracks.
         item.preferredForwardBufferDuration = 10
@@ -1015,10 +1031,14 @@ final class Player {
         }
     }
 
-    /// One retry, then move on. A stale session token in a queue that was built
-    /// hours ago fails exactly once, and rebuilding the URL picks up the fresh
-    /// token; a genuinely dead upload should not hold the queue hostage.
-    private func handleFailure(_ error: Error?, autoSkip: Bool = true) {
+    /// One retry in place, then stop. A stale session token in a queue that
+    /// was built hours ago fails exactly once, and rebuilding the URL picks
+    /// up the fresh token. After that the player stops with a message — it
+    /// never advances to the next track on its own. Advancing on a failure
+    /// is what made a stalled song jump away while the user was listening;
+    /// a stall is the network, not the song, so the user taps play (same
+    /// song, re-resolves) or next.
+    private func handleFailure(_ error: Error?) {
         // Offline: retrying a dead connection only burns battery and
         // spins the queue through tracks that will all fail the same
         // way. Stop here; the Downloads playlist is the offline answer.
@@ -1043,34 +1063,14 @@ final class Player {
             }
             return
         }
+        // Stop here. Do not advance: the next track would fail the same
+        // way on a bad connection, and skipping a song that only stalled
+        // throws away a track the user chose.
         isPlaying = false
-        if !autoSkip {
-            // A slow connection is not a broken song: stop and say so
-            // instead of throwing the song away.
-            isLoading = false
-            lastError = "Connection is slow — tap play to try again"
-            publishNowPlaying(reloadWidget: true)
-            return
-        }
-        lastError = "This track would not play"
-        if consecutiveFailures >= 1 {
-            // Two tracks in a row would not play: this is the network, not
-            // the songs. Stop instead of spinning through the whole queue.
-            isLoading = false
-            lastError = "Connection is slow — tap play to try again"
-            publishNowPlaying(reloadWidget: true)
-            return
-        }
+        isLoading = false
         consecutiveFailures += 1
-        if index + 1 < queue.count {
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard let self, self.current?.id == failedId else { return }
-                self.next()
-            }
-        } else {
-            publishNowPlaying(reloadWidget: true)
-        }
+        lastError = "Connection is slow — tap play to try again"
+        publishNowPlaying(reloadWidget: true)
     }
 
     // MARK: - Clock
@@ -1124,7 +1124,7 @@ final class Player {
                         self.stalledSince = nil
                         self.lastAdvanceAt = Date()
                         self.lastAdvancePosition = self.position
-                        self.handleFailure(nil, autoSkip: false)
+                        self.handleFailure(nil)
                     }
                 }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0

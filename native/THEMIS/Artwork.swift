@@ -23,6 +23,26 @@ final class ImageStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    /// The image already on the device for this URL, if any. Checks
+    /// memory then disk and never touches the network, so it is safe to
+    /// call on the tap path: a miss returns nil instead of a download.
+    func cachedImage(for url: URL?) -> UIImage? {
+        guard let url else { return nil }
+        if let cached = memory.object(forKey: url as NSURL) { return cached }
+        let file = directory.appendingPathComponent(Self.key(url))
+        guard let data = try? Data(contentsOf: file), let image = UIImage(data: data) else { return nil }
+        memory.setObject(image, forKey: url as NSURL)
+        return image
+    }
+
+    /// Fetch a URL into the cache in the background, for a screen that is
+    /// about to need it (the lyrics picker warming the cover while the
+    /// user picks lines). Fire and forget.
+    func warm(_ url: URL?) {
+        guard let url else { return }
+        Task { _ = await self.image(for: url) }
+    }
+
     func image(for url: URL?) async -> UIImage? {
         guard let url else { return nil }
         if let cached = memory.object(forKey: url as NSURL) { return cached }
