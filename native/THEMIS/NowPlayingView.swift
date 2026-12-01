@@ -571,7 +571,7 @@ private struct VisualizerView: View {
         // Each bar follows one band (bass / mid / treble in turn) with
         // a fixed per-bar weight, so the row reads as a spectrum.
         let band = visualizer.bands[i % 3]
-        let weight = 0.45 + 0.55 * abs(sin(Double(i) * 1.7))
+        let weight = Float(0.45 + 0.55 * abs(sin(Double(i) * 1.7)))
         let h = CGFloat(max(0.06, band * weight + visualizer.level * 0.12)) * maxHeight
         return max(4, h)
     }
