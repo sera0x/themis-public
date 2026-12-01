@@ -732,6 +732,21 @@ final class Player {
                 guard self.current?.id == trackId else { return }
                 if let direct {
                     self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                    // Watchdog: a resolve that "succeeds" but never plays
+                    // used to leave the app silent -- the proxy fallback
+                    // only ran when the resolve itself failed. If this
+                    // track is still current after 10s and nothing has
+                    // played, the direct link is dead; hand it to the
+                    // server proxy instead.
+                    if let fallback {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 10_000_000_000)
+                            guard self.current?.id == trackId,
+                                  self.player.timeControlStatus != .playing,
+                                  self.position <= 0.5 else { return }
+                            self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
+                        }
+                    }
                 } else if let fallback {
                     self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
                 }
