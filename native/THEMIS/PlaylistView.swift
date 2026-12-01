@@ -30,6 +30,10 @@ struct PlaylistView: View {
         tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
     }
 
+    private var allTracksLiked: Bool {
+        !tracks.isEmpty && tracks.allSatisfy { library.isLiked($0) }
+    }
+
     /// One artist only: every track names the same artist. A playlist
     /// like that carries no music art in the list; a mixed one shows
     /// each song's cover.
@@ -188,20 +192,19 @@ struct PlaylistView: View {
                 if !isLiked {
                     Button {
                         guard !tracks.isEmpty else { return }
-                        let allLiked = library.allLiked(tracks)
-                        Task { await library.setLikedAll(tracks, to: !allLiked) }
+                        Task { await LibraryState.shared.setLikedAll(tracks, to: !allTracksLiked) }
                     } label: {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
-                            WebIcon(name: library.allLiked(tracks) ? .heart : .heart_outline, size: 17)
-                                .foregroundStyle(library.allLiked(tracks) ? Color.red : .white)
+                            WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 17)
+                                .foregroundStyle(allTracksLiked ? Color.red : .white)
                         }
                         .frame(width: 44, height: 44)
                     }
                     .buttonStyle(PlainHit())
                     .disabled(tracks.isEmpty)
                     .opacity(tracks.isEmpty ? 0.4 : 1)
-                    .accessibilityLabel(library.allLiked(tracks) ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
+                    .accessibilityLabel(allTracksLiked ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
                 }
 
                 if !isLiked {

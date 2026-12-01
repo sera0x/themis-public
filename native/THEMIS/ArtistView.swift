@@ -504,6 +504,10 @@ struct ReleaseView: View {
     @State private var library = LibraryState.shared
     @State private var showNowPlaying = false
 
+    private var allSongsLiked: Bool {
+        !songs.isEmpty && songs.allSatisfy { library.isLiked($0) }
+    }
+
     private var songs: [Track] {
         let own = release.items.filter(\.isPlayable)
         if !own.isEmpty { return own }
@@ -551,18 +555,17 @@ struct ReleaseView: View {
                         // all land in Liked Songs.
                         Button {
                             guard !songs.isEmpty else { return }
-                            let allLiked = library.allLiked(songs)
-                            Task { await library.setLikedAll(songs, to: !allLiked) }
+                            Task { await LibraryState.shared.setLikedAll(songs, to: !allSongsLiked) }
                         } label: {
-                            WebIcon(name: library.allLiked(songs) ? .heart : .heart_outline, size: 18)
-                                .foregroundStyle(library.allLiked(songs) ? Color.red : .white)
+                            WebIcon(name: allSongsLiked ? .heart : .heart_outline, size: 18)
+                                .foregroundStyle(allSongsLiked ? Color.red : .white)
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surfaceHi, in: Circle())
                         }
                         .buttonStyle(PressScale(scale: 0.96))
                         .disabled(songs.isEmpty)
                         .opacity(songs.isEmpty ? 0.4 : 1)
-                        .accessibilityLabel(library.allLiked(songs) ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
+                        .accessibilityLabel(allSongsLiked ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
                     }
                     .buttonStyle(PressScale(scale: 0.96))
                     .disabled(songs.isEmpty)
