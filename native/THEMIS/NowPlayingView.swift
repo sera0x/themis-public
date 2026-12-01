@@ -260,7 +260,6 @@ struct NowPlayingView: View {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
                     WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 34)
                         .foregroundStyle(Color.black)
-                        .offset(x: player.isPlaying ? 0 : 2)
                 }
                 .scaleEffect(player.isPlaying ? 1.0 : 0.96)
                 .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)

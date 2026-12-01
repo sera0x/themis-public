@@ -41,7 +41,10 @@ struct MainTabs: View {
 
             // The web's floating glass bar: it covers the page rather than
             // pushing it down, and every tab shares the same search text.
+            // A pushed page has its own navigation bar; the scrim used to
+            // sit on top of it and dim the back button to almost nothing.
             TopScrim()
+                .opacity(nav.isPushed ? 0 : 1)
 
             VStack(spacing: 0) {
                 GlassTopBar()
@@ -222,24 +225,21 @@ struct MiniPlayer: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: onOpen) {
-                HStack(spacing: 12) {
-                    Artwork(url: player.current?.artURL(size: 240))
-                        .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(player.current?.title ?? "")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text(player.current?.artist ?? "")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.5))
-                            .lineLimit(1)
-                    }
+            HStack(spacing: 12) {
+                Artwork(url: player.current?.artURL(size: 240))
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(player.current?.title ?? "")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(player.current?.artist ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.5))
+                        .lineLimit(1)
                 }
             }
-            .buttonStyle(PlainHit())
             Spacer(minLength: 0)
             Button { Haptics.light(); player.previous() } label: {
                 WebIcon(name: .prev24, size: 20)
@@ -275,6 +275,10 @@ struct MiniPlayer: View {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .stroke(Theme.glassLine, lineWidth: 1)
         )
+        // Any tap on the bar opens the full player, not just the artwork.
+        // The prev/play/next buttons above still win their own taps.
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen() }
         .overlay(alignment: .bottom) {
             GeometryReader { geo in
                 Rectangle()

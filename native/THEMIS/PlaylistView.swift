@@ -74,8 +74,8 @@ struct PlaylistView: View {
                     WebIcon(name: .chevron_back, size: 22)
                         .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.white.opacity(0.16)))
-                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .background(Circle().fill(Color.white.opacity(0.28)))
+                        .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
                 }
                 .buttonStyle(PressScale(scale: 0.9))
                 .accessibilityLabel("Back")
