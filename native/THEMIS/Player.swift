@@ -1406,6 +1406,7 @@ final class Player {
     /// cover (breathing zoom + drift), used when Apple has no animated
     /// cover for this release. Same keys and album-stable ID as the real
     /// covers, so the system treats it identically.
+    @available(iOS 26.0, *)
     private func setFluidArtwork(for track: Track, key: String, token: Int) async {
         guard token == motionToken, current?.id == track.id else { return }
         var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))

@@ -23,7 +23,7 @@ enum FluidArtwork {
         let name = "\(safe)-\(aspect == 1 ? "sq" : "tall").mp4"
         let url = dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
-        guard let built = await render(image: image, aspect: aspect, to: url) else { return nil }
+        let built = await render(image: image, aspect: aspect, to: url)
         return built ? url : nil
     }
 
@@ -76,9 +76,9 @@ enum FluidArtwork {
             // Breathing zoom + drift, both back to zero at t == 1.
             let scale = 1.0 + 0.08 * sin(Double.pi * t)
             let drift = 10.0 * sin(2 * Double.pi * t)
-            guard let pool = adaptor.pixelBufferPool,
-                  var buffer: CVPixelBuffer = nil as CVPixelBuffer?,
-                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
+            guard let pool = adaptor.pixelBufferPool else { ok = false; break }
+            var buffer: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
                   let buffer else { ok = false; break }
             CVPixelBufferLockBaseAddress(buffer, [])
             defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
