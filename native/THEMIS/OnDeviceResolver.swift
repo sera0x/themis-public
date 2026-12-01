@@ -154,7 +154,8 @@ enum OnDeviceResolver {
         request.timeoutInterval = 8
         guard let (payload, _) = try? await URLSession.shared.data(for: request),
               let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
-        if let status = (json["playabilityStatus"] as? [String: Any])["status"] as? String, status != "OK" {
+        if let playability = json["playabilityStatus"] as? [String: Any],
+           let status = playability["status"] as? String, status != "OK" {
             return nil
         }
         guard let streaming = json["streamingData"] as? [String: Any],

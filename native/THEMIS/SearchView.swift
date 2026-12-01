@@ -50,10 +50,6 @@ struct SearchView: View {
             }
             .screenBackground()
             .scrollDismissesKeyboard(.immediately)
-            // A plain onTapGesture loses to the rows' own taps, so a
-            // tap on a result never resigned the field. A simultaneous
-            // tap fires alongside the row tap and hides the keyboard.
-            .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
@@ -235,6 +231,9 @@ struct SearchView: View {
     /// recommender's radio for it. Queuing the result list itself made the
     /// next track whichever other song happened to share the words.
     private func start(_ track: Track) {
+        // Tapping a result hides the keyboard (the ScrollView no longer
+        // carries a tap gesture for this -- it fought the scroll).
+        hideKeyboard()
         player.playSingle(track)
     }
 
