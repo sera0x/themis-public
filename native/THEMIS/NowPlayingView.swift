@@ -12,11 +12,23 @@ struct NowPlayingView: View {
     @State private var actions = ActionCenter.shared
     @StateObject private var share = ShareCenter.shared
 
+    @ObservedObject private var visualizer = AudioVisualizer.shared
+
     private var track: Track? { player.current }
+
+    /// The accent: fixed peach, unless "Follow artwork colours" is on,
+    /// in which case it comes from the current cover's wash colour.
+    private var accent: Color {
+        player.followArtworkColors ? (wash ?? Theme.accent) : Theme.accent
+    }
 
     var body: some View {
         ZStack {
             ArtworkWash(color: wash)
+            if player.visualizerOn, player.isPlaying {
+                VisualizerView(color: accent)
+                    .allowsHitTesting(false)
+            }
 
             VStack(spacing: 0) {
                 topBar
@@ -50,7 +62,7 @@ struct NowPlayingView: View {
                         if let track = track { Task { await library.toggleLike(track) } }
                     } label: {
                         WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
-                            .foregroundStyle(track.map { library.isLiked($0) } == true ? Theme.accent : Color.white.opacity(0.62))
+                            .foregroundStyle(track.map { library.isLiked($0) } == true ? accent : Color.white.opacity(0.62))
                             .frame(width: 44, height: 44)
                             .heartPop(track.map { library.isLiked($0) } == true)
                     }
@@ -178,6 +190,7 @@ struct NowPlayingView: View {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
+                    .onTapGesture { withAnimation { showLyrics.toggle() } }
                     .gesture(
                         DragGesture(minimumDistance: 30)
                             .onEnded { g in
@@ -240,8 +253,8 @@ struct NowPlayingView: View {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .shuffle24, size: 26)
-                        .foregroundStyle(player.isShuffled ? Theme.accent : .white)
-                    if player.isShuffled { Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8) }
+                        .foregroundStyle(player.isShuffled ? accent : .white)
+                    if player.isShuffled { Circle().fill(accent).frame(width: 4, height: 4).offset(y: 8) }
                 }
                 .frame(width: 46, height: 46)
             }
@@ -276,11 +289,11 @@ struct NowPlayingView: View {
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .repeat24, size: 26)
-                        .foregroundStyle(player.repeatMode == .off ? .white : Theme.accent)
+                        .foregroundStyle(player.repeatMode == .off ? .white : accent)
                     if player.repeatMode == .one {
-                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.accent).offset(y: 8)
+                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(accent).offset(y: 8)
                     } else if player.repeatMode == .all {
-                        Circle().fill(Theme.accent).frame(width: 4, height: 4).offset(y: 8)
+                        Circle().fill(accent).frame(width: 4, height: 4).offset(y: 8)
                     }
                 }
                 .frame(width: 46, height: 46)
@@ -296,12 +309,29 @@ struct NowPlayingView: View {
         HStack {
             Button { withAnimation { showLyrics.toggle() } } label: {
                 WebIcon(name: .lyrics24, size: 26)
-                    .foregroundStyle(showLyrics ? Theme.accent : .white)
+                    .foregroundStyle(showLyrics ? accent : .white)
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
+            Spacer()
+            Menu {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Button {
+                        player.setPlaybackRate(rate)
+                    } label: {
+                        Text(rate == 1.0 ? "1x (Normal)" : "\(rate.formatted(.number.precision(.fractionLength(0...2))))x")
+                    }
+                }
+            } label: {
+                Text("\(player.playbackRate.formatted(.number.precision(.fractionLength(0...2))))x")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .npCircle()
+            }
+            .accessibilityLabel("Playback speed")
             Spacer()
             Button {
                 if let track { ActionCenter.shared.present(track) }
@@ -510,5 +540,39 @@ struct LyricsPanel: View {
             // A failed fetch stays a miss; the panel says so instead of spinning.
         }
         if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
+    }
+}
+
+/// The mod's audio visualizer: a row of bars driven by the live bass /
+/// mid / treble levels, glowing in the accent colour. Shown only while
+/// the setting is on and a track is playing.
+private struct VisualizerView: View {
+    let color: Color
+    @ObservedObject private var visualizer = AudioVisualizer.shared
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(0..<28, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color.opacity(0.55))
+                        .frame(width: max(2, (geo.size.width - 27 * 3) / 28),
+                               height: barHeight(i, maxHeight: geo.size.height * 0.5))
+                        .shadow(color: color.opacity(0.35), radius: 6, x: 0, y: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, 8)
+            .opacity(0.9)
+        }
+    }
+
+    private func barHeight(_ i: Int, maxHeight: CGFloat) -> CGFloat {
+        // Each bar follows one band (bass / mid / treble in turn) with
+        // a fixed per-bar weight, so the row reads as a spectrum.
+        let band = visualizer.bands[i % 3]
+        let weight = 0.45 + 0.55 * abs(sin(Double(i) * 1.7))
+        let h = CGFloat(max(0.06, band * weight + visualizer.level * 0.12)) * maxHeight
+        return max(4, h)
     }
 }

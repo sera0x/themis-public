@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The palette the web player already uses: near-black ground, one white
 /// accent, a dim grey for secondary text. No second accent colour anywhere.
@@ -170,6 +171,16 @@ struct TrackRow: View {
             .accessibilityLabel("More options")
         }
         .swipeToQueue(track)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                guard let videoId = track.videoId else { return }
+                UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+                ToastCenter.shared.show("Link copied.")
+            } label: {
+                Label("Copy link", systemImage: "link")
+            }
+            .tint(Theme.accent)
+        }
         .onAppear { API.shared.warm(track) }
     }
 

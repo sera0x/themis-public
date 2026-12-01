@@ -268,6 +268,14 @@ struct SettingsView: View {
                           subtitle: "Smaller artwork, no background downloads",
                           isOn: Binding(get: { player.lowDataOn }, set: { player.lowDataOn = $0 }))
                 divider
+                toggleRow(icon: .musical_notes, title: "Audio visualizer",
+                          subtitle: "The player background pulses with the bass, mids and highs",
+                          isOn: Binding(get: { player.visualizerOn }, set: { player.visualizerOn = $0 }))
+                divider
+                toggleRow(icon: .image_outline, title: "Follow artwork colours",
+                          subtitle: "The accent colour comes from the song's cover",
+                          isOn: Binding(get: { player.followArtworkColors }, set: { player.followArtworkColors = $0 }))
+                divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))

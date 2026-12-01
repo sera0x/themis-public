@@ -46,6 +46,36 @@ final class Player {
         get { UserDefaults.standard.integer(forKey: "themis.audioQuality") }
         set { UserDefaults.standard.set(newValue, forKey: "themis.audioQuality") }
     }
+
+    /// Audio visualizer (the mod's): the Now Playing background pulses
+    /// with the bass, mids and highs. Off by default; a choice in
+    /// Settings -> Playback, never forced on.
+    var visualizerOn: Bool {
+        get { UserDefaults.standard.bool(forKey: "themis.visualizer") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.visualizer") }
+    }
+
+    /// Accent follows the cover (the mod's): the player's accent colour
+    /// comes from the current artwork instead of the fixed peach.
+    var followArtworkColors: Bool {
+        get { UserDefaults.standard.bool(forKey: "themis.followArtworkColors") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.followArtworkColors") }
+    }
+
+    /// Playback speed, 0.5-2x. Pitch is preserved (timeDomain), so a
+    /// faster song does not chipmunk.
+    var playbackRate: Double {
+        get { UserDefaults.standard.object(forKey: "themis.playbackRate") as? Double ?? 1.0 }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.playbackRate") }
+    }
+
+    /// Apply a new speed now (and keep it for play()/resume(), which use
+    /// defaultRate).
+    func setPlaybackRate(_ rate: Double) {
+        playbackRate = rate
+        player.defaultRate = Float(rate)
+        if isPlaying { player.rate = Float(rate) }
+    }
     /// True when the current quality choice means a low-bitrate stream.
     var isDataSaver: Bool {
         if audioQuality == 2 { return true }
@@ -820,6 +850,10 @@ final class Player {
         // The web starts the next song as soon as it can play; waiting for
         // 10s of buffer first is the silence gap between tracks.
         item.preferredForwardBufferDuration = 10
+        // Pitch-preserving speed, and the visualizer tap on every item.
+        item.audioTimePitchAlgorithm = .timeDomain
+        player.defaultRate = Float(playbackRate)
+        AudioVisualizer.shared.attach(to: item)
         player.volume = 1
         player.replaceCurrentItem(with: item)
         observe(item)
