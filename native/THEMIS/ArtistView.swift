@@ -13,7 +13,6 @@ struct ArtistRef: Identifiable, Hashable {
 struct ArtistView: View {
     let name: String
 
-    @Environment(\.dismiss) private var dismiss
     @State private var player = Player.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
@@ -179,20 +178,7 @@ struct ArtistView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { dismiss() } label: {
-                    WebIcon(name: .chevron_back, size: 22)
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.white.opacity(0.28)))
-                        .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
-                }
-                .buttonStyle(PressScale(scale: 0.9))
-                .accessibilityLabel("Back")
-            }
-        }
+
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .navigationDestination(item: $openRelease) { rel in
             ReleaseView(release: rel, artistTracks: tracks)
