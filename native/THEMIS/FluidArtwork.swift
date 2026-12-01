@@ -1,0 +1,126 @@
+import AVFoundation
+import CoreGraphics
+import UIKit
+
+/// Fluid artwork (from the spoti.pw / taurus mod): when a song has no
+/// Apple animated cover, generate motion from its static cover instead
+/// of leaving the lock screen still. A slow breathing zoom (and a small
+/// drift) rendered into a short looping mp4, cached per album/track so
+/// it is built once and reused. The motion returns to its start at the
+/// end of the clip, so the loop is seamless.
+enum FluidArtwork {
+    private static let dir: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let d = base.appendingPathComponent("fluid-art", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    /// A looping mp4 for this cover, or nil when it cannot be built.
+    /// `aspect` is width/height (1.0 square, 0.75 tall 3:4).
+    static func video(for image: UIImage, aspect: CGFloat, key: String) async -> URL? {
+        let safe = key.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+        let name = "\(safe)-\(aspect == 1 ? "sq" : "tall").mp4"
+        let url = dir.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let built = await render(image: image, aspect: aspect, to: url) else { return nil }
+        return built ? url : nil
+    }
+
+    private static func render(image: UIImage, aspect: CGFloat, to url: URL) async -> Bool {
+        await Task.detached(priority: .utility) {
+            renderSync(image: image, aspect: aspect, to: url)
+        }.value
+    }
+
+    private static func renderSync(image: UIImage, aspect: CGFloat, to url: URL) -> Bool {
+        // 720 on the long side, 24 fps, 3 seconds. A breathing zoom
+        // (1.00 -> 1.08 -> 1.00) plus a small drift that also returns
+        // to zero, so the end frame matches the start frame and the
+        // loop has no visible jump.
+        let longSide: CGFloat = 720
+        let width = aspect >= 1 ? Int(longSide) : Int(longSide * aspect)
+        let height = aspect >= 1 ? Int(longSide / aspect) : Int(longSide)
+        let fps = 24
+        let seconds = 3.0
+        let frameCount = Int(Double(fps) * seconds)
+        let bitrate = 1_200_000
+
+        try? FileManager.default.removeItem(at: url)
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+            ]
+        )
+        guard writer.canAdd(input) else { return false }
+        writer.add(input)
+        guard writer.startWriting() else { return false }
+        writer.startSession(atSourceTime: .zero)
+
+        guard let cg = image.cgImage else { return false }
+        var ok = true
+        for frame in 0..<frameCount {
+            let t = Double(frame) / Double(max(frameCount - 1, 1))
+            // Breathing zoom + drift, both back to zero at t == 1.
+            let scale = 1.0 + 0.08 * sin(Double.pi * t)
+            let drift = 10.0 * sin(2 * Double.pi * t)
+            guard let pool = adaptor.pixelBufferPool,
+                  var buffer: CVPixelBuffer = nil as CVPixelBuffer?,
+                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
+                  let buffer else { ok = false; break }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            guard let base = CVPixelBufferGetBaseAddress(buffer) else { ok = false; break }
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+            guard let ctx = CGContext(
+                data: base, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { ok = false; break }
+            // Fill, then draw the cover scaled about the centre with
+            // the drift, so the image always covers the frame.
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let imgAspect = CGFloat(cg.width) / CGFloat(cg.height)
+            let frameAspect = CGFloat(width) / CGFloat(height)
+            var drawW: CGFloat, drawH: CGFloat
+            if imgAspect > frameAspect {
+                drawH = CGFloat(height) * CGFloat(scale)
+                drawW = drawH * imgAspect
+            } else {
+                drawW = CGFloat(width) * CGFloat(scale)
+                drawH = drawW / imgAspect
+            }
+            let x = (CGFloat(width) - drawW) / 2 + CGFloat(drift)
+            let y = (CGFloat(height) - drawH) / 2
+            ctx.draw(cg, in: CGRect(x: x, y: y, width: drawW, height: drawH))
+            let pts = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
+            while !input.isReadyForMoreMediaData {
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            if !adaptor.append(buffer, withPresentationTime: pts) { ok = false; break }
+        }
+        input.markAsFinished()
+        let sema = DispatchSemaphore(value: 0)
+        writer.finishWriting { sema.signal() }
+        sema.wait()
+        guard ok, writer.status == .completed else {
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
+        return true
+    }
+}

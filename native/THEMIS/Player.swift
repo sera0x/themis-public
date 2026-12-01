@@ -385,6 +385,15 @@ final class Player {
 
     func resume() {
         guard player.currentItem != nil else { return }
+        // A failed item never plays again: tapping play on it is a
+        // no-op, which is how the player wedged silent and only a
+        // force-close fixed it. Reload the track (fresh resolve)
+        // instead of playing the dead item.
+        if player.currentItem?.status == .failed {
+            retryCount = 0
+            loadCurrent(autoplay: true)
+            return
+        }
         userStopped = false
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
@@ -1078,14 +1087,21 @@ final class Player {
             }
             return
         }
-        // Stop here. Do not advance: the next track would fail the same
-        // way on a bad connection, and skipping a song that only stalled
-        // throws away a track the user chose.
+        // The in-place retry already failed, so this track is not
+        // coming back -- a dead video, not a stall. Skip it so the
+        // player does not sit silent on a song that can never play.
+        // The breaker below stops the advance at 2 consecutive
+        // failures, so a dead network cannot spin the whole queue.
         isPlaying = false
         isLoading = false
         consecutiveFailures += 1
-        lastError = "Connection is slow — tap play to try again"
-        publishNowPlaying(reloadWidget: true)
+        if consecutiveFailures >= 2 {
+            lastError = "Connection is slow — tap play to try again"
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
+        lastError = nil
+        Task { @MainActor in self.next() }
     }
 
     // MARK: - Clock
@@ -1293,9 +1309,13 @@ final class Player {
         Task { [weak self] in
             guard let payload = await MotionPayload.fetch(apiURL), payload.available,
                   let square = payload.square else {
-                // This track has no motion cover: drop the last song's.
+                // No Apple motion cover for this track. The mod's
+                // answer is Fluid artwork: generate motion from the
+                // static cover itself, so the lock screen still
+                // animates instead of sitting still. Only if Fluid
+                // cannot be built do we drop the last song's art.
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    self.clearStaleAnimatedArtwork()
+                    await self.setFluidArtwork(for: track, key: key, token: token)
                 }
                 return
             }
@@ -1380,6 +1400,54 @@ final class Player {
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
         }
+    }
+
+    /// Fluid artwork: a looping video generated from the track's static
+    /// cover (breathing zoom + drift), used when Apple has no animated
+    /// cover for this release. Same keys and album-stable ID as the real
+    /// covers, so the system treats it identically.
+    private func setFluidArtwork(for track: Track, key: String, token: Int) async {
+        guard token == motionToken, current?.id == track.id else { return }
+        var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
+        guard let cover, token == motionToken, current?.id == track.id else {
+            clearStaleAnimatedArtwork()
+            return
+        }
+        // The static sleeve is the preview the lock screen shows while
+        // the video loads, so set it first.
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastArtwork = cover
+        NowPlayingStore.publishArtwork(cover)
+        guard let squareURL = await FluidArtwork.video(for: cover, aspect: 1, key: key),
+              token == motionToken, current?.id == track.id else {
+            clearStaleAnimatedArtwork()
+            return
+        }
+        let tallURL = await FluidArtwork.video(for: cover, aspect: 0.75, key: key)
+        guard token == motionToken, current?.id == track.id else { return }
+        let tallPreview = cover.centerCropped(toAspect: 3.0 / 4.0)
+        var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+        animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+            artworkID: key,
+            previewImageRequestHandler: { _ in cover },
+            videoAssetFileURLRequestHandler: { _ in squareURL }
+        )
+        if let tallURL {
+            animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                artworkID: key + "|tall",
+                previewImageRequestHandler: { _ in tallPreview },
+                videoAssetFileURLRequestHandler: { _ in tallURL }
+            )
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
     }
 
     // MARK: - Remote commands
