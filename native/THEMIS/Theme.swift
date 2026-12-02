@@ -153,41 +153,49 @@ struct TrackRow: View {
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 8)
-                    Button {
-                        Task { await library.toggleLike(track) }
-                    } label: {
-                        Image(systemName: library.isLiked(track) ? "checkmark.circle.fill" : "plus.circle")
-                            .font(.system(size: 22))
-                            .foregroundStyle(library.isLiked(track) ? Color.green : Theme.dim)
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PlainHit())
-                    .accessibilityLabel(library.isLiked(track) ? "In Liked Songs" : "Add to Liked Songs")
-                    if playing {
-                        EqBars(color: Theme.accent)
-                    } else if let ms = track.durationMs, ms > 0 {
-                        Text(Self.clock(Double(ms) / 1000))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(Theme.dim)
-                    }
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
 
-            Button {
-                ActionCenter.shared.present(track)
-            } label: {
-                WebIcon(name: .ellipsis_horizontal, size: 20)
-                    .foregroundStyle(Theme.dim)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            Spacer(minLength: 8)
+
+            // Trailing controls on one line: heart, duration, more.
+            HStack(spacing: 10) {
+                Button {
+                    Task { await library.toggleLike(track) }
+                } label: {
+                    Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
+                        .font(.system(size: 20))
+                        .foregroundStyle(library.isLiked(track) ? Color.red : Theme.dim)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel(library.isLiked(track) ? "In Liked Songs" : "Add to Liked Songs")
+
+                if playing {
+                    EqBars(color: Theme.accent)
+                        .frame(width: 34, alignment: .center)
+                } else {
+                    Text(track.durationMs.flatMap { $0 > 0 ? Self.clock(Double($0) / 1000) : nil } ?? "")
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(Theme.dim)
+                        .frame(minWidth: 34, alignment: .trailing)
+                }
+
+                Button {
+                    ActionCenter.shared.present(track)
+                } label: {
+                    WebIcon(name: .ellipsis_horizontal, size: 20)
+                        .foregroundStyle(Theme.dim)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel("More options")
             }
-            .buttonStyle(PressScale())
-            .accessibilityLabel("More options")
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
