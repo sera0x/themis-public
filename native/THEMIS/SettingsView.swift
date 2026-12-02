@@ -376,7 +376,7 @@ struct SettingsView: View {
                     .lineLimit(2)
             }
             Spacer()
-            Toggle("", isOn: isOn).labelsHidden()
+            Toggle("", isOn: isOn).labelsHidden().tint(.white)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 58)

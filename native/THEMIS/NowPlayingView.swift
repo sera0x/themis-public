@@ -192,7 +192,7 @@ struct NowPlayingView: View {
             Spacer()
 
             HStack(spacing: 10) {
-                Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {
+                Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showQueue.toggle() } } label: {
                     WebIcon(name: .list, size: 26)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 40)
@@ -351,7 +351,7 @@ struct NowPlayingView: View {
 
     private var extraRow: some View {
         HStack {
-            Button { withAnimation { showLyrics.toggle() } } label: {
+            Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
                 WebIcon(name: .lyrics24, size: 26)
                     .foregroundStyle(showLyrics ? accent : .white)
                     .frame(width: 40, height: 40)

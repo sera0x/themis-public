@@ -886,6 +886,8 @@ final class Player {
             if self.player.timeControlStatus != .playing { self.isLoading = true }
         }
         saveLastPlayed()
+        // The Home Screen menu names the song that is playing now.
+        Task { @MainActor in ShortcutCenter.update() }
     }
 
     /// Sets the AVPlayerItem for the current track and starts it when asked.

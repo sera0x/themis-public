@@ -5,6 +5,8 @@ import WidgetKit
 
 @main
 struct THEMISApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
     var body: some Scene {
         WindowGroup {
             RootView()

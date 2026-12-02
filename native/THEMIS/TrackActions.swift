@@ -67,6 +67,8 @@ final class LibraryState {
         // The heart filling is not feedback on its own: say so, like
         // every other action does ("Added to queue", "Link copied").
         ToastCenter.shared.show(wasLiked ? "Removed from Liked Songs" : "Added to Liked Songs")
+        // The Home Screen Like action becomes Remove, and vice versa.
+        Task { @MainActor in ShortcutCenter.update() }
         do {
             let nowLiked = try await API.shared.toggleLike(track)
             if nowLiked { liked.insert(videoId) } else { liked.remove(videoId) }
