@@ -504,14 +504,9 @@ final class Player {
             var rest = queue; if !rest.isEmpty { rest.remove(at: index) }
             rest.shuffle()
             queue = (cur.map { [$0] } ?? []) + rest; index = 0
-            // Jump to a random track now: shuffle should change what is
-            // playing, not only reorder what comes later.
-            if queue.count > 1 {
-                index = Int.random(in: 1..<queue.count)
-                loadCurrent(autoplay: true)
-                publishNowPlaying(reloadWidget: true)
-                return
-            }
+            // Shuffle only reorders what comes next. The song playing
+            // now keeps playing — tapping shuffle must never change
+            // the track.
         } else if !originalQueue.isEmpty {
             let cur = current; queue = originalQueue; originalQueue = []
             index = cur.flatMap { c in queue.firstIndex { $0.id == c.id } } ?? 0

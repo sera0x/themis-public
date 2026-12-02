@@ -7,7 +7,7 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
-    @State private var showFullArtwork = false
+    @State private var artFullBleed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -26,6 +26,22 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             ArtworkWash(color: wash)
+            // Tapping the cover makes the art cover the whole player
+            // background (full-bleed, controls on top) instead of
+            // opening a separate page. Darkened so the text stays
+            // readable; tap the art again to shrink it back.
+            if artFullBleed, let url = track?.artURL(size: 1024) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Color.clear
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+                Color.black.opacity(0.35).ignoresSafeArea()
+            }
             if player.visualizerOn, player.isPlaying {
                 VisualizerView(color: accent)
                     .allowsHitTesting(false)
@@ -125,11 +141,7 @@ struct NowPlayingView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .fullScreenCover(isPresented: $showFullArtwork) {
-            if let track {
-                FullScreenArtwork(track: track, isPresented: $showFullArtwork)
-            }
-        }
+
         .onAppear {
             if player.presentLyrics { showLyrics = true; player.presentLyrics = false }
             if player.presentQueue { showQueue = true; player.presentQueue = false }
@@ -196,7 +208,8 @@ struct NowPlayingView: View {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
-                    .onTapGesture { showFullArtwork = true }
+                    .opacity(artFullBleed ? 0 : 1)
+                    .onTapGesture { withAnimation { artFullBleed.toggle() } }
                     .gesture(
                         DragGesture(minimumDistance: 30)
                             .onEnded { g in
@@ -614,50 +627,3 @@ private struct VisualizerView: View {
 /// Full-screen artwork: the cover edge to edge on black. Tap anywhere
 /// or the X to close. This is what tapping the cover in Now Playing
 /// opens; the lyrics button in the bottom row still toggles lyrics.
-private struct FullScreenArtwork: View {
-    let track: Track
-    @Binding var isPresented: Bool
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if let url = track.artURL(size: 1024) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFit()
-                    } else {
-                        Color.black
-                    }
-                }
-                .ignoresSafeArea()
-            }
-            VStack {
-                HStack {
-                    Spacer()
-                    Button { isPresented = false } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.2), in: Circle())
-                    }
-                    .padding(.top, 16)
-                    .padding(.trailing, 16)
-                }
-                Spacer()
-                VStack(spacing: 2) {
-                    Text(track.title)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(track.artist)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                }
-                .padding(.bottom, 40)
-            }
-        }
-        .onTapGesture { isPresented = false }
-    }
-}

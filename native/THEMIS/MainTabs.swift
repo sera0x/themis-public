@@ -277,8 +277,21 @@ struct MiniPlayer: View {
         )
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
+        // A horizontal swipe on the bar changes the song: left for next,
+        // right for previous. The 30pt minimum keeps a plain tap opening
+        // the player instead of changing the track.
         .contentShape(Rectangle())
         .onTapGesture { onOpen() }
+        .gesture(
+            DragGesture(minimumDistance: 30, coordinateSpace: .local)
+                .onEnded { value in
+                    if value.translation.width < -40 {
+                        Haptics.light(); player.next()
+                    } else if value.translation.width > 40 {
+                        Haptics.light(); player.previous()
+                    }
+                }
+        )
         .overlay(alignment: .bottom) {
             GeometryReader { geo in
                 Rectangle()
