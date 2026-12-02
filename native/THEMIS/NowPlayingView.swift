@@ -7,6 +7,7 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
+    @State private var showFullArtwork = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -124,6 +125,11 @@ struct NowPlayingView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .fullScreenCover(isPresented: $showFullArtwork) {
+            if let track {
+                FullScreenArtwork(track: track, isPresented: $showFullArtwork)
+            }
+        }
         .onAppear {
             if player.presentLyrics { showLyrics = true; player.presentLyrics = false }
             if player.presentQueue { showQueue = true; player.presentQueue = false }
@@ -190,7 +196,7 @@ struct NowPlayingView: View {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
-                    .onTapGesture { withAnimation { showLyrics.toggle() } }
+                    .onTapGesture { showFullArtwork = true }
                     .gesture(
                         DragGesture(minimumDistance: 30)
                             .onEnded { g in
@@ -307,6 +313,15 @@ struct NowPlayingView: View {
 
     private var extraRow: some View {
         HStack {
+            Button { withAnimation { showLyrics.toggle() } } label: {
+                WebIcon(name: .lyrics24, size: 26)
+                    .foregroundStyle(showLyrics ? accent : .white)
+                    .frame(width: 40, height: 40)
+                    .npCircle()
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityLabel("Lyrics")
+            Spacer()
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
                     Button {
@@ -565,5 +580,56 @@ private struct VisualizerView: View {
         let weight = Float(0.45 + 0.55 * abs(sin(Double(i) * 1.7)))
         let h = CGFloat(max(0.06, band * weight + visualizer.level * 0.12)) * maxHeight
         return max(4, h)
+    }
+}
+
+/// Full-screen artwork: the cover edge to edge on black. Tap anywhere
+/// or the X to close. This is what tapping the cover in Now Playing
+/// opens; the lyrics button in the bottom row still toggles lyrics.
+private struct FullScreenArtwork: View {
+    let track: Track
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let url = track.artURL(size: 1024) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFit()
+                    } else {
+                        Color.black
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            VStack {
+                HStack {
+                    Spacer()
+                    Button { isPresented = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.2), in: Circle())
+                    }
+                    .padding(.top, 16)
+                    .padding(.trailing, 16)
+                }
+                Spacer()
+                VStack(spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                .padding(.bottom, 40)
+            }
+        }
+        .onTapGesture { isPresented = false }
     }
 }
