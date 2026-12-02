@@ -4,6 +4,8 @@ struct SearchView: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var results: [Track] = []
+    @State private var suggestions: [Suggestion] = []
+    @State private var suggestTask: Task<Void, Never>?
     @State private var similar: [Track] = []
     @State private var artistTracks: [Track] = []
     @State private var artistMatch = false
@@ -24,6 +26,9 @@ struct SearchView: View {
         NavigationStack(path: $nav.searchPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
+                    if !nav.query.isEmpty, !suggestionRows.isEmpty {
+                        suggestionList
+                    }
                     if searching && results.isEmpty {
                         SkeletonTracks(count: 8)
                             .padding(.top, 4)
@@ -59,6 +64,57 @@ struct SearchView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: SearchRoute.self) { route in
                 ArtistView(name: route.artist)
+            }
+        }
+    }
+
+    /// Recent searches matching the query plus live suggestions, in the
+    /// mod's order: your own recent searches first, then catalogue hits.
+    private var suggestionRows: [(text: String, recent: Bool)] {
+        let q = nav.query.lowercased()
+        var rows: [(text: String, recent: Bool)] = []
+        for item in recent where item.lowercased().contains(q) {
+            rows.append((item, true))
+        }
+        for sug in suggestions where !rows.contains(where: { $0.text.lowercased() == sug.text.lowercased() }) {
+            rows.append((sug.text, false))
+        }
+        return Array(rows.prefix(8))
+    }
+
+    private var suggestionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(suggestionRows, id: \.text) { row in
+                HStack(spacing: 14) {
+                    Button {
+                        nav.query = row.text
+                        hideKeyboard()
+                    } label: {
+                        HStack(spacing: 14) {
+                            WebIcon(name: row.recent ? .time_outline : .search_outline, size: 20)
+                                .foregroundStyle(Theme.dim)
+                            Text(row.text)
+                                .font(.system(size: 16))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(PlainHit())
+                    Spacer(minLength: 8)
+                    Button {
+                        nav.query = row.text
+                    } label: {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Theme.dim)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Fill search")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
         }
     }
@@ -243,6 +299,7 @@ struct SearchView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else {
             results = []
+            suggestions = []
             similar = []
             artistTracks = []
             artistMatch = false
@@ -255,6 +312,15 @@ struct SearchView: View {
             try? await Task.sleep(nanoseconds: 320_000_000)
             guard !Task.isCancelled else { return }
             await fetch(trimmed)
+        }
+        suggestTask?.cancel()
+        suggestTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            if let payload = try? await API.shared.suggest(trimmed) {
+                guard !Task.isCancelled else { return }
+                suggestions = payload.suggestions
+            }
         }
     }
 

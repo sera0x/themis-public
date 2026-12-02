@@ -114,6 +114,17 @@ struct TrackRow: View {
     var playing: Bool = false
     var onPlay: () -> Void
     @State private var downloads = DownloadStore.shared
+    @State private var library = LibraryState.shared
+
+    /// The mod labels a row "Single" when the release is named after the
+    /// song itself, and "Song" otherwise.
+    private var kindLabel: String {
+        if let album = track.album, !album.isEmpty,
+           album.lowercased() == track.title.lowercased() {
+            return "Single"
+        }
+        return "Song"
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -137,12 +148,23 @@ struct TrackRow: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(playing ? Theme.accent : Theme.text)
                             .lineLimit(1)
-                        Text(track.artist)
+                        Text("\(kindLabel) • \(track.artist)")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    Button {
+                        Task { await library.toggleLike(track) }
+                    } label: {
+                        Image(systemName: library.isLiked(track) ? "checkmark.circle.fill" : "plus.circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(library.isLiked(track) ? Color.green : Theme.dim)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel(library.isLiked(track) ? "In Liked Songs" : "Add to Liked Songs")
                     if playing {
                         EqBars(color: Theme.accent)
                     } else if let ms = track.durationMs, ms > 0 {

@@ -126,6 +126,16 @@ struct FeedPayload: Codable {
     }
 }
 
+/// One live search suggestion (the mod's list under the bar).
+struct Suggestion: Codable, Hashable {
+    let text: String
+    let kind: String
+}
+
+struct SuggestPayload: Codable {
+    let suggestions: [Suggestion]
+}
+
 struct SearchPayload: Codable {
     let results: [Track]
     let similar: [Track]

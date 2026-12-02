@@ -445,6 +445,10 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
+    func suggest(_ query: String) async throws -> SuggestPayload {
+        try await get("suggest", query: [URLQueryItem(name: "q", value: query)])
+    }
+
     func search(_ query: String, similar: Bool = true) async throws -> SearchPayload {
         try await get("search", query: [
             URLQueryItem(name: "q", value: query),

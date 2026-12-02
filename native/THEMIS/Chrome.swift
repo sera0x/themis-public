@@ -72,13 +72,26 @@ struct GlassTopBar: View {
                 Spacer(minLength: 0)
             }
 
-            Button {
-                nav.showSettings = true
-            } label: {
-                avatar
+            if nav.tab == .search && searchFocused {
+                Button {
+                    nav.query = ""
+                    searchFocused = false
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.text)
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Cancel search")
+            } else {
+                Button {
+                    nav.showSettings = true
+                } label: {
+                    avatar
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Your profile")
             }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Your profile")
         }
         .padding(.horizontal, 14)
     }
