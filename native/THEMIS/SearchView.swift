@@ -347,6 +347,11 @@ struct SearchView: View {
                 UserDefaults.standard.set(recent, forKey: "themis.recentSearches")
             }
         } catch {
+            // A cancelled search is the debounce doing its job (the user
+            // typed another character), not a failure. Showing it as
+            // "cancelled" is what made real songs look unfindable.
+            if Task.isCancelled { return }
+            if (error as? URLError)?.code == .cancelled { return }
             self.error = error.localizedDescription
         }
     }

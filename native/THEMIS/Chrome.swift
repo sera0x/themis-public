@@ -76,6 +76,7 @@ struct GlassTopBar: View {
                 Button {
                     nav.query = ""
                     searchFocused = false
+                    hideKeyboard()
                 } label: {
                     Text("Cancel")
                         .font(.system(size: 15))
@@ -125,7 +126,8 @@ struct GlassTopBar: View {
             if !nav.query.isEmpty {
                 Button {
                     nav.query = ""
-                    searchFocused = true
+                    searchFocused = false
+                    hideKeyboard()
                 } label: {
                     WebIcon(name: .close_circle_outline, size: 18)
                         .foregroundStyle(Theme.dim)
