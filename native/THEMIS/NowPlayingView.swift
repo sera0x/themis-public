@@ -443,8 +443,7 @@ struct QueuePanel: View {
             .padding(.bottom, 12)
             List {
                 ForEach(Array(rest.enumerated()), id: \.element.id) { restIndex, track in
-                    Button { player.skip(to: track) } label: {
-                        HStack(spacing: 10) {
+                    HStack(spacing: 10) {
                             Artwork(url: track.artURL(size: 240))
                                 .frame(width: 36, height: 36)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -469,8 +468,7 @@ struct QueuePanel: View {
                                 }
                         }
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PlainHit())
+                    .onTapGesture { player.skip(to: track) }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                     // Swipe left to remove, the way Spotify does it — no red

@@ -1049,9 +1049,22 @@ final class Player {
             // Keep repeating: the one-advance guard above (advancingFor) is
             // only cleared by loadCurrent, and repeat-one never loads a new
             // track, so without this the second end of the same song was
-            // swallowed and the song stopped after a single repeat. seek(0)
-            // already set position to 0, so the clock cannot re-fire.
-            seek(0); player.play(); isPlaying = true; advancingFor = nil; publishNowPlaying(reloadWidget: true); return
+            // swallowed and the song stopped after a single repeat.
+            // Seek is async: play() called right after seek() can be
+            // absorbed, leaving the player paused at 0 so the repeat dies
+            // after a play or two. Play only once the seek has landed.
+            advancingFor = nil
+            position = 0
+            resetStallClock()
+            lastAdvancePosition = 0
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                Task { @MainActor in
+                    self?.player.play()
+                    self?.isPlaying = true
+                    self?.publishNowPlaying(reloadWidget: true)
+                }
+            }
+            publishNowPlaying(reloadWidget: true); return
         }
         if repeatMode == .all, index + 1 >= queue.count, !queue.isEmpty {
             index = 0; loadCurrent(autoplay: true); return
@@ -1250,6 +1263,7 @@ final class Player {
                 if !self.isCrossfading, self.crossfadeSeconds > 0, self.catalogueDuration > 5,
                    self.catalogueDuration > self.crossfadeSeconds + 5,
                    self.position >= self.catalogueDuration - self.crossfadeSeconds, self.isPlaying,
+                   self.repeatMode != .one,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()
                 }
