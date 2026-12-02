@@ -1,9 +1,25 @@
 import SwiftUI
 
 struct NowPlayingView: View {
-    let namespace: Namespace.ID
-    let onClose: () -> Void
+    /// The morph namespace, and the close action. Both are nil when the
+    /// player is opened from a pushed page (artist / playlist), where
+    /// there is no mini player to morph from: then it falls back to the
+    /// plain fullScreenCover behaviour and the environment dismiss.
+    let namespace: Namespace.ID?
+    let onClose: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var player = Player.shared
+
+    init(namespace: Namespace.ID? = nil, onClose: (() -> Void)? = nil) {
+        self.namespace = namespace
+        self.onClose = onClose
+    }
+
+    /// Close the player: the overlay's action when one was given,
+    /// otherwise the system dismiss for the pushed-page cover.
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
     @State private var wash: Color?
     @State private var scrubbing: Double?
     @State private var showQueue = false
@@ -46,7 +62,7 @@ struct NowPlayingView: View {
                                 // first, then push once it is gone.
                                 let trimmed = name.split(separator: ",").first.map(String.init) ?? name
                                 let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
-                                onClose()
+                                close()
                                 Task { @MainActor in
                                     try? await Task.sleep(nanoseconds: 350_000_000)
                                     Navigation.shared.tab = .search
@@ -171,7 +187,7 @@ struct NowPlayingView: View {
     // a 40px glass circle (.np-icon): white .07 over blur(14px), hairline.
     private var topBar: some View {
         HStack(spacing: 0) {
-            Button { onClose() } label: {
+            Button { close() } label: {
                 WebIcon(name: .chevron_down, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
@@ -234,7 +250,7 @@ struct NowPlayingView: View {
                     .transition(.opacity)
             } else {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
-                    .matchedGeometryEffect(id: "playerArt", in: namespace)
+                    .playerArtMorph(namespace: namespace)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
                     .gesture(
@@ -242,7 +258,7 @@ struct NowPlayingView: View {
                             .onEnded { g in
                                 if g.translation.width < -60 { player.next() }
                                 else if g.translation.width > 60 { player.previous() }
-                                else if g.translation.height > 60 { onClose() }
+                                else if g.translation.height > 60 { close() }
                             }
                     )
             }
@@ -656,3 +672,17 @@ private struct VisualizerView: View {
 /// Full-screen artwork: the cover edge to edge on black. Tap anywhere
 /// or the X to close. This is what tapping the cover in Now Playing
 /// opens; the lyrics button in the bottom row still toggles lyrics.
+
+/// Applies the mini-player -> full-player artwork morph when a namespace
+/// was given; a no-op for the pushed-page player, which has no mini
+/// player to morph from.
+private extension View {
+    @ViewBuilder
+    func playerArtMorph(namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            self.matchedGeometryEffect(id: "playerArt", in: namespace)
+        } else {
+            self
+        }
+    }
+}
