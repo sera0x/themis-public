@@ -463,6 +463,12 @@ struct QueuePanel: View {
                             Spacer()
                             WebIcon(name: .reorder_three_outline, size: 18)
                                 .foregroundStyle(Theme.dim)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .onDrag {
+                                    draggedRestIndex = restIndex
+                                    return NSItemProvider(object: track.id as NSString)
+                                }
                         }
                         .contentShape(Rectangle())
                     }
@@ -482,11 +488,8 @@ struct QueuePanel: View {
                             }
                         }
                     }
-                    // Drag the one handle to reorder; edit mode is gone.
-                    .onDrag {
-                        draggedRestIndex = restIndex
-                        return NSItemProvider(object: track.id as NSString)
-                    }
+                    // The handle above carries the drag; the row itself
+                    // must stay a plain scrollable row, not a drag source.
                     .onDrop(of: [.text], delegate: QueueDropDelegate(
                         target: restIndex, dragged: $draggedRestIndex,
                         move: { from, to in

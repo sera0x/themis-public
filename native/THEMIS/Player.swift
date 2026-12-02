@@ -1201,15 +1201,11 @@ final class Player {
                         self.saveLearnedDuration(itemDuration, for: vid)
                     }
                 }
-                let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
-                // Only a known catalogue duration may end the song. The
-                // item's own duration is short while it is still buffering,
-                // and using it here moved on to the next track a few seconds
-                // into the song, on its own.
-                if !self.isCrossfading, self.catalogueDuration > 5, self.position >= self.catalogueDuration - 0.5, self.isPlaying,
-                   !(itemDuration.isFinite && itemDuration > self.catalogueDuration + 2) {
-                    self.advanceAfterEnd()
-                }
+                // No advance here. The catalogue duration is wrong for
+                // many tracks, so advancing when position reached it cut
+                // songs off mid-play and "skipped" to the next track.
+                // Only AVPlayerItemDidPlayToEndTime moves on, when the
+                // audio actually finishes.
                 // Web crossfade: the next track starts on the second element
                 // fade-seconds before this one ends, and the two volumes swap.
                 if !self.isCrossfading, self.crossfadeSeconds > 0, self.catalogueDuration > 5,
