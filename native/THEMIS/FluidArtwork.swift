@@ -10,7 +10,11 @@ import UIKit
 /// end of the clip, so the loop is seamless.
 enum FluidArtwork {
     private static let dir: URL = {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        // Application Support, not Caches: iOS purges Caches when storage
+        // is tight, and a purged Fluid video leaves the lockscreen with
+        // no tall video -- it falls back to a card. QKReign lost its
+        // full-screen lockscreen this way.
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let d = base.appendingPathComponent("fluid-art", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
