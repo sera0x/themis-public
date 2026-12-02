@@ -1369,7 +1369,16 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled else { return }
+        // Off, or on Data Saver: no animated art at all, and the previous
+        // track's animation must not stay on the lockscreen. Returning
+        // early without clearing left the old keys in place, so the toggle
+        // looked like it did nothing. Data Saver means the normal static
+        // cover only (the system shows the still preview in Low Data
+        // Mode anyway).
+        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled, !lowDataOn else {
+            clearStaleAnimatedArtwork()
+            return
+        }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else {
             clearStaleAnimatedArtwork()
             return
