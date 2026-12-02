@@ -50,6 +50,7 @@ final class LibraryState {
         guard !ids.isEmpty else { return }
         if liked { ids.forEach { self.liked.insert($0) } }
         else { ids.forEach { self.liked.remove($0) } }
+        ToastCenter.shared.show(liked ? "Added \(ids.count) songs to Liked Songs" : "Removed \(ids.count) songs from Liked Songs")
         do {
             try await API.shared.setLiked(tracks, liked: liked)
         } catch {
@@ -63,6 +64,9 @@ final class LibraryState {
         guard let videoId = track.videoId else { return }
         let wasLiked = liked.contains(videoId)
         if wasLiked { liked.remove(videoId) } else { liked.insert(videoId) }
+        // The heart filling is not feedback on its own: say so, like
+        // every other action does ("Added to queue", "Link copied").
+        ToastCenter.shared.show(wasLiked ? "Removed from Liked Songs" : "Added to Liked Songs")
         do {
             let nowLiked = try await API.shared.toggleLike(track)
             if nowLiked { liked.insert(videoId) } else { liked.remove(videoId) }

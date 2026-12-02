@@ -92,14 +92,14 @@ struct MainTabs: View {
                 Button { showDownloads = true } label: {
                     HStack(spacing: 8) {
                         WebIcon(name: .download_outline, size: 16)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.text)
                         Text("You're offline — your downloads are ready")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.text)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(ShareCenter.peachSwift, in: Capsule())
+                    .background(Theme.surfaceHi, in: Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                 }
                 .buttonStyle(PlainHit())
