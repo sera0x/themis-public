@@ -463,6 +463,19 @@ final class API: @unchecked Sendable {
         try await get("playlists/\(id)")
     }
 
+    /// Flow radio: same-feel tracks for a seed, from /personal/flow.
+    /// The server blends the audio fingerprint with the listener's own
+    /// session transitions, co-listening and content. Same Track shape
+    /// as radio, so FeedPayload decodes it.
+    func flow(seedVideoId: String, userId: String) async throws -> [Track] {
+        let payload: FeedPayload = try await get("personal/flow", query: [
+            URLQueryItem(name: "seed", value: seedVideoId),
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "k", value: "30"),
+        ])
+        return payload.items.filter { $0.isPlayable }
+    }
+
     func radio(seedVideoId: String, userId: String) async throws -> [Track] {
         let payload: FeedPayload = try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),

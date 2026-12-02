@@ -40,6 +40,20 @@ final class Player {
         set { UserDefaults.standard.set(newValue, forKey: "themis.lowData") }
     }
 
+    /// FlowMix: when a queue runs out, the next songs are picked to
+    /// match the feel of what is playing (audio fingerprint + the
+    /// listener's own session flow), instead of the regular radio.
+    /// On by default; a choice in Settings -> Playback.
+    var flowMixOn: Bool {
+        get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.flowMix") }
+    }
+
+    /// True once the player has run out of the user's queue and is
+    /// auto-picking what plays next by flow. Cleared when the user
+    /// manually starts a track or playlist.
+    @Published var isAutomixing = false
+
     /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
     /// Wi-Fi and Data saver on mobile data (an expensive network).
     var audioQuality: Int {
@@ -359,6 +373,8 @@ final class Player {
     func play(_ tracks: [Track], startAt start: Int = 0) {
         let playable = tracks.filter { $0.isPlayable }
         guard !playable.isEmpty else { return }
+        // The user chose this music: flow is no longer driving.
+        isAutomixing = false
         // Capture the track that is actually playing BEFORE swapping the
         // queue: capturing it after the swap reads the new queue's track at
         // the old index, which made Shuffle resume the same audio.
@@ -385,6 +401,14 @@ final class Player {
         Task { [weak self] in
             defer { self?.extending = false }
             guard let self else { return }
+            if self.flowMixOn,
+               let flow = try? await API.shared.flow(seedVideoId: seed,
+                                                     userId: Session.shared.userId),
+               !flow.isEmpty {
+                self.isAutomixing = true
+                self.enqueueNext(flow)
+                return
+            }
             guard let radio = try? await API.shared.radio(seedVideoId: seed,
                                                           userId: Session.shared.userId) else { return }
             self.enqueueNext(radio)
@@ -403,6 +427,14 @@ final class Player {
         guard !extending else { return }
         extending = true
         defer { extending = false }
+        if flowMixOn,
+           let flow = try? await API.shared.flow(seedVideoId: seed,
+                                                 userId: Session.shared.userId),
+           !flow.isEmpty {
+            isAutomixing = true
+            enqueueNext(flow)
+            return
+        }
         guard let radio = try? await API.shared.radio(seedVideoId: seed,
                                                       userId: Session.shared.userId) else { return }
         enqueueNext(radio)

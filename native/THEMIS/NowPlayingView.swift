@@ -179,6 +179,17 @@ struct NowPlayingView: View {
             .buttonStyle(PlainHit())
 
             Spacer()
+            // FlowMix is driving now: say so at the top, so after a
+            // while of listening the player shows it is automixing.
+            if player.isAutomixing {
+                Text("Automixing")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
+            Spacer()
 
             HStack(spacing: 10) {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { showQueue.toggle() } } label: {

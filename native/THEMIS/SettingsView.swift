@@ -276,6 +276,10 @@ struct SettingsView: View {
                           subtitle: "The accent colour comes from the song's cover",
                           isOn: Binding(get: { player.followArtworkColors }, set: { player.followArtworkColors = $0 }))
                 divider
+                toggleRow(icon: .musical_notes, title: "FlowMix",
+                          subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
+                          isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
+                divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))
