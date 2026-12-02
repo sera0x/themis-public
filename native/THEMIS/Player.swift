@@ -697,14 +697,26 @@ final class Player {
     private func beginCrossfade() {
         guard !isCrossfading, crossfadeSeconds > 0, index + 1 < queue.count else { return }
         let nextTrack = queue[index + 1]
-        guard let vid = nextTrack.videoId, let url = API.audioURL(videoId: vid) else { return }
+        guard let vid = nextTrack.videoId else { return }
+        // The dur-30 prefetch already resolved the next track's direct
+        // URL (with the headers it needs), so use it when it is there —
+        // the server proxy is slower to start and the fade would be
+        // over before the next song is audible. Fall back to the proxy.
+        let direct = prefetchedURLs[vid]
+        let proxy = direct == nil ? API.audioURL(videoId: vid) : nil
+        guard direct != nil || proxy != nil else { return }
         isCrossfading = true
         let outgoing = player
         let incoming = idlePlayer
         let fade = crossfadeSeconds
         let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
-        incoming.replaceCurrentItem(with: AVPlayerItem(url: url))
+        if let direct {
+            let asset = AVURLAsset(url: direct.url, options: [AVURLAssetHTTPHeaderFieldsKey: direct.headers])
+            incoming.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        } else if let proxy {
+            incoming.replaceCurrentItem(with: AVPlayerItem(url: proxy))
+        }
         incoming.play()
         crossfadeTask = Task { @MainActor in
             let steps = 20
@@ -1294,9 +1306,13 @@ final class Player {
                 // below uses it to warm the next track 30s before the end.)
                 // Web crossfade: the next track starts on the second element
                 // fade-seconds before this one ends, and the two volumes swap.
-                if !self.isCrossfading, self.crossfadeSeconds > 0, self.catalogueDuration > 5,
-                   self.catalogueDuration > self.crossfadeSeconds + 5,
-                   self.position >= self.catalogueDuration - self.crossfadeSeconds, self.isPlaying,
+                // The total is the effective duration the player knows, not
+                // the catalogue value alone: most catalogue rows have no
+                // duration, so gating on catalogueDuration meant the
+                // crossfade never fired for those songs at all.
+                if !self.isCrossfading, self.crossfadeSeconds > 0, self.duration > 5,
+                   self.duration > self.crossfadeSeconds + 5,
+                   self.position >= self.duration - self.crossfadeSeconds, self.isPlaying,
                    self.repeatMode != .one,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()

@@ -101,7 +101,7 @@ struct GlassTopBar: View {
         HStack(spacing: 7) {
             WebIcon(name: .search_outline, size: 18)
                 .foregroundStyle(Theme.dim)
-            TextField("Search songs, artists, albums", text: $nav.query)
+            TextField("Artists, Songs, Lyrics, and...", text: $nav.query)
                 .focused($searchFocused)
                 .toolbar {
                     ToolbarItemGroup(placement: .keyboard) {
@@ -140,7 +140,7 @@ struct GlassTopBar: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .liquidGlass(Capsule())
         .contentShape(Capsule())
         .onTapGesture {
             nav.tab = .search

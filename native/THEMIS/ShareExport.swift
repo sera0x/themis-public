@@ -202,22 +202,42 @@ final class ShareCenter: ObservableObject {
         notice = "Link copied."
     }
 
+    /// The document controller must be held strongly while it is on
+    /// screen, or it is deallocated and the menu vanishes.
+    private var whatsappController: UIDocumentInteractionController?
+
     /// Hand the card image to WhatsApp directly (no system share menu).
-    /// UIDocumentInteractionController with net.whatsapp.image kept
-    /// falling back to the full system share sheet on iOS 26, so this
-    /// uses the route WhatsApp documents: put the image on the
-    /// pasteboard as net.whatsapp.image, then open whatsapp://app,
-    /// which jumps straight into WhatsApp with the image attached.
+    /// The pasteboard route (net.whatsapp.image + whatsapp://app) only
+    /// opens WhatsApp to the chats list — it never opens the forward
+    /// screen, so the image never gets attached. The documented route
+    /// is a file + UIDocumentInteractionController with the
+    /// net.whatsapp.image UTI, which opens WhatsApp straight to its
+    /// contact picker with the image attached.
     func shareToWhatsApp() {
         guard let image = preview?.image,
               let data = image.jpegData(compressionQuality: 0.92) else { return }
-        UIPasteboard.general.setData(data, forPasteboardType: "net.whatsapp.image")
-        if let url = URL(string: "whatsapp://app"),
-           UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url)
-        } else {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("themis-card.jpg")
+        do { try data.write(to: url) } catch { return }
+        let controller = UIDocumentInteractionController(url: url)
+        controller.uti = "net.whatsapp.image"
+        whatsappController = controller
+        guard let vc = topViewController(),
+              controller.presentOpenInMenu(from: vc.view.bounds, in: vc.view, animated: true) else {
             notice = "WhatsApp is not installed."
+            return
         }
+    }
+
+    /// The topmost view controller, for presenting the WhatsApp menu from.
+    private func topViewController() -> UIViewController? {
+        guard let window = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) else { return nil }
+        var vc = window.rootViewController
+        while let presented = vc?.presentedViewController { vc = presented }
+        return vc
     }
 
     /// Hand the card to Instagram Stories directly (no system share menu).

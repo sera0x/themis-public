@@ -190,23 +190,39 @@ struct SearchView: View {
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             ForEach(genres, id: \.genre) { item in
                                 Button { nav.query = item.genre } label: {
-                                    HStack(spacing: 10) {
-                                        TrackRow.GenreTileArt(item: item)
+                                    // Apple Music browse card: the cover fills
+                                    // the whole card, a dark gradient keeps the
+                                    // label legible, and the genre name sits
+                                    // big and bold at the bottom-left.
+                                    ZStack(alignment: .bottomLeading) {
+                                        if let coverURL = (item.covers.first ?? item.cover).flatMap(URL.init(string:)) {
+                                            AsyncImage(url: coverURL) { phase in
+                                                if let image = phase.image {
+                                                    image.resizable().scaledToFill()
+                                                } else {
+                                                    Theme.surfaceHi
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            .clipped()
+                                        } else {
+                                            Theme.surfaceHi
+                                        }
+                                        LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(displayGenre(item.genre))
-                                                .font(.system(size: 13.5, weight: .semibold))
-                                                .foregroundStyle(Theme.text)
+                                                .font(.system(size: 17, weight: .bold))
+                                                .foregroundStyle(.white)
                                                 .lineLimit(1)
                                             Text("\(item.count) tracks")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(Color.white.opacity(0.45))
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(.white.opacity(0.75))
                                                 .lineLimit(1)
                                         }
-                                        Spacer(minLength: 0)
+                                        .padding(12)
                                     }
-                                    .padding(9)
-                                    .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+                                    .frame(height: 108)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
                                 .buttonStyle(PlainHit())
                             }

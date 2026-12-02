@@ -60,6 +60,30 @@ func hideKeyboard() {
 
 extension View {
 
+    /// Real iOS 26 Liquid Glass. The old "glass mode" was just a dark
+    /// translucent fill on a dark background, which is why it looked
+    /// identical to classic — no refraction, no specular edge, only a
+    /// hairline and a rounder corner. On iOS 26 in glass mode this uses
+    /// the system's glass material, so glass finally reads as glass.
+    /// On older iOS, or in classic mode, it falls back to the material
+    /// + tint + hairline that was already there (glass) or the flat
+    /// surface (classic).
+    @ViewBuilder
+    func liquidGlass<S: Shape>(_ shape: S) -> some View {
+        if #available(iOS 26.0, *), Theme.glass {
+            self.glassEffect(.regular, in: shape)
+        } else if Theme.glass {
+            self
+                .background(shape.fill(.ultraThinMaterial))
+                .background(shape.fill(Theme.glassTint))
+                .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
+        } else {
+            self
+                .background(shape.fill(Theme.surface))
+                .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+        }
+    }
+
     func screenBackground() -> some View {
         background(
             ZStack {

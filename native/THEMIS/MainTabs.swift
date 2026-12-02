@@ -277,16 +277,7 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Theme.glassTint)
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .stroke(Theme.glassLine, lineWidth: 1)
-        )
+        .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
         // A horizontal swipe on the bar changes the song: left for next,
@@ -334,17 +325,7 @@ struct CustomTabBar: View {
             tab(.you, "You", filled: .person, outline: .person_outline)
         }
         .padding(4)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.glassTint)
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(Theme.glassLine, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
     }
 
