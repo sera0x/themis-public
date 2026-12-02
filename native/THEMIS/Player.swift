@@ -168,6 +168,9 @@ final class Player {
     private var lastArtwork: UIImage?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
+    /// Direct URLs resolved ahead of time, keyed by video id, so the next
+    /// track starts at once instead of paying an on-device resolve gap.
+    private var prefetchedURLs: [String: (url: URL, headers: [String: String])] = [:]
     /// A volume the listener set by hand; the server loudness gain must not
     /// overwrite it mid-song.
     private var manualVolume: Float?
@@ -769,6 +772,12 @@ final class Player {
             let quality = isDataSaver ? "low" : "high"
             let fallback = serverURL
             let trackId = track.id
+            // A URL resolved ahead of time (dur-30 prefetch) starts at
+            // once -- no on-device resolve gap between tracks.
+            if let cached = prefetchedURLs[videoId] {
+                prefetchedURLs.removeValue(forKey: videoId)
+                setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
+            } else {
             Task { @MainActor in
                 let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
                 guard self.current?.id == trackId else { return }
@@ -792,6 +801,7 @@ final class Player {
                 } else if let fallback {
                     self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
                 }
+            }
             }
         }
         applyLoudness(for: track)
@@ -1238,7 +1248,17 @@ final class Player {
                 if !self.lowDataOn, !self.isDataSaver, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
-                        if let nid = self.queue[self.index + 1].videoId { API.shared.prepare(videoId: nid, download: true) }
+                        if let nid = self.queue[self.index + 1].videoId {
+                            API.shared.prepare(videoId: nid, download: true)
+                            // Resolve the direct URL now, in the background,
+                            // so the next track starts at once instead of
+                            // paying an on-device resolve gap.
+                            Task {
+                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? .low : .high) {
+                                    self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                                }
+                            }
+                        }
                     } else if let seed = self.current?.videoId {
                         self.topUpRadio(seed: seed)
                     }

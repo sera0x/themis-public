@@ -7,7 +7,7 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
-    @State private var artFullBleed = true
+    @State private var artFullBleed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -411,7 +411,15 @@ private struct QueueDropDelegate: DropDelegate {
     let move: (Int, Int) -> Void
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool { dragged.wrappedValue = nil; return true }
+    func performDrop(info: DropInfo) -> Bool {
+        // A fast drag can release without dropEntered firing for the
+        // final row, so land the item on the target here.
+        if let from = dragged.wrappedValue, from != target {
+            move(from, target)
+        }
+        dragged.wrappedValue = nil
+        return true
+    }
     func dropEntered(info: DropInfo) {
         guard let from = dragged.wrappedValue, from != target else { return }
         move(from, target)
@@ -504,7 +512,7 @@ struct QueuePanel: View {
                     }
                     .buttonStyle(PlainHit())
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                     // Swipe left to remove, the way Spotify does it — no red
                     // minus circles sitting on every row.
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -530,7 +538,7 @@ struct QueuePanel: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .frame(height: 320)
+            .frame(height: 260)
         }
         .background(Color(red: 0x0C / 255, green: 0x0A / 255, blue: 0x08 / 255), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
