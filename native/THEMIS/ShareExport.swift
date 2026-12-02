@@ -229,16 +229,6 @@ final class ShareCenter: ObservableObject {
         }
     }
 
-    /// The topmost view controller, for presenting the WhatsApp menu from.
-    private func topViewController() -> UIViewController? {
-        guard let window = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .flatMap({ $0.windows })
-            .first(where: { $0.isKeyWindow }) else { return nil }
-        var vc = window.rootViewController
-        while let presented = vc?.presentedViewController { vc = presented }
-        return vc
-    }
 
     /// Hand the card to Instagram Stories directly (no system share menu).
     func shareToInstagramStories() {

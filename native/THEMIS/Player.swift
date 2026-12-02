@@ -712,7 +712,7 @@ final class Player {
         let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
         if let direct {
-            let asset = AVURLAsset(url: direct.url, options: [AVURLAssetHTTPHeaderFieldsKey: direct.headers])
+            let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
             incoming.replaceCurrentItem(with: AVPlayerItem(asset: asset))
         } else if let proxy {
             incoming.replaceCurrentItem(with: AVPlayerItem(url: proxy))
