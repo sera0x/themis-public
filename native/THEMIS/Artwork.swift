@@ -57,22 +57,30 @@ final class ImageStore: @unchecked Sendable {
               let raw = ctx.data else { return image }
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = raw.bindMemory(to: UInt8.self, capacity: w * h * 4)
-        // A pixel is "content" when it is not near-black. Sample across
-        // each row/column: a letterbox bar is black across its whole span.
+        // A pixel is "content" when it is neither near-black nor
+        // near-white. Sample across each row/column: a letterbox bar or
+        // a white frame is one flat colour across its whole span, so
+        // trimming both colours removes black bars and white frames.
+        // Real artwork has non-border pixels in every row/column, so
+        // it is never trimmed away.
         let samples = 16
+        func isContent(_ o: Int) -> Bool {
+            let r = bytes[o], g = bytes[o + 1], b = bytes[o + 2]
+            let nearBlack = r <= 24 && g <= 24 && b <= 24
+            let nearWhite = r >= 231 && g >= 231 && b >= 231
+            return !nearBlack && !nearWhite
+        }
         func rowHasContent(_ y: Int) -> Bool {
             for i in 0..<samples {
                 let x = min(w - 1, i * w / samples)
-                let o = (y * w + x) * 4
-                if bytes[o] > 24 || bytes[o + 1] > 24 || bytes[o + 2] > 24 { return true }
+                if isContent((y * w + x) * 4) { return true }
             }
             return false
         }
         func colHasContent(_ x: Int) -> Bool {
             for i in 0..<samples {
                 let y = min(h - 1, i * h / samples)
-                let o = (y * w + x) * 4
-                if bytes[o] > 24 || bytes[o + 1] > 24 || bytes[o + 2] > 24 { return true }
+                if isContent((y * w + x) * 4) { return true }
             }
             return false
         }
