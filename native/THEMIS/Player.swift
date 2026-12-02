@@ -1395,6 +1395,11 @@ final class Player {
             if localTall == nil, let tallHLS = payload.tall?.hls {
                 localTall = await AnimatedArtworkCache.shared.video(for: key + "|tall", hls: tallHLS)
             }
+            // No tall variant for this release: fall back to the square
+            // video for the tall key, so the lock screen still goes
+            // full-screen instead of staying a still card. The tall
+            // preview is already centre-cropped to 3:4.
+            if localTall == nil { localTall = localSquare }
             guard token == self.motionToken, self.current?.id == track.id,
                   let preview else { return }
             // Apple: the preview image's aspect ratio must match the key's.

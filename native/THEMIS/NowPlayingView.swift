@@ -40,7 +40,20 @@ struct NowPlayingView: View {
                 }
                 .ignoresSafeArea()
                 .transition(.opacity)
-                Color.black.opacity(0.35).ignoresSafeArea()
+                // Gradient scrim: dark where the controls sit (top bar
+                // and bottom controls), clear in the middle so the art
+                // shows. A flat overlay was not enough for white icons
+                // on a bright cover.
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.62), location: 0),
+                        .init(color: .black.opacity(0.12), location: 0.28),
+                        .init(color: .black.opacity(0.10), location: 0.62),
+                        .init(color: .black.opacity(0.68), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .ignoresSafeArea()
             }
             if player.visualizerOn, player.isPlaying {
                 VisualizerView(color: accent)
@@ -59,7 +72,21 @@ struct NowPlayingView: View {
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Button {
-                            if let name = track?.artist, !name.isEmpty { ActionCenter.shared.openArtist(name) }
+                            if let name = track?.artist, !name.isEmpty {
+                                // Open the artist the way Search does: on the
+                                // Search tab's stack, with a back button and
+                                // the mini player still visible. The sheet
+                                // route had neither. Dismiss the player
+                                // first, then push once it is gone.
+                                let trimmed = name.split(separator: ",").first.map(String.init) ?? name
+                                let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+                                dismiss()
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 350_000_000)
+                                    Navigation.shared.tab = .search
+                                    Navigation.shared.searchPath.append(SearchRoute(artist: clean))
+                                }
+                            }
                         } label: {
                             HStack(spacing: 7) {
                                 Text(track?.artist ?? "")
@@ -100,6 +127,10 @@ struct NowPlayingView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
         }
+        // Tap anywhere that is not a Button toggles the full-bleed art.
+        // The toggle used to live on the stage cover, which fades out
+        // in full-bleed, so there was nothing left to tap to shrink it.
+        .onTapGesture { withAnimation { artFullBleed.toggle() } }
         .screenBackground()
         .statusBarHidden(false)
         .overlay(alignment: .bottom) {
@@ -209,7 +240,6 @@ struct NowPlayingView: View {
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
                     .opacity(artFullBleed ? 0 : 1)
-                    .onTapGesture { withAnimation { artFullBleed.toggle() } }
                     .gesture(
                         DragGesture(minimumDistance: 30)
                             .onEnded { g in

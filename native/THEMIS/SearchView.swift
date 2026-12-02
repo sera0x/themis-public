@@ -356,7 +356,7 @@ struct SearchView: View {
 /// path (not a plain NavigationLink destination) is what makes
 /// nav.searchPath non-empty, which is what hides the floating search field
 /// while an artist page is open.
-private struct SearchRoute: Hashable {
+struct SearchRoute: Hashable {
     let artist: String
 }
 
