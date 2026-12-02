@@ -103,7 +103,7 @@ final class ShareCenter: ObservableObject {
             notice = "Could not make the Wrapped card."
             return
         }
-        preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil)
+        preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil, wrapped: wrapped)
     }
 
     func shareLyrics(track: Track) {
@@ -151,14 +151,19 @@ final class ShareCenter: ObservableObject {
         let image: UIImage?
         switch p.kind {
         case .lyrics:
+            guard let track = p.track else { return }
             lyricsTheme = theme
-            image = Self.makeLyricsCard(track: p.track, lines: p.lines, art: p.art, theme: theme)
+            image = Self.makeLyricsCard(track: track, lines: p.lines, art: p.art, theme: theme)
         case .artwork:
+            guard let track = p.track else { return }
             artTheme = theme
-            image = Self.makeArtCard(track: p.track, art: p.art, theme: theme)
+            image = Self.makeArtCard(track: track, art: p.art, theme: theme)
+        case .wrapped:
+            lyricsTheme = theme
+            image = p.wrapped.flatMap { Self.makeWrappedCard(wrapped: $0, theme: theme) }
         }
         guard let image else { return }
-        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art)
+        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: p.wrapped)
     }
 
     /// The top view controller, for presenting a UIKit share controller.
@@ -172,7 +177,7 @@ final class ShareCenter: ObservableObject {
 
     /// Copy a link to the song (its YouTube page) to the clipboard.
     func copyLink() {
-        guard let videoId = preview?.track.videoId else { return }
+        guard let videoId = preview?.track?.videoId else { return }
         UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
         notice = "Link copied."
     }
@@ -200,7 +205,7 @@ final class ShareCenter: ObservableObject {
         guard let image = preview?.image,
               let data = image.jpegData(compressionQuality: 0.92) else { return }
         var item: [String: Any] = ["com.instagram.sharedSticker.backgroundImage": data]
-        if let videoId = preview?.track.videoId {
+        if let videoId = preview?.track?.videoId {
             item["com.instagram.sharedSticker.contentURL"] =
                 "https://www.youtube.com/watch?v=\(videoId)"
         }
@@ -530,6 +535,7 @@ struct SharePreview: Identifiable {
     let kind: Kind
     let lines: [String]
     let art: UIImage?
+    let wrapped: WrappedPayload? = nil
 }
 
 /// The data for the lyrics picker: the track and its lines.
