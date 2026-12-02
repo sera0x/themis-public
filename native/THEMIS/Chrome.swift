@@ -89,6 +89,12 @@ struct GlassTopBar: View {
                 .foregroundStyle(Theme.dim)
             TextField("Search songs, artists, albums", text: $nav.query)
                 .focused($searchFocused)
+                .toolbar {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") { searchFocused = false }
+                    }
+                }
                 .onChange(of: actions.artist) { _, new in if new != nil { searchFocused = false } }
                 .onChange(of: nav.searchPath) { _, _ in searchFocused = false }
                 .font(.system(size: 14))

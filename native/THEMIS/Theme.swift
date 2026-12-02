@@ -118,9 +118,6 @@ struct TrackRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Button {
-                // A swipe-to-queue that just fired arms this for a moment;
-                // without it the same touch-up both queued and played.
-                if Date() < Player.shared.suppressPlayUntil { return }
                 onPlay()
             } label: {
                 HStack(spacing: 12) {
@@ -170,7 +167,15 @@ struct TrackRow: View {
             .buttonStyle(PressScale())
             .accessibilityLabel("More options")
         }
-        .swipeToQueue(track)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                Player.shared.addToQueue(track)
+                ToastCenter.shared.show("Added to queue.")
+            } label: {
+                Label("Queue", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            .tint(Theme.accent)
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
                 guard let videoId = track.videoId else { return }

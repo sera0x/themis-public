@@ -124,60 +124,6 @@ extension View {
 /// follows the finger at 0.6x up to 88pt, a "+ Queue" tag shows on the left
 /// edge, and releasing after 30pt of mostly-horizontal travel within 0.8s
 /// adds the track. Vertical drags are left alone so lists still scroll.
-struct SwipeToQueue: ViewModifier {
-    let track: Track
-    @State private var dx: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: dx)
-            .background(alignment: .leading) {
-                if dx > 4 {
-                    HStack(spacing: 6) {
-                        WebIcon(name: .add, size: 14)
-                        Text("Queue").font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
-                    .padding(.leading, 4)
-                    .opacity(min(1, Double(dx / 40)))
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12)
-                    .onChanged { v in
-                        let x = v.translation.width, y = v.translation.height
-                        guard x > 0, abs(x) > abs(y) * 1.2 else {
-                            if dx != 0 { withAnimation(.easeOut(duration: 0.15)) { dx = 0 } }
-                            return
-                        }
-                        dx = min(88, x * 0.6)
-                        // Arm the tap suppression now, while the finger is
-                        // still down: the row's Button fires on the lift,
-                        // which is the same touch-up that ends this drag.
-                        if x > 30, abs(x) > abs(y) * 1.25 {
-                            Player.shared.suppressPlayUntil = Date().addingTimeInterval(0.6)
-                        }
-                    }
-                    .onEnded { v in
-                        let x = v.translation.width, y = v.translation.height
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { dx = 0 }
-                        // Distance and direction only: a deliberate swipe
-                        // counts however long it took, so slow swipes work.
-                        if x > 30, abs(x) > abs(y) * 1.25 {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            Player.shared.suppressPlayUntil = Date().addingTimeInterval(0.6)
-                            Player.shared.addToQueue(track)
-                        }
-                    }
-            )
-    }
-}
-
-extension View {
-    func swipeToQueue(_ track: Track) -> some View { modifier(SwipeToQueue(track: track)) }
-}
 
 
 /// SwiftUI's `.plain` button style only hit-tests the drawn pixels of its

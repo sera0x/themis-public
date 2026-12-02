@@ -182,10 +182,6 @@ final class Player {
     private(set) var sleepAtTrackEnd = false
     private var sleepTask: Task<Void, Never>?
 
-    /// Set when a swipe-to-queue crosses its threshold, so the row's tap
-    /// (which fires on the same touch-up) does not also start the song.
-    var suppressPlayUntil = Date.distantPast
-
     private(set) var queue: [Track] = []
     private(set) var index = 0
     private(set) var isPlaying = false

@@ -400,7 +400,6 @@ private struct ArtistRow: View {
                 .frame(width: 20, alignment: .trailing)
 
             Button {
-                if Date() < Player.shared.suppressPlayUntil { return }
                 onPlay()
             } label: {
                 HStack(spacing: 12) {
@@ -442,7 +441,15 @@ private struct ArtistRow: View {
             .accessibilityLabel("More options")
         }
         .padding(.horizontal, 18)
-        .swipeToQueue(track)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                Player.shared.addToQueue(track)
+                ToastCenter.shared.show("Added to queue.")
+            } label: {
+                Label("Queue", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            .tint(Theme.accent)
+        }
         .padding(.vertical, 6)
     }
 }
