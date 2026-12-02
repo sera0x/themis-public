@@ -251,7 +251,7 @@ struct NowPlayingView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(maxHeight: .infinity)
+        .frame(height: artSize)
     }
 
     private var scrubber: some View {
