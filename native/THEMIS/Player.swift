@@ -1376,7 +1376,7 @@ final class Player {
         // cover only (the system shows the still preview in Low Data
         // Mode anyway).
         guard #available(iOS 26.0, *), AnimatedArt.shared.enabled, !lowDataOn else {
-            clearStaleAnimatedArtwork()
+            if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
             return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else {
