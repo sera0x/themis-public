@@ -274,7 +274,8 @@ struct SearchView: View {
                 .padding(.bottom, 2)
             ForEach(tracks) { track in
                 TrackRow(track: track,
-                         playing: player.current?.id == track.id) {
+                         playing: player.current?.id == track.id,
+                         showDuration: false) {
                     start(track)
                 }
                 .padding(.horizontal, 16)

@@ -112,6 +112,8 @@ struct TrackCard: View {
 struct TrackRow: View {
     let track: Track
     var playing: Bool = false
+    /// Search rows show only the heart and the '...' -- no duration.
+    var showDuration: Bool = true
     var onPlay: () -> Void
     @State private var downloads = DownloadStore.shared
     @State private var library = LibraryState.shared
@@ -178,7 +180,7 @@ struct TrackRow: View {
                 if playing {
                     EqBars(color: Theme.accent)
                         .frame(width: 34, alignment: .center)
-                } else {
+                } else if showDuration {
                     Text(track.durationMs.flatMap { $0 > 0 ? Self.clock(Double($0) / 1000) : nil } ?? "")
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(Theme.dim)

@@ -67,7 +67,13 @@ struct HomeView: View {
                                     HStack(spacing: 13) {
                                         ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
                                             TrackCard(track: track, width: cardWidth) {
-                                                player.play(shelf.items, startAt: offset)
+                                                if shelf.id == "jump_back_in" {
+                                                    // Jump Back In is one song, not the whole
+                                                    // shelf as a queue.
+                                                    player.playSingle(track)
+                                                } else {
+                                                    player.play(shelf.items, startAt: offset)
+                                                }
                                             }
                                         }
                                     }
