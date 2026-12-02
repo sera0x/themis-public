@@ -75,6 +75,16 @@ final class API: @unchecked Sendable {
         // trip, no PIL processing on the 1-CPU VPS. The frame crops it
         // to square on display, so the server's /artwork trim is not
         // needed on the hot path.
+        //
+        // hqdefault is only 480x360, so a full-screen player or the
+        // lockscreen upscales a 360px square and it looks soft next to
+        // Apple Music's art. maxresdefault is 1280x720 (720px square
+        // after the crop) -- much sharper. Small rows keep the lighter
+        // file. A video with no maxres 404s and the caller's fallback
+        // chain (thumbnailHD / thumbnail) covers it.
+        if size >= 640 {
+            return URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg")
+        }
         return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
     }
 

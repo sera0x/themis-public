@@ -1351,6 +1351,7 @@ final class Player {
     // MARK: - Now playing
 
     private func publishNowPlaying(reloadWidget: Bool = false) {
+        Task { @MainActor in self.syncLikeCommand() }
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             NowPlayingStore.clear()
@@ -1633,6 +1634,34 @@ final class Player {
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(event.positionTime) }
             return .success
+        }
+        // The lockscreen like button: Apple Music shows a star there
+        // that adds the song to favourites; for THEMIS it is a heart
+        // that adds it to Liked Songs. Enabling likeCommand is what
+        // makes the system draw the button at all.
+        center.likeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let track = self?.current else { return }
+                await LibraryState.shared.toggleLike(track)
+                self?.syncLikeCommand()
+            }
+            return .success
+        }
+    }
+
+    /// Keep the lockscreen like (heart) button in sync with the current
+    /// track: filled when liked, outline when not. Called on track
+    /// change (publishNowPlaying), after a lockscreen like, and after
+    /// any in-app like toggle. Main actor because LibraryState is.
+    @MainActor
+    func syncLikeCommand() {
+        let center = MPRemoteCommandCenter.shared()
+        if let track = current {
+            center.likeCommand.isEnabled = true
+            center.likeCommand.isActive = LibraryState.shared.isLiked(track)
+        } else {
+            center.likeCommand.isEnabled = false
+            center.likeCommand.isActive = false
         }
     }
 }

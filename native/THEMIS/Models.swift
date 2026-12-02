@@ -81,7 +81,7 @@ struct Track: Identifiable, Codable, Hashable {
         var list: [URL?] = [thumbnailHD.flatMap(URL.init(string:)),
                             thumbnail.flatMap(URL.init(string:))]
         if let videoId, !videoId.isEmpty {
-            list.append(URL(string: "https://i.ytimg.com/vi/\(videoId)/mqdefault.jpg"))
+            list.append(URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"))
         }
         return list
     }

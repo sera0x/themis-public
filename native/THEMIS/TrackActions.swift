@@ -61,6 +61,7 @@ final class LibraryState {
 
     /// Optimistic, then reconciled with what the server stored.
     func toggleLike(_ track: Track) async {
+        defer { Player.shared.syncLikeCommand() }
         guard let videoId = track.videoId else { return }
         let wasLiked = liked.contains(videoId)
         if wasLiked { liked.remove(videoId) } else { liked.insert(videoId) }
