@@ -1124,21 +1124,15 @@ final class Player {
             }
             return
         }
-        // The in-place retry already failed, so this track is not
-        // coming back -- a dead video, not a stall. Skip it so the
-        // player does not sit silent on a song that can never play.
-        // The breaker below stops the advance at 2 consecutive
-        // failures, so a dead network cannot spin the whole queue.
+        // The in-place retry already failed. The player now stops on
+        // the SAME song and never moves on by itself: no automatic
+        // skip, ever. Tap play to retry this song, or next when you
+        // choose to move on.
         isPlaying = false
         isLoading = false
         consecutiveFailures += 1
-        if consecutiveFailures >= 2 {
-            lastError = "Connection is slow — tap play to try again"
-            publishNowPlaying(reloadWidget: true)
-            return
-        }
-        lastError = nil
-        Task { @MainActor in self.next() }
+        lastError = "Connection is slow — tap play to try again"
+        publishNowPlaying(reloadWidget: true)
     }
 
     // MARK: - Clock

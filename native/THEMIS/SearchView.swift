@@ -215,10 +215,10 @@ struct SearchView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Nothing found for “\(nav.query)”")
+                    Text("No matches for “\(nav.query)” yet")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text("Try an artist, a song or an album.")
+                    Text("Keep typing — matches appear as you type, or tap a suggestion above.")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                 }
@@ -309,7 +309,7 @@ struct SearchView: View {
         }
         task = Task {
             // One request per pause in typing, not one per keystroke.
-            try? await Task.sleep(nanoseconds: 320_000_000)
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
             await fetch(trimmed)
         }
