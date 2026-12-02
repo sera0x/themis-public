@@ -71,13 +71,11 @@ final class API: @unchecked Sendable {
     // MARK: - URLs
 
     nonisolated static func artURL(videoId: String, size: Int) -> URL? {
-        var components = URLComponents(url: base.appendingPathComponent("artwork"),
-                                       resolvingAgainstBaseURL: false)
-        components?.queryItems = [
-            URLQueryItem(name: "video_id", value: videoId),
-            URLQueryItem(name: "size", value: String(max(64, min(size, 1280)))),
-        ]
-        return components?.url
+        // Web loads the cover straight from the CDN -- no server round
+        // trip, no PIL processing on the 1-CPU VPS. The frame crops it
+        // to square on display, so the server's /artwork trim is not
+        // needed on the hot path.
+        return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
     }
 
     /// What AVPlayer should load. `kind=m4a` because AVFoundation decodes AAC
