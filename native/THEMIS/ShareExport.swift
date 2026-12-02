@@ -22,6 +22,8 @@ final class ShareCenter: ObservableObject {
     /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
     @Published var lyricsTheme: CardTheme = .ink
     @Published var artTheme: CardTheme = .paper
+    /// The Wrapped card's current design (swipe the preview to change).
+    @Published var wrappedDesign: WrappedDesign = .ink
 
     /// Plain lyrics text by video id, filled in the background when a
     /// track starts so Share lyrics opens at once instead of fetching.
@@ -99,7 +101,9 @@ final class ShareCenter: ObservableObject {
     /// preview + Save / Share flow as the other cards.
     func shareWrapped(wrapped: WrappedPayload) {
         guard !busy else { return }
-        guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme) else {
+        wrappedDesign = .ink
+        lyricsTheme = WrappedDesign.ink.defaultTheme
+        guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: wrappedDesign) else {
             notice = "Could not make the Wrapped card."
             return
         }
@@ -160,10 +164,24 @@ final class ShareCenter: ObservableObject {
             image = Self.makeArtCard(track: track, art: p.art, theme: theme)
         case .wrapped:
             lyricsTheme = theme
-            image = p.wrapped.flatMap { Self.makeWrappedCard(wrapped: $0, theme: theme) }
+            image = p.wrapped.flatMap { Self.makeWrappedCard(wrapped: $0, theme: theme, design: wrappedDesign) }
         }
         guard let image else { return }
         preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: p.wrapped)
+    }
+
+    /// Swipe the Wrapped preview to change its design: forward cycles
+    /// to the next design, backward to the previous one. The design
+    /// brings its own default colours; the dots can still recolour it.
+    func cycleWrappedDesign(forward: Bool) {
+        guard let p = preview, p.kind == .wrapped, let wrapped = p.wrapped else { return }
+        let all = WrappedDesign.allCases
+        guard let idx = all.firstIndex(of: wrappedDesign) else { return }
+        let next = all[(idx + (forward ? 1 : all.count - 1)) % all.count]
+        wrappedDesign = next
+        lyricsTheme = next.defaultTheme
+        guard let image = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: next) else { return }
+        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: wrapped)
     }
 
     /// The top view controller, for presenting a UIKit share controller.
@@ -292,7 +310,34 @@ extension ShareCenter {
     /// THEMIS wordmark vertical in white over the art at the bottom-left.
     /// 1080x1350 Wrapped card, Ink style: plays / minutes / artists,
     /// top 5 artists, top 5 tracks, THEMIS wordmark.
-    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme) -> UIImage? {
+    /// The six card designs from the share-export HTML, for the Wrapped
+    /// card only (Concept 1 is the picker, not a card). Swiping the
+    /// Wrapped preview cycles these; each brings its own default colours.
+    enum WrappedDesign: CaseIterable {
+        case cream, ink, fullBleed, framed, minimal, spine
+        var name: String {
+            switch self {
+            case .cream: return "Cream"
+            case .ink: return "Ink"
+            case .fullBleed: return "Full-bleed"
+            case .framed: return "Framed"
+            case .minimal: return "Minimal"
+            case .spine: return "Spine"
+            }
+        }
+        var defaultTheme: CardTheme {
+            switch self {
+            case .cream: return .paper
+            case .ink: return .ink
+            case .fullBleed: return .ink
+            case .framed: return .paper
+            case .minimal: return .paper
+            case .spine: return .ink
+            }
+        }
+    }
+
+    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .ink) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
         return renderer.image { ctx in
@@ -300,17 +345,49 @@ extension ShareCenter {
             cg.setFillColor(theme.bg.cgColor)
             cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
             let fg = theme.fg
+            // Full-bleed: a huge low-opacity watermark behind the content.
+            if design == .fullBleed {
+                let wm = "WRAPPED" as NSString
+                let wmFont = antonFont(size: 300)
+                let wmAttrs: [NSAttributedString.Key: Any] = [
+                    .font: wmFont,
+                    .foregroundColor: fg.withAlphaComponent(0.08)]
+                let wmW = wm.size(withAttributes: wmAttrs).width
+                cg.saveGState()
+                cg.translateBy(x: W / 2, y: H / 2)
+                cg.rotate(by: -.pi / 2)
+                wm.draw(at: CGPoint(x: -wmW / 2, y: -90), withAttributes: wmAttrs)
+                cg.restoreGState()
+            }
+            // Framed: a dark hairline frame inset from the edges.
+            if design == .framed {
+                cg.setStrokeColor(fg.cgColor)
+                cg.setLineWidth(3)
+                cg.stroke(CGRect(x: 40, y: 40, width: W - 80, height: H - 80))
+            }
             let title = "YOUR WRAPPED"
-            var titleSize: CGFloat = 190
+            var titleSize: CGFloat = design == .minimal ? 140 : 190
             var titleFont = antonFont(size: titleSize)
+            if design == .framed {
+                titleFont = UIFont(name: "Georgia", size: titleSize) ?? antonFont(size: titleSize)
+            }
             while titleSize > 120,
                   (title as NSString).size(withAttributes: [.font: titleFont]).width > 920 {
                 titleSize -= 4
                 titleFont = antonFont(size: titleSize)
             }
-            (title as NSString).draw(
-                in: CGRect(x: 76, y: 70, width: 928, height: 210),
-                withAttributes: [.font: titleFont, .foregroundColor: fg])
+            if design == .spine {
+                cg.saveGState()
+                cg.translateBy(x: W - 110, y: 70)
+                cg.rotate(by: .pi / 2)
+                (title as NSString).draw(at: CGPoint(x: 0, y: 0),
+                                        withAttributes: [.font: titleFont, .foregroundColor: fg])
+                cg.restoreGState()
+            } else {
+                (title as NSString).draw(
+                    in: CGRect(x: 76, y: 70, width: 928, height: 210),
+                    withAttributes: [.font: titleFont, .foregroundColor: fg])
+            }
             let sub = "YOUR \(wrapped.days) DAYS IN MUSIC"
             (sub as NSString).draw(
                 in: CGRect(x: 80, y: 300, width: 920, height: 30),
@@ -687,6 +764,17 @@ struct SharePreviewView: View {
                             .frame(width: min(UIScreen.main.bounds.width - 120, 300))
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+                            // Wrapped only: swipe left/right to change the
+                            // design, like flipping through the concepts.
+                            .gesture(
+                                DragGesture(minimumDistance: 30)
+                                    .onEnded { value in
+                                        guard preview.kind == .wrapped else { return }
+                                        if abs(value.translation.width) > 30 {
+                                            share.cycleWrappedDesign(forward: value.translation.width < 0)
+                                        }
+                                    }
+                            )
                         VStack(spacing: 10) {
                             ForEach(CardTheme.all, id: \.name) { t in
                                 Button { share.recolourPreview(theme: t) } label: {
@@ -708,6 +796,12 @@ struct SharePreviewView: View {
                         .padding(.trailing, 10)
                     }
                     .padding(.top, 16)
+                    if preview.kind == .wrapped {
+                        Text("Design · \(share.wrappedDesign.name) — swipe the card to change")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.top, 14)
+                    }
                     Text(preview.track?.title ?? "Your Wrapped")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Theme.text)

@@ -36,7 +36,10 @@ final class AudioVisualizer: ObservableObject {
     func attach(to item: AVPlayerItem) {
         Task { @MainActor in
             var itemTrack: AVPlayerItemTrack?
-            for _ in 0..<30 {
+            // A remote asset on a slow network takes a while to expose
+            // its tracks; 3s was not enough, so the tap never installed
+            // and the bars stayed flat. Poll for up to 10s.
+            for _ in 0..<100 {
                 if let t = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }) {
                     itemTrack = t
                     break

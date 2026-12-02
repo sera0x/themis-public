@@ -384,6 +384,34 @@ struct QueuePanel: View {
     var body: some View {
         let rest = Array(player.queue.dropFirst(player.index + 1))
         return VStack(alignment: .leading, spacing: 0) {
+            // The song playing right now, at the top of the queue like
+            // Apple Music's Up Next (the mod's layout). Tapping it does
+            // nothing — it is already playing; the bars show that.
+            if let now = player.current {
+                HStack(spacing: 10) {
+                    Artwork(url: now.artURL(size: 240))
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(now.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(now.artist)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    EqBars(color: Theme.accent)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+                Divider()
+                    .background(Theme.dim.opacity(0.3))
+                    .padding(.horizontal, 20)
+            }
             HStack {
                 Text("UP NEXT")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))

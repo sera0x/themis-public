@@ -249,7 +249,12 @@ final class Player {
                     self.handleFailure(nil)
                     return
                 }
-                if endAt > 30, self.position < endAt * 0.7 {
+                // Only a song that ended very early is a cut-short
+                // stream worth retrying. The catalogue duration is wrong
+                // for many tracks, so a finished song often sits well
+                // under 70% of it — and retrying a finished song is what
+                // made it replay and then skip to the next track.
+                if endAt > 30, self.position < endAt * 0.3 {
                     self.handleFailure(nil)
                     return
                 }
