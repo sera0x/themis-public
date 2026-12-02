@@ -4,6 +4,7 @@ struct MainTabs: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var showNowPlaying = false
+    @Namespace private var playerNamespace
     @State private var showDownloads = false
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
@@ -60,8 +61,8 @@ struct MainTabs: View {
             // The web's bottom is a floating glass capsule tab bar with the
             // mini player sitting directly on top of it (8px gap).
             VStack(spacing: 8) {
-                if player.hasTrack {
-                    MiniPlayer { showNowPlaying = true }
+                if player.hasTrack && !showNowPlaying {
+                    MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 CustomTabBar()
@@ -152,6 +153,17 @@ struct MainTabs: View {
                 LyricsPickerView(data: picker)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            // The full player is an overlay in this hierarchy, not a
+            // fullScreenCover, so the artwork can morph from the mini
+            // player into the big cover (matchedGeometryEffect, Apple
+            // Music style). The morph carries the movement; the rest
+            // fades in around it.
+            if showNowPlaying {
+                NowPlayingView(namespace: playerNamespace, onClose: { showNowPlaying = false })
+                    .transition(.opacity)
+                    .zIndex(5)
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
@@ -165,10 +177,8 @@ struct MainTabs: View {
             DownloadsView()
                 .preferredColorScheme(.dark)
         }
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NowPlayingView()
-        }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showNowPlaying)
         .onOpenURL { url in
             guard url.scheme == "themis" else { return }
             let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -221,6 +231,7 @@ struct MainTabs: View {
 /// desktop bar, which is why the pills wrapped and the bar was crowded.)
 struct MiniPlayer: View {
     @State private var player = Player.shared
+    var namespace: Namespace.ID
     var onOpen: () -> Void
 
     var body: some View {
@@ -229,6 +240,7 @@ struct MiniPlayer: View {
                 Artwork(url: player.current?.artURL(size: 240))
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .matchedGeometryEffect(id: "playerArt", in: namespace)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.current?.title ?? "")
                         .font(.system(size: 13.5, weight: .semibold))

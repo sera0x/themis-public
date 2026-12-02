@@ -1,8 +1,9 @@
 import SwiftUI
 
 struct NowPlayingView: View {
+    let namespace: Namespace.ID
+    let onClose: () -> Void
     @State private var player = Player.shared
-    @Environment(\.dismiss) private var dismiss
     @State private var wash: Color?
     @State private var scrubbing: Double?
     @State private var showQueue = false
@@ -45,7 +46,7 @@ struct NowPlayingView: View {
                                 // first, then push once it is gone.
                                 let trimmed = name.split(separator: ",").first.map(String.init) ?? name
                                 let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
-                                dismiss()
+                                onClose()
                                 Task { @MainActor in
                                     try? await Task.sleep(nanoseconds: 350_000_000)
                                     Navigation.shared.tab = .search
@@ -170,7 +171,7 @@ struct NowPlayingView: View {
     // a 40px glass circle (.np-icon): white .07 over blur(14px), hairline.
     private var topBar: some View {
         HStack(spacing: 0) {
-            Button { dismiss() } label: {
+            Button { onClose() } label: {
                 WebIcon(name: .chevron_down, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
@@ -233,6 +234,7 @@ struct NowPlayingView: View {
                     .transition(.opacity)
             } else {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
+                    .matchedGeometryEffect(id: "playerArt", in: namespace)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
                     .gesture(
@@ -240,7 +242,7 @@ struct NowPlayingView: View {
                             .onEnded { g in
                                 if g.translation.width < -60 { player.next() }
                                 else if g.translation.width > 60 { player.previous() }
-                                else if g.translation.height > 60 { dismiss() }
+                                else if g.translation.height > 60 { onClose() }
                             }
                     )
             }
