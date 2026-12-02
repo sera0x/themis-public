@@ -439,7 +439,7 @@ struct SettingsView: View {
             .frame(height: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PlainHit())
+        .buttonStyle(.plain)
     }
 
     private var musicSection: some View {

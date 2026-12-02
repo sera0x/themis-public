@@ -37,9 +37,9 @@ final class AudioVisualizer: ObservableObject {
         Task { @MainActor in
             var itemTrack: AVPlayerItemTrack?
             // A remote asset on a slow network takes a while to expose
-            // its tracks; 3s was not enough, so the tap never installed
-            // and the bars stayed flat. Poll for up to 10s.
-            for _ in 0..<100 {
+            // its tracks; 10s was not enough on 3G, so the tap never
+            // installed and the bars stayed flat. Poll for up to 20s.
+            for _ in 0..<200 {
                 if let t = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }) {
                     itemTrack = t
                     break
@@ -164,7 +164,7 @@ final class AudioVisualizer: ObservableObject {
         guard count > 0 else { return }
         func norm(_ e: Double) -> Float {
             let rms = sqrt(e / Double(count))
-            return Float(min(1, rms * 4))
+            return Float(min(1, rms * 6))
         }
         lock.lock()
         pending = (norm(eLow), norm(eMid), norm(eHigh), norm(eAll))
