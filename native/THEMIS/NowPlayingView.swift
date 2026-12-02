@@ -375,28 +375,32 @@ struct NowPlayingView: View {
 private struct QueueDropDelegate: DropDelegate {
     let target: Int
     let dragged: Binding<Int?>
+    let hovered: Binding<Int?>
     let move: (Int, Int) -> Void
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        // A fast drag can release without dropEntered firing for the
-        // final row, so land the item on the target here.
-        if let from = dragged.wrappedValue, from != target {
-            move(from, target)
+        // The one and only move, on release. dropEntered never mutates:
+        // moving live re-rendered the List mid-drag and broke the drop,
+        // so releasing never reordered anything.
+        let to = hovered.wrappedValue ?? target
+        if let from = dragged.wrappedValue, from != to {
+            move(from, to)
         }
         dragged.wrappedValue = nil
+        hovered.wrappedValue = nil
         return true
     }
     func dropEntered(info: DropInfo) {
-        guard let from = dragged.wrappedValue, from != target else { return }
-        move(from, target)
-        dragged.wrappedValue = target
+        // Record the hovered row only. No move here.
+        hovered.wrappedValue = target
     }
 }
 
 struct QueuePanel: View {
     @State private var player = Player.shared
     @State private var draggedRestIndex: Int?
+    @State private var hoveredRestIndex: Int?
     var onClose: () -> Void
 
     var body: some View {
@@ -494,7 +498,7 @@ struct QueuePanel: View {
                     // The handle above carries the drag; the row itself
                     // must stay a plain scrollable row, not a drag source.
                     .onDrop(of: [.text], delegate: QueueDropDelegate(
-                        target: restIndex, dragged: $draggedRestIndex,
+                        target: restIndex, dragged: $draggedRestIndex, hovered: $hoveredRestIndex,
                         move: { from, to in
                             player.moveQueue(from: IndexSet([from + player.index + 1]),
                                              to: to + player.index + 1)
