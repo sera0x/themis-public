@@ -7,7 +7,6 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
-    @State private var artFullBleed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -26,57 +25,9 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             ArtworkWash(color: wash)
-            // Tapping the cover makes the art cover the whole player
-            // background (full-bleed, controls on top) instead of
-            // opening a separate page. Darkened so the text stays
-            // readable; tap the art again to shrink it back.
-            if artFullBleed, let url = track?.artURL(size: 1024) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        // Web: width/height 100% + object-fit cover. The
-                        // square cover scales to cover the tall screen,
-                        // cropping the excess -- never stretched. Without
-                        // an explicit frame the image had no container to
-                        // fill and stretched to the screen's aspect ratio.
-                        image.resizable().scaledToFill()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                    } else {
-                        Color.clear
-                    }
-                }
-                .ignoresSafeArea()
-                .transition(.opacity)
-                // Gradient scrim: dark where the controls sit (top bar
-                // and bottom controls), clear in the middle so the art
-                // shows. A flat overlay was not enough for white icons
-                // on a bright cover.
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.62), location: 0),
-                        .init(color: .black.opacity(0.12), location: 0.28),
-                        .init(color: .black.opacity(0.10), location: 0.62),
-                        .init(color: .black.opacity(0.68), location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .ignoresSafeArea()
-            }
-            if player.visualizerOn, player.isPlaying {
-                VisualizerView(color: accent)
-                    .allowsHitTesting(false)
-            }
-
             VStack(spacing: 0) {
                 topBar
-                if artFullBleed {
-                    // Web fullart: meta gets margin-top auto, so the
-                    // title/scrubber/controls sit at the bottom, on top
-                    // of the art. The stage is the background, not a row.
-                    Spacer(minLength: 0)
-                } else {
-                    stage
-                }
+                stage
 
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -141,10 +92,6 @@ struct NowPlayingView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
         }
-        // Tap anywhere that is not a Button toggles the full-bleed art.
-        // The toggle used to live on the stage cover, which fades out
-        // in full-bleed, so there was nothing left to tap to shrink it.
-        .onTapGesture { withAnimation { artFullBleed.toggle() } }
         .screenBackground()
         .statusBarHidden(false)
         .overlay(alignment: .bottom) {
@@ -253,7 +200,6 @@ struct NowPlayingView: View {
                 NowPlayingArtwork(track: track, size: artSize, color: $wash)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
-                    .opacity(artFullBleed ? 0 : 1)
                     .gesture(
                         DragGesture(minimumDistance: 30)
                             .onEnded { g in
