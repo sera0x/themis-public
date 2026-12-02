@@ -524,7 +524,11 @@ extension ShareCenter {
     /// exported PNG never carries it.
     nonisolated static func makeLyricsCard(track: Track, lines: [String], art: UIImage?, theme: CardTheme) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
-        let clean = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // The body rect fits ~4 lyric lines (each wraps to ~2 visual
+        // lines at 36px / 2.05 line-height in 700px). Cap here too so a
+        // card can never overflow into the artwork, whatever the caller
+        // passes.
+        let clean = Array(lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
         guard !clean.isEmpty else { return nil }
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
         return renderer.image { ctx in
@@ -658,7 +662,7 @@ struct LyricsPickerView: View {
                     .font(.system(size: 26, weight: .bold, design: .default))
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
-                Text("Tap to select. \(data.track.title) · \(data.track.artist)")
+                Text("Tap to select — up to 4 lines fit the card. \(data.track.title) · \(data.track.artist)")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 20)
@@ -669,7 +673,7 @@ struct LyricsPickerView: View {
                             Button {
                                 Haptics.light()
                                 if selected.contains(idx) { selected.remove(idx) }
-                                else { selected.insert(idx) }
+                                else if selected.count < 4 { selected.insert(idx) }
                             } label: {
                                 HStack(spacing: 0) {
                                     if selected.contains(idx) {
