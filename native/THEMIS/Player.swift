@@ -859,6 +859,16 @@ final class Player {
         AudioVisualizer.shared.attach(to: item)
         player.volume = 1
         player.replaceCurrentItem(with: item)
+        // Resume where the last session left off, now that the item is
+        // in the player and its duration is known.
+        if let pending = pendingRestorePosition {
+            pendingRestorePosition = nil
+            let d = item.duration.seconds
+            if pending > 1, d.isFinite, pending < d - 2 {
+                player.seek(to: CMTime(seconds: pending, preferredTimescale: 600))
+                position = pending
+            }
+        }
         observe(item)
         if autoplay {
             userStopped = false
@@ -876,6 +886,9 @@ final class Player {
     private static let savedQueueKey = "themis.savedQueue"
     private static let savedIndexKey = "themis.savedIndex"
     private static let savedPositionKey = "themis.savedPosition"
+    /// A position saved from the last session, waiting for the item to
+    /// load before it can be sought to. Applied in setCurrentItem.
+    private var pendingRestorePosition: Double?
 
     private func saveLastPlayed() {
         guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
@@ -893,11 +906,14 @@ final class Player {
         queue = saved
         index = min(UserDefaults.standard.integer(forKey: Self.savedIndexKey), saved.count - 1)
         let savedPosition = UserDefaults.standard.double(forKey: Self.savedPositionKey)
-        loadCurrent(autoplay: false)
-        if savedPosition > 1, savedPosition < duration - 2 {
-            player.seek(to: CMTime(seconds: savedPosition, preferredTimescale: 600))
-            position = savedPosition
+        // Do not seek here: duration is still 0 (the item has not
+        // loaded), so the old guard never fired and playback always
+        // restarted from 0:00. Stash it; setCurrentItem seeks once the
+        // item is in the player and the duration is real.
+        if savedPosition > 1 {
+            pendingRestorePosition = savedPosition
         }
+        loadCurrent(autoplay: false)
         publishNowPlaying(reloadWidget: true)
     }
 

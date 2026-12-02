@@ -168,7 +168,7 @@ struct TrackRow: View {
                 } label: {
                     Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
                         .font(.system(size: 20))
-                        .foregroundStyle(library.isLiked(track) ? Color.red : Theme.dim)
+                        .foregroundStyle(library.isLiked(track) ? Color.white : Color.white.opacity(0.55))
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
