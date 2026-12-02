@@ -52,7 +52,7 @@ final class Player {
     /// True once the player has run out of the user's queue and is
     /// auto-picking what plays next by flow. Cleared when the user
     /// manually starts a track or playlist.
-    @Published var isAutomixing = false
+    var isAutomixing = false
 
     /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
     /// Wi-Fi and Data saver on mobile data (an expensive network).
