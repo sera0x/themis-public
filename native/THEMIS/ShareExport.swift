@@ -783,13 +783,14 @@ struct SharePreviewView: View {
                                         }
                                     }
                             )
-                        VStack(spacing: 10) {
+                        VStack(spacing: 14) {
                             ForEach(CardTheme.all, id: \.name) { t in
                                 Button { share.recolourPreview(theme: t) } label: {
                                     Circle()
                                         .fill(t.bgColor)
-                                        .frame(width: 16, height: 16)
-                                        .frame(width: 28, height: 28)
+                                        .frame(width: 20, height: 20)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                         .overlay(Circle().stroke(Color.primary.opacity(0.35), lineWidth: 1))
                                         .overlay(
                                             Circle()
