@@ -33,7 +33,14 @@ struct NowPlayingView: View {
             if artFullBleed, let url = track?.artURL(size: 1024) {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
+                        // Web: width/height 100% + object-fit cover. The
+                        // square cover scales to cover the tall screen,
+                        // cropping the excess -- never stretched. Without
+                        // an explicit frame the image had no container to
+                        // fill and stretched to the screen's aspect ratio.
                         image.resizable().scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
                     } else {
                         Color.clear
                     }
