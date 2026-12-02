@@ -721,7 +721,10 @@ final class Player {
         isLoading = false
         applyLoudness(for: nextTrack)
         loadArtwork(for: nextTrack)
-        loadAnimatedArtwork(for: nextTrack)
+        // Animated art is loaded once, in setCurrentItem, tied to the
+        // item actually playing. Calling it here too bumped motionToken
+        // twice per track, so the first Task always failed its token
+        // guard and the Fluid fallback never ran.
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
