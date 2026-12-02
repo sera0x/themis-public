@@ -1572,7 +1572,11 @@ final class AnimatedArtworkCache: @unchecked Sendable {
     private let lock = NSLock()
 
     private init() {
-        directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        // Application Support, not Caches: iOS purges Caches when storage
+        // is tight, and a purged video file leaves the lockscreen with a
+        // URL to nothing -- it shows one frozen preview frame and never
+        // animates. Application Support is not purged.
+        directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("motion", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
