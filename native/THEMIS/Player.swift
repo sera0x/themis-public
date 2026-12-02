@@ -1254,7 +1254,7 @@ final class Player {
                             // so the next track starts at once instead of
                             // paying an on-device resolve gap.
                             Task {
-                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? .low : .high) {
+                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
                                 }
                             }
