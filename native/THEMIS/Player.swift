@@ -754,7 +754,18 @@ final class Player {
         position = 0
         resetStallClock()
         if let vid = track.videoId, let learned = learnedDuration(for: vid) {
-            duration = learned
+            // A learned duration that disagrees with the server's track
+            // duration by more than 5s is stale (e.g. Nokia learned 2:14,
+            // server says 242s) and would cap the display via min(). The
+            // server value is the authority: drop the stale entry.
+            if let ms = track.durationMs, ms > 5000, abs(learned - Double(ms) / 1000) > 5 {
+                var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
+                dict.removeValue(forKey: vid)
+                UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
+                duration = Double(ms) / 1000
+            } else {
+                duration = learned
+            }
         } else {
             duration = Double(track.durationMs ?? 0) / 1000
         }
