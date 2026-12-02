@@ -66,17 +66,41 @@ struct NowPlayingView: View {
                         .disabled(track?.artist.isEmpty ?? true)
                     }
                     Spacer(minLength: 0)
-                    Button {
-                        Haptics.medium()
-                        if let track = track { Task { await library.toggleLike(track) } }
-                    } label: {
-                        WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
-                            .foregroundStyle(track.map { library.isLiked($0) } == true ? accent : Color.white.opacity(0.62))
-                            .frame(width: 44, height: 44)
-                            .heartPop(track.map { library.isLiked($0) } == true)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        // Speed sits just above the like button, where the
+                        // user asked for it, with a full 44pt tap target so
+                        // it opens on the first tap.
+                        Menu {
+                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                                Button {
+                                    player.setPlaybackRate(rate)
+                                } label: {
+                                    Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
+                                }
+                            }
+                        } label: {
+                            Text("\(String(format: "%g", player.playbackRate))x")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 44, height: 28)
+                                .background(Color.white.opacity(0.14))
+                                .clipShape(Capsule())
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Playback speed")
+                        Button {
+                            Haptics.medium()
+                            if let track = track { Task { await library.toggleLike(track) } }
+                        } label: {
+                            WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
+                                .foregroundStyle(track.map { library.isLiked($0) } == true ? accent : Color.white.opacity(0.62))
+                                .frame(width: 44, height: 44)
+                                .heartPop(track.map { library.isLiked($0) } == true)
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityLabel("Like")
                     }
-                    .buttonStyle(PressScale())
-                    .accessibilityLabel("Like")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 16)
@@ -325,23 +349,6 @@ struct NowPlayingView: View {
             .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
             Spacer()
-            Menu {
-                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                    Button {
-                        player.setPlaybackRate(rate)
-                    } label: {
-                        Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
-                    }
-                }
-            } label: {
-                Text("\(String(format: "%g", player.playbackRate))x")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .npCircle()
-            }
-            .accessibilityLabel("Playback speed")
-            Spacer()
             Button {
                 if let track { ActionCenter.shared.present(track) }
             } label: {
@@ -567,6 +574,12 @@ struct LyricsPanel: View {
     private func load() async {
         loading = true
         defer { loading = false }
+        // Clear the previous song's words first: without this a failed or
+        // empty fetch for the new track left the old lyrics on screen,
+        // which is exactly the stuck-lyrics bug (only visible when the
+        // lyrics page stays open across a track change).
+        lines = []
+        plain = nil
         guard let track, let vid = track.videoId else { plain = "No lyrics for this one"; return }
         // The web sends title + artist + duration with every lyrics request:
         // video_id alone makes the server answer empty for every song.
