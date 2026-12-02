@@ -65,6 +65,9 @@ struct SearchView: View {
             .navigationDestination(for: SearchRoute.self) { route in
                 ArtistView(name: route.artist)
             }
+            .navigationDestination(for: GenreRoute.self) { route in
+                GenreStationView(genre: route.genre)
+            }
         }
     }
 
@@ -189,25 +192,20 @@ struct SearchView: View {
                         }
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             ForEach(genres, id: \.genre) { item in
-                                Button { nav.query = item.genre } label: {
+                                Button { nav.searchPath.append(GenreRoute(genre: item.genre)) } label: {
                                     // Apple Music browse card: the cover fills
                                     // the whole card, a dark gradient keeps the
                                     // label legible, and the genre name sits
                                     // big and bold at the bottom-left.
                                     ZStack(alignment: .bottomLeading) {
-                                        if let coverURL = (item.covers.first ?? item.cover).flatMap(URL.init(string:)) {
-                                            AsyncImage(url: coverURL) { phase in
-                                                if let image = phase.image {
-                                                    image.resizable().scaledToFill()
-                                                } else {
-                                                    Theme.surfaceHi
-                                                }
-                                            }
+                                        // Artwork (the app's own image view)
+                                        // square-crops and fills its frame, so
+                                        // the cover runs edge to edge like
+                                        // Apple Music's cards. AsyncImage sized
+                                        // to fit and left dark borders on the
+                                        // sides of every card.
+                                        Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            .clipped()
-                                        } else {
-                                            Theme.surfaceHi
-                                        }
                                         LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(displayGenre(item.genre))
@@ -380,6 +378,82 @@ struct SearchView: View {
 /// while an artist page is open.
 struct SearchRoute: Hashable {
     let artist: String
+}
+
+/// A genre's own page, opened from a browse card.
+struct GenreRoute: Hashable {
+    let genre: String
+}
+
+/// A genre station: the server's /genre/station returns the genre's
+/// most-played tracks plus YouTube Music's genre results, so this is a
+/// real page of songs to play — not a text search for the genre word.
+struct GenreStationView: View {
+    let genre: String
+    @State private var player = Player.shared
+    @State private var tracks: [Track] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    private var title: String {
+        genre.split(separator: " ", omittingEmptySubsequences: false)
+            .map { w in w.prefix(1).uppercased() + String(w.dropFirst()) }
+            .joined(separator: " ")
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                    Text(loading ? "Loading..." : "\(tracks.count) tracks")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                if loading {
+                    SkeletonTracks(count: 8)
+                } else if let error {
+                    ErrorNote(message: error) { Task { await load() } }
+                } else if tracks.isEmpty {
+                    Text("No songs in this genre yet.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 16)
+                } else {
+                    ForEach(tracks) { track in
+                        TrackRow(track: track,
+                                 playing: player.current?.id == track.id,
+                                 showDuration: false) {
+                            hideKeyboard()
+                            player.playSingle(track)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .screenBackground()
+        .contentMargins(.top, 58, for: .scrollContent)
+        .contentMargins(.bottom, 145, for: .scrollContent)
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        defer { loading = false }
+        do {
+            tracks = try await API.shared.genreStation(genre: genre)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }
 
 /// The round artist result that sits above the song list, exactly where the web

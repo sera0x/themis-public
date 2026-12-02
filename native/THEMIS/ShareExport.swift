@@ -196,9 +196,17 @@ final class ShareCenter: ObservableObject {
     }
 
     /// Copy a link to the song (its YouTube page) to the clipboard.
+    /// A track with no video id used to do nothing at all (the guard
+    /// returned silently), so Copy felt broken half the time. Fall back
+    /// to a YouTube Music search for the song, and always confirm.
     func copyLink() {
-        guard let videoId = preview?.track?.videoId else { return }
-        UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+        guard let track = preview?.track else { return }
+        if let videoId = track.videoId {
+            UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+        } else {
+            let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
+        }
         notice = "Link copied."
     }
 

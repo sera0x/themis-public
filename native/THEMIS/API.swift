@@ -352,6 +352,22 @@ final class API: @unchecked Sendable {
         try await get("me")
     }
 
+    /// A genre's own page: the server's /genre/station returns the
+    /// genre's most-played tracks plus YouTube Music's genre results.
+    /// Tapping a genre card opens this station instead of a text search
+    /// for the genre word (which matched any song with the word in it).
+    func genreStation(genre: String, limit: Int = 30) async throws -> [Track] {
+        struct Response: Decodable {
+            let available: Bool
+            let items: [Track]?
+        }
+        let payload: Response = try await get("genre/station", query: [
+            URLQueryItem(name: "genre", value: genre),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        return payload.items ?? []
+    }
+
     func genres() async throws -> [GenreBrowseItem] {
         // The web's search empty state is a genre grid from GET /genres:
         // each item is a family with its track count and a cover.

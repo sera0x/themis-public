@@ -234,8 +234,16 @@ struct TrackRow: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
-                guard let videoId = track.videoId else { return }
-                UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+                // A track with no video id used to do nothing at all
+                // (the guard returned silently), so Copy felt broken
+                // half the time. Fall back to a YouTube Music search
+                // for the song, and always confirm with a toast.
+                if let videoId = track.videoId {
+                    UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+                } else {
+                    let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
+                }
                 ToastCenter.shared.show("Link copied.")
             } label: {
                 Label("Copy link", systemImage: "link")
