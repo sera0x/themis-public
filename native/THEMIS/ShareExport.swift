@@ -535,7 +535,18 @@ struct SharePreview: Identifiable {
     let kind: Kind
     let lines: [String]
     let art: UIImage?
-    let wrapped: WrappedPayload? = nil
+    let wrapped: WrappedPayload?
+
+    init(image: UIImage, text: String?, track: Track?, kind: Kind,
+         lines: [String], art: UIImage?, wrapped: WrappedPayload? = nil) {
+        self.image = image
+        self.text = text
+        self.track = track
+        self.kind = kind
+        self.lines = lines
+        self.art = art
+        self.wrapped = wrapped
+    }
 }
 
 /// The data for the lyrics picker: the track and its lines.
