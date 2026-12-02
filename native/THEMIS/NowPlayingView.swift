@@ -62,7 +62,14 @@ struct NowPlayingView: View {
 
             VStack(spacing: 0) {
                 topBar
-                stage
+                if artFullBleed {
+                    // Web fullart: meta gets margin-top auto, so the
+                    // title/scrubber/controls sit at the bottom, on top
+                    // of the art. The stage is the background, not a row.
+                    Spacer(minLength: 0)
+                } else {
+                    stage
+                }
 
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -251,7 +258,7 @@ struct NowPlayingView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: artSize)
+        .frame(maxHeight: .infinity)
     }
 
     private var scrubber: some View {
