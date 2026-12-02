@@ -290,6 +290,24 @@ struct RecapView: View {
                             Text("\(wrapped.plays) plays · \(wrapped.minutes) minutes · \(wrapped.uniqueArtists) artists")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.dim)
+                            Button {
+                                // The share preview overlay lives under
+                                // this sheet, so dismiss first and render
+                                // the card once the sheet is gone.
+                                dismiss()
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 400_000_000)
+                                    ShareCenter.shared.shareWrapped(wrapped: wrapped)
+                                }
+                            } label: {
+                                Label("Share your Wrapped", systemImage: "square.and.arrow.up")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 40)
+                                    .background(Theme.surface, in: Capsule())
+                            }
+                            .padding(.top, 10)
                             if let busiest = wrapped.busiestDay {
                                 Text("Busiest day: \(busiest.date) — \(busiest.plays) plays")
                                     .font(.system(size: 14))

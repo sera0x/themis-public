@@ -307,15 +307,6 @@ struct NowPlayingView: View {
 
     private var extraRow: some View {
         HStack {
-            Button { withAnimation { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 26)
-                    .foregroundStyle(showLyrics ? accent : .white)
-                    .frame(width: 40, height: 40)
-                    .npCircle()
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Lyrics")
-            Spacer()
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
                     Button {

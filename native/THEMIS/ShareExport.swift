@@ -94,6 +94,18 @@ final class ShareCenter: ObservableObject {
         }
     }
 
+    /// A shareable Wrapped card, built from this listener's own plays
+    /// (the Recap in Profile). Rendered once, then shown in the same
+    /// preview + Save / Share flow as the other cards.
+    func shareWrapped(wrapped: WrappedPayload) {
+        guard !busy else { return }
+        guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme) else {
+            notice = "Could not make the Wrapped card."
+            return
+        }
+        preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil)
+    }
+
     func shareLyrics(track: Track) {
         guard !busy else { return }
         // Prefetched when the track started: open the picker at once.
@@ -273,6 +285,87 @@ extension ShareCenter {
     /// edge to edge; the title runs vertically down the right spine in
     /// Anton, the artist caption vertical at the bottom-right, the
     /// THEMIS wordmark vertical in white over the art at the bottom-left.
+    /// 1080x1350 Wrapped card, Ink style: plays / minutes / artists,
+    /// top 5 artists, top 5 tracks, THEMIS wordmark.
+    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1350
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(theme.bg.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let fg = theme.fg
+            let title = "YOUR WRAPPED"
+            var titleSize: CGFloat = 190
+            var titleFont = antonFont(size: titleSize)
+            while titleSize > 120,
+                  (title as NSString).size(withAttributes: [.font: titleFont]).width > 920 {
+                titleSize -= 4
+                titleFont = antonFont(size: titleSize)
+            }
+            (title as NSString).draw(
+                in: CGRect(x: 76, y: 70, width: 928, height: 210),
+                withAttributes: [.font: titleFont, .foregroundColor: fg])
+            let sub = "YOUR \(wrapped.days) DAYS IN MUSIC"
+            (sub as NSString).draw(
+                in: CGRect(x: 80, y: 300, width: 920, height: 30),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .medium),
+                                 .foregroundColor: fg, .kern: 22 * 0.3])
+            // Stats: plays / minutes / artists.
+            let stats: [(String, String)] = [
+                ("\(wrapped.plays)", "PLAYS"),
+                ("\(wrapped.minutes)", "MINUTES"),
+                ("\(wrapped.uniqueArtists)", "ARTISTS"),
+            ]
+            for (i, stat) in stats.enumerated() {
+                let x = CGFloat(80 + i * 330)
+                (stat.0 as NSString).draw(
+                    in: CGRect(x: x, y: 360, width: 300, height: 80),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 64, weight: .bold),
+                                     .foregroundColor: fg])
+                (stat.1 as NSString).draw(
+                    in: CGRect(x: x, y: 440, width: 300, height: 26),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .semibold),
+                                     .foregroundColor: fg, .kern: 20 * 0.25])
+            }
+            // Top artists.
+            ("TOP ARTISTS" as NSString).draw(
+                in: CGRect(x: 80, y: 520, width: 920, height: 28),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .bold),
+                                 .foregroundColor: fg, .kern: 22 * 0.2])
+            for (i, artist) in wrapped.topArtists.prefix(5).enumerated() {
+                let y = CGFloat(560 + i * 50)
+                let line = "\(i + 1).  \(artist.name)"
+                (line as NSString).draw(
+                    in: CGRect(x: 80, y: y, width: 700, height: 40),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .semibold),
+                                     .foregroundColor: fg])
+                ("\(artist.plays) plays" as NSString).draw(
+                    in: CGRect(x: 800, y: y + 4, width: 200, height: 32),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 24, weight: .regular),
+                                     .foregroundColor: fg])
+            }
+            // Top tracks.
+            ("TOP TRACKS" as NSString).draw(
+                in: CGRect(x: 80, y: 830, width: 920, height: 28),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .bold),
+                                 .foregroundColor: fg, .kern: 22 * 0.2])
+            for (i, track) in wrapped.topTracks.prefix(5).enumerated() {
+                let y = CGFloat(870 + i * 50)
+                let line = "\(i + 1).  \(track.title)"
+                (line as NSString).draw(
+                    in: CGRect(x: 80, y: y, width: 920, height: 40),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .semibold),
+                                     .foregroundColor: fg])
+            }
+            // Wordmark.
+            ("THEMIS" as NSString).draw(
+                in: CGRect(x: 80, y: 1280, width: 300, height: 30),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 24, weight: .bold),
+                                 .foregroundColor: fg, .kern: 24 * 0.3])
+        }
+    }
+
     nonisolated static func makeArtCard(track: Track, art: UIImage?, theme: CardTheme) -> UIImage? {
         let S: CGFloat = 1080
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
@@ -429,11 +522,11 @@ extension ShareCenter {
 /// One card to preview, on the in-app share page. `lines` and `art` are
 /// kept so a colour-dot tap can re-render the card in the new theme.
 struct SharePreview: Identifiable {
-    enum Kind { case artwork, lyrics }
+    enum Kind { case artwork, lyrics, wrapped }
     let id = UUID()
     var image: UIImage
     let text: String?
-    let track: Track
+    let track: Track?
     let kind: Kind
     let lines: [String]
     let art: UIImage?
@@ -598,12 +691,12 @@ struct SharePreviewView: View {
                         .padding(.trailing, 10)
                     }
                     .padding(.top, 16)
-                    Text(preview.track.title)
+                    Text(preview.track?.title ?? "Your Wrapped")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         .padding(.top, 14)
-                    Text(preview.track.artist)
+                    Text(preview.track?.artist ?? "THEMIS")
                         .font(.system(size: 13.5))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
