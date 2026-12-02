@@ -18,7 +18,10 @@ final class ImageStore: @unchecked Sendable {
         config.httpShouldSetCookies = true
         config.timeoutIntervalForRequest = 20
         session = URLSession(configuration: config)
-        directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        // Caches/ is purged by iOS when storage is tight, so covers
+        // kept re-downloading on every app launch. Application Support
+        // is not purged: once a cover is saved it stays saved.
+        directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("art", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
