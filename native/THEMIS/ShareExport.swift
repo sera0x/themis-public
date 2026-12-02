@@ -179,7 +179,9 @@ final class ShareCenter: ObservableObject {
         guard let idx = all.firstIndex(of: wrappedDesign) else { return }
         let next = all[(idx + (forward ? 1 : all.count - 1)) % all.count]
         wrappedDesign = next
-        lyricsTheme = next.defaultTheme
+        // Keep the user's chosen colour: the design and the colour are
+        // independent. Resetting to the design's default here is what
+        // made the Wrapped card only ever show black or cream.
         guard let image = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: next) else { return }
         preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: wrapped)
     }
@@ -740,7 +742,9 @@ struct SharePreviewView: View {
 
     /// The theme the open card is wearing, and the one a dot tap sets.
     private var theme: CardTheme {
-        preview.kind == .lyrics ? share.lyricsTheme : share.artTheme
+        // Lyrics and Wrapped both store their colour in lyricsTheme;
+        // only the artwork card uses artTheme.
+        preview.kind == .artwork ? share.artTheme : share.lyricsTheme
     }
 
     var body: some View {
@@ -781,6 +785,7 @@ struct SharePreviewView: View {
                                     Circle()
                                         .fill(t.bgColor)
                                         .frame(width: 16, height: 16)
+                                        .frame(width: 28, height: 28)
                                         .overlay(Circle().stroke(Color.primary.opacity(0.35), lineWidth: 1))
                                         .overlay(
                                             Circle()
