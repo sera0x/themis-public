@@ -46,7 +46,7 @@ struct NowPlayingView: View {
                 topBar
                 stage
 
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing")
                             .font(.system(size: 22, weight: .bold))

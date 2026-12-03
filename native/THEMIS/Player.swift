@@ -127,10 +127,14 @@ final class Player {
         dict[videoId] = seconds
         UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
     }
-    /// The duration to report to the server for the current track: the real
-    /// length measured from the file when we have it, else the learned one.
+    /// The duration to report to the server for the current track: the
+    /// EFFECTIVE length the player displays, not the raw file length.
+    /// A file can be longer than the song (Limerence: file 11:36, song
+    /// 5:48); reporting the file's length made the server overwrite the
+    /// correct catalogue value with it on the next play.
     private var currentLearnedDurationMs: Int? {
         guard let vid = current?.videoId else { return nil }
+        if duration > 5 { return Int(duration * 1000) }
         if let item = player.currentItem?.duration.seconds, item.isFinite, item > 5 {
             return Int(item * 1000)
         }
@@ -807,9 +811,18 @@ final class Player {
         player.volume = Float(startVolume)
         // The next track is already playing on the new active player; only
         // the state around it needs updating, not a fresh load.
-        // A duration learned from the real file beats the catalogue value,
-        // which is where the wrong totals (0:01, 5m for a 2m song) came from.
-        if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
+        // A learned duration is only a fallback for a missing
+        // catalogue. When the server has a value and the learned one
+        // disagrees by more than 5s, the learned one is stale (a longer
+        // file was saved for the song) -- drop it, trust the server.
+        if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid),
+           let ms = nextTrack.durationMs, ms > 5000,
+           abs(learned - Double(ms) / 1000) > 5 {
+            var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
+            dict.removeValue(forKey: vid)
+            UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
+            catalogueDuration = Double(ms) / 1000
+        } else if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
             catalogueDuration = learned
         } else {
             catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
@@ -1378,13 +1391,20 @@ final class Player {
                 }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
                 if itemDuration.isFinite, itemDuration > 0 {
-                    let catalogueTooShort = self.catalogueDuration > 5 && itemDuration > self.catalogueDuration + 2
-                    self.duration = (self.catalogueDuration > 5 && !catalogueTooShort) ? min(itemDuration, self.catalogueDuration) : itemDuration
-                    // Remember the real length the file reports, once we have
-                    // been playing a few seconds (the header is parsed and
-                    // the duration is the file's own, not a buffering guess).
+                    // The catalogue (server) is the authority: the DB was
+                    // fixed and the verify job keeps it right. A stream
+                    // can be longer than the song (Limerence: file 11:36,
+                    // song 5:48) and must never override it. Only when
+                    // there is no catalogue do we trust the file alone.
+                    self.duration = self.catalogueDuration > 5
+                        ? min(itemDuration, self.catalogueDuration) : itemDuration
+                    // Learn the length only when there is no catalogue, or
+                    // the file and the catalogue agree: a longer/different
+                    // file is not the song's length and must not be saved.
                     if itemDuration > 5, self.isPlaying, self.position > 3,
-                       let vid = self.current?.videoId {
+                       let vid = self.current?.videoId,
+                       (self.catalogueDuration <= 5
+                        || abs(itemDuration - self.catalogueDuration) <= 5) {
                         self.saveLearnedDuration(itemDuration, for: vid)
                     }
                 }
