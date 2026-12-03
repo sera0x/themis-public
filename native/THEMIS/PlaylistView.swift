@@ -266,9 +266,15 @@ struct PlaylistView: View {
     /// Downloads every song that is not already on disk. Copies go through the
     /// same store the row menu uses, so progress shows in both places.
     private func downloadAll() {
-        for track in tracks where !downloads.isDownloaded(track.videoId) {
+        let pending = tracks.filter { !downloads.isDownloaded($0.videoId) }
+        guard !pending.isEmpty else {
+            ToastCenter.shared.show("Already downloaded.")
+            return
+        }
+        for track in pending {
             downloads.download(track)
         }
+        ToastCenter.shared.show("Downloading \(pending.count) song\(pending.count == 1 ? "" : "s")…")
     }
 
     private func load() async {

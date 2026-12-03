@@ -356,6 +356,13 @@ final class API: @unchecked Sendable {
         try await post("playlists", body: ["name": name])
     }
 
+    /// Save a genre as a playlist (POST /genre/playlist). Creates or
+    /// refreshes the user's kind="genre" playlist with 30 fresh station
+    /// tracks; the server re-pulls it daily so new songs arrive.
+    func genrePlaylist(genre: String) async throws -> PlaylistSummary {
+        try await post("genre/playlist", body: ["genre": genre])
+    }
+
     func addToPlaylist(id: String, track: Track) async throws {
         var body: [String: Any] = ["video_id": track.videoId ?? ""]
         body["title"] = track.title

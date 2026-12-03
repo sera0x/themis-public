@@ -357,6 +357,7 @@ struct TrackMenu: View {
         } else {
             Button {
                 downloads.download(track)
+                ToastCenter.shared.show("Downloading…")
             } label: { Label { Text("Download") } icon: { WebIcon(name: .download_outline, size: 16) } }
         }
 

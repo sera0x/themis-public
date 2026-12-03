@@ -404,13 +404,39 @@ struct GenreStationView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(Theme.text)
-                    Text(loading ? "Loading..." : "\(tracks.count) tracks")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.dim)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                        Text(loading ? "Loading..." : "\(tracks.count) tracks")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    if !loading && error == nil {
+                        Button {
+                            Task {
+                                do {
+                                    let saved = try await API.shared.genrePlaylist(genre: genre)
+                                    ToastCenter.shared.show("Saved \(saved.name) — new songs arrive daily.")
+                                } catch {
+                                    ToastCenter.shared.show("Could not save this genre.")
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                WebIcon(name: .add, size: 15)
+                                Text("Save")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .foregroundStyle(Theme.bg)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
