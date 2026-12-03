@@ -53,6 +53,12 @@ final class Player {
     /// auto-picking what plays next by flow. Cleared when the user
     /// manually starts a track or playlist.
     var isAutomixing = false
+    /// The artist whose radio is driving the queue. Set when an artist
+    /// shelf is tapped (This Is / radio / Sounds like / top mix / album):
+    /// the queue then keeps topping up from that artist + similar artists
+    /// + same-feel tracks, endlessly, instead of drifting back to random
+    /// songs from history. Cleared by any other play.
+    var radioArtist: String?
 
     /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
     /// Wi-Fi and Data saver on mobile data (an expensive network).
@@ -383,11 +389,14 @@ final class Player {
 
     // MARK: - Queue
 
-    func play(_ tracks: [Track], startAt start: Int = 0) {
+    func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil) {
         let playable = tracks.filter { $0.isPlayable }
         guard !playable.isEmpty else { return }
         // The user chose this music: flow is no longer driving.
         isAutomixing = false
+        // An artist shelf hands its artist along, and the queue then keeps
+        // topping up from that artist's world. Any other play clears it.
+        radioArtist = artist
         // Capture the track that is actually playing BEFORE swapping the
         // queue: capturing it after the swap reads the new queue's track at
         // the old index, which made Shuffle resume the same audio.
@@ -404,6 +413,7 @@ final class Player {
     /// Play one song and keep going: the queue is topped up with the
     /// recommender's radio for it, so the end of the list is never a dead end.
     func playSingle(_ track: Track) {
+        radioArtist = nil
         play([track], startAt: 0)
         if let videoId = track.videoId { topUpRadio(seed: videoId) }
     }
@@ -414,6 +424,17 @@ final class Player {
         Task { [weak self] in
             defer { self?.extending = false }
             guard let self else { return }
+            // An artist radio is running: stay in that artist's world
+            // (more of them, similar artists, same-feel tracks), endlessly.
+            if let artist = self.radioArtist,
+               let radio = try? await API.shared.artistRadio(
+                   artist: artist, userId: Session.shared.userId,
+                   exclude: self.queue.map { $0.id }),
+               !radio.isEmpty {
+                self.isAutomixing = true
+                self.enqueueNext(radio)
+                return
+            }
             if self.flowMixOn,
                let flow = try? await API.shared.flow(seedVideoId: seed,
                                                      userId: Session.shared.userId),
@@ -440,6 +461,16 @@ final class Player {
         guard !extending else { return }
         extending = true
         defer { extending = false }
+        // An artist radio is running: stay in that artist's world.
+        if let artist = radioArtist,
+           let radio = try? await API.shared.artistRadio(
+               artist: artist, userId: Session.shared.userId,
+               exclude: queue.map { $0.id }),
+           !radio.isEmpty {
+            isAutomixing = true
+            enqueueNext(radio)
+            return
+        }
         if flowMixOn,
            let flow = try? await API.shared.flow(seedVideoId: seed,
                                                  userId: Session.shared.userId),

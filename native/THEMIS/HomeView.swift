@@ -145,8 +145,8 @@ struct HomeView: View {
     private func sectionHeader(_ title: String, subtitle: String?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.system(size: 18, weight: .bold))
-                .tracking(-0.7)
+                .font(.system(size: 20, weight: .bold))
+                .tracking(-0.8)
                 .foregroundStyle(Theme.text)
             Spacer()
             if let subtitle, !subtitle.isEmpty {
@@ -171,7 +171,11 @@ struct HomeView: View {
                                 // shelf as a queue.
                                 player.playSingle(track)
                             } else {
-                                player.play(shelf.items, startAt: offset)
+                                // An artist shelf hands its artist along:
+                                // tapping a song starts that artist's
+                                // endless radio (more of them, similar
+                                // artists, same-feel tracks).
+                                player.play(shelf.items, startAt: offset, artist: shelf.artist)
                             }
                         }
                     }
@@ -191,7 +195,7 @@ struct HomeView: View {
                     ForEach(shelves) { shelf in
                         MixCard(shelf: shelf, width: cardWidth) {
                             if !shelf.items.isEmpty {
-                                player.play(shelf.items, startAt: 0)
+                                player.play(shelf.items, startAt: 0, artist: shelf.artist)
                             }
                         }
                     }
@@ -229,9 +233,9 @@ private struct MixCard: View {
 
     private var badge: String? {
         switch shelf.kind {
-        case "this_is": return "THIS IS"
+        case "this_is": return "ESSENTIALS"
         case "radio": return "RADIO"
-        case "daily_mix": return "DAILY MIX"
+        case "daily_mix": return "MIX"
         case "top_mix": return "MIX"
         case "album": return "ALBUM"
         default: return nil
@@ -257,7 +261,8 @@ private struct MixCard: View {
                     }
                 }
                 Text(shelf.title)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
+                    .tracking(-0.3)
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 if let subtitle = shelf.subtitle, !subtitle.isEmpty {

@@ -520,6 +520,20 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
+    /// Endless artist radio: the artist's own songs (unplayed first),
+    /// similar artists and same-feel fingerprint tracks, in flow order.
+    /// `exclude` is the ids already in the queue, so the radio never
+    /// repeats a song that is already lined up.
+    func artistRadio(artist: String, userId: String, exclude: [String] = []) async throws -> [Track] {
+        let payload: FeedPayload = try await get("personal/artist_radio", query: [
+            URLQueryItem(name: "artist", value: artist),
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "exclude", value: exclude.joined(separator: ",")),
+            URLQueryItem(name: "k", value: "30"),
+        ])
+        return payload.items.filter { $0.isPlayable }
+    }
+
     func radio(seedVideoId: String, userId: String) async throws -> [Track] {
         let payload: FeedPayload = try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),
