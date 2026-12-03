@@ -70,18 +70,25 @@ extension View {
     /// surface (classic).
     @ViewBuilder
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
-        if #available(iOS 26.0, *), Theme.glass {
-            self.glassEffect(.regular, in: shape)
-        } else if Theme.glass {
-            self
-                .background(shape.fill(.ultraThinMaterial))
-                .background(shape.fill(Theme.glassTint))
-                .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
-        } else {
-            self
-                .background(shape.fill(Theme.surface))
-                .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+        Group {
+            if #available(iOS 26.0, *), Theme.glass {
+                self.glassEffect(.regular, in: shape)
+            } else if Theme.glass {
+                self
+                    .background(shape.fill(.ultraThinMaterial))
+                    .background(shape.fill(Theme.glassTint))
+                    .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
+            } else {
+                self
+                    .background(shape.fill(Theme.surface))
+                    .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+            }
         }
+        // Prism Warp: the glass refracts light like a prism. A faint
+        // spectrum rim and a slow rainbow sheen on every glass surface
+        // (mini player, tab bar, top bar). It sits on top of the real
+        // glass, so the glass still refracts what's behind it.
+        .modifier(PrismWarpGlass(shape: shape))
     }
 
     func screenBackground() -> some View {

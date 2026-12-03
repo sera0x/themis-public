@@ -281,7 +281,7 @@ struct SettingsView: View {
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
                 toggleRow(icon: .sparkles_outline, title: "Prism warp",
-                          subtitle: "The cover refracts like light through a prism, drifting slowly",
+                          subtitle: "The Liquid Glass refracts light like a prism, with a rainbow edge",
                           isOn: Binding(get: { PrismWarp.isOn }, set: { PrismWarp.isOn = $0 }))
                 divider
                 toggleRow(icon: .play, title: "Live Activity",
