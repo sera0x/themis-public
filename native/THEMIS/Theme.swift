@@ -10,14 +10,29 @@ import UIKit
 final class ToastCenter {
     static let shared = ToastCenter()
     var message: String?
+    var icon: WebIconName?
     private var task: Task<Void, Never>?
     private init() {}
-    func show(_ text: String) {
+    func show(_ text: String, icon: WebIconName? = nil) {
         task?.cancel()
         message = text
+        // An icon makes it read as iOS, not Android: a bare dark pill
+        // with text is the Material toast. Infer one when the caller
+        // did not pass one.
+        if let icon {
+            self.icon = icon
+        } else if text.hasPrefix("Downloaded") {
+            self.icon = .checkmark_circle
+        } else if text.hasPrefix("Downloading") {
+            self.icon = .download_outline
+        } else if text.contains("queue") {
+            self.icon = .list
+        } else {
+            self.icon = .checkmark
+        }
         task = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.5))
-            if !Task.isCancelled { message = nil }
+            if !Task.isCancelled { message = nil; self.icon = nil }
         }
     }
 }

@@ -113,16 +113,25 @@ struct MainTabs: View {
             // action sheet: a download started from the player must still
             // show its "Downloading…" popup.
             if let message = ToastCenter.shared.message {
-                Text(message)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(Theme.surfaceHi, in: Capsule())
-                    .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
-                    .padding(.bottom, 150)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(10)
+                HStack(spacing: 8) {
+                    if let icon = ToastCenter.shared.icon {
+                        WebIcon(name: icon, size: 15)
+                            .foregroundStyle(Theme.text)
+                    }
+                    Text(message)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                // iOS glass pill, not a solid dark Android toast: blur
+                // material, a hairline border, a soft shadow.
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                .padding(.bottom, 150)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(10)
             }
 
             // The action sheet is an overlay, not a system sheet, so a tap
