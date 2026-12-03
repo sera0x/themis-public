@@ -266,7 +266,7 @@ struct MiniPlayer: View {
             // changes the track too, but the buttons are back: the user
             // asked for them.
             Button { Haptics.light(); player.previous() } label: {
-                WebIcon(name: .prev24, size: 20)
+                WebIcon(name: .play_back, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 44)
             }

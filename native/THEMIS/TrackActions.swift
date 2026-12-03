@@ -188,10 +188,10 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
                     }
-                    row(.image_outline, "Share artwork", share.busy ? "making the card…" : "save or send the card") {
+                    row(.image_outline, "Share artwork", "save or send the card") {
                         share.shareArtwork(track: track)
                     }
-                    row(.document_text_outline, "Share lyrics", share.busy ? "loading…" : nil) {
+                    row(.document_text_outline, "Share lyrics", nil) {
                         share.shareLyrics(track: track)
                     }
 

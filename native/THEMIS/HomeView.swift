@@ -5,6 +5,9 @@ struct HomeView: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var shelves: [Shelf] = []
+    /// Shelf ids pushed as detail pages. Tapping a mix / essentials /
+    /// radio / album card opens its page instead of playing at once.
+    @State private var path: [String] = []
 
     // Web .hero at phone width: the "Personal radio" kicker pill, the
     // big title, the subtitle — and no ledger (the web hides .ledger
@@ -58,7 +61,7 @@ struct HomeView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     if loading {
@@ -87,12 +90,17 @@ struct HomeView: View {
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await load() }
-            .contentMargins(.top, 58, for: .scrollContent)
+            .contentMargins(.top, 100, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the
             // brand.
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: String.self) { id in
+                if let shelf = shelves.first(where: { $0.id == id }) {
+                    ShelfDetailView(shelf: shelf)
+                }
+            }
         }
         .task { if shelves.isEmpty { await load() } }
     }
@@ -186,7 +194,9 @@ struct HomeView: View {
     }
 
     /// A row of big cards: This Is / Radio / Daily Mix / Top Mix / Album.
-    /// One card per shelf; tapping a card plays that whole shelf.
+    /// One card per shelf; tapping a card opens that shelf's page. The
+    /// queue forms when the user presses Play there -- nothing plays
+    /// just from tapping a card.
     private func cardSection(header: String, subtitle: String?, shelves: [Shelf]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(header, subtitle: subtitle)
@@ -195,7 +205,7 @@ struct HomeView: View {
                     ForEach(shelves) { shelf in
                         MixCard(shelf: shelf, width: cardWidth) {
                             if !shelf.items.isEmpty {
-                                player.play(shelf.items, startAt: 0, artist: shelf.artist)
+                                path.append(shelf.id)
                             }
                         }
                     }
@@ -222,6 +232,72 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
             }
         }
+    }
+}
+
+/// A shelf opened from a card: its cover, title, Play, then the
+/// tracks. Nothing plays until the user presses Play (or a track) here.
+struct ShelfDetailView: View {
+    let shelf: Shelf
+    @State private var player = Player.shared
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Artwork(url: shelf.items.first?.artURL(size: 640),
+                            fallbacks: shelf.items.first?.artFallbacks ?? [])
+                        .frame(width: 220, height: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+                    Text(shelf.title)
+                        .font(.system(size: 28, weight: .bold))
+                        .tracking(-0.8)
+                        .foregroundStyle(Theme.text)
+                    if let subtitle = shelf.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Text("\(shelf.items.count) songs")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                    Button {
+                        guard !shelf.items.isEmpty else { return }
+                        player.play(shelf.items, startAt: 0, artist: shelf.artist)
+                    } label: {
+                        HStack(spacing: 8) {
+                            WebIcon(name: .play, size: 18)
+                            Text("Play")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                    .disabled(shelf.items.isEmpty)
+                    .padding(.top, 6)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
+                    TrackRow(track: track,
+                             playing: player.current?.id == track.id,
+                             showDuration: false) {
+                        player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .padding(.bottom, 160)
+        }
+        .screenBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
 

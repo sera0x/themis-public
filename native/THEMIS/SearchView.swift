@@ -444,13 +444,6 @@ struct GenreStationView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 12) {
-                    Button { dismiss() } label: {
-                        WebIcon(name: .chevron_back, size: 22)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.surface, in: Circle())
-                    }
-                    .buttonStyle(.plain)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title)
                             .font(.system(size: 28, weight: .bold))
@@ -512,7 +505,10 @@ struct GenreStationView: View {
         .screenBackground()
         .contentMargins(.top, 58, for: .scrollContent)
         .contentMargins(.bottom, 145, for: .scrollContent)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .task { await load() }
     }
 

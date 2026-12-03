@@ -56,7 +56,6 @@ struct LibraryView: View {
                     }
 
                     if section == .playlists {
-                        smartSection
                         sharedSection
                         albumsSection
                         followingSection
@@ -157,48 +156,6 @@ struct LibraryView: View {
 
     // MARK: - Stage 4 sections
 
-    private var smartSection: some View {
-        Group {
-            if !smartLists.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Smart playlists")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 18)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(smartLists) { smart in
-                                Button { smartOpened = smart } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        AsyncImage(url: URL(string: smart.cover ?? "")) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            }
-                                        }
-                                        .frame(width: 140, height: 140)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        Text(smart.name)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(Theme.text)
-                                            .lineLimit(1)
-                                        Text(smart.sub ?? "\(smart.count) tracks")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Theme.dim)
-                                            .lineLimit(1)
-                                    }
-                                    .frame(width: 140, alignment: .leading)
-                                }
-                                .buttonStyle(PlainHit())
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
-                }
-            }
-        }
-    }
 
     private var sharedSection: some View {
         Group {
@@ -373,15 +330,27 @@ struct LibraryView: View {
                 .buttonStyle(PlainHit())
                 // Downloads: the offline playlist. Always first after
                 // Taste Match, so it is there when the internet is not.
+                // It shows as a normal playlist tile: the first
+                // downloaded song's cover, not a generic icon.
                 Button { showDownloads = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                            .fill(Theme.surfaceHi)
-                            .aspectRatio(1, contentMode: .fit)
-                            .overlay(
-                                WebIcon(name: .download_outline, size: 34)
-                                    .foregroundStyle(Theme.text)
-                            )
+                        GeometryReader { geo in
+                            if let first = downloads.downloaded.first,
+                               let art = API.artURL(videoId: first.videoId, size: 640) {
+                                Artwork(url: art)
+                                    .frame(width: geo.size.width, height: geo.size.width)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                            } else {
+                                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                                    .fill(Theme.surfaceHi)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay(
+                                        WebIcon(name: .download_outline, size: 34)
+                                            .foregroundStyle(Theme.text)
+                                    )
+                            }
+                        }
+                        .aspectRatio(1, contentMode: .fit)
                         Text("Downloads")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(Theme.text)
@@ -392,6 +361,33 @@ struct LibraryView: View {
                     }
                 }
                 .buttonStyle(PlainHit())
+                ForEach(smartLists) { smart in
+                    Button { smartOpened = smart } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            GeometryReader { geo in
+                                AsyncImage(url: URL(string: smart.cover ?? "")) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
+                                    }
+                                }
+                                .frame(width: geo.size.width, height: geo.size.width)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                            }
+                            .aspectRatio(1, contentMode: .fit)
+                            Text(smart.name)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text(smart.sub ?? "\(smart.count) tracks")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(PlainHit())
+                }
                 ForEach(allPlaylists) { playlist in
                     NavigationLink {
                         PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)

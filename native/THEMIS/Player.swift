@@ -645,6 +645,26 @@ final class Player {
             loadCurrent(autoplay: true)
             return
         }
+        // Repeat-all wraps to the first track instead of fetching more:
+        // Next at the end of the queue with repeat-all on should loop,
+        // not stall on a slow 3G extendQueue that can return nothing
+        // and leave the app sitting at isLoading with no song.
+        if repeatMode == .all, !queue.isEmpty {
+            index = 0
+            loadCurrent(autoplay: true)
+            return
+        }
+        // Repeat-one with no next track replays the current song
+        // instead of fetching more: repeat-one means "this song, again".
+        if repeatMode == .one {
+            position = 0
+            resetStallClock()
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            player.play()
+            isPlaying = true
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
         guard let seed = current?.videoId else {
             pause()
             return
@@ -1196,7 +1216,14 @@ final class Player {
             // slow 3G, so the identity checks pass and the old song
             // replays. `skippedTrackId` is set synchronously by
             // next()/previous(), so no async race can beat it.
-            if let ended = endedTrackId, ended == skippedTrackId {
+            // A manual Next/Previous beats repeat-one. The end
+            // notification can fire after the user already moved on, and
+            // the observer captures current?.id AFTER next() changed the
+            // index, so the ended id is the NEW track's, not the one that
+            // ended -- comparing ids missed and the old song replayed,
+            // fighting loadCurrent until the player stuck. Any pending
+            // manual skip means "do not replay", whatever id arrived.
+            if skippedTrackId != nil {
                 skippedTrackId = nil
                 return
             }

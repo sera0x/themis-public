@@ -101,17 +101,6 @@ struct NowPlayingView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Playback speed")
-                        Button {
-                            Haptics.medium()
-                            if let track = track { Task { await library.toggleLike(track) } }
-                        } label: {
-                            WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
-                                .foregroundStyle(track.map { library.isLiked($0) } == true ? .white : Color.white.opacity(0.62))
-                                .frame(width: 44, height: 44)
-                                .heartPop(track.map { library.isLiked($0) } == true)
-                        }
-                        .buttonStyle(PressScale())
-                        .accessibilityLabel("Like")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,6 +251,15 @@ struct NowPlayingView: View {
         .frame(maxHeight: .infinity)
     }
 
+    /// The current track's download progress (0-1) while it is
+    /// downloading, nil otherwise. Shown in the scrubber times row.
+    private var downloadProgress: Double? {
+        guard let vid = track?.videoId,
+              let item = downloads.items[vid],
+              case .downloading(let p) = item.state else { return nil }
+        return p
+    }
+
     private var scrubber: some View {
         let total = max(player.duration, 1)
         let value = scrubbing ?? player.position
@@ -297,6 +295,29 @@ struct NowPlayingView: View {
 
             HStack {
                 Text(TrackRow.clock(value))
+                Spacer()
+                // The like and the download status live here now, between
+                // the two times, instead of beside the title.
+                HStack(spacing: 10) {
+                    if let track {
+                        Button {
+                            Haptics.medium()
+                            Task { await library.toggleLike(track) }
+                        } label: {
+                            WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 18)
+                                .foregroundStyle(library.isLiked(track) ? .white : Color.white.opacity(0.55))
+                                .frame(width: 30, height: 30)
+                                .heartPop(library.isLiked(track))
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityLabel("Like")
+                    }
+                    if let progress = downloadProgress {
+                        Text("Downloading… \(Int(progress * 100))%")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
+                }
                 Spacer()
                 Text(TrackRow.clock(total))
             }

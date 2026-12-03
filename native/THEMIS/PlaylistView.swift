@@ -340,10 +340,6 @@ struct PlaylistRow: View {
                     }
                     if playing {
                         EqBars(color: Theme.accent)
-                    } else if let ms = track.durationMs, ms > 0 {
-                        Text(TrackRow.clock(Double(ms) / 1000))
-                            .font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(Theme.dim)
                     }
                 }
                 .padding(.vertical, 9)

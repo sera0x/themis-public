@@ -148,6 +148,11 @@ struct TrackRow: View {
     var onPlay: () -> Void
     @State private var downloads = DownloadStore.shared
     @State private var library = LibraryState.shared
+    @StateObject private var share = ShareCenter.shared
+    /// How far the row has been dragged right (swipe to queue). The row
+    /// slides with the finger and a Queue pill fades in, so the swipe
+    /// feels like it does something instead of firing silently.
+    @State private var dragX: CGFloat = 0
 
     /// The mod labels a row "Single" when the release is named after the
     /// song itself, and "Song" otherwise.
@@ -239,25 +244,81 @@ struct TrackRow: View {
             }
             .tint(Theme.accent)
         }
-        // Long-press the row to open the '...' actions (queue, like,
-        // download, share) without tapping the small ellipsis.
-        .onLongPressGesture {
-            Haptics.light()
-            ActionCenter.shared.present(track)
+        // Long-press the row for the song menu (Play Next, queue, like,
+        // download, share). A native context menu, not a custom
+        // onLongPressGesture: the system handles it, so it fires
+        // reliably even in a ScrollView and feels like every other app.
+        // The '...' button still opens the full action sheet.
+        .contextMenu {
+            Button {
+                Player.shared.playNext(track)
+                ToastCenter.shared.show("Playing next.")
+            } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button {
+                Player.shared.addToQueue(track)
+                ToastCenter.shared.show("Added to queue.")
+            } label: { Label("Add to queue", systemImage: "plus") }
+            Button {
+                Task { await library.toggleLike(track) }
+            } label: {
+                Label(library.isLiked(track) ? "Remove from Liked Songs" : "Like",
+                      systemImage: library.isLiked(track) ? "heart.fill" : "heart")
+            }
+            Button {
+                downloads.download(track)
+                ToastCenter.shared.show("Downloading…")
+            } label: { Label("Download", systemImage: "arrow.down") }
+            Button {
+                share.shareArtwork(track: track)
+            } label: { Label("Share artwork", systemImage: "photo") }
+            Button {
+                share.shareLyrics(track: track)
+            } label: { Label("Share lyrics", systemImage: "doc.text") }
+            Button {
+                ActionCenter.shared.openArtist(track.artist)
+            } label: { Label("Go to artist", systemImage: "person") }
+            Button {
+                ActionCenter.shared.present(track)
+            } label: { Label("More…", systemImage: "ellipsis") }
         }
         // Swipe right to add to queue. swipeActions only fires inside
         // a List, and every screen here is a ScrollView, so the swipe
         // has to be a gesture: simultaneous with the ScrollView so
-        // vertical scrolling is untouched, and it only fires on a
-        // clearly horizontal rightward swipe.
+        // vertical scrolling is untouched. The row slides with the
+        // finger and a Queue pill fades in; past 80pt it queues and
+        // snaps back.
+        .offset(x: dragX)
+        .overlay(alignment: .leading) {
+            if dragX > 12 {
+                HStack(spacing: 5) {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    Text("Queue")
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Theme.surfaceHi, in: Capsule())
+                .opacity(min(1, dragX / 60))
+                .offset(x: -dragX + 8)
+            }
+        }
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    // Only a rightward, mostly horizontal drag moves the row.
+                    if value.translation.width > 0,
+                       abs(value.translation.height) < 50 {
+                        dragX = min(110, value.translation.width)
+                    }
+                }
                 .onEnded { value in
                     if value.translation.width > 80,
                        abs(value.translation.height) < 50 {
                         Player.shared.addToQueue(track)
                         ToastCenter.shared.show("Added to queue.")
                     }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
                 }
         )
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
