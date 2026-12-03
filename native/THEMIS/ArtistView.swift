@@ -32,6 +32,7 @@ struct ArtistView: View {
     @State private var similar: [SimilarArtist] = []
     @State private var totalCount = 0
     @State private var isFollowing = false
+    @State private var showInfo = false
 
     private var artURL: URL? { heroImage ?? tracks.first?.artURL(size: 1280) }
 
@@ -193,41 +194,84 @@ struct ArtistView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(Theme.surfaceHi)
+        VStack(alignment: .leading, spacing: 0) {
+            // HERO — iOS 27 artist page: the art is full-bleed at the top
+            // and fades into the page background, instead of a small
+            // circle. The name sits on the background, not on the photo.
+            ZStack(alignment: .bottomLeading) {
                 if let artURL {
                     Artwork(url: artURL)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 340)
+                        .clipped()
                 } else {
-                    Text(String(name.prefix(1)).uppercased())
-                        .font(.system(size: 46, weight: .bold))
-                        .foregroundStyle(Theme.dim)
+                    Theme.surfaceHi
+                        .frame(height: 340)
                 }
+                LinearGradient(
+                    colors: [Theme.bg.opacity(0), Theme.bg.opacity(0.55), Theme.bg],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 340)
             }
-            .frame(width: 152, height: 152)
-            .clipShape(Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 1))
-            .padding(.top, 12)
+            .frame(height: 340)
 
-            VStack(spacing: 4) {
+            // Name + meta, left-aligned and large, the way iOS 27 sets it.
+            VStack(alignment: .leading, spacing: 4) {
                 Text(name)
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
+                    .tracking(-0.5)
                     .foregroundStyle(Theme.text)
-                    .multilineTextAlignment(.center)
                 if !metaLine.isEmpty {
                     Text(metaLine)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
-                        .multilineTextAlignment(.center)
                 }
                 if !listenersLine.isEmpty {
                     Text(listenersLine)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
-                        .multilineTextAlignment(.center)
                 }
-                // The web's Follow button: "+ Follow", "✓ Following".
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+
+            // ACTION ROW — iOS 27: info, a big circular play button, star.
+            // Centred, like the screenshot. The star is Follow (filled
+            // when following). Shuffle + Make Playlist stay, as a quieter
+            // row below, so nothing the old header did is lost.
+            HStack(spacing: 30) {
+                Spacer()
+                // Info: the bio / origin / followers.
+                Button { showInfo = true } label: {
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        Text("i")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(PlainHit())
+                // Play: the big white circle.
+                Button {
+                    guard !tracks.isEmpty else { return }
+                    player.play(tracks, startAt: 0)
+                    showNowPlaying = true
+                } label: {
+                    ZStack {
+                        Circle().fill(Color.white)
+                        WebIcon(name: .play, size: 26)
+                            .foregroundStyle(Color.black)
+                    }
+                    .frame(width: 72, height: 72)
+                    .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                }
+                .buttonStyle(PlainHit())
+                .disabled(tracks.isEmpty)
+                .opacity(tracks.isEmpty ? 0.4 : 1)
+                // Star: Follow / Following. (WebIcon has no star, so this
+                // one is SF Symbols, like the TrackRow heart.)
                 Button {
                     Task {
                         if let following = try? await API.shared.toggleFollow(name: name) {
@@ -235,44 +279,21 @@ struct ArtistView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        WebIcon(name: isFollowing ? .checkmark : .add, size: 15)
-                        Text(isFollowing ? "Following" : "Follow")
-                            .font(.system(size: 14, weight: .semibold))
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        Image(systemName: isFollowing ? "star.fill" : "star")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(isFollowing ? Color.white : Theme.dim)
                     }
-                    .foregroundStyle(isFollowing ? Theme.text : Color.black)
-                    .padding(.horizontal, 16)
-                    .frame(height: 36)
-                    .background(isFollowing ? Theme.surfaceHi : Color.white, in: Capsule())
-                    .overlay {
-                        if isFollowing {
-                            Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)
-                        }
-                    }
+                    .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PlainHit())
-                .padding(.top, 6)
+                Spacer()
             }
+            .padding(.top, 20)
 
+            // Shuffle + Make Playlist, quieter, below the action row.
             HStack(spacing: 12) {
-                Button {
-                    guard !tracks.isEmpty else { return }
-                    player.play(tracks, startAt: 0)
-                    showNowPlaying = true
-                } label: {
-                    HStack(spacing: 7) {
-                        WebIcon(name: .play, size: 13)
-                        Text("Play").font(.system(size: 15, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(Color.white, in: Capsule())
-                }
-                .buttonStyle(PlainHit())
-                .disabled(tracks.isEmpty)
-                .opacity(tracks.isEmpty ? 0.4 : 1)
-
                 Button {
                     guard !tracks.isEmpty else { return }
                     player.play(tracks.shuffled(), startAt: 0)
@@ -294,16 +315,19 @@ struct ArtistView: View {
                 Button {
                     Task { await makePlaylist() }
                 } label: {
-                    ZStack {
-                        Circle().fill(Theme.surfaceHi)
+                    HStack(spacing: 7) {
                         if making {
                             EqBars(color: .white, height: 11)
                         } else {
-                            WebIcon(name: .add_circle_outline, size: 18)
+                            WebIcon(name: .add_circle_outline, size: 16)
                                 .foregroundStyle(.white)
                         }
+                        Text("Playlist").font(.system(size: 15, weight: .semibold))
                     }
-                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Theme.surfaceHi, in: Capsule())
                 }
                 .buttonStyle(PlainHit())
                 .disabled(making || tracks.isEmpty)
@@ -311,14 +335,81 @@ struct ArtistView: View {
                 .accessibilityLabel("Make a playlist from this artist")
             }
             .padding(.horizontal, 18)
+            .padding(.top, 14)
 
             if let notice {
                 InAppNotice(text: notice, good: !notice.lowercased().contains("could not"))
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 6)
+                    .padding(.top, 10)
+            }
+
+            // LATEST RELEASE — iOS 27 gives the newest release its own
+            // glass card, split out of the discography. Cover + type/year
+            // + title, tap to open it.
+            if let latest = releases.max(by: { ($0.year ?? 0) < ($1.year ?? 0) }) {
+                Button { openRelease = latest } label: {
+                    HStack(spacing: 12) {
+                        Artwork(url: latest.cover)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(latest.subtitle.uppercased())
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(Theme.dim)
+                            Text(latest.name)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi)
+                            WebIcon(name: .add, size: 16)
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 36, height: 36)
+                    }
+                    .padding(12)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.glassLine, lineWidth: 1))
+                }
+                .buttonStyle(PlainHit())
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
             }
         }
         .frame(maxWidth: .infinity)
+        .sheet(isPresented: $showInfo) {
+            // The artist info the "i" button opens.
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(name)
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                        if let bio, !bio.isEmpty {
+                            Text(bio)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.text)
+                        }
+                        if !originLine.isEmpty {
+                            Text(originLine)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        if !listenersLine.isEmpty {
+                            Text(listenersLine)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .padding(20)
+                }
+                .screenBackground()
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        }
     }
 
     /// The server searches the artist's catalogue and writes a real playlist,
