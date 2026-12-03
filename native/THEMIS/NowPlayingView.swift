@@ -401,35 +401,8 @@ struct NowPlayingView: View {
 
 /// Drag reorder for the queue without edit mode, so the red minus
 /// circles never appear. The row being dragged is held in state by onDrag.
-private struct QueueDropDelegate: DropDelegate {
-    let target: Int
-    let dragged: Binding<Int?>
-    let hovered: Binding<Int?>
-    let move: (Int, Int) -> Void
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool {
-        // The one and only move, on release. dropEntered never mutates:
-        // moving live re-rendered the List mid-drag and broke the drop,
-        // so releasing never reordered anything.
-        let to = hovered.wrappedValue ?? target
-        if let from = dragged.wrappedValue, from != to {
-            move(from, to)
-        }
-        dragged.wrappedValue = nil
-        hovered.wrappedValue = nil
-        return true
-    }
-    func dropEntered(info: DropInfo) {
-        // Record the hovered row only. No move here.
-        hovered.wrappedValue = target
-    }
-}
-
 struct QueuePanel: View {
     @State private var player = Player.shared
-    @State private var draggedRestIndex: Int?
-    @State private var hoveredRestIndex: Int?
     var onClose: () -> Void
 
     var body: some View {
@@ -502,10 +475,6 @@ struct QueuePanel: View {
                                 .foregroundStyle(Theme.dim)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
-                                .onDrag {
-                                    draggedRestIndex = restIndex
-                                    return NSItemProvider(object: track.id as NSString)
-                                }
                         }
                         .contentShape(Rectangle())
                     .onTapGesture { player.skip(to: track) }
@@ -524,14 +493,22 @@ struct QueuePanel: View {
                             }
                         }
                     }
-                    // The handle above carries the drag; the row itself
-                    // must stay a plain scrollable row, not a drag source.
-                    .onDrop(of: [.text], delegate: QueueDropDelegate(
-                        target: restIndex, dragged: $draggedRestIndex, hovered: $hoveredRestIndex,
-                        move: { from, to in
-                            player.moveQueue(from: IndexSet([from + player.index + 1]),
-                                             to: to + player.index + 1)
-                        }))
+                }
+                // Native List reorder: long-press a row and drag it. The
+                // List owns the drag preview, the insertion point and the
+                // index math, so there is no duplicate ghost row and no
+                // wrong song removed. (The custom drop delegate fired its
+                // move with stale indices when the List re-rendered
+                // mid-drag, which is how a drag deleted the wrong song.)
+                // source / destination are indices into `rest` (Up Next);
+                // the queue holds the current track first, so shift by
+                // player.index + 1. moveQueue removes then inserts, which
+                // matches onMove's destination (the index in the list
+                // after the source rows are removed).
+                .onMove { source, destination in
+                    let from = IndexSet(source.map { $0 + player.index + 1 })
+                    let to = destination + player.index + 1
+                    player.moveQueue(from: from, to: to)
                 }
             }
             .listStyle(.plain)
