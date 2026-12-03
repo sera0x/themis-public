@@ -408,7 +408,7 @@ final class API: @unchecked Sendable {
             URLQueryItem(name: "user_id", value: userId),
             URLQueryItem(name: "k", value: "20"),
         ])
-        return payload.shelves.filter { !$0.items.isEmpty }
+        return payload.shelves.filter { !$0.items.isEmpty || !($0.artists ?? []).isEmpty }
     }
 
     // MARK: - Stage 4: Spotify placements

@@ -89,19 +89,52 @@ struct Track: Identifiable, Codable, Hashable {
     var isPlayable: Bool { !(videoId ?? "").isEmpty }
 }
 
+/// One artist in a "Your favorite artists" row: the name plus the
+/// video id of their top track, so the app can build the circle art.
+struct ShelfArtist: Codable {
+    let name: String
+    let videoId: String?
+
+    enum CodingKeys: String, CodingKey { case name, videoId = "video_id" }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        videoId = try c.decodeIfPresent(String.self, forKey: .videoId)
+    }
+}
+
 struct Shelf: Identifiable, Codable {
     let id: String
     let title: String
     let subtitle: String?
     let items: [Track]
+    /// "this_is" | "radio" | "daily_mix" | "top_mix" | "album" | "artist_row"
+    let kind: String?
+    /// Shelves sharing a group render as one card row under this header.
+    let group: String?
+    let artist: String?
+    let similarArtists: [String]?
+    let artists: [ShelfArtist]?
+    let album: String?
 
-    enum CodingKeys: String, CodingKey { case id, title, subtitle, items }
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, items, kind, group, artist
+        case similarArtists = "similar_artists"
+        case artists, album
+    }
 
     init(id: String, title: String, subtitle: String?, items: [Track]) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.items = items
+        kind = nil
+        group = nil
+        artist = nil
+        similarArtists = nil
+        artists = nil
+        album = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -110,6 +143,12 @@ struct Shelf: Identifiable, Codable {
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? ""
         subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
         items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        group = try c.decodeIfPresent(String.self, forKey: .group)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        similarArtists = try c.decodeIfPresent([String].self, forKey: .similarArtists)
+        artists = try c.decodeIfPresent([ShelfArtist].self, forKey: .artists)
+        album = try c.decodeIfPresent(String.self, forKey: .album)
     }
 }
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
+    @State private var nav = Navigation.shared
     @State private var shelves: [Shelf] = []
 
     // Web .hero at phone width: the "Personal radio" kicker pill, the
@@ -34,6 +35,25 @@ struct HomeView: View {
 
     // Web .card: flex 0 0 43%, max 184px.
     private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.43, 184) }
+
+    /// Consecutive shelves sharing a `group` render as one card row under
+    /// that header (Spotify's "For fans of X" / "Made For You" sections).
+    private var sections: [[Shelf]] {
+        var out: [[Shelf]] = []
+        for shelf in shelves {
+            if let g = shelf.group, !g.isEmpty,
+               let last = out.last, last.first?.group == g {
+                out[out.count - 1].append(shelf)
+            } else {
+                out.append([shelf])
+            }
+        }
+        return out
+    }
+
+    private func isCardKind(_ shelf: Shelf) -> Bool {
+        ["this_is", "radio", "daily_mix", "top_mix", "album"].contains(shelf.kind ?? "")
+    }
     @State private var loading = true
     @State private var error: String?
 
@@ -47,37 +67,16 @@ struct HomeView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         heroSection
-                        ForEach(shelves) { shelf in
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(shelf.title)
-                                        .font(.system(size: 18, weight: .bold))
-                                        .tracking(-0.7)
-                                        .foregroundStyle(Theme.text)
-                                    Spacer()
-                                    if let subtitle = shelf.subtitle, !subtitle.isEmpty {
-                                        Text(subtitle)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(Theme.dim)
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 13) {
-                                        ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
-                                            TrackCard(track: track, width: cardWidth) {
-                                                if shelf.id == "jump_back_in" {
-                                                    // Jump Back In is one song, not the whole
-                                                    // shelf as a queue.
-                                                    player.playSingle(track)
-                                                } else {
-                                                    player.play(shelf.items, startAt: offset)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .padding(.horizontal, 16)
+                        ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                            if let first = section.first {
+                                if first.kind == "artist_row" {
+                                    artistRowSection(first)
+                                } else if let group = first.group, !group.isEmpty {
+                                    cardSection(header: group, subtitle: nil, shelves: section)
+                                } else if isCardKind(first) {
+                                    cardSection(header: first.title, subtitle: first.subtitle, shelves: section)
+                                } else {
+                                    trackSection(first)
                                 }
                             }
                         }
@@ -139,6 +138,165 @@ struct HomeView: View {
             if shelves.isEmpty { self.error = error.localizedDescription }
         }
         loading = false
+    }
+
+    // MARK: - Shelf sections
+
+    private func sectionHeader(_ title: String, subtitle: String?) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: 18, weight: .bold))
+                .tracking(-0.7)
+                .foregroundStyle(Theme.text)
+            Spacer()
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    /// The plain track row: Jump Back In, More like X, New for you.
+    private func trackSection(_ shelf: Shelf) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(shelf.title, subtitle: shelf.subtitle)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 13) {
+                    ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
+                        TrackCard(track: track, width: cardWidth) {
+                            if shelf.id == "jump_back_in" {
+                                // Jump Back In is one song, not the whole
+                                // shelf as a queue.
+                                player.playSingle(track)
+                            } else {
+                                player.play(shelf.items, startAt: offset)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// A row of big cards: This Is / Radio / Daily Mix / Top Mix / Album.
+    /// One card per shelf; tapping a card plays that whole shelf.
+    private func cardSection(header: String, subtitle: String?, shelves: [Shelf]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(header, subtitle: subtitle)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 13) {
+                    ForEach(shelves) { shelf in
+                        MixCard(shelf: shelf, width: cardWidth) {
+                            if !shelf.items.isEmpty {
+                                player.play(shelf.items, startAt: 0)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// Your favorite artists: a row of circular avatars. Tapping one
+    /// opens that artist's page.
+    private func artistRowSection(_ shelf: Shelf) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(shelf.title, subtitle: shelf.subtitle)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(Array((shelf.artists ?? []).enumerated()), id: \.offset) { _, artist in
+                        ArtistCircle(artist: artist) {
+                            nav.tab = .search
+                            nav.searchPath.append(SearchRoute(artist: artist.name))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+}
+
+/// One big card for a mix / This Is / Radio / Album shelf.
+private struct MixCard: View {
+    let shelf: Shelf
+    var width: CGFloat = 148
+    var onPlay: () -> Void
+
+    private var badge: String? {
+        switch shelf.kind {
+        case "this_is": return "THIS IS"
+        case "radio": return "RADIO"
+        case "daily_mix": return "DAILY MIX"
+        case "top_mix": return "MIX"
+        case "album": return "ALBUM"
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        Button(action: onPlay) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    Artwork(url: shelf.items.first?.artURL(size: 640), fallbacks: shelf.items.first?.artFallbacks ?? [])
+                        .frame(width: width, height: width)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    if let badge {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.black.opacity(0.55)))
+                            .padding(8)
+                    }
+                }
+                Text(shelf.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                if let subtitle = shelf.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                }
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+    }
+}
+
+/// One circular artist avatar for the "Your favorite artists" row.
+private struct ArtistCircle: View {
+    let artist: ShelfArtist
+    var onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 8) {
+                Artwork(
+                    url: artist.videoId.flatMap { API.artURL(videoId: $0, size: 320) },
+                    fallbacks: []
+                )
+                .frame(width: 96, height: 96)
+                .clipShape(Circle())
+                Text(artist.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+            }
+            .frame(width: 104)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
     }
 }
 
