@@ -27,76 +27,102 @@ struct DiscoverView: View {
                     .padding(.horizontal, 18)
 
                     if !dailyMix.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Daily mix")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
-                            Button {
-                                player.play(dailyMix)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(.white)
-                                            .frame(width: 56, height: 56)
-                                        WebIcon(name: .play24, size: 26)
-                                            .foregroundStyle(.black)
+                        // HERO — the Daily Mix as the big card at the top,
+                        // the way Apple Music's browse page leads with one
+                        // large featured card. The art is a 2x2 collage of
+                        // the mix itself (THEMIS's own content, not a
+                        // stock image), with the tagline over it.
+                        Button {
+                            player.play(dailyMix)
+                        } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                let hero = Array(dailyMix.prefix(4))
+                                VStack(spacing: 0) {
+                                    HStack(spacing: 0) {
+                                        Artwork(url: hero[safe: 0]?.artURL(size: 640))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        Artwork(url: hero[safe: 1]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     }
+                                    HStack(spacing: 0) {
+                                        Artwork(url: hero[safe: 2]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        Artwork(url: hero[safe: 3]?.artURL(size: 640) ?? hero[safe: 1]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    }
+                                }
+                                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                                HStack(alignment: .bottom, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("Daily mix")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(Theme.text)
-                                        Text("\(dailyMix.count) tracks · made for you today")
+                                        Text("DAILY MIX")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .tracking(1)
+                                            .foregroundStyle(.white.opacity(0.85))
+                                        Text("Made for you today")
+                                            .font(.system(size: 22, weight: .bold))
+                                            .foregroundStyle(.white)
+                                        Text("\(dailyMix.count) tracks")
                                             .font(.system(size: 13))
-                                            .foregroundStyle(Theme.dim)
+                                            .foregroundStyle(.white.opacity(0.8))
                                     }
                                     Spacer()
-                                    WebIcon(name: .play24, size: 22)
-                                        .foregroundStyle(Theme.text)
+                                    ZStack {
+                                        Circle().fill(Color.white)
+                                        WebIcon(name: .play, size: 20)
+                                            .foregroundStyle(Color.black)
+                                    }
+                                    .frame(width: 48, height: 48)
+                                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                                 }
-                                .padding(12)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+                                .padding(16)
                             }
-                            .buttonStyle(PlainHit())
-                            .padding(.horizontal, 18)
+                            .frame(height: 220)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
+                        .buttonStyle(PlainHit())
+                        .padding(.horizontal, 18)
                     }
 
                     if !genres.isEmpty {
+                        // GENRES — a horizontal row of Apple Music-style
+                        // browse cards (edge-to-edge art, name at the
+                        // bottom), instead of the old two-column list of
+                        // small rows. Tapping a card opens that genre's
+                        // station, the same destination as Search.
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Browse genres")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 16)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                                ForEach(genres, id: \.genre) { item in
-                                    Button {
-                                        nav.query = item.genre
-                                        nav.tab = .search
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            TrackRow.GenreTileArt(item: item)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(item.genre)
-                                                    .font(.system(size: 13.5, weight: .semibold))
-                                                    .foregroundStyle(Theme.text)
-                                                    .lineLimit(1)
-                                                Text("\(item.count) tracks")
-                                                    .font(.system(size: 11.5))
-                                                    .foregroundStyle(Color.white.opacity(0.45))
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer(minLength: 0)
+                            sectionHeader("Browse genres") { nav.tab = .search }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(genres, id: \.genre) { item in
+                                        Button {
+                                            nav.tab = .search
+                                            nav.searchPath.append(GenreRoute(genre: item.genre))
+                                        } label: {
+                                            Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
+                                                .frame(width: 150, height: 108)
+                                                .overlay(
+                                                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                                                )
+                                                .overlay(alignment: .bottomLeading) {
+                                                    VStack(alignment: .leading, spacing: 1) {
+                                                        Text(item.genre)
+                                                            .font(.system(size: 16, weight: .bold))
+                                                            .foregroundStyle(.white)
+                                                            .lineLimit(1)
+                                                        Text("\(item.count) tracks")
+                                                            .font(.system(size: 11.5))
+                                                            .foregroundStyle(.white.opacity(0.75))
+                                                            .lineLimit(1)
+                                                    }
+                                                    .padding(10)
+                                                }
+                                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                         }
-                                        .padding(9)
-                                        .background(Color(red: 0x15 / 255, green: 0x15 / 255, blue: 0x17 / 255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+                                        .buttonStyle(PlainHit())
                                     }
-                                    .buttonStyle(PlainHit())
                                 }
+                                .padding(.horizontal, 18)
                             }
-                            .padding(.horizontal, 16)
                         }
                     }
 
@@ -108,10 +134,7 @@ struct DiscoverView: View {
                             .padding(.horizontal, 18)
                     } else if !feed.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("For you")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                                .padding(.horizontal, 18)
+                            sectionHeader("For you")
                             ForEach(Array(feed.enumerated()), id: \.element.id) { index, track in
                                 DiscoverRow(track: track) {
                                     player.play(feed, startAt: index)
@@ -132,6 +155,30 @@ struct DiscoverView: View {
         .task { await load() }
     }
 
+    /// A section header with a chevron, like Apple Music's browse page.
+    /// The action is where the section leads (nil = no destination, plain text).
+    private func sectionHeader(_ title: String, action: (() -> Void)? = nil) -> some View {
+        Group {
+            if let action {
+                Button(action: action) {
+                    HStack(spacing: 4) {
+                        Text(title)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                        WebIcon(name: .chevron_forward, size: 14)
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .buttonStyle(PlainHit())
+            } else {
+                Text(title)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.text)
+            }
+        }
+        .padding(.horizontal, 18)
+    }
+
     private func load() async {
         loading = feed.isEmpty && dailyMix.isEmpty
         error = nil
@@ -149,7 +196,15 @@ struct DiscoverView: View {
     }
 }
 
-private struct DiscoverRow: View {
+private /// Safe subscript so the hero collage can ask for up to four covers
+/// without crashing on a short mix (it falls back to the first cover).
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+
+struct DiscoverRow: View {
     let track: Track
     let onTap: () -> Void
 
