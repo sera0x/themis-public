@@ -966,9 +966,25 @@ final class Player {
                 prefetchedURLs.removeValue(forKey: videoId)
                 setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
             } else {
+            // STUCK-TRACK TIMEOUT: if this track has not started
+            // playing 20s after loadCurrent, the resolve or the item is
+            // stuck (a dead URL that never becomes ready or failed). Force
+            // the server proxy; a late resolve result is ignored once the
+            // proxy is playing. The player must never sit at isLoading
+            // for 10 minutes.
+            if let fallbackURL = fallback {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    guard self.current?.id == trackId,
+                          self.isLoading,
+                          self.player.timeControlStatus != .playing else { return }
+                    self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
+                }
+            }
             Task { @MainActor in
                 let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
-                guard self.current?.id == trackId else { return }
+                guard self.current?.id == trackId,
+                      self.player.timeControlStatus != .playing else { return }
                 if let direct {
                     self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                     // Watchdog: a resolve that "succeeds" but never plays

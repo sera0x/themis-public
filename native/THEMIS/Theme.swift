@@ -99,11 +99,12 @@ extension View {
                     .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
             }
         }
-        // Prism Warp: the glass refracts light like a prism. A faint
-        // spectrum rim and a slow rainbow sheen on every glass surface
-        // (mini player, tab bar, top bar). It sits on top of the real
-        // glass, so the glass still refracts what's behind it.
-        .modifier(PrismWarpGlass(shape: shape))
+        // Prism Warp is the glass itself: iOS 26 glassEffect does real
+        // refraction (the background warps through it, rainbow at the
+        // rim from the bend). No painted rainbow overlay on top -- an
+        // overlay both fakes the effect and eats touches (it covered
+        // the tab bar, so Home/Discover/Search/Library/You stopped
+        // tapping). The glass is clear; the system does the prism.
     }
 
     func screenBackground() -> some View {
@@ -250,6 +251,12 @@ struct TrackRow: View {
                 .accessibilityLabel("More options")
             }
         }
+        // The whole row -- art, name, the empty middle, the heart and
+        // the '...' -- answers a press-and-hold. Without a content
+        // shape the Spacer and the gaps between the trailing buttons
+        // were not hittable, so the menu only opened on the art-to-name
+        // stretch and nowhere else on the line.
+        .contentShape(Rectangle())
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 Player.shared.addToQueue(track)

@@ -102,6 +102,20 @@ struct NowPlayingView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Playback speed")
                     }
+                    // Like: back in the title row, below the speed menu.
+                    if let track {
+                        Button {
+                            Haptics.medium()
+                            Task { await library.toggleLike(track) }
+                        } label: {
+                            WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 22)
+                                .foregroundStyle(library.isLiked(track) ? .white : Color.white.opacity(0.55))
+                                .frame(width: 44, height: 44)
+                                .heartPop(library.isLiked(track))
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityLabel("Like")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 16)
@@ -296,27 +310,12 @@ struct NowPlayingView: View {
             HStack {
                 Text(TrackRow.clock(value))
                 Spacer()
-                // The like and the download status live here now, between
-                // the two times, instead of beside the title.
-                HStack(spacing: 10) {
-                    if let track {
-                        Button {
-                            Haptics.medium()
-                            Task { await library.toggleLike(track) }
-                        } label: {
-                            WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 18)
-                                .foregroundStyle(library.isLiked(track) ? .white : Color.white.opacity(0.55))
-                                .frame(width: 30, height: 30)
-                                .heartPop(library.isLiked(track))
-                        }
-                        .buttonStyle(PressScale())
-                        .accessibilityLabel("Like")
-                    }
-                    if let progress = downloadProgress {
-                        Text("Downloading… \(Int(progress * 100))%")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.75))
-                    }
+                // The download status lives here, between the two times.
+                // The like is back in the title row, where it belongs.
+                if let progress = downloadProgress {
+                    Text("Downloading… \(Int(progress * 100))%")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.75))
                 }
                 Spacer()
                 Text(TrackRow.clock(total))

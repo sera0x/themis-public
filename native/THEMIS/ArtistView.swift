@@ -171,10 +171,14 @@ struct ArtistView: View {
                     }
                 }
             }
-            .padding(.bottom, 160)
+            .padding(.bottom, 220)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
+        // Full-screen hero: the art runs under the status bar and the
+        // nav bar (whose background is already hidden), so there is no
+        // dark strip across the top.
+        .ignoresSafeArea(edges: .top)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -241,6 +245,9 @@ struct ArtistView: View {
             // button for artists). Info sits at the row's leading edge
             // now, with Follow beside it and play on the right.
             // Shuffle + Make Playlist stay, as a quieter row below.
+            // Info on the left, play CENTERED, Follow on the right as
+            // a WHITE capsule (white bg, black text) to match the play
+            // button. Two spacers centre the play button exactly.
             HStack(spacing: 16) {
                 // Info: the bio / origin / followers.
                 Button { showInfo = true } label: {
@@ -253,28 +260,8 @@ struct ArtistView: View {
                     .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PlainHit())
-                // Follow: the capsule button.
-                Button {
-                    Task {
-                        if let following = try? await API.shared.toggleFollow(name: name) {
-                            isFollowing = following
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isFollowing ? "checkmark" : "plus")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(isFollowing ? "Following" : "Follow")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(isFollowing ? Theme.dim : Theme.text)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Theme.surfaceHi, in: Capsule())
-                }
-                .buttonStyle(PlainHit())
                 Spacer()
-                // Play: the big white circle.
+                // Play: the big white circle, centred.
                 Button {
                     guard !tracks.isEmpty else { return }
                     player.play(tracks, startAt: 0)
@@ -291,6 +278,27 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
+                Spacer()
+                // Follow: white capsule on the right.
+                Button {
+                    Task {
+                        if let following = try? await API.shared.toggleFollow(name: name) {
+                            isFollowing = following
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isFollowing ? "checkmark" : "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(isFollowing ? "Following" : "Follow")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(isFollowing ? Color.black.opacity(0.6) : Color.black)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(PlainHit())
             }
             .padding(.horizontal, 18)
             .padding(.top, 20)
