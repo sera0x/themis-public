@@ -1452,12 +1452,28 @@ final class Player {
         } else {
             art = track.artURL(size: 320)?.absoluteString
         }
+        // Embed the cover itself so the widget never has to download
+        // an image: the extension evidently cannot pull one reliably,
+        // even from the THEMIS server. Small JPEG (q0.7) keeps the
+        // payload light. Capture lastArtwork before the detached task
+        // (it cannot touch self); else fetch the art URL once here in
+        // the app, where networking works.
+        let embeddedArt = lastArtwork
         Task.detached(priority: .background) {
             guard let url = URL(string: "https://162-35-186-116.sslip.io/nowplaying") else { return }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.timeoutInterval = 8
+            var artB64: String?
+            if let img = embeddedArt, let data = img.jpegData(compressionQuality: 0.7) {
+                artB64 = data.base64EncodedString()
+            } else if let artURL = URL(string: art ?? ""),
+                      let (data, _) = try? await URLSession.shared.data(from: artURL),
+                      let img = UIImage(data: data),
+                      let jpeg = img.jpegData(compressionQuality: 0.7) {
+                artB64 = jpeg.base64EncodedString()
+            }
             let body: [String: Any] = [
                 "device_id": deviceId,
                 "title": track.title,
@@ -1467,6 +1483,7 @@ final class Player {
                 "position": position,
                 "duration": duration,
                 "artwork": art as Any,
+                "artwork_b64": artB64 as Any,
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             _ = try? await URLSession.shared.data(for: req)

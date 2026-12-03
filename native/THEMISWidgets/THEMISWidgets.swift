@@ -57,7 +57,13 @@ struct NowPlayingProvider: TimelineProvider {
             duration: (json["duration"] as? Double) ?? 0,
             updatedAt: Date())
         var image: UIImage?
-        if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr) {
+        // The cover rides inside the payload now: decode it straight
+        // out of the JSON, no download. URL fetch is only a fallback.
+        if let b64 = json["artwork_b64"] as? String,
+           let data = Data(base64Encoded: b64),
+           let img = UIImage(data: data) {
+            image = img
+        } else if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr) {
             // Try the reported art first. The app reports the THEMIS
             // server /artwork URL (the widget reaches the server but
             // not YouTube's CDN reliably). If that fails, fall back to
