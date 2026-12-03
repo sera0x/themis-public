@@ -313,12 +313,30 @@ enum RecapPeriod: Int, CaseIterable, Identifiable {
 
 struct RecapView: View {
     @State private var wrapped: WrappedPayload?
+    @State private var loading = false
+    @State private var loadFailed = false
     @State private var period: RecapPeriod = .today
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
 
     init(wrapped: WrappedPayload?) {
         _wrapped = State(initialValue: wrapped)
+    }
+
+    /// Fetch the Recap for the current period. A failed fetch leaves
+    /// `wrapped` untouched (so a previous period's data stays visible)
+    /// and surfaces a retry instead of the "No plays yet" empty state,
+    /// which wrongly implies the user has never listened.
+    private func loadRecap() async {
+        loading = true
+        loadFailed = false
+        do {
+            let fresh = try await API.shared.wrapped(days: period.rawValue)
+            wrapped = fresh
+        } catch {
+            loadFailed = true
+        }
+        loading = false
     }
 
     var body: some View {
@@ -337,9 +355,7 @@ struct RecapView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
                     .task(id: period) {
-                        if let fresh = try? await API.shared.wrapped(days: period.rawValue) {
-                            wrapped = fresh
-                        }
+                        await loadRecap()
                     }
                     if let wrapped {
                         VStack(alignment: .leading, spacing: 4) {
@@ -498,6 +514,31 @@ struct RecapView: View {
                                 .buttonStyle(PlainHit())
                             }
                         }
+                    } else if loading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(.white)
+                            Text("Loading your Recap…")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .padding(18)
+                    } else if loadFailed {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Couldn’t load your Recap — check your connection and try again.")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                            Button("Try again") {
+                                Task { await loadRecap() }
+                            }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Theme.surfaceHi, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(18)
                     } else {
                         Text("No plays yet — listen a little and your Recap will build itself.")
                             .font(.system(size: 15))

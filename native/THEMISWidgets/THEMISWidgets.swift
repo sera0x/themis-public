@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import UIKit
 
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
@@ -25,11 +26,42 @@ struct NowPlayingProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        let current = entry()
-        // While a track plays, redraw once a minute so the progress line and
-        // the elapsed clock keep moving; a paused widget can wait much longer.
-        let refresh = Date().addingTimeInterval(current.snapshot?.isPlaying == true ? 60 : 900)
-        completion(Timeline(entries: [current], policy: .after(refresh)))
+        // The App Group snapshot is empty on the free signing profile
+        // (no App Groups entitlement), so fetch the live now-playing
+        // state from the server first and fall back to the snapshot.
+        Task {
+            let current = await serverEntry() ?? entry()
+            let refresh = Date().addingTimeInterval(current.snapshot?.isPlaying == true ? 60 : 900)
+            completion(Timeline(entries: [current], policy: .after(refresh)))
+        }
+    }
+
+    /// Fetch the now-playing state the app reported to the server.
+    /// Returns nil when the server has nothing (or the fetch fails),
+    /// so the caller falls back to the App Group snapshot.
+    private func serverEntry() async -> NowPlayingEntry? {
+        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
+              let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/nowplaying?device=\(deviceId)") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["playing"] as? Bool == true,
+              let title = json["title"] as? String, !title.isEmpty else { return nil }
+        let snapshot = NowPlayingSnapshot(
+            title: title,
+            artist: json["artist"] as? String ?? "",
+            album: json["album"] as? String,
+            isPlaying: json["is_playing"] as? Bool ?? true,
+            position: (json["position"] as? Double) ?? 0,
+            duration: (json["duration"] as? Double) ?? 0,
+            updatedAt: Date())
+        var image: UIImage?
+        if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr),
+           let (imgData, _) = try? await URLSession.shared.data(from: artURL) {
+            image = UIImage(data: imgData)
+        }
+        return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
     }
 
     private func entry() -> NowPlayingEntry {

@@ -4,6 +4,12 @@ import UIKit
 /// The one contract between the app and its widgets. Both targets compile this
 /// file: the player writes a small snapshot (and the current cover) into the
 /// shared App Group, the widget timeline reads it.
+/// The THEMIS server, shared by the app and the widget. The widget
+/// target cannot see API.swift, so the base URL lives here.
+enum ThemisServer {
+    static let baseURL = URL(string: "https://162-35-186-116.sslip.io")!
+}
+
 enum ThemisGroup {
     static let identifier = "group.app.themis.player"
     static let snapshotKey = "themis.nowplaying"

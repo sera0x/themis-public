@@ -1425,10 +1425,44 @@ final class Player {
         NowPlayingStore.publish(title: track.title, artist: track.artist,
                                 album: track.album, isPlaying: isPlaying,
                                 position: position, duration: duration)
+        // The widget cannot read the App Group (the free signing profile
+        // has no App Groups), so report the now-playing state to the
+        // server; the widget fetches it from there instead.
+        reportNowPlayingToServer(track: track, isPlaying: isPlaying,
+                                 position: position, duration: duration)
         if reloadWidget { WidgetCenter.shared.reloadAllTimelines() }
     }
 
-    private func loadArtwork(for track: Track) {
+    /// Fire-and-forget: tell the server what is playing so the home
+    /// screen widget (which cannot read the App Group) can show it.
+    /// Keyed by the device's identifierForVendor, which is the same
+    /// value the widget extension sees, so no sign-in is needed.
+    private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
+                                          position: Double, duration: Double) {
+        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
+        let art = track.artURL(size: 640)?.absoluteString
+        Task.detached(priority: .background) {
+            guard let url = URL(string: "https://162-35-186-116.sslip.io/nowplaying") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.timeoutInterval = 8
+            let body: [String: Any] = [
+                "device_id": deviceId,
+                "title": track.title,
+                "artist": track.artist,
+                "album": track.album as Any,
+                "is_playing": isPlaying,
+                "position": position,
+                "duration": duration,
+                "artwork": art as Any,
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    func loadArtwork(for track: Track) {
         artworkToken += 1
         let token = artworkToken
         Task { [weak self] in
