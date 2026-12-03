@@ -34,6 +34,20 @@ struct SearchView: View {
                             .padding(.top, 4)
                     } else if let error {
                         ErrorNote(message: error) { run(nav.query) }
+                    } else if results.isEmpty, !nav.query.isEmpty {
+                        // A finished search with no hits must say so.
+                        // Showing the generic empty state here made it
+                        // look like the search never ran at all.
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("No results for “\(nav.query)”")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Text("Check the spelling, or try an artist or a song title.")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
                     } else if results.isEmpty {
                         emptyState
                     } else {
@@ -179,7 +193,22 @@ struct SearchView: View {
                         }
                     }
                 }
-                if !genres.isEmpty {
+                if genres.isEmpty {
+                    Button {
+                        Task { await loadGenres() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Browse genres")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("Tap to load")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("Browse genres")
@@ -264,7 +293,16 @@ struct SearchView: View {
 
     private func loadGenres() async {
         guard genres.isEmpty else { return }
-        if let items = try? await API.shared.genres() { genres = items }
+        // The genre grid is the whole "Browse genres" destination, so a
+        // single failed fetch on 3G must not leave the page empty for
+        // the rest of the session. Retry a few times before giving up.
+        for attempt in 0..<3 {
+            if let items = try? await API.shared.genres(), !items.isEmpty {
+                genres = items
+                break
+            }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
+        }
         await loadRecentTracks()
     }
 
@@ -390,6 +428,7 @@ struct GenreRoute: Hashable {
 /// real page of songs to play — not a text search for the genre word.
 struct GenreStationView: View {
     let genre: String
+    @Environment(\.dismiss) private var dismiss
     @State private var player = Player.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
@@ -404,7 +443,14 @@ struct GenreStationView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 12) {
+                    Button { dismiss() } label: {
+                        WebIcon(name: .chevron_back, size: 22)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.surface, in: Circle())
+                    }
+                    .buttonStyle(.plain)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title)
                             .font(.system(size: 28, weight: .bold))

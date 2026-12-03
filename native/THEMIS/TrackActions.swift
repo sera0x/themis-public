@@ -175,6 +175,9 @@ struct TrackActionSheet: View {
                         }
                     } else {
                         row(.download_outline, "Download", "keep offline") {
+                            // The toast renders behind this sheet, so
+                            // dismiss first or the user never sees it.
+                            dismiss()
                             downloads.download(track)
                             notice = "Downloading."
                             ToastCenter.shared.show("Downloading…")
