@@ -253,13 +253,9 @@ struct MiniPlayer: View {
                 }
             }
             Spacer(minLength: 0)
-            Button { Haptics.light(); player.previous() } label: {
-                WebIcon(name: .prev24, size: 20)
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Previous track")
+            // Stripped to play/pause only: artwork + title/artist + one
+            // button. Prev/next live on the swipe (left/right on the bar)
+            // and in the full player, not as buttons here.
             Button { Haptics.light(); player.toggle() } label: {
                 WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
@@ -267,13 +263,6 @@ struct MiniPlayer: View {
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Play or pause")
-            Button { Haptics.light(); player.next() } label: {
-                WebIcon(name: .next24, size: 20)
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Next track")
         }
         .padding(.horizontal, 12)
         .frame(height: 56)

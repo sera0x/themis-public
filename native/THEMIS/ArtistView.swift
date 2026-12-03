@@ -663,7 +663,7 @@ struct ReleaseView: View {
                             Task { await LibraryState.shared.setLikedAll(songs, to: !allSongsLiked) }
                         } label: {
                             WebIcon(name: allSongsLiked ? .heart : .heart_outline, size: 18)
-                                .foregroundStyle(allSongsLiked ? Color.red : .white)
+                                .foregroundStyle(allSongsLiked ? .white : .white.opacity(0.55))
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surfaceHi, in: Circle())
                         }

@@ -190,6 +190,10 @@ final class Player {
     /// _advancedFor). Without it the 0.25s clock and the end notification
     /// can both fire for the same ending and skip tracks into silence.
     private var advancingFor: String?
+    /// The track the user explicitly skipped FROM with Next/Previous.
+    /// Set synchronously by next()/previous(); advanceAfterEnd's
+    /// repeat-one branch refuses to replay it. See that branch.
+    private var skippedTrackId: String?
     /// Last static artwork, re-applied on every publish so a later publish
     /// can never lose the lock-screen cover.
     private var lastArtwork: UIImage?
@@ -597,6 +601,10 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
+        // Repeat-one must never override an explicit Next: remember the
+        // track being skipped from, so a late end notification for it
+        // cannot replay it (see advanceAfterEnd).
+        skippedTrackId = current?.id
         // A skip is a signal too: under 30s (or under half the track) counts
         // as an early skip, which the server's artist penalties use.
         if let t = current, position > 3, position < 30 || position < duration * 0.5 {
@@ -645,6 +653,8 @@ final class Player {
             seek(0)
             return
         }
+        // Same as next(): an explicit Previous beats repeat-one.
+        skippedTrackId = current?.id
         index -= 1
         loadCurrent(autoplay: true)
     }
@@ -1149,6 +1159,17 @@ final class Player {
             return
         }
         if repeatMode == .one {
+            // An explicit Next/Previous away from the track that just
+            // ended beats repeat-one. The end notification can fire
+            // after the user already moved on -- the old item is still
+            // the player's current item while the next one resolves on
+            // slow 3G, so the identity checks pass and the old song
+            // replays. `skippedTrackId` is set synchronously by
+            // next()/previous(), so no async race can beat it.
+            if let ended = endedTrackId, ended == skippedTrackId {
+                skippedTrackId = nil
+                return
+            }
             // Only replay when the track that ended is still the one
             // playing. If the user tapped Next after the end fired, the
             // queue has already moved on: replaying here would restart

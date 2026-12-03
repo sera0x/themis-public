@@ -197,7 +197,7 @@ struct PlaylistView: View {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
                             WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 17)
-                                .foregroundStyle(allTracksLiked ? Color.red : .white)
+                                .foregroundStyle(allTracksLiked ? .white : .white.opacity(0.55))
                         }
                         .frame(width: 44, height: 44)
                     }
