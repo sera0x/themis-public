@@ -57,9 +57,23 @@ struct NowPlayingProvider: TimelineProvider {
             duration: (json["duration"] as? Double) ?? 0,
             updatedAt: Date())
         var image: UIImage?
-        if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr),
-           let (imgData, _) = try? await URLSession.shared.data(from: artURL) {
-            image = UIImage(data: imgData)
+        if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr) {
+            // Try the reported art first, then the other YouTube sizes
+            // (maxres does not exist for every video). One missing size
+            // must never leave the widget art blank.
+            let base = artURL.deletingLastPathComponent()
+            var candidates: [URL] = [artURL]
+            for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
+                let url = base.appendingPathComponent(size)
+                if url != artURL { candidates.append(url) }
+            }
+            for candidate in candidates {
+                guard let (imgData, resp) = try? await URLSession.shared.data(from: candidate),
+                      (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let img = UIImage(data: imgData) else { continue }
+                image = img
+                break
+            }
         }
         return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
     }

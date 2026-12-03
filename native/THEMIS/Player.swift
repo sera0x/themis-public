@@ -1440,7 +1440,9 @@ final class Player {
     private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
                                           position: Double, duration: Double) {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
-        let art = track.artURL(size: 640)?.absoluteString
+        // Small art for the widget: mqdefault is tiny (fast on 3G)
+        // and exists for every video, unlike maxresdefault.
+        let art = track.artURL(size: 320)?.absoluteString
         Task.detached(priority: .background) {
             guard let url = URL(string: "https://162-35-186-116.sslip.io/nowplaying") else { return }
             var req = URLRequest(url: url)
