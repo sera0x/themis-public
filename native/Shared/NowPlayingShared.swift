@@ -16,13 +16,17 @@ enum ThemisServer {
 /// a keychain access group needs none -- the profile already grants
 /// 'A9HAF6NT6S.*'. The app writes the now-playing snapshot here on
 /// every publish; the widget reads it in getTimeline. No network, no
-/// DNS, no device id, no WidgetKit budget burn. Payload is ~500 bytes;
-/// the artwork itself is never stored here (the widget fetches the small
-/// server /artwork image by video id instead).
+/// DNS, no device id, no WidgetKit budget burn. The snapshot is
+/// ~500 bytes. The cover is stored here too, as a separate small JPEG
+/// (~320px, q0.7, ~20-30KB): the widget reads it locally instead of
+/// fetching the server /artwork URL over 3G, which is why the artwork
+/// kept coming back blank while Apple Music and Spotify showed theirs.
 enum ThemisKeychain {
     static let accessGroup = "A9HAF6NT6S.com.cd-rail.zhct"
     static let service = "app.themis.player.nowplaying"
     static let account = "nowplaying"
+    static let artworkService = "app.themis.player.nowplaying.artwork"
+    static let artworkAccount = "artwork"
 
     static func save(_ data: Data) {
         let query: [String: Any] = [
@@ -60,6 +64,50 @@ enum ThemisKeychain {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    /// The cover JPEG for the widget, stored as its own keychain item
+    /// so the snapshot JSON stays small. Same access group, so the
+    /// widget extension reads it with no entitlement change.
+    static func saveArtwork(_ data: Data) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: artworkService,
+            kSecAttrAccount as String: artworkAccount,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        let attrs: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+
+    static func loadArtwork() -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: artworkService,
+            kSecAttrAccount as String: artworkAccount,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    static func clearArtwork() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: artworkService,
+            kSecAttrAccount as String: artworkAccount,
             kSecAttrAccessGroup as String: accessGroup,
         ]
         SecItemDelete(query as CFDictionary)
@@ -148,6 +196,22 @@ struct NowPlayingSnapshot: Codable, Equatable {
     }
 }
 
+extension UIImage {
+    /// Scale down so the longest side is `maxSide`, keeping aspect.
+    /// The widget only shows 104pt art; a 320px JPEG keeps the keychain
+    /// item small (~20-30KB) and the decode instant.
+    func resized(to maxSide: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxSide, longest > 0 else { return self }
+        let scale = maxSide / longest
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        UIGraphicsBeginImageContextWithOptions(newSize, false, 1)
+        defer { UIGraphicsEndImageContext() }
+        draw(in: CGRect(origin: .zero, size: newSize))
+        return UIGraphicsGetImageFromCurrentImageContext() ?? self
+    }
+}
+
 /// Writes the snapshot and the cover file. Kept separate from the player so the
 /// widget target can compile without AVFoundation.
 enum NowPlayingStore {
@@ -164,6 +228,13 @@ enum NowPlayingStore {
         guard let url = ThemisGroup.artworkURL,
               let data = image.jpegData(compressionQuality: 0.82) else { return }
         try? data.write(to: url, options: .atomic)
+        // The widget's copy: a small JPEG in the keychain, so the widget
+        // never has to fetch the cover over the network. 320px is more
+        // than the 104pt widget art needs.
+        let small = image.resized(to: 320)
+        if let smallData = small.jpegData(compressionQuality: 0.7) {
+            ThemisKeychain.saveArtwork(smallData)
+        }
     }
 
     static func clear() {

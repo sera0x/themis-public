@@ -33,11 +33,6 @@ struct NowPlayingView: View {
 
     private var track: Track? { player.current }
 
-    /// The accent: fixed peach, unless "Follow artwork colours" is on,
-    /// in which case it comes from the current cover's wash colour.
-    private var accent: Color {
-        player.followArtworkColors ? (wash ?? Theme.accent) : Theme.accent
-    }
 
     var body: some View {
         ZStack {
@@ -111,7 +106,7 @@ struct NowPlayingView: View {
                             if let track = track { Task { await library.toggleLike(track) } }
                         } label: {
                             WebIcon(name: track.map { library.isLiked($0) } == true ? .heart : .heart_outline, size: 26)
-                                .foregroundStyle(track.map { library.isLiked($0) } == true ? accent : Color.white.opacity(0.62))
+                                .foregroundStyle(track.map { library.isLiked($0) } == true ? .white : Color.white.opacity(0.62))
                                 .frame(width: 44, height: 44)
                                 .heartPop(track.map { library.isLiked($0) } == true)
                         }
@@ -315,8 +310,8 @@ struct NowPlayingView: View {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .shuffle24, size: 26)
-                        .foregroundStyle(player.isShuffled ? accent : .white)
-                    if player.isShuffled { Circle().fill(accent).frame(width: 4, height: 4).offset(y: 8) }
+                        .foregroundStyle(.white)
+                    if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
                 }
                 .frame(width: 46, height: 46)
             }
@@ -351,11 +346,11 @@ struct NowPlayingView: View {
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .repeat24, size: 26)
-                        .foregroundStyle(player.repeatMode == .off ? .white : accent)
+                        .foregroundStyle(.white)
                     if player.repeatMode == .one {
-                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(accent).offset(y: 8)
+                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.white).offset(y: 8)
                     } else if player.repeatMode == .all {
-                        Circle().fill(accent).frame(width: 4, height: 4).offset(y: 8)
+                        Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8)
                     }
                 }
                 .frame(width: 46, height: 46)
@@ -371,7 +366,7 @@ struct NowPlayingView: View {
         HStack {
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
                 WebIcon(name: .lyrics24, size: 26)
-                    .foregroundStyle(showLyrics ? accent : .white)
+                    .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
             }

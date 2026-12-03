@@ -61,7 +61,16 @@ struct NowPlayingProvider: TimelineProvider {
     /// decoded in the extension, and never the YouTube CDN directly.
     private func keychainEntry(snapshot: NowPlayingSnapshot) async -> NowPlayingEntry {
         var image: UIImage?
-        if let vid = snapshot.videoId, !vid.isEmpty,
+        // The cover the app wrote into the keychain with the snapshot:
+        // local, instant, no network. This is the first source now --
+        // fetching the server /artwork URL over 3G is what left the
+        // widget with a blank square while Apple Music and Spotify
+        // showed their covers.
+        if let data = ThemisKeychain.loadArtwork(), let img = UIImage(data: data) {
+            image = img
+        }
+        // Fallback: the small server /artwork image by video id.
+        if image == nil, let vid = snapshot.videoId, !vid.isEmpty,
            let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/artwork?video_id=\(vid)&size=320") {
             var req = URLRequest(url: url)
             req.timeoutInterval = 8
@@ -186,8 +195,17 @@ struct NowPlayingWidgetView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
-                progressBar
-                    .padding(.top, 2)
+                HStack(spacing: 8) {
+                    progressBar
+                    Link(destination: URL(string: "themis://toggle-play")!) {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(width: 26, height: 26)
+                            .background(.white, in: Circle())
+                    }
+                }
+                .padding(.top, 2)
             }
             .padding(12)
             .widgetURL(URL(string: "themis://nowplaying"))
@@ -228,6 +246,7 @@ struct NowPlayingWidgetView: View {
                 }
             }
             Spacer(minLength: 0)
+            playButton
         }
         .padding(14)
         .widgetURL(URL(string: "themis://nowplaying"))
@@ -262,6 +281,11 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            Link(destination: URL(string: "themis://toggle-play")!) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
         }
         .widgetURL(URL(string: "themis://nowplaying"))
     }
@@ -272,6 +296,20 @@ struct NowPlayingWidgetView: View {
     }
 
     // MARK: - Pieces
+
+    /// Play / pause. A Link, not an AppIntent: it opens THEMIS at
+    /// themis://toggle-play and the app toggles playback there (or
+    /// resumes the last track when nothing is loaded). The rest of
+    /// the widget opens the player on tap; this button acts instead.
+    private var playButton: some View {
+        Link(destination: URL(string: "themis://toggle-play")!) {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.black)
+                .frame(width: 44, height: 44)
+                .background(.white, in: Circle())
+        }
+    }
 
     @ViewBuilder private var artwork: some View {
         if let image = entry.artwork {

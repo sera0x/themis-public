@@ -107,7 +107,6 @@ final class ActionCenter {
 struct TrackActionSheet: View {
     let track: Track
 
-    @Environment(\.dismiss) private var dismiss
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
@@ -175,9 +174,11 @@ struct TrackActionSheet: View {
                         }
                     } else {
                         row(.download_outline, "Download", "keep offline") {
-                            // The toast renders behind this sheet, so
-                            // dismiss first or the user never sees it.
-                            dismiss()
+                            // This sheet is a custom overlay, not a system
+                            // sheet, so @Environment dismiss does nothing
+                            // and the sheet stayed up hiding the toast.
+                            // Close it by clearing the track, then toast.
+                            ActionCenter.shared.track = nil
                             downloads.download(track)
                             notice = "Downloading."
                             ToastCenter.shared.show("Downloading…")

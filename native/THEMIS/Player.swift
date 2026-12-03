@@ -43,9 +43,9 @@ final class Player {
     /// FlowMix: when a queue runs out, the next songs are picked to
     /// match the feel of what is playing (audio fingerprint + the
     /// listener's own session flow), instead of the regular radio.
-    /// On by default; a choice in Settings -> Playback.
+    /// Off by default; a choice in Settings -> Playback.
     var flowMixOn: Bool {
-        get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "themis.flowMix") }
     }
 
@@ -445,7 +445,7 @@ final class Player {
                    artist: artist, userId: Session.shared.userId,
                    exclude: self.queue.map { $0.id }),
                !radio.isEmpty {
-                self.isAutomixing = true
+                // Artist radio, not automixing: the pill stays for flow.
                 self.enqueueNext(radio)
                 return
             }
@@ -481,7 +481,7 @@ final class Player {
                artist: artist, userId: Session.shared.userId,
                exclude: queue.map { $0.id }),
            !radio.isEmpty {
-            isAutomixing = true
+            // Artist radio, not automixing: the pill stays for flow.
             enqueueNext(radio)
             return
         }
@@ -500,6 +500,17 @@ final class Player {
 
     func toggle() {
         isPlaying ? pause() : resume()
+    }
+
+    /// Widget play button: toggle the current track, or resume the last
+    /// played track when nothing is loaded (so the button works even
+    /// after a force-close).
+    func toggleOrResumeLast() {
+        if current != nil {
+            toggle()
+        } else {
+            restoreLastPlayed()
+        }
     }
 
     func pause() {

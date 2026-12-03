@@ -109,6 +109,9 @@ struct MainTabs: View {
 
             // The confirmation toast: "Added to X", "Downloaded", ...
             // It sits above the tab bar so it is seen after the sheet closes.
+            // zIndex 10 puts it above the full player (zIndex 5) and the
+            // action sheet: a download started from the player must still
+            // show its "Downloading…" popup.
             if let message = ToastCenter.shared.message {
                 Text(message)
                     .font(.system(size: 14, weight: .medium))
@@ -119,6 +122,7 @@ struct MainTabs: View {
                     .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
                     .padding(.bottom, 150)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(10)
             }
 
             // The action sheet is an overlay, not a system sheet, so a tap
@@ -184,6 +188,11 @@ struct MainTabs: View {
             let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "c" }?.value ?? ""
             switch url.host {
+            case "toggle-play":
+                // Widget play button: toggle (or resume the last track
+                // when nothing is loaded) and show the player.
+                player.toggleOrResumeLast()
+                showNowPlaying = true
             case "nowplaying":
                 showNowPlaying = true
             case "taste":
@@ -253,9 +262,16 @@ struct MiniPlayer: View {
                 }
             }
             Spacer(minLength: 0)
-            // Stripped to play/pause only: artwork + title/artist + one
-            // button. Prev/next live on the swipe (left/right on the bar)
-            // and in the full player, not as buttons here.
+            // Prev / play / next. The swipe (left/right on the bar) still
+            // changes the track too, but the buttons are back: the user
+            // asked for them.
+            Button { Haptics.light(); player.previous() } label: {
+                WebIcon(name: .prev24, size: 20)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 44)
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityLabel("Previous")
             Button { Haptics.light(); player.toggle() } label: {
                 WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
@@ -263,6 +279,13 @@ struct MiniPlayer: View {
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Play or pause")
+            Button { Haptics.light(); player.next() } label: {
+                WebIcon(name: .play_forward, size: 20)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 44)
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityLabel("Next")
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
