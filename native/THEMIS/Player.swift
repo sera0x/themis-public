@@ -844,9 +844,8 @@ final class Player {
             if preferProxy, let proxy = serverURL {
                 setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else if let cached = prefetchedURLs[videoId] {
-            // A URL resolved ahead of time (dur-30 prefetch) starts at
-            // once -- no on-device resolve gap between tracks.
-            if let cached = prefetchedURLs[videoId] {
+                // A URL resolved ahead of time (dur-30 prefetch) starts at
+                // once -- no on-device resolve gap between tracks.
                 prefetchedURLs.removeValue(forKey: videoId)
                 setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
             } else {
