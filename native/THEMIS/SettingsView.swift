@@ -280,6 +280,14 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
+                toggleRow(icon: .sparkles_outline, title: "Prism warp",
+                          subtitle: "The cover refracts like light through a prism, drifting slowly",
+                          isOn: Binding(get: { PrismWarp.isOn }, set: { PrismWarp.isOn = $0 }))
+                divider
+                toggleRow(icon: .play, title: "Live Activity",
+                          subtitle: "What's playing stays live on the Lock Screen",
+                          isOn: Binding(get: { LiveActivityManager.isEnabled }, set: { LiveActivityManager.isEnabled = $0 }))
+                divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))

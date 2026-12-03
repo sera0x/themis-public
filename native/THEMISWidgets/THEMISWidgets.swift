@@ -1,6 +1,7 @@
 import WidgetKit
 import SwiftUI
 import UIKit
+import ActivityKit
 
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
@@ -375,9 +376,73 @@ struct THEMISNowPlayingWidget: Widget {
     }
 }
 
+/// The Live Activity: what's playing, live on the Lock Screen and
+/// the Dynamic Island. The app starts/updates it; this only renders it.
+/// The progress bar is computed from the last reported position plus the
+/// time since the update, so it keeps moving between updates.
+struct THEMISLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: ThemisLiveActivityAttributes.self) { context in
+            let state = context.state
+            let elapsed = state.isPlaying
+                ? state.position + Date().timeIntervalSince(state.updatedAt)
+                : state.position
+            let progress = state.duration > 0 ? min(1, max(0, elapsed / state.duration)) : 0
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 16, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                        Text(state.artist)
+                            .font(.system(size: 13))
+                            .opacity(0.7)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                ProgressView(value: progress)
+                    .tint(.white)
+            }
+            .padding(12)
+            .widgetURL(URL(string: "themis://nowplaying"))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Text(context.state.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Text(context.state.artist)
+                        .font(.system(size: 12))
+                        .opacity(0.7)
+                        .lineLimit(1)
+                }
+            } compactLeading: {
+                Image(systemName: "music.note")
+            } compactTrailing: {
+                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+            } minimal: {
+                Image(systemName: "music.note")
+            }
+            .widgetURL(URL(string: "themis://nowplaying"))
+            .keylineTint(.white)
+        }
+    }
+}
+
 @main
 struct THEMISWidgets: WidgetBundle {
     var body: some Widget {
         THEMISNowPlayingWidget()
+        THEMISLiveActivity()
     }
 }

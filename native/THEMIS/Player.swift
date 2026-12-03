@@ -1481,6 +1481,7 @@ final class Player {
                 lastWidgetTrackId = nil
                 WidgetCenter.shared.reloadAllTimelines()
             }
+            Task { @MainActor in LiveActivityManager.end() }
             return
         }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
@@ -1527,6 +1528,13 @@ final class Player {
             lastWidgetTrackId = track.id
             lastWidgetIsPlaying = isPlaying
             WidgetCenter.shared.reloadAllTimelines()
+        }
+        // Live Activity: the lock screen / Dynamic Island copy of what's
+        // playing. The manager throttles itself (track / play-pause change,
+        // plus at most once per 30s for progress).
+        Task { @MainActor in
+            LiveActivityManager.update(track: track, isPlaying: isPlaying,
+                                       position: position, duration: duration)
         }
     }
 

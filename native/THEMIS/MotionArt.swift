@@ -154,7 +154,13 @@ struct NowPlayingArtwork: View {
 
     var body: some View {
         ZStack {
-            HeroArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
+            // Prism Warp replaces the static cover when it is on and no
+            // animated cover is playing (the video already moves).
+            if PrismWarp.isOn && !showVideo {
+                PrismWarpArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
+            } else {
+                HeroArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
+            }
 
             if let cover, showVideo, !UIAccessibility.isReduceMotionEnabled {
                 MotionVideo(url: cover.hls)
