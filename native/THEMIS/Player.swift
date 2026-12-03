@@ -780,7 +780,12 @@ final class Player {
         }
     }
 
-    private func loadCurrent(autoplay: Bool) {
+    /// Load the current track. `preferProxy` skips the on-device
+    /// YouTube resolve and plays the server proxy URL straight away --
+    /// the server already has the audio cached from the last play, so
+    /// a reopened app resumes immediately instead of waiting on a
+    /// slow 3G resolve.
+    private func loadCurrent(autoplay: Bool, preferProxy: Bool = false) {
         cancelCrossfade()
         guard let track = current else { return }
         guard let videoId = track.videoId else {
@@ -833,6 +838,12 @@ final class Player {
             let quality = isDataSaver ? "low" : "high"
             let fallback = serverURL
             let trackId = track.id
+            // Reopen fast path: the server has this audio cached, so
+            // play it at once instead of waiting on the on-device
+            // YouTube resolve (slow on 3G).
+            if preferProxy, let proxy = serverURL {
+                setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            } else if let cached = prefetchedURLs[videoId] {
             // A URL resolved ahead of time (dur-30 prefetch) starts at
             // once -- no on-device resolve gap between tracks.
             if let cached = prefetchedURLs[videoId] {
@@ -986,7 +997,7 @@ final class Player {
         if savedPosition > 1 {
             pendingRestorePosition = savedPosition
         }
-        loadCurrent(autoplay: false)
+        loadCurrent(autoplay: true, preferProxy: true)
         publishNowPlaying(reloadWidget: true)
     }
 

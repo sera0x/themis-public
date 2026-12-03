@@ -232,6 +232,27 @@ struct TrackRow: View {
             }
             .tint(Theme.accent)
         }
+        // Long-press the row to open the '...' actions (queue, like,
+        // download, share) without tapping the small ellipsis.
+        .onLongPressGesture {
+            Haptics.light()
+            ActionCenter.shared.present(track)
+        }
+        // Swipe right to add to queue. swipeActions only fires inside
+        // a List, and every screen here is a ScrollView, so the swipe
+        // has to be a gesture: simultaneous with the ScrollView so
+        // vertical scrolling is untouched, and it only fires on a
+        // clearly horizontal rightward swipe.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    if value.translation.width > 80,
+                       abs(value.translation.height) < 50 {
+                        Player.shared.addToQueue(track)
+                        ToastCenter.shared.show("Added to queue.")
+                    }
+                }
+        )
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
                 // A track with no video id used to do nothing at all

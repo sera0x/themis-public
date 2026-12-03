@@ -36,21 +36,11 @@ struct DiscoverView: View {
                             player.play(dailyMix)
                         } label: {
                             ZStack(alignment: .bottomLeading) {
-                                let hero = Array(dailyMix.prefix(4))
-                                VStack(spacing: 0) {
-                                    HStack(spacing: 0) {
-                                        Artwork(url: hero[safe: 0]?.artURL(size: 640))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        Artwork(url: hero[safe: 1]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    }
-                                    HStack(spacing: 0) {
-                                        Artwork(url: hero[safe: 2]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        Artwork(url: hero[safe: 3]?.artURL(size: 640) ?? hero[safe: 1]?.artURL(size: 640) ?? hero[safe: 0]?.artURL(size: 640))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    }
-                                }
+                                // One full-bleed cover, not a 2x2 collage:
+                                // square covers stretched into a wide card
+                                // came out out of proportion.
+                                Artwork(url: dailyMix.first?.artURL(size: 1280))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                                 HStack(alignment: .bottom, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -98,7 +88,8 @@ struct DiscoverView: View {
                                             nav.tab = .search
                                             nav.searchPath.append(GenreRoute(genre: item.genre))
                                         } label: {
-                                            Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
+                                            Artwork(url: API.hiResThumb(item.covers.first ?? item.cover),
+                                                    fallbacks: [(item.covers.first ?? item.cover).flatMap(URL.init(string:))])
                                                 .frame(width: 150, height: 108)
                                                 .overlay(
                                                     LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)

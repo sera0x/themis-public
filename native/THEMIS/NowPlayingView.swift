@@ -99,7 +99,7 @@ struct NowPlayingView: View {
                             Text("\(String(format: "%g", player.playbackRate))x")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.85))
-                                .frame(width: 44, height: 28)
+                                .frame(width: 44, height: 44)
                                 .background(Color.white.opacity(0.14))
                                 .clipShape(Capsule())
                                 .contentShape(Rectangle())

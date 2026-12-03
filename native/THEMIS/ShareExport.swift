@@ -212,29 +212,20 @@ final class ShareCenter: ObservableObject {
 
     /// The document controller must be held strongly while it is on
     /// screen, or it is deallocated and the menu vanishes.
-    private var whatsappController: UIDocumentInteractionController?
-
-    /// Hand the card image to WhatsApp directly (no system share menu).
-    /// The pasteboard route (net.whatsapp.image + whatsapp://app) only
-    /// opens WhatsApp to the chats list — it never opens the forward
-    /// screen, so the image never gets attached. The documented route
-    /// is a file + UIDocumentInteractionController with the
-    /// net.whatsapp.image UTI, which opens WhatsApp straight to its
-    /// contact picker with the image attached.
+    /// Hand the card image to WhatsApp through the system share sheet.
+    /// The UIDocumentInteractionController route (net.whatsapp.image UTI)
+    /// showed a sheet, but tapping WhatsApp in it did nothing -- the
+    /// handoff never reached WhatsApp. The system share sheet with the
+    /// image is how Photos hands an image to WhatsApp: tapping WhatsApp
+    /// opens WhatsApp to its contact picker with the image attached.
     func shareToWhatsApp() {
-        guard let image = preview?.image,
-              let data = image.jpegData(compressionQuality: 0.92) else { return }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("themis-card.jpg")
-        do { try data.write(to: url) } catch { return }
-        let controller = UIDocumentInteractionController(url: url)
-        controller.uti = "net.whatsapp.image"
-        whatsappController = controller
-        guard let vc = topViewController(),
-              controller.presentOpenInMenu(from: vc.view.bounds, in: vc.view, animated: true) else {
-            notice = "WhatsApp is not installed."
-            return
-        }
+        guard let image = preview?.image else { return }
+        guard let vc = topViewController() else { return }
+        let sheet = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = vc.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+        vc.present(sheet, animated: true)
     }
 
 

@@ -236,7 +236,32 @@ struct ArtistView: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
 
-            // ACTION ROW — iOS 27: info, a big circular play button, star.
+            // FOLLOW — the capsule button, not a star. THEMIS uses a heart
+            // for like and a Follow button for artists; the star is Apple
+            // Music's glyph, not ours.
+            Button {
+                Task {
+                    if let following = try? await API.shared.toggleFollow(name: name) {
+                        isFollowing = following
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isFollowing ? "checkmark" : "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(isFollowing ? "Following" : "Follow")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(isFollowing ? Theme.dim : Theme.text)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Theme.surfaceHi, in: Capsule())
+            }
+            .buttonStyle(PlainHit())
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+
+            // ACTION ROW — iOS 27: info, a big circular play button.
             // Centred, like the screenshot. The star is Follow (filled
             // when following). Shuffle + Make Playlist stay, as a quieter
             // row below, so nothing the old header did is lost.
@@ -270,24 +295,6 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
-                // Star: Follow / Following. (WebIcon has no star, so this
-                // one is SF Symbols, like the TrackRow heart.)
-                Button {
-                    Task {
-                        if let following = try? await API.shared.toggleFollow(name: name) {
-                            isFollowing = following
-                        }
-                    }
-                } label: {
-                    ZStack {
-                        Circle().fill(Theme.surfaceHi)
-                        Image(systemName: isFollowing ? "star.fill" : "star")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(isFollowing ? Color.white : Theme.dim)
-                    }
-                    .frame(width: 44, height: 44)
-                }
-                .buttonStyle(PlainHit())
                 Spacer()
             }
             .padding(.top, 20)

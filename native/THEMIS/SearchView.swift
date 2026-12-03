@@ -201,7 +201,8 @@ struct SearchView: View {
                                     // a ZStack child): the old ZStack let the
                                     // label sit below the card's bottom edge,
                                     // so genre names were clipped in half.
-                                    Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
+                                    Artwork(url: API.hiResThumb(item.covers.first ?? item.cover),
+                                                    fallbacks: [(item.covers.first ?? item.cover).flatMap(URL.init(string:))])
                                         .frame(height: 108)
                                         .overlay(
                                             LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)

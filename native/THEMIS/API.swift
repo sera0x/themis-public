@@ -70,6 +70,17 @@ final class API: @unchecked Sendable {
 
     // MARK: - URLs
 
+    /// Upgrade a YouTube thumbnail URL to the highest resolution.
+    /// Genre covers come back as mqdefault (320x180); maxres is 1280x720.
+    /// Returns the original URL unchanged when it is not a YouTube thumb.
+    static func hiResThumb(_ urlString: String?) -> URL? {
+        guard let urlString else { return nil }
+        let hi = urlString
+            .replacingOccurrences(of: "mqdefault.jpg", with: "maxresdefault.jpg")
+            .replacingOccurrences(of: "hqdefault.jpg", with: "maxresdefault.jpg")
+        return URL(string: hi)
+    }
+
     nonisolated static func artURL(videoId: String, size: Int) -> URL? {
         // Web loads the cover straight from the CDN -- no server round
         // trip, no PIL processing on the 1-CPU VPS. The frame crops it
