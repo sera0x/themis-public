@@ -71,8 +71,15 @@ final class Player {
 
     /// Accent follows the cover (the mod's): the player's accent colour
     /// comes from the current artwork instead of the fixed peach.
+    /// Follow the cover's colours in the player background. ON by
+    /// default (the artwork-led player); the user can turn it off in
+    /// Settings. A plain bool(forKey:) reads false when the key was
+    /// never set, so default to true until the user chooses.
     var followArtworkColors: Bool {
-        get { UserDefaults.standard.bool(forKey: "themis.followArtworkColors") }
+        get {
+            if UserDefaults.standard.object(forKey: "themis.followArtworkColors") == nil { return true }
+            return UserDefaults.standard.bool(forKey: "themis.followArtworkColors")
+        }
         set { UserDefaults.standard.set(newValue, forKey: "themis.followArtworkColors") }
     }
 

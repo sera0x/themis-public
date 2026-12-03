@@ -269,12 +269,27 @@ struct ProfileView: View {
     }
 }
 
+/// A small badge chip for a Replay milestone.
+private func milestoneChip(_ title: String, systemImage: String) -> some View {
+    HStack(spacing: 5) {
+        Image(systemName: systemImage)
+            .font(.system(size: 11, weight: .semibold))
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+    }
+    .foregroundStyle(Theme.text)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(Theme.surfaceHi, in: Capsule())
+}
+
 /// Wrapped-style recap, built from this listener's own plays.
 /// Daily / weekly / yearly roundups, Airbuds-style: the same Wrapped
 /// data, just a different window. The profile loads "today" by default.
 enum RecapPeriod: Int, CaseIterable, Identifiable {
     case today = 1
     case week = 7
+    case month = 30
     case year = 365
 
     var id: Int { rawValue }
@@ -282,6 +297,7 @@ enum RecapPeriod: Int, CaseIterable, Identifiable {
         switch self {
         case .today: return "Today"
         case .week: return "This Week"
+        case .month: return "This Month"
         case .year: return "This Year"
         }
     }
@@ -289,6 +305,7 @@ enum RecapPeriod: Int, CaseIterable, Identifiable {
         switch self {
         case .today: return "Your day in music"
         case .week: return "Your week in music"
+        case .month: return "Your month in music"
         case .year: return "Your year in music"
         }
     }
@@ -333,6 +350,20 @@ struct RecapView: View {
                                 .font(.system(size: 30, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text("\(wrapped.plays) plays · \(wrapped.minutes) minutes · \(wrapped.uniqueArtists) artists")
+                            // MILESTONES -- badges for the month/year, the
+                            // way Apple Music's Replay shows them. Only the
+                            // ones earned are shown.
+                            if wrapped.uniqueArtists >= 500 || wrapped.minutes >= 10000 {
+                                HStack(spacing: 8) {
+                                    if wrapped.uniqueArtists >= 500 {
+                                        milestoneChip("500 Artists Played", systemImage: "person.3.fill")
+                                    }
+                                    if wrapped.minutes >= 10000 {
+                                        milestoneChip("10,000 Minutes", systemImage: "clock.fill")
+                                    }
+                                }
+                                .padding(.top, 6)
+                            }
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.dim)
                             Button {
