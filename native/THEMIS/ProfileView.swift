@@ -350,6 +350,8 @@ struct RecapView: View {
                                 .font(.system(size: 30, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text("\(wrapped.plays) plays · \(wrapped.minutes) minutes · \(wrapped.uniqueArtists) artists")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.dim)
                             // MILESTONES -- badges for the month/year, the
                             // way Apple Music's Replay shows them. Only the
                             // ones earned are shown.
@@ -364,8 +366,6 @@ struct RecapView: View {
                                 }
                                 .padding(.top, 6)
                             }
-                                .font(.system(size: 14))
-                                .foregroundStyle(Theme.dim)
                             Button {
                                 // The share preview overlay lives under
                                 // this sheet, so dismiss first and render
