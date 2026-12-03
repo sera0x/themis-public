@@ -221,6 +221,11 @@ final class Player {
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
     /// track starts at once instead of paying an on-device resolve gap.
     private var prefetchedURLs: [String: (url: URL, headers: [String: String])] = [:]
+    /// The videoId whose AVPlayerItem is already sitting on the idle
+    /// player, buffering, from the dur-30 warm-up. beginCrossfade uses
+    /// it when it matches the next track instead of building a fresh
+    /// item with no buffer.
+    private var prebufferedVid: String?
     /// A volume the listener set by hand; the server loudness gain must not
     /// overwrite it mid-song.
     private var manualVolume: Float?
@@ -815,14 +820,39 @@ final class Player {
         let fade = crossfadeSeconds
         let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
-        if let direct {
-            let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
-            incoming.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-        } else if let proxy {
-            incoming.replaceCurrentItem(with: AVPlayerItem(url: proxy))
+        // The dur-30 warm-up already put this track's item on the idle
+        // player and let it buffer. Use it when it matches; only build
+        // a fresh item when the queue moved on (user skipped).
+        let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil
+        if !usePrebuffered {
+            if let direct {
+                let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
+                incoming.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            } else if let proxy {
+                incoming.replaceCurrentItem(with: AVPlayerItem(url: proxy))
+            }
+            prebufferedVid = nil
         }
-        incoming.play()
         crossfadeTask = Task { @MainActor in
+            // A fresh item has no buffer yet. Wait for it to be ready
+            // and likely to keep up (up to 4s) before playing, so it
+            // does not start on a sliver, play 1s, then go mute for
+            // 2-3s. A pre-buffered item is already there, so this
+            // returns at once.
+            if !usePrebuffered {
+                let deadline = Date().addingTimeInterval(4)
+                while Date() < deadline {
+                    if let item = incoming.currentItem,
+                       item.status == .readyToPlay,
+                       item.isPlaybackLikelyToKeepUp {
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    if Task.isCancelled { return }
+                }
+            }
+            if Task.isCancelled { return }
+            incoming.play()
             let steps = 20
             for i in 1...steps {
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
@@ -840,6 +870,7 @@ final class Player {
         crossfadeTask = nil
         guard isCrossfading else { return }
         isCrossfading = false
+        prebufferedVid = nil
         if let finished = current {
             API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
@@ -1515,6 +1546,23 @@ final class Player {
                             Task {
                                 if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                                    // Pre-buffer the next track on the idle
+                                    // player NOW (24s before the crossfade),
+                                    // so it has a real buffer by fade time
+                                    // instead of starting on a sliver and
+                                    // going mute for 2-3s. The player loads
+                                    // the item once it is set, even paused.
+                                    // Only when the idle player is actually
+                                    // idle (not mid-crossfade) and the queue
+                                    // has not moved on.
+                                    if !self.isCrossfading,
+                                       self.index + 1 < self.queue.count,
+                                       self.queue[self.index + 1].videoId == nid {
+                                        let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+                                        self.idlePlayer.volume = 0
+                                        self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                                        self.prebufferedVid = nid
+                                    }
                                 }
                             }
                         }
