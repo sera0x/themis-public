@@ -6,5 +6,9 @@
 	<array>
 		<string>group.app.themis.player</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>A9HAF6NT6S.com.cd-rail.zhct</string>
+	</array>
 </dict>
 </plist>

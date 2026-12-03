@@ -26,14 +26,55 @@ struct NowPlayingProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        // The App Group snapshot is empty on the free signing profile
-        // (no App Groups entitlement), so fetch the live now-playing
-        // state from the server first and fall back to the snapshot.
+        // Read the keychain first: it is local, synchronous, and needs no
+        // network, DNS, or device id -- the channel that actually works
+        // for a sideloaded app. The server is only a fallback, and the
+        // App Group snapshot after that. Never force-unwrap here: a
+        // crash or a timeout in getTimeline is what produced the pure
+        // white placeholder tile.
+        // Refresh discipline: WidgetKit gives ~40-70 timeline reloads a
+        // day. A 60s poll burned the whole budget in about an hour and
+        // iOS then froze the last snapshot. So the timeline refreshes at
+        // the track's expected end when playing (one reload per track at
+        // most), and once an hour when paused. The app calls
+        // reloadTimelines itself on a real track change / play-pause.
         Task {
-            let current = await serverEntry() ?? entry()
-            let refresh = Date().addingTimeInterval(current.snapshot?.isPlaying == true ? 60 : 900)
+            let current: NowPlayingEntry
+            if let snap = NowPlayingSnapshot.load() {
+                current = await keychainEntry(snapshot: snap)
+            } else {
+                current = await serverEntry() ?? entry()
+            }
+            let refresh: Date
+            if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
+                let remaining = max(30, snap.duration - snap.estimatedPosition)
+                refresh = Date().addingTimeInterval(remaining)
+            } else {
+                refresh = Date().addingTimeInterval(3600)
+            }
             completion(Timeline(entries: [current], policy: .after(refresh)))
         }
+    }
+
+    /// Build an entry from a keychain snapshot. The cover comes from the
+    /// server /artwork endpoint (small, fast) -- never a base64 blob
+    /// decoded in the extension, and never the YouTube CDN directly.
+    private func keychainEntry(snapshot: NowPlayingSnapshot) async -> NowPlayingEntry {
+        var image: UIImage?
+        if let vid = snapshot.videoId, !vid.isEmpty,
+           let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/artwork?video_id=\(vid)&size=320") {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 8
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let img = UIImage(data: data) {
+                image = img
+            }
+        }
+        if image == nil, let url = ThemisGroup.artworkURL {
+            image = UIImage(contentsOfFile: url.path)
+        }
+        return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
     }
 
     /// Fetch the now-playing state the app reported to the server.

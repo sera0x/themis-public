@@ -194,6 +194,12 @@ final class Player {
     /// Set synchronously by next()/previous(); advanceAfterEnd's
     /// repeat-one branch refuses to replay it. See that branch.
     private var skippedTrackId: String?
+    /// What the widget timeline was last reloaded for. WidgetKit gives
+    /// ~40-70 reloads a day; calling reloadAllTimelines on every
+    /// publishNowPlaying burned the budget in about an hour and iOS
+    /// then froze the last snapshot. Only a real change reloads it.
+    private var lastWidgetTrackId: String?
+    private var lastWidgetIsPlaying = false
     /// Last static artwork, re-applied on every publish so a later publish
     /// can never lose the lock-screen cover.
     private var lastArtwork: UIImage?
@@ -1440,7 +1446,10 @@ final class Player {
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             NowPlayingStore.clear()
-            WidgetCenter.shared.reloadAllTimelines()
+            if lastWidgetTrackId != nil {
+                lastWidgetTrackId = nil
+                WidgetCenter.shared.reloadAllTimelines()
+            }
             return
         }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
@@ -1476,13 +1485,18 @@ final class Player {
         }
         NowPlayingStore.publish(title: track.title, artist: track.artist,
                                 album: track.album, isPlaying: isPlaying,
-                                position: position, duration: duration)
+                                position: position, duration: duration,
+                                videoId: track.videoId)
         // The widget cannot read the App Group (the free signing profile
         // has no App Groups), so report the now-playing state to the
         // server; the widget fetches it from there instead.
         reportNowPlayingToServer(track: track, isPlaying: isPlaying,
                                  position: position, duration: duration)
-        if reloadWidget { WidgetCenter.shared.reloadAllTimelines() }
+        if reloadWidget, (track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying) {
+            lastWidgetTrackId = track.id
+            lastWidgetIsPlaying = isPlaying
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     /// Fire-and-forget: tell the server what is playing so the home

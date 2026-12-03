@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import UIKit
 
 /// The one contract between the app and its widgets. Both targets compile this
@@ -8,6 +9,61 @@ import UIKit
 /// target cannot see API.swift, so the base URL lives here.
 enum ThemisServer {
     static let baseURL = URL(string: "https://162-35-186-116.sslip.io")!
+}
+
+/// The shared keychain channel between the app and the widget.
+/// App Groups need a portal registration the free cert does not have;
+/// a keychain access group needs none -- the profile already grants
+/// 'A9HAF6NT6S.*'. The app writes the now-playing snapshot here on
+/// every publish; the widget reads it in getTimeline. No network, no
+/// DNS, no device id, no WidgetKit budget burn. Payload is ~500 bytes;
+/// the artwork itself is never stored here (the widget fetches the small
+/// server /artwork image by video id instead).
+enum ThemisKeychain {
+    static let accessGroup = "A9HAF6NT6S.com.cd-rail.zhct"
+    static let service = "app.themis.player.nowplaying"
+    static let account = "nowplaying"
+
+    static func save(_ data: Data) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        let attrs: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+
+    static func load() -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    static func clear() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }
 
 enum ThemisGroup {
@@ -39,19 +95,39 @@ struct NowPlayingSnapshot: Codable, Equatable {
     var position: Double
     var duration: Double
     var updatedAt: Date
+    var videoId: String?
 
+    init(title: String, artist: String, album: String?, isPlaying: Bool,
+         position: Double, duration: Double, updatedAt: Date, videoId: String? = nil) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.isPlaying = isPlaying
+        self.position = position
+        self.duration = duration
+        self.updatedAt = updatedAt
+        self.videoId = videoId
+    }
+
+    /// The keychain is the first channel now (no App Groups on the free
+    /// cert); the App Group defaults are the fallback for older builds.
     static func load() -> NowPlayingSnapshot? {
+        if let data = ThemisKeychain.load(),
+           let snap = try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data) {
+            return snap
+        }
         guard let data = ThemisGroup.defaults?.data(forKey: ThemisGroup.snapshotKey) else { return nil }
         return try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data)
     }
 
     static func save(_ snapshot: NowPlayingSnapshot) {
-        guard let defaults = ThemisGroup.defaults,
-              let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: ThemisGroup.snapshotKey)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        ThemisKeychain.save(data)
+        ThemisGroup.defaults?.set(data, forKey: ThemisGroup.snapshotKey)
     }
 
     static func clear() {
+        ThemisKeychain.clear()
         ThemisGroup.defaults?.removeObject(forKey: ThemisGroup.snapshotKey)
         if let art = ThemisGroup.artworkURL {
             try? FileManager.default.removeItem(at: art)
@@ -76,10 +152,11 @@ struct NowPlayingSnapshot: Codable, Equatable {
 /// widget target can compile without AVFoundation.
 enum NowPlayingStore {
     static func publish(title: String, artist: String, album: String?,
-                        isPlaying: Bool, position: Double, duration: Double) {
+                        isPlaying: Bool, position: Double, duration: Double,
+                        videoId: String? = nil) {
         let snapshot = NowPlayingSnapshot(title: title, artist: artist, album: album,
                                           isPlaying: isPlaying, position: position,
-                                          duration: duration, updatedAt: Date())
+                                          duration: duration, updatedAt: Date(), videoId: videoId)
         NowPlayingSnapshot.save(snapshot)
     }
 
