@@ -58,14 +58,26 @@ struct NowPlayingProvider: TimelineProvider {
             updatedAt: Date())
         var image: UIImage?
         if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr) {
-            // Try the reported art first, then the other YouTube sizes
-            // (maxres does not exist for every video). One missing size
-            // must never leave the widget art blank.
-            let base = artURL.deletingLastPathComponent()
+            // Try the reported art first. The app reports the THEMIS
+            // server /artwork URL (the widget reaches the server but
+            // not YouTube's CDN reliably). If that fails, fall back to
+            // the YouTube CDN sizes for the same video id.
             var candidates: [URL] = [artURL]
-            for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
-                let url = base.appendingPathComponent(size)
-                if url != artURL { candidates.append(url) }
+            if let vid = URLComponents(url: artURL, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "video_id" })?.value,
+               !vid.isEmpty {
+                for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
+                    if let u = URL(string: "https://i.ytimg.com/vi/\(vid)/\(size)") {
+                        candidates.append(u)
+                    }
+                }
+            } else {
+                // A raw YouTube URL: try the other sizes for the same video.
+                let base = artURL.deletingLastPathComponent()
+                for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
+                    let u = base.appendingPathComponent(size)
+                    if u != artURL { candidates.append(u) }
+                }
             }
             for candidate in candidates {
                 guard let (imgData, resp) = try? await URLSession.shared.data(from: candidate),
