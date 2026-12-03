@@ -1440,9 +1440,18 @@ final class Player {
     private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
                                           position: Double, duration: Double) {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
-        // Small art for the widget: mqdefault is tiny (fast on 3G)
-        // and exists for every video, unlike maxresdefault.
-        let art = track.artURL(size: 320)?.absoluteString
+        // Serve the widget art through the THEMIS server, not
+        // YouTube's CDN: the widget extension reaches the server
+        // reliably (the now-playing fetch works) but the raw CDN
+        // cover evidently does not load there. /artwork serves the
+        // cached cover fast. Fall back to the CDN URL if there is no
+        // video id to ask the server for.
+        let art: String?
+        if let vid = track.videoId, !vid.isEmpty {
+            art = "https://162-35-186-116.sslip.io/artwork?video_id=\(vid)&size=320"
+        } else {
+            art = track.artURL(size: 320)?.absoluteString
+        }
         Task.detached(priority: .background) {
             guard let url = URL(string: "https://162-35-186-116.sslip.io/nowplaying") else { return }
             var req = URLRequest(url: url)
