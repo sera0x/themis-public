@@ -270,18 +270,63 @@ struct ProfileView: View {
 }
 
 /// Wrapped-style recap, built from this listener's own plays.
+/// Daily / weekly / yearly roundups, Airbuds-style: the same Wrapped
+/// data, just a different window. The profile loads "today" by default.
+enum RecapPeriod: Int, CaseIterable, Identifiable {
+    case today = 1
+    case week = 7
+    case year = 365
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .today: return "Today"
+        case .week: return "This Week"
+        case .year: return "This Year"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .today: return "Your day in music"
+        case .week: return "Your week in music"
+        case .year: return "Your year in music"
+        }
+    }
+}
+
 struct RecapView: View {
-    let wrapped: WrappedPayload?
+    @State private var wrapped: WrappedPayload?
+    @State private var period: RecapPeriod = .today
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
+
+    init(wrapped: WrappedPayload?) {
+        _wrapped = State(initialValue: wrapped)
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
+                    // Airbuds-style roundups: today, this week, this year.
+                    // Switching re-fetches the same /wrapped endpoint with
+                    // a different window. A failed fetch keeps the data
+                    // already on screen instead of blanking the recap.
+                    Picker("Roundup", selection: $period) {
+                        ForEach(RecapPeriod.allCases) { p in
+                            Text(p.label).tag(p)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .task(id: period) {
+                        if let fresh = try? await API.shared.wrapped(days: period.rawValue) {
+                            wrapped = fresh
+                        }
+                    }
                     if let wrapped {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Your day in music")
+                            Text(period.subtitle)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.dim)
                             Text("Recap")
