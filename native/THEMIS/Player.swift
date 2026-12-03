@@ -28,7 +28,16 @@ final class Player {
     private var crossfadeTask: Task<Void, Never>?
 
     var crossfadeSeconds: Double {
-        get { UserDefaults.standard.double(forKey: "themis.crossfade") }
+        get {
+            // Default is 6s, not 0: UserDefaults.double returns 0 for a
+            // key that was never set, which made crossfade look broken
+            // out of the box (it was simply off). An explicit Off (0)
+            // still works.
+            if UserDefaults.standard.object(forKey: "themis.crossfade") == nil {
+                return 6.0
+            }
+            return UserDefaults.standard.double(forKey: "themis.crossfade")
+        }
         set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
     }
     var normaliseOn: Bool {
@@ -875,6 +884,16 @@ final class Player {
         saveLastPlayed()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
             API.shared.prepare(videoId: nid, download: true)
+            // Warm up the next track's direct URL now, not only at
+            // dur-30: if the user skips before then, the next song
+            // starts at once instead of paying a cold resolve gap.
+            if prefetchedURLs[nid] == nil {
+                Task {
+                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                        self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                    }
+                }
+            }
         }
     }
 
