@@ -235,6 +235,12 @@ final class Player {
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] note in
+            // Capture which track ended NOW, synchronously: if the user
+            // taps Next before the Task below runs, `current` is already
+            // the next song, and a repeat-one replay would restart the
+            // wrong track. That is the bug: with repeat-one on, tapping
+            // Next replayed the repeated song until repeat was turned off.
+            let endedId = self?.current?.id
             Task { @MainActor in
                 guard let self,
                       let item = note.object as? AVPlayerItem,
@@ -275,7 +281,7 @@ final class Player {
                     self.handleFailure(nil)
                     return
                 }
-                self.advanceAfterEnd()
+                self.advanceAfterEnd(endedTrackId: endedId)
             }
         }
         failureObserver = NotificationCenter.default.addObserver(
@@ -1075,7 +1081,10 @@ final class Player {
         }
     }
 
-    private func advanceAfterEnd() {
+    /// - Parameter endedTrackId: the track that actually ended, captured
+    ///   by the end observer before its Task hop. Nil when the caller does
+    ///   not know (a track with no audio id in loadCurrent).
+    private func advanceAfterEnd(endedTrackId: String? = nil) {
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
         if let t = current {
@@ -1092,6 +1101,13 @@ final class Player {
             return
         }
         if repeatMode == .one {
+            // Only replay when the track that ended is still the one
+            // playing. If the user tapped Next after the end fired, the
+            // queue has already moved on: replaying here would restart
+            // the new song (or the old one) and Next would look broken
+            // until repeat was turned off. Returning is correct — the
+            // manual Next already loaded the next track.
+            guard endedTrackId == nil || endedTrackId == current?.id else { return }
             // Keep repeating: the one-advance guard above (advancingFor) is
             // only cleared by loadCurrent, and repeat-one never loads a new
             // track, so without this the second end of the same song was

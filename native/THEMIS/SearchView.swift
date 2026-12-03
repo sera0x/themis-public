@@ -196,31 +196,30 @@ struct SearchView: View {
                                     // Apple Music browse card: the cover fills
                                     // the whole card, a dark gradient keeps the
                                     // label legible, and the genre name sits
-                                    // big and bold at the bottom-left.
-                                    ZStack(alignment: .bottomLeading) {
-                                        // Artwork (the app's own image view)
-                                        // square-crops and fills its frame, so
-                                        // the cover runs edge to edge like
-                                        // Apple Music's cards. AsyncImage sized
-                                        // to fit and left dark borders on the
-                                        // sides of every card.
-                                        Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(displayGenre(item.genre))
-                                                .font(.system(size: 17, weight: .bold))
-                                                .foregroundStyle(.white)
-                                                .lineLimit(1)
-                                            Text("\(item.count) tracks")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(.white.opacity(0.75))
-                                                .lineLimit(1)
+                                    // big and bold at the bottom-left. The
+                                    // label is an overlay on the Artwork (not
+                                    // a ZStack child): the old ZStack let the
+                                    // label sit below the card's bottom edge,
+                                    // so genre names were clipped in half.
+                                    Artwork(url: (item.covers.first ?? item.cover).flatMap(URL.init(string:)))
+                                        .frame(height: 108)
+                                        .overlay(
+                                            LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                                        )
+                                        .overlay(alignment: .bottomLeading) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(displayGenre(item.genre))
+                                                    .font(.system(size: 17, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                                Text("\(item.count) tracks")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.white.opacity(0.75))
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(12)
                                         }
-                                        .padding(12)
-                                    }
-                                    .frame(height: 108)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
                                 .buttonStyle(PlainHit())
                             }
