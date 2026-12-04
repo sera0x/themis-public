@@ -17,8 +17,8 @@ import CoreMedia
 ///     so headphones sound less hard-panned. Amount 0.3.
 ///
 /// The process callback is real-time: no allocation, no locks, no ARC.
-/// State lives in a plain struct allocated in the tap init, freed in
-/// the finalize callback.
+/// State lives in a plain class allocated in the tap init, freed in the
+/// finalize callback.
 struct AudioEffectSettings {
     var sing: Bool = false
     var singAmount: Float = 0.75
@@ -59,116 +59,109 @@ final class AudioEffects {
     /// Returns the audio mix to set on the item, or nil when no effect is on.
     func audioMix(for item: AVPlayerItem) -> AVMutableAudioMix? {
         guard settings.anyOn else { return nil }
+        guard let audioTrack = item.asset.tracks(withMediaType: .audio).first else { return nil }
         let mix = AVMutableAudioMix()
-        let params = AVMutableAudioMixInputParameters(track: item.asset.tracks(withMediaType: .audio).first)
+        let params = AVMutableAudioMixInputParameters(track: audioTrack)
+        let state = TapState(settings: settings)
+        let clientInfo = UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque())
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(TapState(settings: settings)).toOpaque()),
-            init: { tap, clientInfo, tapStorageOut in
+            clientInfo: clientInfo,
+            init: { _, clientInfo, tapStorageOut in
                 tapStorageOut.pointee = clientInfo
             },
             finalize: { tap in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                if let info {
+                if let info = MTAudioProcessingTapGetStorage(tap) {
                     Unmanaged<TapState>.fromOpaque(info).release()
                 }
             },
-            prepare: { tap, maxFrames, processingFormat in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                guard let info else { return }
+            prepare: { tap, _, processingFormat in
+                guard let info = MTAudioProcessingTapGetStorage(tap) else { return }
                 let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
-                state.prepare(sampleRate: processingFormat.pointee.mSampleRate,
-                              channels: Int(processingFormat.pointee.mChannelsPerFrame))
+                let fmt = processingFormat.pointee
+                state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
             },
             unprepare: { _ in },
             process: { tap, numberFrames, flags, bufferListInOut, numberFramesOut, flagsOut in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                guard let info else { return }
+                guard let info = MTAudioProcessingTapGetStorage(tap) else { return }
                 let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
-                var timeRange = CMTimeRange()
-                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, &timeRange)
+                var framesOut: CMItemCount = 0
+                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, &framesOut)
                 guard status == noErr else { return }
-                state.process(bufferListInOut.pointee, frames: Int(numberFrames))
+                state.process(bufferListInOut, frames: Int(numberFrames))
                 numberFramesOut.pointee = numberFrames
             }
         )
         var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tap)
-        guard status == noErr, let tap else { return nil }
+        guard status == noErr, let tap else {
+            Unmanaged<TapState>.fromOpaque(clientInfo).release()
+            return nil
+        }
         params.audioTapProcessor = tap
         mix.inputParameters = [params]
         return mix
     }
 
-    /// Per-tap mutable state. Plain struct fields; the process callback
-    /// touches only these, so it never allocates or locks.
+    /// Per-tap mutable state. The process callback touches only these
+    /// fields, so it never allocates or locks.
     final class TapState {
         var settings: AudioEffectSettings
         var sampleRate: Double = 44100
         var channels: Int = 2
-        // Sing ramp (0..1), smoothed so toggling does not click.
         var singRamp: Float = 0
-        // Schroeder reverb: 4 combs + 2 allpass, per channel.
-        var combs: [[Float]] = []
-        var combIdx: [Int] = []
-        var allpass: [[Float]] = []
-        var allpassIdx: [Int] = []
+        // Schroeder reverb, per channel: 4 combs, then 2 allpass.
+        // combs[ch][tap] is the delay line; combPos[ch][tap] its write head.
+        var combs: [[[Float]]] = []
+        var combPos: [[Int]] = []
+        var allpass: [[[Float]]] = []
+        var allpassPos: [[Int]] = []
         // Crossfeed: 1ms delay line per channel.
         var xfeed: [[Float]] = []
-        var xfeedIdx: [Int] = []
+        var xfeedPos: [Int] = []
         var xfeedLen: Int = 0
 
         init(settings: AudioEffectSettings) {
             self.settings = settings
+            self.singRamp = settings.sing ? 1 : 0
         }
 
         func prepare(sampleRate: Double, channels: Int) {
             self.sampleRate = sampleRate
-            self.channels = channels
-            // Comb delays (ms) scaled to the sample rate.
+            self.channels = max(1, channels)
             let combMs: [Double] = [1116, 1188, 1277, 1356]
-            combs = (0..<channels).map { _ in combMs.map { ms in [Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000))) } }.flatMap { $0 }
-            // Flatten: combs[ch][tap] -- rebuild as [channel][tap][delay].
-            combs = []
-            for _ in 0..<channels {
-                var ch: [[Float]] = []
-                for ms in combMs { ch.append([Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000)))) }
-                combs.append(ch)
+            combs = (0..<self.channels).map { _ in
+                combMs.map { ms in [Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000))) }
             }
-            combIdx = [Int](repeating: 0, count: channels * 4)
+            combPos = (0..<self.channels).map { _ in [Int](repeating: 0, count: 4) }
             let apMs: [Double] = [556, 441]
-            allpass = []
-            for _ in 0..<channels {
-                var ch: [[Float]] = []
-                for ms in apMs { ch.append([Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000)))) }
-                allpass.append(ch)
+            allpass = (0..<self.channels).map { _ in
+                apMs.map { ms in [Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000))) }
             }
-            allpassIdx = [Int](repeating: 0, count: channels * 2)
+            allpassPos = (0..<self.channels).map { _ in [Int](repeating: 0, count: 2) }
             xfeedLen = max(1, Int(0.001 * sampleRate))
-            xfeed = (0..<channels).map { _ in [Float](repeating: 0, count: xfeedLen) }
-            xfeedIdx = [Int](repeating: 0, count: channels)
-            singRamp = settings.sing ? 1 : 0
+            xfeed = (0..<self.channels).map { _ in [Float](repeating: 0, count: xfeedLen) }
+            xfeedPos = [Int](repeating: 0, count: self.channels)
         }
 
-        func process(_ abl: AudioBufferList, frames: Int) {
-            guard channels >= 1 else { return }
+        func process(_ ablPtr: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+            guard channels >= 1, frames > 0 else { return }
+            let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
+            guard abl.count >= 1 else { return }
+            let buf = abl[0]
+            guard let mData = buf.mData else { return }
+            let p = mData.assumingMemoryBound(to: Float.self)
+            let isInterleaved = channels >= 2 && buf.mNumberChannels >= 2
             let target: Float = settings.sing ? settings.singAmount : 0
-            // Smooth the Sing ramp (~10ms) so toggling does not click.
-            let step = 1.0 / max(1, sampleRate * 0.01)
+            let step: Float = 1.0 / Float(max(1, sampleRate * 0.01))
             for f in 0..<frames {
-                if singRamp < target { singRamp = min(target, singRamp + Float(step)) }
-                else if singRamp > target { singRamp = max(target, singRamp - Float(step)) }
-                // Read L/R.
-                var l: Float = 0, r: Float = 0
-                let buf0 = abl.mBuffers[0]
-                if let mData = buf0.mData {
-                    let p = mData.assumingMemoryBound(to: Float.self)
-                    if channels == 1 {
-                        l = p[f]; r = l
-                    } else {
-                        // Interleaved stereo.
-                        l = p[f * 2]; r = p[f * 2 + 1]
-                    }
+                if singRamp < target { singRamp = min(target, singRamp + step) }
+                else if singRamp > target { singRamp = max(target, singRamp - step) }
+                var l: Float, r: Float
+                if isInterleaved {
+                    l = p[f * 2]; r = p[f * 2 + 1]
+                } else {
+                    l = p[f]; r = l
                 }
                 // 1. Sing: pull the centre (mid) down.
                 if singRamp > 0 {
@@ -176,57 +169,53 @@ final class AudioEffects {
                     l -= mid * singRamp
                     r -= mid * singRamp
                 }
-                // 2. Reverb (Schroeder), per channel, on the wet path.
+                // 2. Reverb (Schroeder) on the wet path.
                 if settings.reverb {
                     let wet = settings.reverbMix
                     l = l * (1 - wet) + reverbSample(l, ch: 0) * wet
-                    r = r * (1 - wet) + reverbSample(r, ch: 1) * wet
+                    r = r * (1 - wet) + reverbSample(r, ch: min(1, channels - 1)) * wet
                 }
                 // 3. Crossfeed: a little of the other channel, 1ms late.
-                if settings.crossfeed {
+                if settings.crossfeed, channels >= 2 {
                     let a = settings.crossfeedAmount
-                    let dl = xfeed[0][xfeedIdx[0]]
-                    let dr = xfeed[1][xfeedIdx[1]]
-                    xfeed[0][xfeedIdx[0]] = l
-                    xfeed[1][xfeedIdx[1]] = r
-                    xfeedIdx[0] = (xfeedIdx[0] + 1) % xfeedLen
-                    xfeedIdx[1] = (xfeedIdx[1] + 1) % xfeedLen
+                    let dl = xfeed[0][xfeedPos[0]]
+                    let dr = xfeed[1][xfeedPos[1]]
+                    xfeed[0][xfeedPos[0]] = l
+                    xfeed[1][xfeedPos[1]] = r
+                    xfeedPos[0] = (xfeedPos[0] + 1) % xfeedLen
+                    xfeedPos[1] = (xfeedPos[1] + 1) % xfeedLen
                     l = l * (1 - a) + dr * a
                     r = r * (1 - a) + dl * a
                 }
-                // Write back.
-                let bufW = abl.mBuffers[0]
-                if let mData = bufW.mData {
-                    let p = mData.assumingMemoryBound(to: Float.self)
-                    if channels == 1 {
-                        p[f] = l
-                    } else {
-                        p[f * 2] = l; p[f * 2 + 1] = r
-                    }
+                if isInterleaved {
+                    p[f * 2] = l; p[f * 2 + 1] = r
+                } else {
+                    p[f] = l
                 }
             }
         }
 
         private func reverbSample(_ x: Float, ch: Int) -> Float {
-            // 4 combs in parallel (feedback 0.84), then 2 allpass in series.
+            guard ch < combs.count, ch < allpass.count else { return x }
             var sum: Float = 0
             for t in 0..<4 {
-                let buf = combs[ch][t]
-                let idx = combIdx[ch * 4 + t]
-                let delayed = buf[idx]
-                let y = x + delayed * 0.84
-                combs[ch][t][idx] = y
-                combIdx[ch * 4 + t] = (idx + 1) % buf.count
+                var line = combs[ch][t]
+                let idx = combPos[ch][t]
+                let delayed = line[idx]
+                line[idx] = x + delayed * 0.84
+                combs[ch][t] = line
+                combPos[ch][t] = (idx + 1) % line.count
                 sum += delayed
             }
             var y = sum * 0.25
             for t in 0..<2 {
-                let buf = allpass[ch][t]
-                let idx = allpassIdx[ch * 2 + t]
-                let delayed = buf[idx]
+                var line = allpass[ch][t]
+                let idx = allpassPos[ch][t]
+                let delayed = line[idx]
                 let out = -y + delayed
-                allpass[ch][t][idx] = y + delayed * 0.5
-                allpassIdx[ch * 2 + t] = (idx + 1) % buf.count
+                line[idx] = y + delayed * 0.5
+                allpass[ch][t] = line
+                allpassPos[ch][t] = (idx + 1) % line.count
                 y = out
             }
             return y
