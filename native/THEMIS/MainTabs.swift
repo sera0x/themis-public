@@ -283,7 +283,7 @@ struct MiniPlayer: View {
             .buttonStyle(PlainHit())
             .accessibilityLabel("Previous")
             Button { Haptics.light(); player.toggle() } label: {
-                WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 22)
+                WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
@@ -341,21 +341,10 @@ struct CustomTabBar: View {
     @Namespace private var lens
 
     var body: some View {
-        bar
+        row
             .padding(4)
             .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
-    }
-
-    /// iOS 26: every glass piece lives in one container, so the selection
-    /// lens can morph and slide between tabs (the system Phone / Music
-    /// tab bar behaviour). Older iOS gets a flat capsule.
-    @ViewBuilder private var bar: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) { row }
-        } else {
-            row
-        }
     }
 
     private var row: some View {
@@ -368,21 +357,18 @@ struct CustomTabBar: View {
         }
     }
 
-    /// The selection lens: real Liquid Glass (interactive, so it bulges
-    /// under the finger), matched across tabs so it slides and stretches,
-    /// with the Prism Warp rim on its edge.
-    @ViewBuilder private var lensShape: some View {
-        if #available(iOS 26.0, *) {
-            Capsule()
-                .fill(Color.clear)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .glassEffectID("tabLens", in: lens)
-                .modifier(PrismWarpGlass(shape: Capsule()))
-        } else {
-            Capsule()
-                .fill(Color.white.opacity(0.12))
-                .modifier(PrismWarpGlass(shape: Capsule()))
-        }
+    /// The selection lens: a translucent capsule that slides and
+    /// stretches between tabs (matchedGeometryEffect), with the Prism
+    /// Warp rim on its edge. It used to be a nested glassEffect, but a
+    /// glass lens over the black page rendered as a solid dark oval and
+    /// the container composited it above the tab icon, hiding Search
+    /// entirely. A plain translucent pill cannot do that: it is a
+    /// background, so the icon is always on top of it.
+    private var lensShape: some View {
+        Capsule()
+            .fill(Color.white.opacity(0.14))
+            .matchedGeometryEffect(id: "tabLens", in: lens)
+            .modifier(PrismWarpGlass(shape: Capsule()))
     }
 
     private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {

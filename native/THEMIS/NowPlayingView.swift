@@ -348,7 +348,7 @@ struct NowPlayingView: View {
             Button { player.toggle() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
-                    WebIcon(name: player.isPlaying ? .pause24 : .play24, size: 34)
+                    WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 34)
                         .foregroundStyle(Color.black)
                 }
                 .scaleEffect(player.isPlaying ? 1.0 : 0.96)

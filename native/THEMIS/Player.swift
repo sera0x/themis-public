@@ -498,7 +498,8 @@ final class Player {
             }
             if self.flowMixOn,
                let flow = try? await API.shared.flow(seedVideoId: seed,
-                                                     userId: Session.shared.userId),
+                                                     userId: Session.shared.userId,
+                                                     exclude: self.queue.map { $0.id }),
                !flow.isEmpty {
                 self.isAutomixing = true
                 self.enqueueNext(flow)
@@ -512,6 +513,13 @@ final class Player {
 
     /// Fetch more tracks when the queue runs out. `next` used to pause at the
     /// last item, which felt like the queue had capped out.
+    /// Endless: the refill must actually add something. The server could
+    /// hand back the same tracks that are already queued, and enqueueNext
+    /// dedupes those away, so a refill could add zero and playback stopped
+    /// even though the queue "had" 30 tracks. Flow now takes the whole
+    /// queue as exclude; if a fetch still adds nothing, fall back to the
+    /// last track's artist radio, then to radio from an earlier queue
+    /// track. Only when every fallback is empty does the caller stop.
     private func extendQueue(from seed: String) async {
         if extending {
             // A top-up is already in flight for this song; wait for it to land.
@@ -522,27 +530,48 @@ final class Player {
         guard !extending else { return }
         extending = true
         defer { extending = false }
+        let queued = queue.map { $0.id }
         // An artist radio is running: stay in that artist's world.
         if let artist = radioArtist,
            let radio = try? await API.shared.artistRadio(
                artist: artist, userId: Session.shared.userId,
-               exclude: queue.map { $0.id }),
-           !radio.isEmpty {
+               exclude: queued),
+           !radio.isEmpty, enqueueNext(radio) > 0 {
             // Artist radio, not automixing: the pill stays for flow.
-            enqueueNext(radio)
             return
         }
         if flowMixOn,
            let flow = try? await API.shared.flow(seedVideoId: seed,
-                                                 userId: Session.shared.userId),
-           !flow.isEmpty {
+                                                 userId: Session.shared.userId,
+                                                 exclude: queued),
+           !flow.isEmpty, enqueueNext(flow) > 0 {
             isAutomixing = true
-            enqueueNext(flow)
             return
         }
-        guard let radio = try? await API.shared.radio(seedVideoId: seed,
-                                                      userId: Session.shared.userId) else { return }
-        enqueueNext(radio)
+        if let radio = try? await API.shared.radio(seedVideoId: seed,
+                                                   userId: Session.shared.userId),
+           !radio.isEmpty, enqueueNext(radio) > 0 {
+            return
+        }
+        // Nothing new from the seed: the last track's artist radio (with
+        // the whole queue excluded), then radio from an earlier queue
+        // track, so the queue never just ends on a refill that came back
+        // all duplicates.
+        if let artist = current?.artist,
+           let radio = try? await API.shared.artistRadio(
+               artist: artist, userId: Session.shared.userId,
+               exclude: queued),
+           !radio.isEmpty, enqueueNext(radio) > 0 {
+            return
+        }
+        for track in queue.reversed().prefix(3) where track.videoId != seed {
+            if let vid = track.videoId,
+               let radio = try? await API.shared.radio(seedVideoId: vid,
+                                                       userId: Session.shared.userId),
+               !radio.isEmpty, enqueueNext(radio) > 0 {
+                return
+            }
+        }
     }
 
     func toggle() {
@@ -834,7 +863,12 @@ final class Player {
         }
     }
 
-    func enqueueNext(_ tracks: [Track]) {
+    /// Appends fresh tracks after the current one. Returns how many were
+    /// actually added, so the endless refill knows when the server handed
+    /// back nothing new (all duplicates) and must fall back instead of
+    /// stopping.
+    @discardableResult
+    func enqueueNext(_ tracks: [Track]) -> Int {
         // Same song, different upload is the most common duplicate: radio can
         // hand back "Let You Go" after it has just played. Compare on the
         // words, not the video id, so the queue does not repeat itself.
@@ -850,9 +884,10 @@ final class Player {
             seen.insert(k)
             fresh.append(track)
         }
-        guard !fresh.isEmpty else { return }
+        guard !fresh.isEmpty else { return 0 }
         let at = min(index + 1, queue.count)
         queue.insert(contentsOf: fresh, at: at)
+        return fresh.count
     }
 
 
@@ -1151,19 +1186,28 @@ final class Player {
         // topped up late.
         if index + 1 < queue.count,
            let nid = queue[index + 1].videoId,
-           !DownloadStore.shared.isDownloaded(nid),
-           !lowDataOn, !isDataSaver,
-           prebufferedVid != nid {
-            Task {
-                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
-                    self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                    if !self.isCrossfading,
-                       self.index + 1 < self.queue.count,
-                       self.queue[self.index + 1].videoId == nid {
-                        let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
-                        self.idlePlayer.volume = 0
-                        self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-                        self.prebufferedVid = nid
+           !DownloadStore.shared.isDownloaded(nid) {
+            // The next track's warm URL, stored at once. A URL costs no
+            // data, so this is not gated by data saver; the audio
+            // buffering below still is. Without this, the next track only
+            // got a URL after the slow on-device resolve finished, which
+            // on 3G often never landed before the song ended.
+            if prefetchedURLs[nid] == nil,
+               let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
+                prefetchedURLs[nid] = (proxy, [:])
+            }
+            if !lowDataOn, !isDataSaver, prebufferedVid != nid {
+                Task {
+                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                        self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                        if !self.isCrossfading,
+                           self.index + 1 < self.queue.count,
+                           self.queue[self.index + 1].videoId == nid {
+                            let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+                            self.idlePlayer.volume = 0
+                            self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                            self.prebufferedVid = nid
+                        }
                     }
                 }
             }
@@ -1548,6 +1592,21 @@ final class Player {
                 switch item.status {
                 case .readyToPlay:
                     self.isLoading = false
+                    // A track whose catalogue/learned duration is missing
+                    // (a download built from the index, or a track the
+                    // server never tagged) shows 0:00 until the item
+                    // itself reports its length. Fill it in from the
+                    // loaded item, once, so the progress bar and the mini
+                    // player are right even offline. Only when unknown:
+                    // the catalogue value stays the authority otherwise,
+                    // because a stream file can be longer than the song.
+                    if self.duration <= 1 {
+                        let d = item.duration.seconds
+                        if d.isFinite, d > 1 {
+                            self.duration = d
+                            self.catalogueDuration = d
+                        }
+                    }
                     if let resumeAt = self.pendingResumeAt {
                         self.pendingResumeAt = nil
                         if resumeAt > 1 {
@@ -1576,6 +1635,7 @@ final class Player {
         // way. Stop here; the Downloads playlist is the offline answer.
         if Connectivity.shared.isOffline {
             isPlaying = false
+            isLoading = false
             lastError = "You're offline — play your downloads"
             return
         }
@@ -1743,7 +1803,7 @@ final class Player {
                     self.isLoading = false
                 }
                 self.tickCounter += 1
-                if self.tickCounter % 8 == 0 { self.publishNowPlaying(); self.saveLastPlayed() }
+                if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true); self.saveLastPlayed() }
             }
         }
     }
@@ -2081,6 +2141,11 @@ final class Player {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         lastArtwork = cover
         NowPlayingStore.publishArtwork(cover)
+        // Wait before the expensive video render: a track skipped
+        // within seconds never needs its motion video. If the track
+        // changed meanwhile the token guard bails and nothing renders.
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        guard token == motionToken, current?.id == track.id else { return }
         guard let squareURL = await FluidArtwork.video(for: cover, aspect: 1, key: key),
               token == motionToken, current?.id == track.id else {
             clearStaleAnimatedArtwork()

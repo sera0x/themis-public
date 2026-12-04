@@ -24,6 +24,10 @@ final class DownloadStore {
         var title: String
         var artist: String
         var bytes: Int64
+        /// Catalogue length, kept so a downloaded track still shows its
+        /// duration offline (the Downloads list builds its Tracks from
+        /// this index, not from the server).
+        var durationMs: Int?
         var state: State
     }
 
@@ -40,6 +44,8 @@ final class DownloadStore {
         let title: String
         let artist: String
         let bytes: Int64
+        /// Optional so an index written before this existed still decodes.
+        var durationMs: Int?
     }
 
     nonisolated private static let session: URLSession = {
@@ -123,7 +129,7 @@ final class DownloadStore {
         guard let url = API.audioURL(videoId: videoId) else { return }
 
         items[videoId] = Item(videoId: videoId, title: track.title, artist: track.artist,
-                              bytes: 0, state: .downloading(0))
+                              bytes: 0, durationMs: track.durationMs, state: .downloading(0))
 
         var request = URLRequest(url: url)
         // Same rendition AVPlayer decodes, and a plain full-file GET so the
@@ -178,7 +184,7 @@ final class DownloadStore {
         observations[videoId] = nil
         var item = items[videoId]
             ?? Item(videoId: videoId, title: track.title, artist: track.artist,
-                    bytes: 0, state: .downloading(0))
+                    bytes: 0, durationMs: track.durationMs, state: .downloading(0))
         if moved {
             let url = Self.destination(videoId)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -227,13 +233,15 @@ final class DownloadStore {
             let url = directory.appendingPathComponent(Self.filename(row.video_id))
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             items[row.video_id] = Item(videoId: row.video_id, title: row.title,
-                                       artist: row.artist, bytes: row.bytes, state: .done)
+                                       artist: row.artist, bytes: row.bytes,
+                                       durationMs: row.durationMs, state: .done)
         }
     }
 
     private func save() {
         let rows = downloaded.map {
-            Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes)
+            Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
+                   durationMs: $0.durationMs)
         }
         guard let data = try? JSONEncoder().encode(rows) else { return }
         try? data.write(to: indexURL, options: .atomic)

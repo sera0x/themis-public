@@ -307,22 +307,10 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            HStack(spacing: 12) {
-                Button(intent: PreviousTrackIntent()) {
-                    Image(systemName: "backward.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                Button(intent: TogglePlayIntent()) {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                Button(intent: NextTrackIntent()) {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+            Button(intent: TogglePlayIntent()) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
         }
@@ -449,41 +437,31 @@ struct THEMISLiveActivity: Widget {
                 ? state.position + Date().timeIntervalSince(state.updatedAt)
                 : state.position
             let progress = state.duration > 0 ? min(1, max(0, elapsed / state.duration)) : 0
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
                     liveArtworkView()
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(state.title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .lineLimit(1)
                         Text(state.artist)
-                            .font(.system(size: 13))
+                            .font(.system(size: 14))
                             .opacity(0.7)
                             .lineLimit(1)
                     }
                     Spacer()
-                    HStack(spacing: 14) {
-                        Button(intent: PreviousTrackIntent()) {
-                            Image(systemName: "backward.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        Button(intent: TogglePlayIntent()) {
-                            Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        Button(intent: NextTrackIntent()) {
-                            Image(systemName: "forward.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
+                    Button(intent: TogglePlayIntent()) {
+                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 20, weight: .semibold))
                     }
                     .buttonStyle(.plain)
                 }
                 ProgressView(value: progress)
                     .tint(.white)
             }
-            .padding(12)
+            .padding(16)
             .widgetURL(URL(string: "themis://nowplaying"))
         } dynamicIsland: { context in
             DynamicIsland {
@@ -502,16 +480,8 @@ struct THEMISLiveActivity: Widget {
                             .opacity(0.7)
                             .lineLimit(1)
                         Spacer()
-                        Button(intent: PreviousTrackIntent()) {
-                            Image(systemName: "backward.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
                         Button(intent: TogglePlayIntent()) {
                             Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        Button(intent: NextTrackIntent()) {
-                            Image(systemName: "forward.fill")
                                 .font(.system(size: 13, weight: .semibold))
                         }
                     }

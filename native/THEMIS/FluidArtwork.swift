@@ -38,17 +38,20 @@ enum FluidArtwork {
     }
 
     private static func renderSync(image: UIImage, aspect: CGFloat, to url: URL) -> Bool {
-        // 640 on the long side, 24 fps, 2.5 seconds. A breathing zoom
-        // (1.00 -> 1.12 -> 1.00) plus a drift that also returns to zero,
-        // so the end frame matches the start frame and the loop has no
-        // visible jump. The old 8% zoom over 3s was barely visible and
+        // 640 on the long side, 12 fps, 2.5 seconds (30 frames). A
+        // breathing zoom (1.00 -> 1.12 -> 1.00) plus a drift that also
+        // returns to zero, so the end frame matches the start frame and
+        // the loop has no visible jump. A slow zoom does not need 24
+        // fps; halving the frames halves the CoreGraphics + H.264 cost,
+        // which is the bulk of the CPU the 07:27 background kill is
+        // blamed on. The old 8% zoom over 3s was barely visible and
         // the 72-frame render was slow enough to be abandoned when the
         // user skipped tracks; this is clearly visible and renders
-        // ~30% faster.
+        // ~65% faster than the 24fps version.
         let longSide: CGFloat = 640
         let width = aspect >= 1 ? Int(longSide) : Int(longSide * aspect)
         let height = aspect >= 1 ? Int(longSide / aspect) : Int(longSide)
-        let fps = 24
+        let fps = 12
         let seconds = 2.5
         let frameCount = Int(Double(fps) * seconds)
         let bitrate = 1_200_000

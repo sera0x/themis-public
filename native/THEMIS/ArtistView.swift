@@ -206,19 +206,19 @@ struct ArtistView: View {
                 if let artURL {
                     Artwork(url: artURL)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 300)
+                        .frame(height: 370)
                         .clipped()
                 } else {
                     Theme.surfaceHi
-                        .frame(height: 300)
+                        .frame(height: 370)
                 }
                 LinearGradient(
                     colors: [Theme.bg.opacity(0), Theme.bg.opacity(0.55), Theme.bg],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: 300)
+                .frame(height: 370)
             }
-            .frame(height: 300)
+            .frame(height: 370)
 
             // Name + meta, left-aligned and large, the way iOS 27 sets it.
             VStack(alignment: .leading, spacing: 4) {
@@ -242,16 +242,14 @@ struct ArtistView: View {
 
             // ACTION ROW — info, Follow, play. Follow is a capsule,
             // not a star (THEMIS uses a heart for like and a Follow
-            // button for artists). Info sits at the row's leading edge
-            // now, with Follow beside it and play on the right.
-            // Shuffle + Make Playlist stay, as a quieter row below.
-            // Info on the left, play CENTERED, Follow on the right as
-            // a WHITE capsule (white bg, black text) to match the play
-            // button. Two spacers centre the play button exactly.
-            // Three equal columns (info | play | follow): each side is
-            // constrained to a third of the width, so Play stays centred
-            // and the Follow capsule can never run off the right edge.
-            HStack(spacing: 0) {
+            // button for artists). Shuffle + Make Playlist stay, as a
+            // quieter row below. The three sit as one centred group with
+            // tight spacing, not stretched to the edges: the equal
+            // columns pushed Info to the far left and Follow to the far
+            // right, so they read as far apart. Play stays in the
+            // middle of the group; Follow keeps its capsule and its
+            // shrink, so it still cannot run off the right edge.
+            HStack(spacing: 16) {
                 // Info: the bio / origin / followers.
                 Button { showInfo = true } label: {
                     ZStack {
@@ -263,8 +261,7 @@ struct ArtistView: View {
                     .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PlainHit())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Play: the big white circle, centred.
+                // Play: the big white circle, centre of the group.
                 Button {
                     guard !tracks.isEmpty else { return }
                     player.play(tracks, startAt: 0)
@@ -303,8 +300,8 @@ struct ArtistView: View {
                     .background(Color.white, in: Capsule())
                 }
                 .buttonStyle(PlainHit())
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 18)
             .padding(.top, 20)
 

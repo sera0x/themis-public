@@ -34,7 +34,7 @@ struct DownloadsView: View {
     private var tracks: [Track] {
         downloads.downloaded.map { item in
             Track(id: item.videoId, videoId: item.videoId, title: item.title,
-                  artist: item.artist, album: nil, durationMs: nil,
+                  artist: item.artist, album: nil, durationMs: item.durationMs,
                   thumbnail: nil, thumbnailHD: nil, reason: nil)
         }
     }
