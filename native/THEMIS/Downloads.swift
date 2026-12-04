@@ -7,10 +7,31 @@ import Observation
 ///
 /// Files live in Application Support (not Caches) because iOS may evict
 /// Caches whenever it wants, which would silently undo a download.
+///
+/// 1.17dd: downloads run on a BACKGROUND URLSession, so they keep going
+/// when the app is backgrounded, suspended or terminated, and hand the
+/// finished file back on relaunch. A foreground (default) session dies
+/// with the app, which is why downloads used to stop the moment the user
+/// left the app. Background sessions cannot use completion-handler tasks,
+/// so this store is the session's delegate: progress, completion and
+/// errors all arrive as delegate callbacks, on any queue, and hop to the
+/// main actor to update state.
+/// A download interrupted mid-flight is NOT restarted from zero: the
+/// session hands back resume data, which is saved to disk and used to
+/// resume the same transfer on the next attempt (or automatically when
+/// the app relaunches and finds the transfer gone). The old 60s request
+/// timeout is gone too: on a slow connection it killed a healthy
+/// transfer halfway, and the retry then started from byte zero.
 @MainActor
 @Observable
-final class DownloadStore {
+final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     static let shared = DownloadStore()
+
+    /// The background session's identifier. Stable across launches: iOS
+    /// replays pending delegate events to the session recreated with
+    /// this identifier, which is how a download that finished while the
+    /// app was away gets marked done instead of lost.
+    static let backgroundIdentifier = "app.themis.downloads"
 
     enum State: Equatable {
         case downloading(Double)
@@ -34,10 +55,10 @@ final class DownloadStore {
     private(set) var items: [String: Item] = [:]
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
-    private var observations: [String: NSKeyValueObservation] = [:]
 
     private let directory: URL
     private let indexURL: URL
+    private let pendingURL: URL
 
     private struct Stored: Codable {
         let video_id: String
@@ -48,22 +69,49 @@ final class DownloadStore {
         var durationMs: Int?
     }
 
-    nonisolated private static let session: URLSession = {
-        let config = URLSessionConfiguration.default
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.backgroundIdentifier)
         config.httpCookieStorage = .shared
         config.httpShouldSetCookies = true
-        config.timeoutIntervalForResource = 900
+        // A download may legitimately wait hours for connectivity or for
+        // the app to be woken; the old 900s resource timeout could kill
+        // a queued transfer. A day is the practical bound.
+        config.timeoutIntervalForResource = 86400
         config.waitsForConnectivity = true
-        return URLSession(configuration: config)
+        config.sessionSendsLaunchEvents = true
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
-    private init() {
+    /// The completion handler iOS gave the app for background events.
+    /// Called once the session has delivered every pending event.
+    private var backgroundCompletionHandler: (() -> Void)?
+
+    /// Called from the app delegate when iOS wakes the app for this
+    /// session's events. Creating the session here is what makes iOS
+    /// replay the pending delegate callbacks.
+    func handleBackgroundEvents(completionHandler: @escaping () -> Void) {
+        backgroundCompletionHandler = completionHandler
+        _ = session
+        reconcile()
+    }
+
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        Task { @MainActor in
+            DownloadStore.shared.backgroundCompletionHandler?()
+            DownloadStore.shared.backgroundCompletionHandler = nil
+        }
+    }
+
+    private override init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory,
                                                in: .userDomainMask)[0]
         directory = support.appendingPathComponent("Downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         indexURL = directory.appendingPathComponent("index.json")
+        pendingURL = directory.appendingPathComponent("pending.json")
+        super.init()
         load()
+        reconcile()
     }
 
     // MARK: - Disk
@@ -79,6 +127,27 @@ final class DownloadStore {
                                                in: .userDomainMask)[0]
         let dir = support.appendingPathComponent("Downloads", isDirectory: true)
         return dir.appendingPathComponent(filename(videoId))
+    }
+
+    /// Where an interrupted transfer's resume data lives, so the next
+    /// attempt (or the next launch) continues it instead of restarting.
+    nonisolated private static func resumeDataURL(_ videoId: String) -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory,
+                                               in: .userDomainMask)[0]
+        let dir = support.appendingPathComponent("Downloads", isDirectory: true)
+        return dir.appendingPathComponent("resume-" + filename(videoId) + ".data")
+    }
+
+    nonisolated private static func loadResumeData(_ videoId: String) -> Data? {
+        try? Data(contentsOf: resumeDataURL(videoId))
+    }
+
+    nonisolated private static func saveResumeData(_ data: Data, videoId: String) {
+        try? data.write(to: resumeDataURL(videoId), options: .atomic)
+    }
+
+    nonisolated private static func clearResumeData(_ videoId: String) {
+        try? FileManager.default.removeItem(at: resumeDataURL(videoId))
     }
 
     func localURL(_ videoId: String?) -> URL? {
@@ -126,50 +195,136 @@ final class DownloadStore {
             return
         }
         if tasks[videoId] != nil { return }
-        guard let url = API.audioURL(videoId: videoId) else { return }
+        startTask(videoId: videoId, track: track, resumeData: Self.loadResumeData(videoId))
+    }
 
+    /// Create (or resume) the transfer for a track. A fresh transfer
+    /// first warms the server-side file (prepare, download=1): the
+    /// server fetches the audio to its own disk in parallel, so the
+    /// phone's GET is served from a finished file instead of waiting
+    /// behind a cold yt-dlp resolve + fetch. The phone never re-resolves
+    /// YouTube itself -- audioURL is pure URL building, no network --
+    /// and the proxy URL (not a direct googlevideo URL, whose carrier
+    /// path stalls on this phone) is the reliable path. No request
+    /// timeout: the old 60s timeout killed slow transfers halfway, and
+    /// the retry then started from zero.
+    private func startTask(videoId: String, track: Track, resumeData: Data?) {
+        let task: URLSessionDownloadTask
+        if let resumeData {
+            task = session.downloadTask(withResumeData: resumeData)
+        } else {
+            guard let url = API.audioURL(videoId: videoId) else { return }
+            API.shared.prepare(videoId: videoId, download: true)
+            var request = URLRequest(url: url)
+            // Same rendition AVPlayer decodes, and a plain full-file GET so the
+            // server can keep a copy of exactly this encoding.
+            request.setValue("bytes=0-", forHTTPHeaderField: "Range")
+            task = session.downloadTask(with: request)
+        }
         items[videoId] = Item(videoId: videoId, title: track.title, artist: track.artist,
                               bytes: 0, durationMs: track.durationMs, state: .downloading(0))
-
-        var request = URLRequest(url: url)
-        // Same rendition AVPlayer decodes, and a plain full-file GET so the
-        // server can keep a copy of exactly this encoding.
-        request.setValue("bytes=0-", forHTTPHeaderField: "Range")
-        request.timeoutInterval = 60
-
-        let task = Self.session.downloadTask(with: request) { temp, response, error in
-            let destination = Self.destination(videoId)
-            var moved = false
-            var failure: String?
-            if let error {
-                failure = error.localizedDescription
-            } else if let temp {
-                try? FileManager.default.removeItem(at: destination)
-                do {
-                    try FileManager.default.moveItem(at: temp, to: destination)
-                    moved = FileManager.default.fileExists(atPath: destination.path)
-                } catch {
-                    failure = "Could not save the file."
-                }
-            } else if let code = (response as? HTTPURLResponse)?.statusCode, code >= 400 {
-                failure = "Server returned \(code)"
-            } else {
-                failure = "The download was empty."
-            }
-            Task { @MainActor in
-                DownloadStore.shared.finish(videoId: videoId, track: track,
-                                            moved: moved, failure: failure)
-            }
-        }
-
-        observations[videoId] = task.progress.observe(\.fractionCompleted) { progress, _ in
-            let value = progress.fractionCompleted
-            Task { @MainActor in
-                DownloadStore.shared.progress(videoId, value)
-            }
-        }
+        save()
+        // The delegate callbacks carry only the task, so the video id
+        // rides here -- it is also how a relaunched app re-attaches a
+        // transfer it did not start in this process.
+        task.taskDescription = videoId
         tasks[videoId] = task
         task.resume()
+    }
+
+    /// Re-attach to transfers that outlived the app, and resume the
+    /// ones iOS dropped. Runs at launch and when iOS wakes the app for
+    /// background events. A transfer with neither a live task nor resume
+    /// data cannot be continued, so it is marked failed (tap to retry)
+    /// instead of silently vanishing or restarting from zero unasked.
+    func reconcile() {
+        session.getAllTasks { [weak self] all in
+            Task { @MainActor in
+                guard let self else { return }
+                var live: [String: URLSessionDownloadTask] = [:]
+                for task in all {
+                    guard let task = task as? URLSessionDownloadTask,
+                          let videoId = task.taskDescription, !videoId.isEmpty else { continue }
+                    live[videoId] = task
+                    self.tasks[videoId] = task
+                    if self.items[videoId] == nil {
+                        self.items[videoId] = Item(videoId: videoId, title: videoId, artist: "",
+                                                   bytes: 0, durationMs: nil, state: .downloading(0))
+                    } else if case .downloading = self.items[videoId]?.state ?? .done {
+                        // Keep the downloading state; progress resumes on
+                        // the next delegate callback.
+                    } else {
+                        self.items[videoId]?.state = .downloading(0)
+                    }
+                }
+                for (videoId, item) in self.items {
+                    guard case .downloading = item.state, live[videoId] == nil else { continue }
+                    if let resumeData = Self.loadResumeData(videoId) {
+                        let track = Track(id: item.videoId, videoId: item.videoId, title: item.title,
+                                          artist: item.artist, durationMs: item.durationMs)
+                        self.startTask(videoId: videoId, track: track, resumeData: resumeData)
+                    } else {
+                        var failed = item
+                        failed.state = .failed("Download interrupted — tap to retry.")
+                        self.items[videoId] = failed
+                    }
+                }
+                self.save()
+            }
+        }
+    }
+
+    // MARK: - Background session delegate
+
+    /// Progress. Background sessions have no completion-handler tasks
+    /// and no KVO progress object to keep, so this is the progress UI.
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                                totalBytesExpectedToWrite: Int64) {
+        guard let videoId = downloadTask.taskDescription, !videoId.isEmpty else { return }
+        let value = totalBytesExpectedToWrite > 0
+            ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
+        Task { @MainActor in
+            DownloadStore.shared.progress(videoId, value)
+        }
+    }
+
+    /// The transfer finished: move the file into place now -- the temp
+    /// file is deleted as soon as this returns.
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didFinishDownloadingTo location: URL) {
+        guard let videoId = downloadTask.taskDescription, !videoId.isEmpty else { return }
+        let destination = Self.destination(videoId)
+        var moved = false
+        try? FileManager.default.removeItem(at: destination)
+        do {
+            try FileManager.default.moveItem(at: location, to: destination)
+            moved = FileManager.default.fileExists(atPath: destination.path)
+        } catch {
+            moved = false
+        }
+        Self.clearResumeData(videoId)
+        let finished = moved
+        Task { @MainActor in
+            DownloadStore.shared.finish(videoId: videoId, moved: finished,
+                                        failure: finished ? nil : "Could not save the file.")
+        }
+    }
+
+    /// A transfer ended, with or without an error. With an error, keep
+    /// the resume data so the next attempt continues where this one
+    /// stopped instead of starting from zero.
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                didCompleteWithError error: Error?) {
+        guard let videoId = task.taskDescription, !videoId.isEmpty else { return }
+        guard let error else { return }
+        if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+            Self.saveResumeData(data, videoId: videoId)
+        }
+        let message = error.localizedDescription
+        Task { @MainActor in
+            DownloadStore.shared.finish(videoId: videoId, moved: false, failure: message)
+        }
     }
 
     private func progress(_ videoId: String, _ value: Double) {
@@ -179,12 +334,11 @@ final class DownloadStore {
         items[videoId] = item
     }
 
-    private func finish(videoId: String, track: Track, moved: Bool, failure: String?) {
+    private func finish(videoId: String, moved: Bool, failure: String?) {
         tasks[videoId] = nil
-        observations[videoId] = nil
         var item = items[videoId]
-            ?? Item(videoId: videoId, title: track.title, artist: track.artist,
-                    bytes: 0, durationMs: track.durationMs, state: .downloading(0))
+            ?? Item(videoId: videoId, title: videoId, artist: "", bytes: 0,
+                    durationMs: nil, state: .downloading(0))
         if moved {
             let url = Self.destination(videoId)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -200,15 +354,22 @@ final class DownloadStore {
     }
 
     func cancel(_ videoId: String) {
-        tasks[videoId]?.cancel()
+        // Capture resume data first: cancelling outright would throw
+        // away the bytes already fetched.
+        if let task = tasks[videoId] {
+            task.cancel { data in
+                if let data { Self.saveResumeData(data, videoId: videoId) }
+            }
+        }
         tasks[videoId] = nil
-        observations[videoId] = nil
         if case .done = items[videoId]?.state ?? .done { return }
         items[videoId] = nil
+        save()
     }
 
     func remove(_ videoId: String) {
         cancel(videoId)
+        Self.clearResumeData(videoId)
         try? FileManager.default.removeItem(at: Self.destination(videoId))
         items[videoId] = nil
         save()
@@ -228,13 +389,29 @@ final class DownloadStore {
 
     private func load() {
         guard let data = try? Data(contentsOf: indexURL),
-              let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return }
+              let stored = try? JSONDecoder().decode([Stored].self, from: data) else {
+            loadPending()
+            return
+        }
         for row in stored {
             let url = directory.appendingPathComponent(Self.filename(row.video_id))
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             items[row.video_id] = Item(videoId: row.video_id, title: row.title,
                                        artist: row.artist, bytes: row.bytes,
                                        durationMs: row.durationMs, state: .done)
+        }
+        loadPending()
+    }
+
+    /// Transfers that were in flight when the app last went away.
+    /// Without this, a relaunch would forget the download entirely.
+    private func loadPending() {
+        guard let data = try? Data(contentsOf: pendingURL),
+              let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return }
+        for row in stored where items[row.video_id] == nil {
+            items[row.video_id] = Item(videoId: row.video_id, title: row.title,
+                                       artist: row.artist, bytes: row.bytes,
+                                       durationMs: row.durationMs, state: .downloading(0))
         }
     }
 
@@ -245,5 +422,13 @@ final class DownloadStore {
         }
         guard let data = try? JSONEncoder().encode(rows) else { return }
         try? data.write(to: indexURL, options: .atomic)
+        let pending = items.values.filter {
+            if case .downloading = $0.state { return true }; return false
+        }.map {
+            Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
+                   durationMs: $0.durationMs)
+        }
+        guard let pendingData = try? JSONEncoder().encode(pending) else { return }
+        try? pendingData.write(to: pendingURL, options: .atomic)
     }
 }

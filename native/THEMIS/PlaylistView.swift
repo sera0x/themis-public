@@ -18,6 +18,7 @@ struct PlaylistView: View {
     @State private var wash: Color?
     @State private var showNowPlaying = false
     @State private var downloads = DownloadStore.shared
+    @State private var connectivity = Connectivity.shared
     @State private var library = LibraryState.shared
     @State private var cover: String?
     @State private var preset: String?
@@ -183,8 +184,8 @@ struct PlaylistView: View {
                     .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PlainHit())
-                .disabled(tracks.isEmpty)
-                .opacity(tracks.isEmpty ? 0.4 : 1)
+                .disabled(tracks.isEmpty || connectivity.isOffline)
+                .opacity(tracks.isEmpty || connectivity.isOffline ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
 
                 // Liking a playlist likes every song in it, so they all

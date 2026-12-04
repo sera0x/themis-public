@@ -87,17 +87,21 @@ extension View {
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
         Group {
             if #available(iOS 26.0, *), Theme.glass {
-                // Clear native Liquid Glass: no frost, no blur, the
-                // background shows through and only the rim (PrismWarp)
-                // draws the light. .regular is the frosted variant --
-                // the user asked for white and clear.
-                self.glassEffect(.clear, in: shape)
+                // Clear native Liquid Glass with a faint white body
+                // underneath: 1.17dc's bare .clear read as too glossy
+                // and too see-through. The 0.08 fill gives the glass
+                // substance without frost or blur (.regular /
+                // .ultraThinMaterial stay out -- the user still wants
+                // clear glass, just not a bare window).
+                self
+                    .background(shape.fill(Color.white.opacity(0.08)))
+                    .glassEffect(.clear, in: shape)
             } else if Theme.glass {
                 // No glassEffect here (older iOS): no material at all,
                 // just a faint white fill and the hairline, so the
                 // surface reads clear instead of frosted.
                 self
-                    .background(shape.fill(Color.white.opacity(0.05)))
+                    .background(shape.fill(Color.white.opacity(0.08)))
                     .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
             } else {
                 self
@@ -105,9 +109,9 @@ extension View {
                     .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
             }
         }
-        // Prism Warp is only the light on the edge: iOS 26
-        // glassEffect (.clear) does the real refraction, and the rim
-        // draws the white top light. No painted overlay on top -- an
+        // Prism Warp is only a near-invisible top wash on the lens
+        // now: the white edge stroke is gone (1.17dd, the user could
+        // still see the white line). No painted overlay on top -- an
         // overlay both fakes the effect and eats touches (it covered
         // the tab bar, so Home/Discover/Search/Library/You stopped
         // tapping). The glass is clear; the system does the prism.
@@ -170,6 +174,7 @@ struct TrackRow: View {
     var onPlay: () -> Void
     @State private var downloads = DownloadStore.shared
     @State private var library = LibraryState.shared
+    @State private var connectivity = Connectivity.shared
     @StateObject private var share = ShareCenter.shared
     /// How far the row has been dragged right (swipe to queue). The row
     /// slides with the finger and a Queue pill fades in, so the swipe
@@ -296,6 +301,7 @@ struct TrackRow: View {
                 downloads.download(track)
                 ToastCenter.shared.show("Downloading…")
             } label: { Label("Download", systemImage: "arrow.down") }
+                .disabled(connectivity.isOffline)
             Button {
                 share.shareArtwork(track: track)
             } label: { Label("Share artwork", systemImage: "photo") }

@@ -91,4 +91,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in ShortcutCenter.handle(shortcutItem) }
         completionHandler(true)
     }
+
+    /// iOS woke the app because a background download finished (or
+    /// needs attention). Hand the event to the store: recreating the
+    /// session with the same identifier is what makes iOS replay the
+    /// pending delegate callbacks, so the finished file gets marked
+    /// downloaded instead of lost.
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        if identifier == DownloadStore.backgroundIdentifier {
+            Task { @MainActor in
+                DownloadStore.shared.handleBackgroundEvents(completionHandler: completionHandler)
+            }
+        } else {
+            completionHandler()
+        }
+    }
 }

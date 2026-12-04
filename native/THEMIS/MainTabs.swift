@@ -230,7 +230,12 @@ struct MainTabs: View {
         .onChange(of: scenePhase) { _, phase in
             // Back from Instagram, a call or the lock screen: if the session
             // was taken away, this is the moment it is free again.
-            if phase == .active { player.resumeIfInterrupted() }
+            if phase == .active {
+                player.resumeIfInterrupted()
+                // Widget tap woke the app: act on its command at once
+                // instead of waiting up to 0.5s for the poll timer.
+                player.checkWidgetCommands()
+            }
         }
         .onChange(of: nav.showSettings) { _, showing in
             if !showing { nav.libraryVersion += 1 }
@@ -250,8 +255,19 @@ struct MainTabs: View {
 /// desktop bar, which is why the pills wrapped and the bar was crowded.)
 struct MiniPlayer: View {
     @State private var player = Player.shared
+    /// Scrub position (seconds) while the mini progress strip is being
+    /// dragged/tapped; nil otherwise.
+    @State private var miniScrub: Double?
     var namespace: Namespace.ID
     var onOpen: () -> Void
+
+    /// Progress shown in the mini bar: the scrub position while
+    /// scrubbing, else the player's.
+    private var miniProgress: Double {
+        let total = max(player.duration, 1)
+        let value = miniScrub ?? player.position
+        return min(1, max(0, value / total))
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -324,11 +340,34 @@ struct MiniPlayer: View {
             GeometryReader { geo in
                 Rectangle()
                     .fill(Color.white.opacity(0.46))
-                    .frame(width: geo.size.width * player.progress, height: 2)
+                    .frame(width: geo.size.width * miniProgress, height: 2)
             }
             .frame(height: 2)
             .padding(.horizontal, 12)
             .padding(.bottom, 1)
+        }
+        // Seek strip: the 2pt bar was display-only, and a tap on it
+        // just opened the player. This clear 18pt strip over the
+        // bottom edge seeks on tap or drag; as the deepest view its
+        // gesture claims the touch, so the bar does not open.
+        .overlay(alignment: .bottom) {
+            GeometryReader { geo in
+                Color.clear
+                    .frame(height: 18)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                let total = max(player.duration, 1)
+                                miniScrub = min(1, max(0, gesture.location.x / geo.size.width)) * total
+                            }
+                            .onEnded { _ in
+                                if let target = miniScrub { player.seek(target) }
+                                miniScrub = nil
+                            }
+                    )
+            }
+            .frame(height: 18)
         }
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
     }
@@ -341,6 +380,16 @@ struct MiniPlayer: View {
 struct CustomTabBar: View {
     @State private var nav = Navigation.shared
     @Namespace private var lens
+
+    /// Water-drop state: the tab the lens just left, which way it is
+    /// travelling, and the trail's live stretch/opacity. A new tap
+    /// restarts the drop, so rapid taps just re-fire it instead of
+    /// queuing trails.
+    @State private var trailTab: Navigation.Tab?
+    @State private var trailTowardRight = true
+    @State private var trailScale: CGFloat = 1
+    @State private var trailOpacity = 0.0
+    @State private var headStretch: CGFloat = 1
 
     var body: some View {
         row
@@ -360,9 +409,10 @@ struct CustomTabBar: View {
         }
     }
 
-    /// The selection lens: a translucent capsule that slides and
-    /// stretches between tabs (matchedGeometryEffect), with the Prism
-    /// Warp rim on its edge. It used to be a nested glassEffect, but a
+    /// The selection lens: a translucent capsule that slides between
+    /// tabs (matchedGeometryEffect), like a water drop -- it stretches
+    /// briefly mid-flight and leaves a fading stream behind on the tab
+    /// it left (trailShape). It used to be a nested glassEffect, but a
     /// glass lens over the black page rendered as a solid dark oval and
     /// the container composited it above the tab icon, hiding Search
     /// entirely. A plain translucent pill cannot do that: it is a
@@ -372,6 +422,32 @@ struct CustomTabBar: View {
             .fill(Color.white.opacity(0.14))
             .matchedGeometryEffect(id: "tabLens", in: lens)
             .modifier(PrismWarpGlass(shape: Capsule()))
+            // The head stretches briefly mid-flight, like a drop
+            // elongating as it slides; headStretch eases back to 1.
+            .scaleEffect(x: headStretch, y: 1)
+    }
+
+    /// The stream the drop leaves behind: a capsule on the departed
+    /// tab that stretches toward the new tab (anchored on the far
+    /// side, so it grows in the direction of travel) and fades to
+    /// nothing. It never takes touches.
+    private var trailShape: some View {
+        Capsule()
+            .fill(Color.white.opacity(0.10))
+            .scaleEffect(x: trailScale, anchor: trailTowardRight ? .leading : .trailing)
+            .opacity(trailOpacity)
+            .allowsHitTesting(false)
+    }
+
+    /// Tab order, left to right, for the trail direction.
+    private func index(of tab: Navigation.Tab) -> Int {
+        switch tab {
+        case .home: return 0
+        case .discover: return 1
+        case .search: return 2
+        case .library: return 3
+        case .you: return 4
+        }
     }
 
     private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
@@ -382,7 +458,29 @@ struct CustomTabBar: View {
                 // Already on Search: pop back to the Search page itself.
                 nav.searchPath = NavigationPath()
             }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) { nav.tab = tab }
+            if !active {
+                // Water drop: leave a fading stream behind on the tab
+                // being left, and stretch the head briefly mid-flight.
+                // The slide itself is still the matchedGeometryEffect
+                // spring below -- this only adds the stretch + trail.
+                let from = nav.tab
+                trailTab = from
+                trailTowardRight = index(of: tab) > index(of: from)
+                trailScale = 1
+                trailOpacity = 0.45
+                headStretch = 1.18
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) { nav.tab = tab }
+                withAnimation(.easeOut(duration: 0.35)) {
+                    trailScale = 1.6
+                    trailOpacity = 0
+                }
+                withAnimation(.easeOut(duration: 0.3).delay(0.12)) { headStretch = 1 }
+                Task {
+                    try? await Task.sleep(for: .seconds(0.4))
+                    trailTab = nil
+                    trailScale = 1
+                }
+            }
         } label: {
             VStack(spacing: 3) {
                 WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
@@ -392,7 +490,10 @@ struct CustomTabBar: View {
             .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.6))
             .scaleEffect(active ? 1.1 : 1)   // the lens magnifies what is under it
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background { if active { lensShape } }
+            .background {
+                if active { lensShape }
+                if trailTab == tab { trailShape }
+            }
         }
         .buttonStyle(PlainHit())
     }

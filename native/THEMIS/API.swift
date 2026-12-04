@@ -185,9 +185,11 @@ final class API: @unchecked Sendable {
     }
 
     func verifyEmailCode(email: String, code: String,
-                         purpose: String = "login", name: String? = nil) async throws -> EmailVerifyResult {
+                         purpose: String = "login", name: String? = nil,
+                         password: String? = nil) async throws -> EmailVerifyResult {
         var body: [String: Any] = ["email": email, "code": code, "purpose": purpose]
         if let name, !name.isEmpty { body["name"] = name }
+        if let password, !password.isEmpty { body["password"] = password }
         let result: EmailVerifyResult = try await post("auth/email/verify", body: body)
         try requireSession()
         return result
@@ -441,6 +443,23 @@ final class API: @unchecked Sendable {
         struct Response: Decodable { let follows: [FollowSummary] }
         let response: Response = try await get("follows")
         return response.follows
+    }
+
+    /// The onboarding grid: the account's most-listened artists, from
+    /// GET /explore/artists — the same endpoint the web login wall and the
+    /// web onboarding grid use (subscriptions + history, charts as fallback).
+    func exploreArtists(limit: Int = 30) async throws -> [ExploreArtist] {
+        let payload: ExploreArtistsPayload = try await get("explore/artists", query: [
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        return payload.items.filter { !$0.name.isEmpty }
+    }
+
+    /// POST /auth/onboarding: the picked seed artists. The server marks the
+    /// account onboarded, stores the names, and follows each artist.
+    func submitOnboarding(artists: [String]) async throws {
+        struct Reply: Decodable { let ok: Bool? }
+        let _: Reply = try await post("auth/onboarding", body: ["artists": artists])
     }
 
     func wrapped(days: Int = 365) async throws -> WrappedPayload {

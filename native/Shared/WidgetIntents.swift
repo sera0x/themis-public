@@ -4,10 +4,13 @@ import WidgetKit
 
 /// Interactive widget controls. The widget play button used to be a
 /// Link (themis://toggle-play), which opened the app. These AppIntents
-/// run in place: the intent writes a command into the shared Keychain
-/// and the app -- alive in the background for audio -- polls it and
-/// acts, so the app never comes to the foreground. Each tap carries a
-/// fresh nonce so a stale command is never executed twice.
+/// write a command into the shared Keychain and the app polls it and
+/// acts. Polling alone cannot wake a suspended or killed app -- iOS
+/// suspends THEMIS soon after it backgrounds while paused, so a tap
+/// then wrote a command nobody read -- so the intents open the app
+/// (openAppWhenRun) and the app drains the command on launch / on
+/// becoming active. Each tap carries a fresh nonce so a stale command
+/// is never executed twice.
 /// The intents live in Shared so both the app and the widget extension
 /// compile them; they touch only the Keychain (never Player, which is
 /// app-only and would not compile in the extension).
@@ -20,7 +23,7 @@ enum WidgetCommand {
 
 struct TogglePlayIntent: AppIntent {
     static var title: LocalizedStringResource = "Toggle Play"
-    static var openAppWhenRun: Bool = false
+    static var openAppWhenRun: Bool = true
     func perform() async throws -> some IntentResult {
         WidgetCommand.send("toggle-play")
         return .result()
@@ -29,7 +32,7 @@ struct TogglePlayIntent: AppIntent {
 
 struct NextTrackIntent: AppIntent {
     static var title: LocalizedStringResource = "Next Track"
-    static var openAppWhenRun: Bool = false
+    static var openAppWhenRun: Bool = true
     func perform() async throws -> some IntentResult {
         WidgetCommand.send("next")
         return .result()
@@ -38,7 +41,7 @@ struct NextTrackIntent: AppIntent {
 
 struct PreviousTrackIntent: AppIntent {
     static var title: LocalizedStringResource = "Previous Track"
-    static var openAppWhenRun: Bool = false
+    static var openAppWhenRun: Bool = true
     func perform() async throws -> some IntentResult {
         WidgetCommand.send("previous")
         return .result()
@@ -51,7 +54,7 @@ struct PreviousTrackIntent: AppIntent {
 /// playing -- so a tap on the logo just plays.
 struct ResumeLastIntent: AppIntent {
     static var title: LocalizedStringResource = "Play Last Track"
-    static var openAppWhenRun: Bool = false
+    static var openAppWhenRun: Bool = true
     func perform() async throws -> some IntentResult {
         WidgetCommand.send("resume-last")
         return .result()

@@ -61,12 +61,31 @@ final class Session {
     }
 
     /// The web's default way in: a six-digit code sent to the address.
-    func signIn(email: String, code: String) async {
+    /// purpose is "login" or "signup" (the web's Sign in / Create account
+    /// tabs); a fresh signup lands with onboarded == false, which is what
+    /// shows the artist picker in RootView.
+    func signIn(email: String, code: String, purpose: String = "login") async {
         error = nil
         signingIn = true
         defer { signingIn = false }
         do {
-            _ = try await API.shared.verifyEmailCode(email: email, code: code)
+            _ = try await API.shared.verifyEmailCode(email: email, code: code, purpose: purpose)
+            me = try await API.shared.me()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// The web's "Forgot password?" flow: a code by email, then a new
+    /// password — POST /auth/email/verify with purpose "reset". A successful
+    /// reset signs the account in, same as the web redirect to /player.
+    func resetPassword(email: String, code: String, password: String) async {
+        error = nil
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            _ = try await API.shared.verifyEmailCode(email: email, code: code,
+                                                     purpose: "reset", password: password)
             me = try await API.shared.me()
         } catch {
             self.error = error.localizedDescription
@@ -112,7 +131,14 @@ struct RootView: View {
             if session.signedIn || API.sessionToken() != nil {
                 // A saved token means the tabs open at once; /me refreshes
                 // in the background instead of holding the launch screen.
-                MainTabs()
+                // A new account (onboarded == false) picks 2–5 seed artists
+                // first, so Home opens with music, not an empty screen.
+                // Existing accounts never see the picker again.
+                if let me = session.me, !me.onboarded, !OnboardingStore.done {
+                    OnboardingView()
+                } else {
+                    MainTabs()
+                }
             } else if session.checking {
                 // The system launch screen already shows the same mark on the
                 // same black plate; this carries it through while the session

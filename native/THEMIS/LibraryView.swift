@@ -21,6 +21,7 @@ struct LibraryView: View {
     @State private var smartLists: [SmartList] = []
     @State private var smartOpened: SmartList?
     @State private var albums: [AlbumSummary] = []
+    @State private var openedAlbum: Release?
 
     private var allPlaylists: [PlaylistSummary] {
         var seen = Set<String>()
@@ -71,6 +72,9 @@ struct LibraryView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $opened) { playlist in
                 PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)
+            }
+            .navigationDestination(item: $openedAlbum) { release in
+                ReleaseView(release: release, artistTracks: [])
             }
             .navigationDestination(isPresented: $showTransfer) {
                 ImportPlaylistsView { bump() }
@@ -217,7 +221,7 @@ struct LibraryView: View {
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(albums) { album in
                             Button {
-                                Player.shared.play(album.tracks)
+                                openedAlbum = album.release
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     GeometryReader { geo in
@@ -560,6 +564,13 @@ struct AlbumSummary: Identifiable {
     /// The server's rule: 1–2 tracks is a single, 3–6 an EP, 7+ an album.
     /// A one-song "album" is not an album.
     var isAlbum: Bool { tracks.count >= 7 }
+
+    /// The release page for this card: the existing ReleaseView (cover,
+    /// Play/Shuffle, track rows). The grid tap opens it; it never plays.
+    var release: Release {
+        let type = tracks.count >= 7 ? "Album" : (tracks.count >= 3 ? "EP" : "Single")
+        return Release(name: name, type: type, count: tracks.count, cover: cover, items: tracks)
+    }
 
     static func group(_ tracks: [Track]) -> [AlbumSummary] {
         var order: [String] = []

@@ -459,6 +459,77 @@ extension ShareCenter {
         }
     }
 
+    /// Relative luminance of a colour (WCAG), 0 = black, 1 = white.
+    nonisolated static func relativeLuminance(of color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        func lin(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    /// WCAG contrast ratio between two luminances.
+    nonisolated static func contrastRatio(_ l1: CGFloat, _ l2: CGFloat) -> CGFloat {
+        let hi = max(l1, l2), lo = min(l1, l2)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// The preferred colour when it reads on the background (contrast
+    /// >= 3, the large-text bar), else whichever of black / white
+    /// contrasts best against it.
+    nonisolated static func readableColor(preferred: UIColor, on background: UIColor) -> UIColor {
+        readableColor(preferred: preferred, onLuminance: relativeLuminance(of: background))
+    }
+
+    nonisolated static func readableColor(preferred: UIColor, onLuminance bgLum: CGFloat) -> UIColor {
+        if contrastRatio(relativeLuminance(of: preferred), bgLum) >= 3 { return preferred }
+        return contrastRatio(1, bgLum) >= contrastRatio(0, bgLum) ? .white : .black
+    }
+
+    /// Average brightness (0..1) of the artwork behind `region` (card
+    /// coordinates). The art is rendered aspect-fill into a 42x54
+    /// thumbnail with the same math the card uses, then the pixels under
+    /// the region are averaged. The mean of the three colour bytes is
+    /// channel-order free, so it cannot misread a BGRA bitmap. Cheap
+    /// and exact enough to tell a cream cover from a black one.
+    nonisolated static func sampledLuminance(of art: UIImage, artRect: CGRect,
+                                             drawRect: CGRect, region: CGRect) -> CGFloat {
+        let bw = 42, bh = 54
+        let k = CGFloat(bw) / artRect.width
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let thumb = UIGraphicsImageRenderer(size: CGSize(width: bw, height: bh), format: format).image { _ in
+            art.draw(in: CGRect(x: drawRect.minX * k, y: drawRect.minY * k,
+                                width: drawRect.width * k, height: drawRect.height * k))
+        }
+        guard let cg = thumb.cgImage,
+              let providerData = cg.dataProvider?.data as Data?,
+              cg.bitsPerComponent == 8, cg.bitsPerPixel >= 24 else { return 0.5 }
+        let bytesPerPixel = cg.bitsPerPixel / 8
+        let bytesPerRow = cg.bytesPerRow
+        let x0 = max(0, Int((region.minX * k).rounded(.down)))
+        let x1 = min(bw, Int((region.maxX * k).rounded(.up)))
+        let y0 = max(0, Int((region.minY * k).rounded(.down)))
+        let y1 = min(bh, Int((region.maxY * k).rounded(.up)))
+        guard x1 > x0, y1 > y0 else { return 0.5 }
+        var total: CGFloat = 0
+        var count: CGFloat = 0
+        providerData.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
+            guard let base = ptr.baseAddress else { return }
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let off = y * bytesPerRow + x * bytesPerPixel
+                    let r = CGFloat(base.load(fromByteOffset: off, as: UInt8.self))
+                    let g = CGFloat(base.load(fromByteOffset: off + 1, as: UInt8.self))
+                    let b = CGFloat(base.load(fromByteOffset: off + 2, as: UInt8.self))
+                    total += (r + g + b) / 3 / 255
+                    count += 1
+                }
+            }
+        }
+        guard count > 0 else { return 0.5 }
+        return total / count
+    }
+
     nonisolated static func makeArtCard(track: Track, art: UIImage?, theme: CardTheme) -> UIImage? {
         let S: CGFloat = 1080
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
@@ -470,13 +541,20 @@ extension ShareCenter {
             // Artwork: left 78%, full height, aspect fill, no radius.
             let artW: CGFloat = S * 0.78
             let artRect = CGRect(x: 0, y: 0, width: artW, height: S)
+            // The rect the art is actually drawn into (aspect fill can
+            // overflow artRect): the readability sampling below maps
+            // card coordinates through this rect.
+            let artDrawRect: CGRect
             if let art {
                 let scale = max(artRect.width / art.size.width, artRect.height / art.size.height)
                 let w = art.size.width * scale, h = art.size.height * scale
                 let x = artRect.minX + (artRect.width - w) / 2
                 let y = artRect.minY + (artRect.height - h) / 2
-                art.draw(in: CGRect(x: x, y: y, width: w, height: h))
+                artDrawRect = CGRect(x: x, y: y, width: w, height: h)
+                art.draw(in: artDrawRect)
             } else {
+                artDrawRect = artRect
+                // (the else body below still fills the dark placeholder)
                 cg.setFillColor(UIColor(white: 0.1, alpha: 1).cgColor)
                 cg.fill(artRect)
             }
@@ -490,17 +568,23 @@ extension ShareCenter {
                 titleSize -= 4
                 titleFont = antonFont(size: titleSize)
             }
+            // The spine runs sit on the flat theme background: the
+            // theme ink, unless that pair does not contrast -- then the
+            // colour that does. All six shipped pairs pass, so this
+            // changes nothing today; it is the guarantee for any
+            // future theme.
+            let spineFG = Self.readableColor(preferred: fg, on: theme.bg)
             cg.saveGState()
             cg.translateBy(x: 875, y: 65)
             cg.rotate(by: .pi / 2)
             (title as NSString).draw(at: CGPoint(x: 0, y: 0),
-                                     withAttributes: [.font: titleFont, .foregroundColor: fg])
+                                     withAttributes: [.font: titleFont, .foregroundColor: spineFG])
             cg.restoreGState()
             // Artist caption, vertical, bottom-right.
             let artist = (track.artist.isEmpty ? "Unknown artist" : track.artist).uppercased()
             let capAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 19, weight: .medium),
-                .foregroundColor: fg,
+                .foregroundColor: spineFG,
                 .kern: 19 * 0.3,
             ]
             let capW = (artist as NSString).size(withAttributes: capAttrs).width
@@ -509,14 +593,25 @@ extension ShareCenter {
             cg.rotate(by: .pi / 2)
             (artist as NSString).draw(at: CGPoint(x: -capW, y: 0), withAttributes: capAttrs)
             cg.restoreGState()
-            // Wordmark, vertical, white, bottom-left over the art.
+            // Wordmark, vertical, bottom-left OVER the art -- the one
+            // run on this card that sits on the artwork, not on the flat
+            // spine. Hardcoded white on a light cover (Moody Orange's
+            // cream art) was unreadable, so sample the art behind the
+            // run and take whichever of black / white contrasts with
+            // it. The rotated run occupies x 37...65, y (S-54-wmW)...(S-54).
             let wm = "THEMIS" as NSString
+            let wmFont = UIFont.systemFont(ofSize: 24, weight: .bold)
+            let wmW = wm.size(withAttributes: [.font: wmFont, .kern: 24 * 0.5]).width
+            let wmRegion = CGRect(x: 33, y: S - 54 - wmW - 8, width: 36, height: wmW + 16)
+            // No art: the dark placeholder underneath, so white reads.
+            let wmLum = art.map { Self.sampledLuminance(of: $0, artRect: artRect,
+                                                        drawRect: artDrawRect, region: wmRegion) } ?? 0.1
+            let wmColor = Self.readableColor(preferred: .white, onLuminance: wmLum)
             let wmAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 24, weight: .bold),
-                .foregroundColor: UIColor.white,
+                .font: wmFont,
+                .foregroundColor: wmColor,
                 .kern: 24 * 0.5,
             ]
-            let wmW = wm.size(withAttributes: wmAttrs).width
             cg.saveGState()
             cg.translateBy(x: 65, y: S - 54)
             cg.rotate(by: .pi / 2)
@@ -838,10 +933,10 @@ struct SharePreviewView: View {
                     HStack(spacing: 18) {
                         target("Copy link", .link) { share.copyLink() }
                         target("Save image", .download_outline) { share.savePreviewImage() }
-                        target("WhatsApp", .logo_whatsapp,
+                        brandTarget("WhatsApp", "WhatsAppGlyph",
                                background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),
                                foreground: .white) { share.shareToWhatsApp() }
-                        target("Stories", .logo_instagram,
+                        brandTarget("Stories", "InstagramGlyph",
                                background: AnyView(Circle().fill(instagramGradient)),
                                foreground: .white) { share.shareToInstagramStories() }
                         target("Messages", .chatbubble_outline,
@@ -884,6 +979,32 @@ struct SharePreviewView: View {
             Color(red: 0.588, green: 0.184, blue: 0.749),
             Color(red: 0.310, green: 0.357, blue: 0.839),
         ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// A share target whose glyph is a real brand asset image (the
+    /// official Instagram / WhatsApp glyph in Assets.xcassets), not a
+    /// hand-drawn WebIcon path. Same layout as target() below.
+    private func brandTarget(_ label: String, _ imageName: String,
+                             background: AnyView = AnyView(Circle().fill(Theme.surface)),
+                             foreground: Color = Theme.text,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(imageName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .foregroundStyle(foreground)
+                    .frame(width: 52, height: 52)
+                    .background(background)
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(PressScale())
     }
 
     private func target(_ label: String, _ icon: WebIconName,

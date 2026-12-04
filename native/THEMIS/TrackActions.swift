@@ -109,6 +109,7 @@ struct TrackActionSheet: View {
 
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
+    @State private var connectivity = Connectivity.shared
     @State private var player = Player.shared
     @State private var lyricsSettings = LyricsSettings.shared
     @State private var lyricsAvail = LyricsAvailability.shared
@@ -176,7 +177,9 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Download removed.")
                         }
                     } else {
-                        row(.download_outline, "Download", "keep offline") {
+                        row(.download_outline, "Download",
+                            connectivity.isOffline ? "needs internet" : "keep offline",
+                            disabled: connectivity.isOffline) {
                             // This sheet is a custom overlay, not a system
                             // sheet, so @Environment dismiss does nothing
                             // and the sheet stayed up hiding the toast.
@@ -397,6 +400,7 @@ struct TrackMenu: View {
     let track: Track
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
+    @State private var connectivity = Connectivity.shared
 
     var body: some View {
         Button {
@@ -430,6 +434,7 @@ struct TrackMenu: View {
                 downloads.download(track)
                 ToastCenter.shared.show("Downloading…")
             } label: { Label { Text("Download") } icon: { WebIcon(name: .download_outline, size: 16) } }
+                .disabled(connectivity.isOffline)
         }
 
         Button {

@@ -284,6 +284,12 @@ final class Player {
         activateSession()
         registerRemoteCommands()
         observeSessionEvents()
+        // Widget command written while the app was dead/suspended: act
+        // on it BEFORE restoreLastPlayed() auto-plays, or a toggle-play
+        // (tapped PLAY on a paused widget) would toggle the resumed
+        // song straight back to paused. With nothing loaded yet,
+        // toggleOrResumeLast() restores and plays instead.
+        checkWidgetCommands()
         restoreLastPlayed()
         // Persist the last played song when the app backgrounds, so a
         // force-quit or a background kill never loses it: the tick saves
@@ -585,7 +591,9 @@ final class Player {
         if current != nil {
             toggle()
         } else {
-            restoreLastPlayed()
+            // Nothing loaded: restore the last-played track and play it
+            // -- the user tapped the resume widget, so this is explicit.
+            restoreLastPlayed(autoplay: true)
         }
     }
 
@@ -616,6 +624,19 @@ final class Player {
         resumeAfterInterruption = false
         player.pause()
         isPlaying = false
+        // A pause mid-load must clear the loading flag too, or the
+        // button keeps showing pause on a song that is now paused.
+        isLoading = false
+        // Persist the effective duration at pause time, so a resume
+        // after any length of pause has it to show (the tick only
+        // learns it while playing, and a streamed item's duration can
+        // stay indefinite -- without this there was nothing to restore
+        // from). Same condition as the tick's saveLearnedDuration.
+        if let vid = current?.videoId, duration > 5,
+           (catalogueDuration == 0 || abs(duration - catalogueDuration) <= 5) {
+            saveLearnedDuration(duration, for: vid)
+        }
+        saveLastPlayed()
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -626,9 +647,15 @@ final class Player {
         // nothing is loaded at all, restore the last played song first.
         guard player.currentItem != nil else {
             if current != nil {
+                // The player item was dropped (e.g. after a failure):
+                // reload from the queue, resuming from the paused
+                // position instead of restarting at 0.
+                if position > 1 { pendingResumeAt = max(0, position - 1) }
                 loadCurrent(autoplay: true, preferProxy: true)
             } else {
-                restoreLastPlayed()
+                // No track at all: restore the last-played track and
+                // play it -- resume() is only called from an explicit play.
+                restoreLastPlayed(autoplay: true)
             }
             return
         }
@@ -637,6 +664,9 @@ final class Player {
         // force-close fixed it. Reload the track (fresh resolve)
         // instead of playing the dead item.
         if player.currentItem?.status == .failed {
+            // The last attempt failed: retry the resolve from scratch,
+            // resuming from the paused position instead of 0.
+            if position > 1 { pendingResumeAt = max(0, position - 1) }
             retryCount = 0
             loadCurrent(autoplay: true)
             return
@@ -1013,6 +1043,7 @@ final class Player {
         // guard and the Fluid fallback never ran.
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
+        warmPreviousTrack()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
             API.shared.prepare(videoId: nid, download: true)
             // Warm up the next track's direct URL now, not only at
@@ -1024,6 +1055,35 @@ final class Player {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
                     }
                 }
+            }
+        }
+    }
+
+    /// Warm the PREVIOUS track the same way the next one is warmed
+    /// (URL + server file + direct URL), so tapping Previous starts at
+    /// once instead of paying a cold resolve. Called on every track
+    /// load and after every crossfade. No audio pre-buffer: the one idle
+    /// player belongs to the next track / crossfade.
+    private func warmPreviousTrack() {
+        guard index > 0,
+              let pid = queue[index - 1].videoId,
+              !DownloadStore.shared.isDownloaded(pid) else { return }
+        // The proxy URL, stored at once: a URL costs no data, so this
+        // is not gated by data saver, and loadCurrent starts from it
+        // with no on-device resolve gap.
+        if prefetchedURLs[pid] == nil,
+           let proxy = API.audioURL(videoId: pid, quality: isDataSaver ? "low" : "high") {
+            prefetchedURLs[pid] = (proxy, [:])
+        }
+        // Warm the server file now, so the proxy is hot when Previous
+        // is tapped instead of cold-resolving then.
+        API.shared.prepare(videoId: pid, download: true)
+        // Resolve the direct URL in the background (a URL only, no
+        // audio bytes), so a tap can start from it at once.
+        Task {
+            if let resolved = await OnDeviceResolver.resolve(videoId: pid, quality: self.isDataSaver ? "low" : "high") {
+                guard self.index > 0, self.queue[self.index - 1].videoId == pid else { return }
+                self.prefetchedURLs[pid] = (resolved.url, resolved.headers)
             }
         }
     }
@@ -1069,6 +1129,17 @@ final class Player {
         lastError = nil
         advancingFor = nil
         isLoading = true
+        // A reload of the current track (failure retry, resume after a
+        // failure) keeps the known duration and position displayed while
+        // the fresh URL loads -- resetting them to 0:00 here was the
+        // pause/resume bug. Only a genuine new track resets them.
+        // (Launch restores set pendingRestorePosition; failure retries
+        // set pendingResumeAt; a new track sets neither --
+        // pendingResumeAt is nilled in the retryTrackId block above for
+        // a new track id.)
+        let keepPosition = position
+        let keepDuration = duration
+        let keepCatalogueDuration = catalogueDuration
         position = 0
         resetStallClock()
         if let vid = track.videoId, let learned = learnedDuration(for: vid) {
@@ -1088,6 +1159,11 @@ final class Player {
             duration = Double(track.durationMs ?? 0) / 1000
         }
         catalogueDuration = duration
+        if pendingRestorePosition != nil || pendingResumeAt != nil {
+            position = keepPosition
+            duration = keepDuration
+            catalogueDuration = keepCatalogueDuration
+        }
         loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
@@ -1120,7 +1196,8 @@ final class Player {
                             if self.player.timeControlStatus == .playing { return }
                             try? await Task.sleep(nanoseconds: 500_000_000)
                         }
-                        guard self.current?.id == trackId,
+                        guard autoplay,
+                              self.current?.id == trackId,
                               self.player.timeControlStatus != .playing else { return }
                         self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
                     }
@@ -1165,6 +1242,7 @@ final class Player {
                             try? await Task.sleep(nanoseconds: 10_000_000_000)
                             guard self.current?.id == trackId,
                                   self.player.timeControlStatus != .playing,
+                                  !self.userStopped,
                                   self.position <= 0.5 else { return }
                             self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
                         }
@@ -1234,10 +1312,20 @@ final class Player {
                 }
             }
         }
+        // The previous track gets the same warm-up as the next one,
+        // so tapping Previous never waits on a cold resolve either.
+        warmPreviousTrack()
         // A single-track play only tops the queue up with radio after the
         // song starts; warm that next file now, not when this one ends.
         if index + 1 >= queue.count, let seed = track.videoId { topUpRadio(seed: seed) }
         if !autoplay {
+            // Load it paused: don't play, and don't buffer it --
+            // loadNext() does the buffering when the track starts.
+            // userStopped here is load-bearing: it stops the 350ms
+            // re-arm below from resurrecting isLoading, and stops the
+            // interruption handler from auto-playing a restored-but-
+            // paused song.
+            userStopped = true
             isPlaying = false
             isLoading = false
         }
@@ -1246,7 +1334,7 @@ final class Player {
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard let self else { return }
-            if self.player.timeControlStatus != .playing { self.isLoading = true }
+            if !self.userStopped, self.player.timeControlStatus != .playing { self.isLoading = true }
         }
         saveLastPlayed()
         // The Home Screen menu names the song that is playing now.
@@ -1338,9 +1426,17 @@ final class Player {
             resumeAfterInterruption = false
             activateSession()
             player.play()
-            // Do not claim playing until AVPlayer actually is: the time
-            // observer flips isPlaying when timeControlStatus == .playing.
-            isPlaying = player.timeControlStatus == .playing
+            // Do not claim playing until AVPlayer actually is -- but
+            // do not clear the old state either: the instant the new
+            // item is installed timeControlStatus is not .playing yet
+            // (buffering), and forcing isPlaying=false here, together
+            // with the .readyToPlay handler clearing isLoading, left
+            // both flags false while the song was still loading, so
+            // the play button fell back to the triangle. Keep
+            // isLoading true until the player really is playing; the
+            // time observer flips isPlaying on then.
+            if player.timeControlStatus == .playing { isPlaying = true }
+            isLoading = player.timeControlStatus != .playing
         }
     }
 
@@ -1385,7 +1481,14 @@ final class Player {
         }
     }
 
-    private func restoreLastPlayed() {
+    /// Restore the last-played track on launch (1.17dc). The queue +
+    /// position were saved on background/exit; loadCurrent's cached-URL
+    /// path makes the track start instantly with no re-resolve.
+    /// autoplay defaults to false: the app opening on its own must NOT
+    /// start playing -- the song is loaded and paused, ready to play
+    /// instantly when the user presses play. Only an explicit user
+    /// action (the lockscreen resume widget) passes autoplay: true.
+    private func restoreLastPlayed(autoplay: Bool = false) {
         guard API.sessionToken() != nil,
               let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
               let saved = try? JSONDecoder().decode([Track].self, from: data),
@@ -1435,7 +1538,10 @@ final class Player {
         if let vid = queue[index].videoId {
             API.shared.prepare(videoId: vid, download: true)
         }
-        loadCurrent(autoplay: true, preferProxy: true)
+        // Paused unless the caller explicitly asked to play (widget
+        // resume): the cached URL still makes play instant when the
+        // user presses play.
+        loadCurrent(autoplay: autoplay, preferProxy: true)
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -1655,7 +1761,15 @@ final class Player {
                 guard let self, item === self.player.currentItem else { return }
                 switch item.status {
                 case .readyToPlay:
-                    self.isLoading = false
+                    // Ready is not playing: on 3G the item is ready
+                    // while AVPlayer is still waitingToPlayAtSpecifiedRate
+                    // (buffering). Clearing isLoading here opened the
+                    // triangle gap -- keep it until timeControlStatus is
+                    // actually .playing. A user pause mid-load must not
+                    // be undone by this handler.
+                    if !self.userStopped {
+                        self.isLoading = self.player.timeControlStatus != .playing
+                    }
                     // A track whose catalogue/learned duration is missing
                     // (a download built from the index, or a track the
                     // server never tagged) shows 0:00 until the item

@@ -1,12 +1,17 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Same three doors as the web sign-in page: a one-time code by email (the
-/// default), Google, and the older username/password form tucked away for
-/// accounts that still have one.
+/// Same three doors as the web sign-in page (auth.html): a one-time code by
+/// email (the default), Google, and the older username/password form tucked
+/// away for accounts that still have one — plus the web's Sign in / Create
+/// account tabs, its "Forgot password?" reset flow, and the same words:
+/// "Your taste. Your frequency." / "No ads · No autoplay · Your plays stay
+/// yours". Same endpoints as the web: POST /auth/email/start,
+/// POST /auth/email/verify, /auth/google, POST /auth/password.
 struct LoginView: View {
     @State private var session = Session.shared
     @State private var config: AuthConfig?
+    @State private var mode: Mode = .login
     @State private var email = ""
     @State private var code = ""
     @State private var codeSent = false
@@ -16,76 +21,211 @@ struct LoginView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var notice: String?
+    @State private var showReset = false
+    @State private var resetEmail = ""
+    @State private var resetCode = ""
+    @State private var resetPassword = ""
+    @State private var resetCodeSent = false
+    @State private var resetting = false
     @FocusState private var focus: Field?
 
-    private enum Field { case email, code, user, pass }
+    private enum Mode { case login, signup }
+    private enum Field { case email, code, user, pass, resetEmail, resetCode, resetPass }
 
-    private var busy: Bool { session.signingIn || googleBusy || sendingCode }
+    private var busy: Bool { session.signingIn || googleBusy || sendingCode || resetting }
 
-    private var emailLooksValid: Bool {
-        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var purpose: String { mode == .signup ? "signup" : "login" }
+
+    private static func looksLikeEmail(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let at = trimmed.firstIndex(of: "@"), at != trimmed.startIndex else { return false }
         let host = trimmed[trimmed.index(after: at)...]
         return host.contains(".") && !host.hasPrefix(".") && !host.hasSuffix(".")
     }
 
+    private var emailLooksValid: Bool { Self.looksLikeEmail(email) }
+    private var resetEmailLooksValid: Bool { Self.looksLikeEmail(resetEmail) }
+
+    private var codeDigits: String { code.filter(\.isNumber) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: 60)
+                Spacer(minLength: 48)
 
-                Text("THEMIS")
-                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                // The web brand block: TH mark + "THEMIS · personal radio",
+                // then "Your taste. Your frequency."
+                HStack(spacing: 10) {
+                    Text("TH")
+                        .font(.system(size: 13, weight: .heavy))
+                        .foregroundStyle(Color.black)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    Text("THEMIS · PERSONAL RADIO")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .tracking(2)
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.bottom, 18)
+
+                Text("Your taste.\nYour frequency.")
+                    .font(.system(size: 34, weight: .semibold))
+                    .tracking(-1.5)
+                    .lineSpacing(2)
                     .foregroundStyle(Theme.text)
-                    .padding(.bottom, 6)
-                Text("Your own listening, ranked.")
-                    .font(.system(size: 15))
+                    .padding(.bottom, 10)
+                Text("A private listening room that learns from what you actually play. Sign in once and your library, likes and queue follow you.")
+                    .font(.system(size: 14))
                     .foregroundStyle(Theme.dim)
-                    .padding(.bottom, 28)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 24)
 
-                if let notice, !notice.isEmpty {
-                    Text(notice)
-                        .font(.system(size: 13))
+                // The web card: glass panel, "account access" tag, tabs.
+                VStack(spacing: 0) {
+                    Text("ACCOUNT ACCESS")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .tracking(1.6)
                         .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.bottom, 16)
-                }
 
-                if config?.google == true {
-                    googleButton
-                        .padding(.bottom, 18)
-                }
+                    if !showReset {
+                        modeTabs
+                            .padding(.bottom, 20)
+                    }
 
-                if usePassword {
-                    passwordForm
-                } else {
-                    emailForm
-                }
+                    if showReset {
+                        resetPane
+                    } else {
+                        Text(mode == .signup ? "Create your account" : "Welcome back")
+                            .font(.system(size: 26, weight: .semibold))
+                            .tracking(-0.5)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.bottom, 8)
+                        Text(mode == .signup
+                             ? "Start with a one-time code. You can pick your artists next."
+                             : "Sign in with a one-time code. No password to remember.")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Theme.dim)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 18)
 
-                if let error = session.error, !error.isEmpty {
-                    Text(error)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.39))
-                        .padding(.top, 14)
-                }
+                        if let notice, !notice.isEmpty {
+                            Text(notice)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.bottom, 16)
+                        }
 
-                Button(action: toggleMode) {
-                    Text(usePassword ? "Use an email code instead" : "Use username & password")
-                        .font(.system(size: 14, weight: .medium))
+                        if config?.google == true {
+                            googleButton
+                                .padding(.bottom, 4)
+                            orDivider
+                        }
+
+                        if usePassword {
+                            passwordForm
+                        } else {
+                            emailForm
+                        }
+
+                        if let error = session.error, !error.isEmpty {
+                            Text(error)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.39))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 14)
+                        }
+
+                        HStack(spacing: 18) {
+                            Button("Forgot password?", action: showResetPane)
+                                .disabled(busy)
+                            Button(action: toggleMode) {
+                                Text(usePassword ? "Use an email code instead" : "Use username & password")
+                            }
+                            .disabled(busy)
+                        }
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Theme.dim)
-                }
-                .buttonStyle(PlainHit())
-                .padding(.top, 22)
-                .disabled(busy)
+                        .buttonStyle(PlainHit())
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 20)
+                    }
 
-                Spacer(minLength: 40)
+                    Text("NO ADS  ·  NO AUTOPLAY  ·  YOUR PLAYS STAY YOURS")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .tracking(1.1)
+                        .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 20)
+                }
+                .padding(22)
+                .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+
+                Spacer(minLength: 32)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 20)
         }
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .task {
             if config == nil { config = try? await API.shared.authConfig() }
         }
+    }
+
+    // MARK: - Tabs (web: Sign in / Create account)
+
+    private var modeTabs: some View {
+        HStack(spacing: 4) {
+            tabButton("Sign in", selected: mode == .login) { setMode(.login) }
+            tabButton("Create account", selected: mode == .signup) { setMode(.signup) }
+        }
+        .padding(4)
+        .background(Theme.surface, in: Capsule())
+        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    private func tabButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(selected ? Theme.bg : Theme.dim)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(selected ? Theme.accent : Color.clear, in: Capsule())
+        }
+        .buttonStyle(PlainHit())
+        .disabled(busy)
+    }
+
+    private func setMode(_ next: Mode) {
+        guard next != mode else { return }
+        mode = next
+        session.error = nil
+        notice = nil
+        codeSent = false
+        code = ""
+        usePassword = false
+        focus = .email
+    }
+
+    // MARK: - "or" divider
+
+    private var orDivider: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Text("OR")
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .tracking(1.4)
+                .foregroundStyle(Theme.dim)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+        .padding(.vertical, 18)
     }
 
     // MARK: - Email code
@@ -96,15 +236,28 @@ struct LoginView: View {
             Text("We sent a 6-digit code to \(email.trimmingCharacters(in: .whitespaces)).")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.bottom, 16)
                 .fixedSize(horizontal: false, vertical: true)
 
-            field("Code", text: $code, secure: false, keyboard: .numberPad, contentType: .oneTimeCode)
+            field("Verification code", text: $code, secure: false, keyboard: .numberPad, contentType: .oneTimeCode)
                 .focused($focus, equals: .code)
                 .submitLabel(.go)
                 .onSubmit(verify)
+                .onChange(of: code) { _, newValue in
+                    let digits = newValue.filter(\.isNumber).prefix(6)
+                    if String(digits) != newValue { code = String(digits) }
+                    if digits.count == 6 { verify() }
+                }
 
-            primaryButton("Verify", enabled: code.trimmingCharacters(in: .whitespaces).count >= 4, action: verify)
+            primaryButton("Verify", enabled: codeDigits.count == 6, action: verify)
+
+            Text("Codes expire in 10 minutes.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 14)
 
             HStack(spacing: 18) {
                 Button("Send a new code", action: sendCode)
@@ -115,7 +268,8 @@ struct LoginView: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Theme.dim)
             .buttonStyle(PlainHit())
-            .padding(.top, 18)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 12)
         } else {
             field("Email", text: $email, secure: false, keyboard: .emailAddress, contentType: .emailAddress)
                 .focused($focus, equals: .email)
@@ -135,7 +289,8 @@ struct LoginView: View {
         Task {
             defer { sendingCode = false }
             do {
-                try await API.shared.startEmailCode(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
+                try await API.shared.startEmailCode(email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                    purpose: purpose)
                 codeSent = true
                 code = ""
                 focus = .code
@@ -146,11 +301,10 @@ struct LoginView: View {
     }
 
     private func verify() {
-        guard !busy, !code.isEmpty else { return }
+        guard !busy, codeDigits.count == 6 else { return }
         focus = nil
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let entered = code.trimmingCharacters(in: .whitespaces)
-        Task { await session.signIn(email: address, code: entered) }
+        Task { await session.signIn(email: address, code: codeDigits, purpose: purpose) }
     }
 
     private func resetCode() {
@@ -159,6 +313,139 @@ struct LoginView: View {
         codeSent = false
         code = ""
         focus = .email
+    }
+
+    // MARK: - Forgot password (web: reset pane)
+
+    @ViewBuilder
+    private var resetPane: some View {
+        Text("Reset your password")
+            .font(.system(size: 26, weight: .semibold))
+            .tracking(-0.5)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.bottom, 8)
+        Text("We’ll email you a code, then you can choose a new password.")
+            .font(.system(size: 13.5))
+            .foregroundStyle(Theme.dim)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 18)
+
+        if let notice, !notice.isEmpty {
+            Text(notice)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 16)
+        }
+
+        if resetCodeSent {
+            Text("We sent a 6-digit code to \(resetEmail.trimmingCharacters(in: .whitespaces)).")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 16)
+                .fixedSize(horizontal: false, vertical: true)
+
+            field("Code", text: $resetCode, secure: false, keyboard: .numberPad, contentType: .oneTimeCode)
+                .focused($focus, equals: .resetCode)
+                .submitLabel(.next)
+                .onSubmit { focus = .resetPass }
+                .onChange(of: resetCode) { _, newValue in
+                    let digits = newValue.filter(\.isNumber).prefix(6)
+                    if String(digits) != newValue { resetCode = String(digits) }
+                }
+
+            field("New password", text: $resetPassword, secure: true, keyboard: .default, contentType: .newPassword)
+                .focused($focus, equals: .resetPass)
+                .submitLabel(.go)
+                .onSubmit(submitReset)
+
+            primaryButton("Update password",
+                          enabled: resetCode.filter(\.isNumber).count == 6 && resetPassword.count >= 8,
+                          action: submitReset)
+        } else {
+            field("Email", text: $resetEmail, secure: false, keyboard: .emailAddress, contentType: .emailAddress)
+                .focused($focus, equals: .resetEmail)
+                .submitLabel(.send)
+                .onSubmit(sendResetCode)
+
+            primaryButton("Email me a reset code", enabled: resetEmailLooksValid, action: sendResetCode)
+        }
+
+        if let error = session.error, !error.isEmpty {
+            Text(error)
+                .font(.system(size: 13))
+                .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.39))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 14)
+        }
+
+        Button("Back to sign in", action: hideResetPane)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Theme.dim)
+            .buttonStyle(PlainHit())
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 20)
+            .disabled(busy)
+    }
+
+    private func showResetPane() {
+        session.error = nil
+        notice = nil
+        resetEmail = email
+        resetCode = ""
+        resetPassword = ""
+        resetCodeSent = false
+        showReset = true
+        focus = .resetEmail
+    }
+
+    private func hideResetPane() {
+        session.error = nil
+        notice = nil
+        showReset = false
+        resetCodeSent = false
+        resetCode = ""
+        resetPassword = ""
+        focus = .email
+    }
+
+    private func sendResetCode() {
+        guard resetEmailLooksValid, !busy else { return }
+        focus = nil
+        notice = nil
+        session.error = nil
+        resetting = true
+        Task {
+            defer { resetting = false }
+            do {
+                try await API.shared.startEmailCode(email: resetEmail.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                    purpose: "reset")
+                resetCodeSent = true
+                resetCode = ""
+                notice = "If that email has an account, a reset code is on its way."
+                focus = .resetCode
+            } catch {
+                session.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func submitReset() {
+        guard !busy,
+              resetCode.filter(\.isNumber).count == 6,
+              resetPassword.count >= 8 else { return }
+        focus = nil
+        let address = resetEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            await session.resetPassword(email: address,
+                                        code: resetCode.filter(\.isNumber),
+                                        password: resetPassword)
+        }
     }
 
     // MARK: - Password fallback
@@ -175,8 +462,8 @@ struct LoginView: View {
             .onSubmit(submitPassword)
 
         primaryButton("Sign in",
-                     enabled: !username.isEmpty && !password.isEmpty,
-                     action: submitPassword)
+                      enabled: !username.isEmpty && !password.isEmpty,
+                      action: submitPassword)
     }
 
     private func submitPassword() {
@@ -194,27 +481,24 @@ struct LoginView: View {
 
     // MARK: - Google
 
+    /// The web's white pill: white fill, black text, Google "G".
     private var googleButton: some View {
         Button(action: startGoogle) {
-            ZStack {
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                    .fill(Theme.surfaceHi)
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                    .stroke(Theme.hairline, lineWidth: 1)
+            HStack(spacing: 11) {
                 if googleBusy {
-                    HStack(spacing: 9) {
-                        EqBars(color: Theme.text, height: 12)
-                        Text("Opening Google")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                    }
+                    EqBars(color: Color.black, height: 12)
                 } else {
-                    Text("Continue with Google")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
+                    Text("G")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color(red: 66 / 255, green: 133 / 255, blue: 244 / 255))
                 }
+                Text(googleBusy ? "Opening Google" : "Continue with Google")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.black)
             }
+            .frame(maxWidth: .infinity)
             .frame(height: 50)
+            .background(Color.white, in: Capsule())
         }
         .buttonStyle(PlainHit())
         .disabled(busy)
@@ -243,7 +527,7 @@ struct LoginView: View {
     private func primaryButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                Capsule()
                     .fill(Theme.accent)
                 if busy {
                     EqBars(color: Theme.bg, height: 12)

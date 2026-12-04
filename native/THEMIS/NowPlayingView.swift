@@ -197,12 +197,15 @@ struct NowPlayingView: View {
             // FlowMix is driving now: say so at the top, so after a
             // while of listening the player shows it is automixing.
             if player.isAutomixing {
+                // Plain text now: no capsule background, no border.
+                // Slightly left of centre, larger/bolder/white so it
+                // reads clearly against the artwork wash.
                 Text("Automixing")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.dim)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .offset(x: -10)
             }
             Spacer()
 
@@ -291,7 +294,10 @@ struct NowPlayingView: View {
                         .scaleEffect(scrubbing == nil ? 0.5 : 1.15)
                         .offset(x: max(0, min(1, value / total)) * width - 6)
                 }
-                .frame(height: 22)
+                // 44pt hit target (was 22pt): the visible bar is 6pt,
+                // so taps kept missing the strip and the timer felt
+                // untappable. Tap (down+up) and drag both seek.
+                .frame(height: 44)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -305,7 +311,7 @@ struct NowPlayingView: View {
                         }
                 )
             }
-            .frame(height: 22)
+            .frame(height: 44)
 
             HStack {
                 Text(TrackRow.clock(value))

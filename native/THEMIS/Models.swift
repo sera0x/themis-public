@@ -407,9 +407,11 @@ struct Me: Codable {
     let email: String
     let provider: String
     let picture: String
+    /// Seed artists saved by onboarding (POST /auth/onboarding).
+    let artists: [String]
 
     enum CodingKeys: String, CodingKey {
-        case username, onboarded, email, provider, picture
+        case username, onboarded, email, provider, picture, artists
         case displayName = "display_name"
     }
 
@@ -421,6 +423,52 @@ struct Me: Codable {
         email = (try c.decodeIfPresent(String.self, forKey: .email)) ?? ""
         provider = (try c.decodeIfPresent(String.self, forKey: .provider)) ?? ""
         picture = (try c.decodeIfPresent(String.self, forKey: .picture)) ?? ""
+        artists = (try c.decodeIfPresent([String].self, forKey: .artists)) ?? []
+    }
+}
+
+/// One row of GET /explore/artists: the account's most-listened artists
+/// (subscriptions + history, charts only as fallback) — the same list the
+/// web login wall and the web onboarding grid draw from.
+struct ExploreArtist: Codable, Hashable, Identifiable {
+    let name: String
+    let image: String
+    let subscribers: String
+    let source: String
+    let plays: Int
+
+    var id: String { name.lowercased() }
+
+    init(name: String, image: String, subscribers: String = "", source: String = "", plays: Int = 0) {
+        self.name = name
+        self.image = image
+        self.subscribers = subscribers
+        self.source = source
+        self.plays = plays
+    }
+
+    enum CodingKeys: String, CodingKey { case name, image, subscribers, source, plays }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        image = (try c.decodeIfPresent(String.self, forKey: .image)) ?? ""
+        subscribers = (try c.decodeIfPresent(String.self, forKey: .subscribers)) ?? ""
+        source = (try c.decodeIfPresent(String.self, forKey: .source)) ?? ""
+        plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
+    }
+}
+
+struct ExploreArtistsPayload: Codable {
+    let available: Bool
+    let items: [ExploreArtist]
+
+    enum CodingKeys: String, CodingKey { case available, items }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = (try c.decodeIfPresent(Bool.self, forKey: .available)) ?? true
+        items = (try c.decodeIfPresent([ExploreArtist].self, forKey: .items)) ?? []
     }
 }
 
@@ -758,6 +806,20 @@ struct Release: Identifiable, Hashable, Decodable {
         if let year { parts.append(String(year)) }
         if let count { parts.append("\(count)") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Build a release from local data (e.g. a Library album grouped
+    /// from Liked tracks), where there is no JSON to decode. The custom
+    /// Decodable init below suppresses the memberwise init, so this
+    /// restores it.
+    init(name: String, type: String, year: Int? = nil, count: Int? = nil,
+         cover: URL? = nil, items: [Track] = []) {
+        self.name = name
+        self.type = type
+        self.year = year
+        self.count = count
+        self.cover = cover
+        self.items = items
     }
 
     static func == (a: Release, b: Release) -> Bool { a.id == b.id }
