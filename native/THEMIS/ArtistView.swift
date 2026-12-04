@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A name the action sheet can hand to a sheet presentation.
 struct ArtistRef: Identifiable, Hashable {
@@ -41,6 +42,23 @@ struct ArtistView: View {
     @State private var bioExpanded = false
 
     private var artURL: URL? { heroImage ?? tracks.first?.artURL(size: 1280) }
+
+    /// The artist's cover already on the device (the hero art this page
+    /// already loaded), if any. Synchronous and network-free, the same
+    /// cachedArt-style lookup track share uses: a miss returns nil and
+    /// ShareCenter downloads the art once instead of the page
+    /// re-downloading art it already has.
+    private var cachedArtistArt: UIImage? {
+        for url in [artURL, tracks.first?.artURL(size: 768), tracks.first?.artURL(size: 320)] {
+            if let url, let image = ImageStore.shared.cachedImage(for: url) { return image }
+        }
+        return nil
+    }
+
+    /// A URL to download the cover from when the cache missed.
+    private var artistArtDownloadURL: URL? {
+        tracks.first?.artURL(size: 768) ?? artURL
+    }
 
     /// The web's artist meta: first genre, release count, song count.
     private var metaLine: String {
@@ -261,19 +279,35 @@ struct ArtistView: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
 
-            // ACTION ROW — play + Follow. Follow is a capsule, not a
-            // star (THEMIS uses a heart for like and a Follow button for
-            // artists). Shuffle + Make Playlist stay, as a quieter row
-            // below. The two sit as one centred group with tight spacing,
-            // not stretched to the edges. The "i" info button used to sit
-            // here, but the About section below already shows the same
-            // bio, so it was redundant and is gone (1.17de) -- nothing
-            // takes its place yet. Play stays on the left of the group;
-            // Follow keeps its capsule and its shrink, so it still cannot
-            // run off the right edge.
+            // ACTION ROW — Share, Play, Follow. Follow is a capsule,
+            // not a star (THEMIS uses a heart for like and a Follow
+            // button for artists). Shuffle + Make Playlist stay, as a
+            // quieter row below. The three sit as one centred group with
+            // tight spacing, not stretched to the edges. Share sits in
+            // the "i" button's old spot (same 44pt circle): the About
+            // section below already shows the bio, so the "i" was
+            // redundant; Share opens the artist's card + link.
+            // Play stays in the middle of the group; Follow keeps its
+            // capsule and its shrink, so it still cannot run off the
+            // right edge.
             HStack(spacing: 16) {
-                // Play: the big white circle.
+                // Share: the artist's Spine card + link, in the
+                // system share sheet.
                 Button {
+                    Haptics.light()
+                    ShareCenter.shared.shareArtist(name: name, art: cachedArtistArt,
+                                                   artURL: artistArtDownloadURL)
+                } label: {
+                    ZStack {
+                        Circle().fill(Theme.surfaceHi)
+                        WebIcon(name: .share24, size: 20)
+                            .foregroundStyle(Theme.text)
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Share artist")
+                // Play: the big white circle, centre of the group.
                     guard !tracks.isEmpty else { return }
                     player.play(tracks, startAt: 0, artist: name)
                     showNowPlaying = true

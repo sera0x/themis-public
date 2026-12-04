@@ -96,6 +96,57 @@ final class ShareCenter: ObservableObject {
         }
     }
 
+    /// Share an artist: the Spine card (cover art + name, readable on
+    /// light and dark art) plus a YouTube Music artist search link,
+    /// handed straight to the system share sheet. The art comes from the
+    /// caller -- the artist page's already-loaded hero art -- and is
+    /// only downloaded here when the cache missed.
+    /// Presented directly with the shareToWhatsApp pattern (top view
+    /// controller): the `items` publisher that shareFromPreview sets has
+    /// no subscriber anywhere in the app, so setting it would show
+    /// nothing. This presents the same UIActivityViewController the
+    /// track share is documented to open.
+    func shareArtist(name: String, art: UIImage?, artURL: URL?) {
+        guard !busy else { return }
+        if let art,
+           let card = Self.makeArtistCard(artist: name, art: art, theme: artTheme) {
+            presentArtistShare(card: card, name: name)
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            var fetched = art
+            if fetched == nil, let url = artURL,
+               let (data, _) = try? await URLSession.shared.data(from: url),
+               let image = UIImage(data: data) {
+                fetched = image
+            }
+            guard let card = Self.makeArtistCard(artist: name, art: fetched, theme: artTheme) else {
+                notice = "Could not make the artist card."
+                return
+            }
+            presentArtistShare(card: card, name: name)
+        }
+    }
+
+    /// The artist share sheet: the card image plus the artist link as
+    /// text. There is no artist deep-link scheme in the app (artists
+    /// open in-app), so the link is the YouTube Music artist search --
+    /// the same fallback copyLink uses when a track has no video id.
+    private func presentArtistShare(card: UIImage, name: String) {
+        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let link = "https://music.youtube.com/search?q=\(q)"
+        guard let vc = topViewController() else { return }
+        let sheet = UIActivityViewController(
+            activityItems: [card, "\(name) on THEMIS\n\(link)"],
+            applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = vc.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+        vc.present(sheet, animated: true)
+    }
+
     /// A shareable Wrapped card, built from this listener's own plays
     /// (the Recap in Profile). Rendered once, then shown in the same
     /// preview + Save / Share flow as the other cards.
@@ -530,7 +581,27 @@ extension ShareCenter {
         return total / count
     }
 
+    /// The track card: the Spine card with the track title as the
+    /// vertical title and the artist as the caption.
     nonisolated static func makeArtCard(track: Track, art: UIImage?, theme: CardTheme) -> UIImage? {
+        makeSpineCard(title: track.title, caption: track.artist, art: art, theme: theme)
+    }
+
+    /// The artist card: the same Spine card, with the artist's name as
+    /// the vertical title and "ON THEMIS" as the caption. Same art,
+    /// same luminance-aware wordmark, so it reads on light and dark art
+    /// exactly like the track card.
+    nonisolated static func makeArtistCard(artist: String, art: UIImage?, theme: CardTheme) -> UIImage? {
+        makeSpineCard(title: artist, caption: "ON THEMIS", art: art, theme: theme)
+    }
+
+    /// The shared "Spine" renderer (Concept 7): artwork left 78%, full
+    /// height, aspect fill; vertical Anton title on the spine; vertical
+    /// caption bottom-right; THEMIS wordmark over the art, coloured by
+    /// sampling the art behind it so it reads on light AND dark art.
+    /// makeArtCard and makeArtistCard both render through here, so the
+    /// two cards can never drift apart.
+    nonisolated static func makeSpineCard(title: String, caption: String, art: UIImage?, theme: CardTheme) -> UIImage? {
         let S: CGFloat = 1080
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
         return renderer.image { ctx in
@@ -560,11 +631,11 @@ extension ShareCenter {
             }
             // Title, vertical (top to bottom), Anton. Fit it into the
             // height: shrink in 4 px steps if longer than 950 px.
-            let title = (track.title.isEmpty ? "Untitled" : track.title).uppercased()
+            let displayTitle = (title.isEmpty ? "Untitled" : title).uppercased()
             var titleSize: CGFloat = 119
             var titleFont = antonFont(size: titleSize)
             while titleSize > 60,
-                  (title as NSString).size(withAttributes: [.font: titleFont]).width > 950 {
+                  (displayTitle as NSString).size(withAttributes: [.font: titleFont]).width > 950 {
                 titleSize -= 4
                 titleFont = antonFont(size: titleSize)
             }
@@ -577,21 +648,21 @@ extension ShareCenter {
             cg.saveGState()
             cg.translateBy(x: 875, y: 65)
             cg.rotate(by: .pi / 2)
-            (title as NSString).draw(at: CGPoint(x: 0, y: 0),
+            (displayTitle as NSString).draw(at: CGPoint(x: 0, y: 0),
                                      withAttributes: [.font: titleFont, .foregroundColor: spineFG])
             cg.restoreGState()
             // Artist caption, vertical, bottom-right.
-            let artist = (track.artist.isEmpty ? "Unknown artist" : track.artist).uppercased()
+            let displayCaption = (caption.isEmpty ? "Unknown artist" : caption).uppercased()
             let capAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 19, weight: .medium),
                 .foregroundColor: spineFG,
                 .kern: 19 * 0.3,
             ]
-            let capW = (artist as NSString).size(withAttributes: capAttrs).width
+            let capW = (displayCaption as NSString).size(withAttributes: capAttrs).width
             cg.saveGState()
             cg.translateBy(x: 875, y: S - 65)
             cg.rotate(by: .pi / 2)
-            (artist as NSString).draw(at: CGPoint(x: -capW, y: 0), withAttributes: capAttrs)
+            (displayCaption as NSString).draw(at: CGPoint(x: -capW, y: 0), withAttributes: capAttrs)
             cg.restoreGState()
             // Wordmark, vertical, bottom-left OVER the art -- the one
             // run on this card that sits on the artwork, not on the flat

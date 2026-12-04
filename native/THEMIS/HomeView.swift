@@ -120,19 +120,8 @@ struct HomeView: View {
             .refreshable { await load() }
             // Endless Home: when the user scrolls to the bottom, fetch
             // the next few "More from <artist>" shelves instead of
-            // ending the page. Only when the content is actually
-            // scrollable (taller than the screen) and the bottom is
-            // near -- a short Home must not cascade-load every page
-            // on sight. loadMore() is a no-op once hasMore is false.
-            // (The modifier's label is `action:`, and the viewport size
-            // on ScrollGeometry is `containerSize` -- `update:` /
-            // `visibleSize` do not exist in this SDK.)
-            .onScrollGeometryChange(for: Bool.self, of: { geo in
-                geo.contentSize.height > geo.containerSize.height + 50
-                    && geo.contentOffset.y + geo.containerSize.height > geo.contentSize.height - 300
-            }, action: { _, nearBottom in
-                if nearBottom { Task { await loadMore() } }
-            })
+            // ending the page (see homeEndlessTrigger below).
+            .homeEndlessTrigger { await loadMore() }
             .contentMargins(.top, 100, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
@@ -299,6 +288,31 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 16)
             }
+        }
+    }
+}
+
+/// Endless-Home scroll trigger. onScrollGeometryChange only exists on
+/// iOS 18+, and the deployment target is iOS 17, so the modifier has to
+/// live behind #available -- calling it unconditionally fails the build
+/// ("only available in iOS 18.0 or newer"). On iOS 17 this is a no-op:
+/// the Home just ends after the fixed shelves there (pull-to-refresh
+/// still works). On iOS 18+ (including the user's iOS 26.5 phone) it
+/// fires loadMore() when the user scrolls near the bottom -- only when
+/// the content is actually scrollable (taller than the screen), so a
+/// short Home never cascade-loads every page on sight.
+private extension View {
+    @ViewBuilder
+    func homeEndlessTrigger(_ loadMore: @escaping () async -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollGeometryChange(for: Bool.self, of: { geo in
+                geo.contentSize.height > geo.containerSize.height + 50
+                    && geo.contentOffset.y + geo.containerSize.height > geo.contentSize.height - 300
+            }, action: { _, nearBottom in
+                if nearBottom { Task { await loadMore() } }
+            })
+        } else {
+            self
         }
     }
 }
