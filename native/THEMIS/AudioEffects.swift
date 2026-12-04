@@ -71,19 +71,18 @@ final class AudioEffects {
                 tapStorageOut.pointee = clientInfo
             },
             finalize: { tap in
-                if let info = MTAudioProcessingTapGetStorage(tap) {
-                    Unmanaged<TapState>.fromOpaque(info).release()
-                }
+                let info = MTAudioProcessingTapGetStorage(tap)
+                Unmanaged<TapState>.fromOpaque(info).release()
             },
             prepare: { tap, _, processingFormat in
-                guard let info = MTAudioProcessingTapGetStorage(tap) else { return }
+                let info = MTAudioProcessingTapGetStorage(tap)
                 let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
                 let fmt = processingFormat.pointee
                 state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
             },
             unprepare: { _ in },
             process: { tap, numberFrames, flags, bufferListInOut, numberFramesOut, flagsOut in
-                guard let info = MTAudioProcessingTapGetStorage(tap) else { return }
+                let info = MTAudioProcessingTapGetStorage(tap)
                 let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
                 var framesOut: CMItemCount = 0
                 let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, &framesOut)
