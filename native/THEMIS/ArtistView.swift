@@ -308,6 +308,7 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Share artist")
                 // Play: the big white circle, centre of the group.
+                Button {
                     guard !tracks.isEmpty else { return }
                     player.play(tracks, startAt: 0, artist: name)
                     showNowPlaying = true
