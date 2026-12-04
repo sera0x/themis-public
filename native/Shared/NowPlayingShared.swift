@@ -22,7 +22,35 @@ enum ThemisServer {
 /// fetching the server /artwork URL over 3G, which is why the artwork
 /// kept coming back blank while Apple Music and Spotify showed theirs.
 enum ThemisKeychain {
-    static let accessGroup = "A9HAF6NT6S.com.cd-rail.zhct"
+    /// The Keychain access group. The Team prefix is derived at runtime
+    /// with a probe item, so a changed signing cert never silently breaks
+    /// sharing (a hardcoded Team ID does). Falls back to the literal the
+    /// current Chengdu cert uses when the probe cannot run.
+    static let accessGroup: String = {
+        let probe: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "themis.probe",
+            kSecAttrAccount as String: "probe",
+            kSecReturnAttributes as String: true,
+        ]
+        var result: CFTypeRef?
+        var status = SecItemCopyMatching(probe as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            var add = probe
+            add.removeValue(forKey: kSecReturnAttributes as String)
+            add[kSecValueData as String] = Data("probe".utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            SecItemAdd(add as CFDictionary, nil)
+            status = SecItemCopyMatching(probe as CFDictionary, &result)
+        }
+        if status == errSecSuccess,
+           let attrs = result as? [String: Any],
+           let group = attrs[kSecAttrAccessGroup as String] as? String,
+           let prefix = group.split(separator: ".").first {
+            return "\(prefix).com.cd-rail.zhct"
+        }
+        return "A9HAF6NT6S.com.cd-rail.zhct"
+    }()
     static let service = "app.themis.player.nowplaying"
     static let account = "nowplaying"
     static let artworkService = "app.themis.player.nowplaying.artwork"
@@ -35,12 +63,23 @@ enum ThemisKeychain {
             kSecAttrAccount as String: account,
             kSecAttrAccessGroup as String: accessGroup,
         ]
-        let attrs: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        // AfterFirstUnlock: the widget must read this while the device
+        // is locked (home screen / lock screen). The default
+        // WhenUnlocked returns errSecInteractionNotAllowed (-25308)
+        // there and the widget sees nothing.
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
         if status == errSecItemNotFound {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            NSLog("THEMIS keychain save snapshot failed: \(status) group=\(accessGroup)")
         }
     }
 
@@ -55,7 +94,10 @@ enum ThemisKeychain {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
+        if status != errSecSuccess {
+            NSLog("THEMIS keychain load snapshot failed: \(status) group=\(accessGroup)")
+            return nil
+        }
         return result as? Data
     }
 
@@ -79,12 +121,19 @@ enum ThemisKeychain {
             kSecAttrAccount as String: artworkAccount,
             kSecAttrAccessGroup as String: accessGroup,
         ]
-        let attrs: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
         if status == errSecItemNotFound {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            NSLog("THEMIS keychain save artwork failed: \(status) group=\(accessGroup)")
         }
     }
 

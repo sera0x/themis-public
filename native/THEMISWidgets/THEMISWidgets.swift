@@ -40,11 +40,18 @@ struct NowPlayingProvider: TimelineProvider {
         // most), and once an hour when paused. The app calls
         // reloadTimelines itself on a real track change / play-pause.
         Task {
+            // Fast path first: the Keychain snapshot is local and instant.
+            // The provider must NEVER wait on the network to complete a
+            // timeline -- on 3G a stalled fetch is what left the widget a
+            // pure white placeholder. When there is no snapshot, return
+            // the "Nothing playing" entry immediately; the server is only
+            // a background refresh for the next timeline.
             let current: NowPlayingEntry
             if let snap = NowPlayingSnapshot.load() {
-                current = await keychainEntry(snapshot: snap)
+                current = keychainEntry(snapshot: snap)
             } else {
-                current = await serverEntry() ?? entry()
+                current = entry()
+                Task { _ = await serverEntry() }
             }
             let refresh: Date
             if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
@@ -57,29 +64,15 @@ struct NowPlayingProvider: TimelineProvider {
         }
     }
 
-    /// Build an entry from a keychain snapshot. The cover comes from the
-    /// server /artwork endpoint (small, fast) -- never a base64 blob
-    /// decoded in the extension, and never the YouTube CDN directly.
-    private func keychainEntry(snapshot: NowPlayingSnapshot) async -> NowPlayingEntry {
+    /// Build an entry from a keychain snapshot. Keychain-ONLY: the
+    /// cover the app wrote into the keychain with the snapshot, local
+    /// and instant, no network. The old server /artwork fallback here
+    /// stalled getTimeline on 3G and left the widget a white
+    /// placeholder; the App Group file is the only other local source.
+    private func keychainEntry(snapshot: NowPlayingSnapshot) -> NowPlayingEntry {
         var image: UIImage?
-        // The cover the app wrote into the keychain with the snapshot:
-        // local, instant, no network. This is the first source now --
-        // fetching the server /artwork URL over 3G is what left the
-        // widget with a blank square while Apple Music and Spotify
-        // showed their covers.
         if let data = ThemisKeychain.loadArtwork(), let img = UIImage(data: data) {
             image = img
-        }
-        // Fallback: the small server /artwork image by video id.
-        if image == nil, let vid = snapshot.videoId, !vid.isEmpty,
-           let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/artwork?video_id=\(vid)&size=320") {
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 8
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let img = UIImage(data: data) {
-                image = img
-            }
         }
         if image == nil, let url = ThemisGroup.artworkURL {
             image = UIImage(contentsOfFile: url.path)
@@ -137,7 +130,9 @@ struct NowPlayingProvider: TimelineProvider {
                 }
             }
             for candidate in candidates {
-                guard let (imgData, resp) = try? await URLSession.shared.data(from: candidate),
+                var req = URLRequest(url: candidate)
+                req.timeoutInterval = 8
+                guard let (imgData, resp) = try? await URLSession.shared.data(for: req),
                       (resp as? HTTPURLResponse)?.statusCode == 200,
                       let img = UIImage(data: imgData) else { continue }
                 image = img
