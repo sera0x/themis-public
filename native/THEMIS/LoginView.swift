@@ -262,7 +262,7 @@ struct LoginView: View {
             HStack(spacing: 18) {
                 Button("Send a new code", action: sendCode)
                     .disabled(busy)
-                Button("Back", action: resetCode)
+                Button("Back", action: clearCodeForm)
                     .disabled(busy)
             }
             .font(.system(size: 14, weight: .medium))
@@ -307,7 +307,7 @@ struct LoginView: View {
         Task { await session.signIn(email: address, code: codeDigits, purpose: purpose) }
     }
 
-    private func resetCode() {
+    private func clearCodeForm() {
         session.error = nil
         notice = nil
         codeSent = false

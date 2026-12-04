@@ -69,29 +69,23 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         var durationMs: Int?
     }
 
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.background(withIdentifier: Self.backgroundIdentifier)
-        config.httpCookieStorage = .shared
-        config.httpShouldSetCookies = true
-        // A download may legitimately wait hours for connectivity or for
-        // the app to be woken; the old 900s resource timeout could kill
-        // a queued transfer. A day is the practical bound.
-        config.timeoutIntervalForResource = 86400
-        config.waitsForConnectivity = true
-        config.sessionSendsLaunchEvents = true
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }()
+    /// Created in init, not lazy: @Observable cannot track a lazy
+    /// property whose initialiser references self, and a background
+    /// session must exist from launch so iOS can replay pending
+    /// delegate events to it. IUO because the session needs self as its
+    /// delegate, which is only legal once every other stored property
+    /// is set (an IUO counts as initialised to nil until then).
+    private var session: URLSession!
 
     /// The completion handler iOS gave the app for background events.
     /// Called once the session has delivered every pending event.
     private var backgroundCompletionHandler: (() -> Void)?
 
     /// Called from the app delegate when iOS wakes the app for this
-    /// session's events. Creating the session here is what makes iOS
-    /// replay the pending delegate callbacks.
+    /// session's events. The session already exists from init, so iOS
+    /// replays the pending delegate callbacks to it.
     func handleBackgroundEvents(completionHandler: @escaping () -> Void) {
         backgroundCompletionHandler = completionHandler
-        _ = session
         reconcile()
     }
 
@@ -110,6 +104,16 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         indexURL = directory.appendingPathComponent("index.json")
         pendingURL = directory.appendingPathComponent("pending.json")
         super.init()
+        let config = URLSessionConfiguration.background(withIdentifier: Self.backgroundIdentifier)
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        // A download may legitimately wait hours for connectivity or for
+        // the app to be woken; the old 900s resource timeout could kill
+        // a queued transfer. A day is the practical bound.
+        config.timeoutIntervalForResource = 86400
+        config.waitsForConnectivity = true
+        config.sessionSendsLaunchEvents = true
+        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         load()
         reconcile()
     }
