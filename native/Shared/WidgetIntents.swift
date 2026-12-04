@@ -10,13 +10,17 @@ import WidgetKit
 /// then wrote a command nobody read -- so the intents open the app
 /// (openAppWhenRun) and the app drains the command on launch / on
 /// becoming active. Each tap carries a fresh nonce so a stale command
-/// is never executed twice.
+/// is never executed twice, and a Unix timestamp so a command left
+/// over from a previous session (tapped while the app was dead, then
+/// the app opened later on its own) is ignored after ~60s instead of
+/// firing on next launch and auto-playing. Format: "<name>:<nonce>:<ts>".
 /// The intents live in Shared so both the app and the widget extension
 /// compile them; they touch only the Keychain (never Player, which is
 /// app-only and would not compile in the extension).
 enum WidgetCommand {
     static func send(_ name: String) {
-        ThemisKeychain.saveCommand("\(name):\(UUID().uuidString)")
+        let ts = Int(Date().timeIntervalSince1970)
+        ThemisKeychain.saveCommand("\(name):\(UUID().uuidString):\(ts)")
         WidgetCenter.shared.reloadAllTimelines()
     }
 }

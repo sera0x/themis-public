@@ -413,6 +413,18 @@ final class API: @unchecked Sendable {
         return payload.shelves.filter { !$0.items.isEmpty || !($0.artists ?? []).isEmpty }
     }
 
+    /// Endless Home: the next page of "More from <artist>" shelves from
+    /// GET /personal/home/more. `offset` counts seeds (followed artists,
+    /// then artists of liked songs), not shelves; each page serves seeds
+    /// [offset, offset+k). `hasMore` says whether another page exists.
+    func homeMore(userId: String, offset: Int, k: Int = 3) async throws -> HomeMorePayload {
+        try await get("personal/home/more", query: [
+            URLQueryItem(name: "user_id", value: userId),
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "k", value: String(k)),
+        ])
+    }
+
     // MARK: - Stage 4: Spotify placements
 
     func smart() async throws -> [SmartList] {
@@ -756,6 +768,28 @@ final class API: @unchecked Sendable {
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
+    }
+}
+
+/// GET /personal/home/more: one page of "More from <artist>" shelves.
+/// `hasMore` is false when the last seed has been served; `totalSeeds`
+/// is how many seeds (followed artists + artists of liked songs) exist.
+struct HomeMorePayload: Decodable {
+    let shelves: [Shelf]
+    let hasMore: Bool
+    let totalSeeds: Int
+
+    enum CodingKeys: String, CodingKey {
+        case shelves
+        case hasMore = "has_more"
+        case totalSeeds = "total_seeds"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shelves = (try c.decodeIfPresent([Shelf].self, forKey: .shelves)) ?? []
+        hasMore = (try c.decodeIfPresent(Bool.self, forKey: .hasMore)) ?? false
+        totalSeeds = (try c.decodeIfPresent(Int.self, forKey: .totalSeeds)) ?? 0
     }
 }
 

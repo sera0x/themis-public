@@ -111,11 +111,18 @@ final class Player {
         get { UserDefaults.standard.object(forKey: "themis.playbackRate") as? Double ?? 1.0 }
         set { UserDefaults.standard.set(newValue, forKey: "themis.playbackRate") }
     }
+    /// Bumped on every setPlaybackRate. playbackRate itself is a computed
+    /// UserDefaults read, so @Observable never sees it change and the
+    /// speed button's label never updated after a tap -- the view only
+    /// re-renders when a stored property it read changes. The label
+    /// reads this version (via .id) so it refreshes with the new rate.
+    private(set) var playbackRateVersion = 0
 
     /// Apply a new speed now (and keep it for play()/resume(), which use
     /// defaultRate).
     func setPlaybackRate(_ rate: Double) {
         playbackRate = rate
+        playbackRateVersion += 1
         player.defaultRate = Float(rate)
         if isPlaying { player.rate = Float(rate) }
     }
@@ -125,6 +132,14 @@ final class Player {
         if audioQuality == 1 { return false }
         return Connectivity.shared.isExpensive
     }
+
+    /// iOS system Low Data Mode (Settings -> Mobile Data -> Low Data
+    /// Mode), from NWPath.isConstrained -- NOT the app's own manual
+    /// lowDataOn toggle. When the system says the network is
+    /// constrained, animated art must not load or play: the static
+    /// cover shows instead. Read live (not cached) so flipping the
+    /// system switch takes effect without an app restart.
+    var systemLowData: Bool { Connectivity.shared.isConstrained }
 
     /// The item now playing, for the visualizer tap to check it is
     /// still current before installing.
@@ -167,6 +182,7 @@ final class Player {
     private var lastWidgetCommandNonce: String?
     private var widgetCommandTimer: Timer?
     private var backgroundSaveObserver: NSObjectProtocol?
+    private var constrainedObserver: NSObjectProtocol?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -227,7 +243,20 @@ final class Player {
     private var lastWidgetIsPlaying = false
     /// Last static artwork, re-applied on every publish so a later publish
     /// can never lose the lock-screen cover.
-    private var lastArtwork: UIImage?
+    /// The MPMediaItemArtwork built ONCE per image (in didSet), reused by
+    /// every publishNowPlaying instead of rebuilt on every now-playing
+    /// update (the tick publishes every 2s). Rebuilding it each time
+    /// re-registered the same image with the system over and over.
+    private var lastArtwork: UIImage? {
+        didSet {
+            if let art = lastArtwork {
+                lastArtworkItem = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+            } else {
+                lastArtworkItem = nil
+            }
+        }
+    }
+    private var lastArtworkItem: MPMediaItemArtwork?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
@@ -284,12 +313,15 @@ final class Player {
         activateSession()
         registerRemoteCommands()
         observeSessionEvents()
-        // Widget command written while the app was dead/suspended: act
-        // on it BEFORE restoreLastPlayed() auto-plays, or a toggle-play
-        // (tapped PLAY on a paused widget) would toggle the resumed
-        // song straight back to paused. With nothing loaded yet,
-        // toggleOrResumeLast() restores and plays instead.
-        checkWidgetCommands()
+        // NO checkWidgetCommands() here (1.17de): a command left in the
+        // Keychain from a previous session (widget tapped while the app
+        // was suspended/killed) used to fire on next launch, when
+        // `current` was nil, so toggleOrResumeLast() fell through to
+        // restoreLastPlayed(autoplay: true) -- the app auto-played on
+        // open. The 0.5s timer below still drains commands while the
+        // app is alive, scenePhase.active drains one the moment the
+        // app wakes, and checkWidgetCommands() itself now ignores
+        // commands older than ~60s. Launch only ever restores PAUSED.
         restoreLastPlayed()
         // Persist the last played song when the app backgrounds, so a
         // force-quit or a background kill never loses it: the tick saves
@@ -305,6 +337,22 @@ final class Player {
         // up when it wakes.
         widgetCommandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkWidgetCommands() }
+        }
+        // System Low Data Mode flipped while the app is alive: stop the
+        // animated art at once (no restart needed). Bumping motionToken
+        // cancels any in-flight loadAnimatedArtwork / Fluid render, and
+        // clearing the keys drops the animation the lock screen is
+        // showing; the static cover (lastArtwork) stays in place.
+        constrainedObserver = NotificationCenter.default.addObserver(
+            forName: .themisLowDataModeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.systemLowData {
+                    self.motionToken += 1
+                    if #available(iOS 26.0, *) { self.clearStaleAnimatedArtwork() }
+                }
+            }
         }
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
@@ -600,12 +648,23 @@ final class Player {
     /// Act on a widget AppIntent command (toggle-play / next /
     /// previous / resume-last) written into the shared Keychain. The nonce makes
     /// each tap fire exactly once, even though the time observer
-    /// and the timer both poll.
+    /// and the timer both poll. Format is "name:nonce:unix-timestamp"
+    /// (see WidgetCommand.send). A command older than ~60s is IGNORED:
+    /// it was tapped while the app was dead/suspended and the user has
+    /// long since moved on -- firing it on a later launch is what made
+    /// the app auto-play on open. An old two-part "name:nonce" command
+    /// (pre-1.17de widget) is stale by definition and ignored too.
     func checkWidgetCommands() {
         guard let raw = ThemisKeychain.loadCommand(), !raw.isEmpty else { return }
-        let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { ThemisKeychain.clearCommand(); return }
-        let (name, nonce) = (parts[0], parts[1])
+        let parts = raw.split(separator: ":").map(String.init)
+        guard parts.count == 3 else { ThemisKeychain.clearCommand(); return }
+        let (name, nonce, tsString) = (parts[0], parts[1], parts[2])
+        guard let ts = Double(tsString) else { ThemisKeychain.clearCommand(); return }
+        if Date().timeIntervalSince1970 - ts > 60 {
+            // Stale: clear it so it can never fire later, and do nothing.
+            ThemisKeychain.clearCommand()
+            return
+        }
         guard nonce != lastWidgetCommandNonce else { return }
         lastWidgetCommandNonce = nonce
         ThemisKeychain.clearCommand()
@@ -757,6 +816,13 @@ final class Player {
     }
     func toggleRepeat() {
         repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
+        // Turning repeat-one ON must stop an advance already running: a
+        // crossfade triggered before the tap would otherwise finish and
+        // move to the next track even though repeat-one is now on.
+        // cancelCrossfade restores the outgoing volume and stops the
+        // incoming player; the track then ends naturally and
+        // advanceAfterEnd replays it.
+        if repeatMode == .one { cancelCrossfade() }
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
@@ -934,7 +1000,10 @@ final class Player {
     }
 
     private func beginCrossfade() {
-        guard !isCrossfading, crossfadeSeconds > 0, index + 1 < queue.count else { return }
+        // Repeat-one never crossfades: the track must replay at its end,
+        // not hand over to the next track. The tick also guards this, but
+        // the fade must not be startable from anywhere with repeat-one on.
+        guard !isCrossfading, crossfadeSeconds > 0, repeatMode != .one, index + 1 < queue.count else { return }
         let nextTrack = queue[index + 1]
         guard let vid = nextTrack.videoId else { return }
         // The dur-30 prefetch already resolved the next track's direct
@@ -999,6 +1068,20 @@ final class Player {
     private func finishCrossfade(outgoing: AVPlayer, incoming: AVPlayer, nextTrack: Track, startVolume: Float) {
         crossfadeTask = nil
         guard isCrossfading else { return }
+        // REPEAT-ONE (1.17de): the fade was triggered before repeat-one
+        // was turned on, so it must not complete the advance. Abandon it:
+        // restore the outgoing player's volume, stop the incoming, and
+        // return WITHOUT advancing -- the outgoing track then ends
+        // naturally and advanceAfterEnd's repeat-one branch replays it.
+        // (The fade's volume ramp already ran, so without the restore
+        // the replay would come back quiet.)
+        if repeatMode == .one {
+            isCrossfading = false
+            outgoing.volume = Float(startVolume)
+            incoming.pause()
+            player.volume = Float(startVolume)
+            return
+        }
         isCrossfading = false
         prebufferedVid = nil
         if let finished = current {
@@ -1114,13 +1197,22 @@ final class Player {
         guard let videoId = track.videoId else {
             // A track with no audio id can never play: move on instead of
             // sitting silent on it, exactly like the web's next() does.
-            Task { @MainActor in self.advanceAfterEnd() }
+            Task { @MainActor in self.advancePastUnplayable() }
             return
         }
         // A downloaded track plays from disk: no CDN, no resolve, no network.
         let localFile = DownloadStore.shared.localURL(videoId)
         let serverURL = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
-        guard localFile != nil || serverURL != nil else { return }
+        guard localFile != nil || serverURL != nil else {
+            // No playable URL can be built for this track at all: move on
+            // instead of sitting silent on it (same as the no-videoId
+            // guard above). API.audioURL only returns nil if the URL
+            // itself cannot be built, so this is defensive -- but a bare
+            // return here used to leave the player at isLoading with no
+            // item and no audio.
+            Task { @MainActor in self.advancePastUnplayable() }
+            return
+        }
         if retryTrackId != track.id {
             retryTrackId = track.id
             retryCount = 0
@@ -1210,47 +1302,61 @@ final class Player {
                 prefetchedURLs.removeValue(forKey: videoId)
                 setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
             } else {
-            // STUCK-TRACK TIMEOUT: if this track has not started
-            // playing 20s after loadCurrent, the resolve or the item is
-            // stuck (a dead URL that never becomes ready or failed). Force
-            // the server proxy; a late resolve result is ignored once the
-            // proxy is playing. The player must never sit at isLoading
-            // for 10 minutes.
-            if let fallbackURL = fallback {
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 20_000_000_000)
-                    guard self.current?.id == trackId,
-                          self.isLoading,
-                          self.player.timeControlStatus != .playing else { return }
-                    self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
+                // PROXY-FIRST (1.17de): the server proxy URL is ready at
+                // once (first byte ~2s even cold) while the on-device
+                // resolve takes 30-90s on 3G (session 15s + player 30s,
+                // x2 attempts). Waiting on the resolve first is what made
+                // every cold track sit silent. Play the proxy NOW; the
+                // resolve runs in the background and fills prefetchedURLs,
+                // so a retry (or Previous) can start from the direct URL
+                // at once. A late resolve never overrides a proxy that is
+                // already playing (the guard below).
+                if let proxy = serverURL {
+                    setCurrentItem(url: proxy, track: track, autoplay: autoplay)
                 }
-            }
-            Task { @MainActor in
-                let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
-                guard self.current?.id == trackId,
-                      self.player.timeControlStatus != .playing else { return }
-                if let direct {
-                    self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
-                    // Watchdog: a resolve that "succeeds" but never plays
-                    // used to leave the app silent -- the proxy fallback
-                    // only ran when the resolve itself failed. If this
-                    // track is still current after 10s and nothing has
-                    // played, the direct link is dead; hand it to the
-                    // server proxy instead.
-                    if let fallback {
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 10_000_000_000)
-                            guard self.current?.id == trackId,
-                                  self.player.timeControlStatus != .playing,
-                                  !self.userStopped,
-                                  self.position <= 0.5 else { return }
-                            self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
+                Task { @MainActor in
+                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+                        guard self.current?.id == trackId else { return }
+                        self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+                        // The proxy item failed outright (or there is no
+                        // item at all) and the direct URL is now in hand:
+                        // swap it in instead of waiting for the failure
+                        // path to re-resolve from scratch.
+                        if (self.player.currentItem == nil || self.player.currentItem?.status == .failed),
+                           self.player.timeControlStatus != .playing, !self.userStopped {
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                         }
                     }
-                } else if let fallback {
-                    self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
                 }
-            }
+                // STUCK-TRACK WATCHDOG (1.17de): if this track has not
+                // started playing 20s after loadCurrent, the item is
+                // wedged (a dead URL that never becomes ready or
+                // failed). The old watchdog guarded on isLoading, and
+                // handleFailure sets isLoading = false -- so one failure
+                // disabled the timeout and the player sat silent forever.
+                // This one fires on "nothing playing" only: still this
+                // track, not playing, not stopped by the user, position
+                // still ~0. It swaps in the direct URL when the resolve
+                // landed, else installs a fresh proxy item (a wedged item
+                // never recovers on its own). If that also stalls, the
+                // tick's stall detector routes through handleFailure,
+                // which now advances the queue instead of stopping on
+                // the same song.
+                if let fallbackURL = fallback {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 20_000_000_000)
+                        guard self.current?.id == trackId,
+                              self.player.timeControlStatus != .playing,
+                              !self.userStopped,
+                              self.position <= 0.5 else { return }
+                        if let direct = self.prefetchedURLs[videoId] {
+                            self.prefetchedURLs.removeValue(forKey: videoId)
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                        } else {
+                            self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
+                        }
+                    }
+                }
             }
         }
         applyLoudness(for: track)
@@ -1296,7 +1402,24 @@ final class Player {
                let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
                 prefetchedURLs[nid] = (proxy, [:])
             }
-            if !lowDataOn, !isDataSaver, prebufferedVid != nid {
+            if !lowDataOn, !isDataSaver {
+                // WARM-UP AT TRACK START (1.17de): put the next track's
+                // item on the idle player NOW, from the proxy URL,
+                // instead of waiting for the on-device resolve (which on
+                // 3G often never landed before the song ended). The proxy
+                // URL is ready at once, so beginCrossfade finds a
+                // pre-buffered item (prebufferedVid == vid) and starts it
+                // with no 4s wait. The resolve below still runs in the
+                // background and swaps the item for the direct URL when
+                // it lands. Installing the item starts the download, so
+                // this stays gated on Low Data / data saver like the
+                // audio buffering it is.
+                if prebufferedVid != nid, !isCrossfading,
+                   let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
+                    idlePlayer.volume = 0
+                    idlePlayer.replaceCurrentItem(with: AVPlayerItem(url: proxyURL))
+                    prebufferedVid = nid
+                }
                 Task {
                     if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
@@ -1410,6 +1533,21 @@ final class Player {
         AudioVisualizer.shared.attach(to: item)
         player.volume = 1
         player.replaceCurrentItem(with: item)
+        // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
+        // previous() set it and only advanceAfterEnd's repeat-one branch
+        // cleared it (while also returning without replaying), so once
+        // the user skipped even once in a session, EVERY later track end
+        // with repeat-one on hit that guard and the track sat stuck at
+        // its end (Limerence 5:29/5:29, pause icon, no audio). Clear it
+        // here, the moment the new item IS the player's currentItem: any
+        // stale end notification from the old item is already filtered by
+        // the end observer's identity check (item === player.currentItem),
+        // so the flag is no longer needed -- and clearing it here keeps it
+        // scoped to exactly the window it guards (between the skip and
+        // the new item installing). Do NOT clear it in loadCurrent: the
+        // old item is still current while the new one resolves, and a
+        // stale end then would replay the old track.
+        skippedTrackId = nil
         // Resume where the last session left off, now that the item is
         // in the player and its duration is known.
         if let pending = pendingRestorePosition {
@@ -1636,6 +1774,18 @@ final class Player {
         }
     }
 
+    /// Move past a track that can never play (no video id, no playable
+    /// URL). Repeat-one is lifted just for this advance: replaying a
+    /// track with no audio would seek + play on nothing and sit silent
+    /// at 0:00 forever. The repeat branches in advanceAfterEnd are read
+    /// synchronously, so restoring the mode right after the call is safe.
+    private func advancePastUnplayable() {
+        let savedRepeat = repeatMode
+        if savedRepeat == .one { repeatMode = .off }
+        advanceAfterEnd()
+        repeatMode = savedRepeat
+    }
+
     /// - Parameter endedTrackId: the track that actually ended, captured
     ///   by the end observer before its Task hop. Nil when the caller does
     ///   not know (a track with no audio id in loadCurrent).
@@ -1833,15 +1983,31 @@ final class Player {
             }
             return
         }
-        // The in-place retry already failed. The player now stops on
-        // the SAME song and never moves on by itself: no automatic
-        // skip, ever. Tap play to retry this song, or next when you
-        // choose to move on.
+        // The in-place retry already failed. FAIL FAST (1.17de): move on
+        // to the next track instead of sitting silent on this one -- a
+        // dead track never starts on its own, and the old "stop on the
+        // same song" left the user staring at a silent player. The
+        // consecutive-failures guard stops the queue after ~4 dead
+        // tracks in a row (a dead network fails every track the same
+        // way; spinning through the whole queue would burn it). A
+        // repeat-one queue must not replay the dead track, so it is
+        // lifted just for this advance and restored after. The tick
+        // resets consecutiveFailures the moment a track really plays
+        // (position > 5), so one genuinely broken song can still be
+        // skipped past later.
         isPlaying = false
         isLoading = false
         consecutiveFailures += 1
-        lastError = "Connection is slow — tap play to try again"
-        publishNowPlaying(reloadWidget: true)
+        if consecutiveFailures >= 4 {
+            lastError = "Connection is slow — tap play to try again"
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
+        lastError = nil
+        let savedRepeat = repeatMode
+        if savedRepeat == .one { repeatMode = .off }
+        next()
+        repeatMode = savedRepeat
     }
 
     // MARK: - Clock
@@ -2024,8 +2190,11 @@ final class Player {
         } else {
             info.removeValue(forKey: MPNowPlayingInfoPropertyAssetURL)
         }
-        if let art = lastArtwork {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+        if let item = lastArtworkItem {
+            // Built once per image in lastArtwork's didSet, reused here
+            // on every publish (the tick publishes every 2s) instead of
+            // rebuilt each time.
+            info[MPMediaItemPropertyArtwork] = item
         } else {
             // No art for this track: REMOVE the key. `info` starts from
             // the existing now-playing dict, which still holds the
@@ -2147,7 +2316,10 @@ final class Player {
             }
             self.lastArtwork = image
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            // lastArtwork's didSet already built the item for this image.
+            if let item = self.lastArtworkItem {
+                info[MPMediaItemPropertyArtwork] = item
+            }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             NowPlayingStore.publishArtwork(image)
             WidgetCenter.shared.reloadAllTimelines()
@@ -2173,13 +2345,18 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        // Off, or on Data Saver: no animated art at all, and the previous
-        // track's animation must not stay on the lockscreen. Returning
-        // early without clearing left the old keys in place, so the toggle
-        // looked like it did nothing. Data Saver means the normal static
-        // cover only (the system shows the still preview in Low Data
-        // Mode anyway).
-        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled, !lowDataOn else {
+        // Off, or on Data Saver, or on iOS system Low Data Mode: no
+        // animated art at all, and the previous track's animation must
+        // not stay on the lockscreen. Returning early without clearing
+        // left the old keys in place, so the toggle looked like it did
+        // nothing. Data Saver means the normal static cover only (the
+        // system shows the still preview in Low Data Mode anyway).
+        // systemLowData is NWPath.isConstrained -- the SYSTEM switch,
+        // not the app's own lowDataOn toggle. Turning it on mid-session
+        // is caught live by the .themisLowDataModeChanged observer in
+        // init, which bumps motionToken and clears the keys; this guard
+        // stops any new load from starting.
+        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled, !lowDataOn, !systemLowData else {
             if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
             return
         }
@@ -2226,8 +2403,9 @@ final class Player {
             // title while this song's video is being fetched.
             info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
             info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-            if let preview {
-                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: preview.size) { _ in preview }
+            // lastArtwork's didSet already built the item for this preview.
+            if let item = lastArtworkItem {
+                info[MPMediaItemPropertyArtwork] = item
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             if let preview { NowPlayingStore.publishArtwork(preview) }
@@ -2278,19 +2456,16 @@ final class Player {
             // support, so both keys are set unconditionally. Gating on
             // supportedAnimatedArtworkKeys could only lose — if that
             // set is ever empty, no animation is set and nothing says so.
+            // AnimatedArtDiag.make counts each set + each preview/video
+            // handler call, so Settings can show what the system
+            // actually asked for.
             if let localSquare {
-                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-                    artworkID: key,
-                    previewImageRequestHandler: { _ in preview },
-                    videoAssetFileURLRequestHandler: { _ in localSquare }
-                )
+                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = AnimatedArtDiag.make(
+                    id: key, tall: false, preview: preview, url: localSquare)
             }
             if let localTall {
-                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-                    artworkID: key + "|tall",
-                    previewImageRequestHandler: { _ in tallPreview },
-                    videoAssetFileURLRequestHandler: { _ in localTall }
-                )
+                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = AnimatedArtDiag.make(
+                    id: key + "|tall", tall: true, preview: tallPreview, url: localTall)
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
         }
@@ -2302,6 +2477,14 @@ final class Player {
     /// covers, so the system treats it identically.
     @available(iOS 26.0, *)
     private func setFluidArtwork(for track: Track, key: String, token: Int) async {
+        // System Low Data Mode: never render or play Fluid video. The
+        // motionToken bump in the .themisLowDataModeChanged observer
+        // cancels an in-flight call; this guard covers a call that
+        // starts after the switch was flipped. Static cover only.
+        guard !systemLowData else {
+            clearStaleAnimatedArtwork()
+            return
+        }
         guard token == motionToken, current?.id == track.id else { return }
         var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
@@ -2315,9 +2498,12 @@ final class Player {
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         lastArtwork = cover
+        // lastArtwork's didSet already built the item for this cover.
+        if let item = lastArtworkItem {
+            info[MPMediaItemPropertyArtwork] = item
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         NowPlayingStore.publishArtwork(cover)
         // Wait before the expensive video render: a track skipped
         // within seconds never needs its motion video. If the track
@@ -2335,17 +2521,11 @@ final class Player {
         var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-        animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-            artworkID: key,
-            previewImageRequestHandler: { _ in cover },
-            videoAssetFileURLRequestHandler: { _ in squareURL }
-        )
+        animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = AnimatedArtDiag.make(
+            id: key, tall: false, preview: cover, url: squareURL)
         if let tallURL {
-            animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-                artworkID: key + "|tall",
-                previewImageRequestHandler: { _ in tallPreview },
-                videoAssetFileURLRequestHandler: { _ in tallURL }
-            )
+            animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = AnimatedArtDiag.make(
+                id: key + "|tall", tall: true, preview: tallPreview, url: tallURL)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
     }

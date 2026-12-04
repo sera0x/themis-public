@@ -249,6 +249,16 @@ struct SettingsView: View {
             }
             .buttonStyle(PlainHit())
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            // Animated-art diagnostics (1.17de): what the system actually
+            // did with the animated artwork objects -- set / preview
+            // asked / video asked, per shape. A set count with a zero
+            // video count means the system took the object but never
+            // asked for the video; a zero set count means no animated
+            // artwork was ever offered for the tracks played.
+            Text(AnimatedArtDiag.summary)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 14)
         }
     }
 

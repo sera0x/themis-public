@@ -24,6 +24,7 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
+    @State private var showSpeed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -80,16 +81,20 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 2) {
                         // Speed sits just above the like button, where the
-                        // user asked for it, with a full 44pt tap target so
-                        // it opens on the first tap.
-                        Menu {
-                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                                Button {
-                                    player.setPlaybackRate(rate)
-                                } label: {
-                                    Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
-                                }
-                            }
+                        // user asked for it, with a full 44pt tap target.
+                        // This used to be a SwiftUI Menu, but taps on its
+                        // rows never landed (the menu opened, nothing was
+                        // set) and the label never refreshed -- the rate
+                        // is a computed UserDefaults read, so @Observable
+                        // never saw it change. Now an explicit Button
+                        // opening a sheet of plain Buttons (each 44pt+,
+                        // each calling setPlaybackRate and dismissing),
+                        // and setPlaybackRate bumps playbackRateVersion,
+                        // which the label reads via .id so it refreshes
+                        // to the chosen speed at once.
+                        Button {
+                            Haptics.light()
+                            showSpeed = true
                         } label: {
                             Text("\(String(format: "%g", player.playbackRate))x")
                                 .font(.system(size: 13, weight: .semibold))
@@ -99,7 +104,8 @@ struct NowPlayingView: View {
                                 .clipShape(Capsule())
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainHit())
+                        .id(player.playbackRateVersion)
                         .accessibilityLabel("Playback speed")
                     }
                     // Like: back in the title row, below the speed menu.
@@ -111,7 +117,10 @@ struct NowPlayingView: View {
                             WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 22)
                                 .foregroundStyle(library.isLiked(track) ? .white : Color.white.opacity(0.55))
                                 .frame(width: 44, height: 44)
-                                .heartPop(library.isLiked(track))
+                                // Full player only: spin + splash as the
+                                // heart fills. Mini player and rows keep
+                                // heartPop.
+                                .heartSpinSplash(library.isLiked(track))
                         }
                         .buttonStyle(PressScale())
                         .accessibilityLabel("Like")
@@ -178,6 +187,47 @@ struct NowPlayingView: View {
             if player.presentQueue { showQueue = true; player.presentQueue = false }
         }
         .task { await library.refresh() }
+        .sheet(isPresented: $showSpeed) { speedSheet }
+    }
+
+    /// Playback speed as explicit full-width Buttons in a sheet, not a
+    /// Menu: every row is a real 44pt+ tap target that sets the rate and
+    /// dismisses, with a checkmark on the current speed. The Menu's rows
+    /// never landed their taps.
+    private var speedSheet: some View {
+        NavigationStack {
+            List {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Button {
+                        player.setPlaybackRate(rate)
+                        showSpeed = false
+                    } label: {
+                        HStack {
+                            Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            if player.playbackRate == rate {
+                                WebIcon(name: .checkmark, size: 14)
+                                    .foregroundStyle(Theme.text)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                }
+            }
+            .navigationTitle("Playback speed")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showSpeed = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
     }
 
     // Web .np-top at phone width (max-width:520px): the "Now playing"

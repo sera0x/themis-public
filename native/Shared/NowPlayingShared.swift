@@ -57,7 +57,9 @@ enum ThemisKeychain {
     static let artworkAccount = "artwork"
     /// Widget commands (play/pause/next/previous) from an AppIntent.
     /// The widget extension and the app share only the Keychain, so
-    /// an intent writes "<command>:<nonce>" here and the app polls it.
+    /// an intent writes "<command>:<nonce>:<unix-timestamp>" here and
+    /// the app polls it. The timestamp lets the app ignore a command
+    /// left over from a previous session (see WidgetCommand.send).
     static let commandService = "app.themis.player.nowplaying.command"
     static let commandAccount = "command"
 

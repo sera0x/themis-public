@@ -67,6 +67,62 @@ struct HeartPop: ViewModifier {
     }
 }
 
+/// The full-player like: the heart SPINS once (a full turn) as it
+/// fills, with a small SPLASH -- a thin ring that bursts outwards
+/// from the heart and fades as it fills. Full player only (the mini
+/// player and track rows keep heartPop). Stands still when Reduce
+/// Motion is on, like every other motion here.
+struct HeartSpinSplash: ViewModifier {
+    var trigger: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    struct Values {
+        var rotation: Double
+        var scale: CGFloat
+        var splashScale: CGFloat
+        var splashOpacity: Double
+    }
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.keyframeAnimator(
+                initialValue: Values(rotation: 0, scale: 1, splashScale: 0.6, splashOpacity: 0),
+                trigger: trigger
+            ) { view, v in
+                view
+                    .rotationEffect(.degrees(v.rotation))
+                    .scaleEffect(v.scale)
+                    .overlay {
+                        Circle()
+                            .stroke(Color.white.opacity(0.9), lineWidth: 1.5)
+                            .scaleEffect(v.splashScale)
+                            .opacity(v.splashOpacity)
+                    }
+            } keyframes: { _ in
+                KeyframeTrack(\.rotation) {
+                    CubicKeyframe(360, duration: 0.45)
+                }
+                KeyframeTrack(\.scale) {
+                    LinearKeyframe(0.7, duration: 0.001)
+                    CubicKeyframe(1.25, duration: 0.2)
+                    CubicKeyframe(1.0, duration: 0.25)
+                }
+                KeyframeTrack(\.splashScale) {
+                    LinearKeyframe(0.6, duration: 0.001)
+                    CubicKeyframe(1.7, duration: 0.4)
+                }
+                KeyframeTrack(\.splashOpacity) {
+                    LinearKeyframe(0.9, duration: 0.001)
+                    CubicKeyframe(0.9, duration: 0.12)
+                    CubicKeyframe(0, duration: 0.28)
+                }
+            }
+        }
+    }
+}
+
 /// A screen settles in when its tab appears: fade + 12pt rise over .34s.
 struct ViewEnter<T: Equatable>: ViewModifier {
     var trigger: T
@@ -115,6 +171,8 @@ struct RowIn: ViewModifier {
 
 extension View {
     func heartPop(_ liked: Bool) -> some View { modifier(HeartPop(trigger: liked)) }
+    /// Full-player like only: spin + splash as the heart fills.
+    func heartSpinSplash(_ liked: Bool) -> some View { modifier(HeartSpinSplash(trigger: liked)) }
     func viewEnter<T: Equatable>(on trigger: T) -> some View { modifier(ViewEnter(trigger: trigger)) }
     func rowIn(_ index: Int) -> some View { modifier(RowIn(index: index)) }
 }

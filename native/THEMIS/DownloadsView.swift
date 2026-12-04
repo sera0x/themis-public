@@ -1,6 +1,12 @@
 import SwiftUI
 import Network
 
+/// Posted when the system Low Data Mode state (NWPath.isConstrained)
+/// changes, so Player can stop animated art at once without a restart.
+extension Notification.Name {
+    static let themisLowDataModeChanged = Notification.Name("themis.lowDataModeChanged")
+}
+
 /// Reachability, so the app can stop retrying a dead connection and
 /// show the downloads instead.
 @MainActor
@@ -11,12 +17,21 @@ final class Connectivity {
     /// True on cellular / personal hotspot (a metered connection). Auto
     /// audio quality uses this to pick the data-saver stream.
     var isExpensive = false
+    /// iOS system Low Data Mode (Settings -> Mobile Data -> Low Data
+    /// Mode), from NWPath.isConstrained. This is the SYSTEM switch --
+    /// not the app's own manual themis.lowData toggle (Player.lowDataOn).
+    /// Player gates animated art on this, live.
+    var isConstrained = false
     private let monitor = NWPathMonitor()
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 self?.isOffline = path.status != .satisfied
                 self?.isExpensive = path.isExpensive
+                if self?.isConstrained != path.isConstrained {
+                    self?.isConstrained = path.isConstrained
+                    NotificationCenter.default.post(name: .themisLowDataModeChanged, object: nil)
+                }
             }
         }
         monitor.start(queue: DispatchQueue(label: "themis.connectivity"))

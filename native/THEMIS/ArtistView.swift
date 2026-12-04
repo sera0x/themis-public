@@ -33,6 +33,13 @@ struct ArtistView: View {
     @State private var totalCount = 0
     @State private var isFollowing = false
     @State private var showInfo = false
+    /// About "See more / See less": the bio is truncated to 4 lines
+    /// until the user asks for the rest. Toggles only this bio's
+    /// line limit and its own button -- hero, Play/Shuffle, Popular,
+    /// mini-player and tab bar are untouched. Expanding pushes the
+    /// sections below down in normal flow; collapsing restores the
+    /// exact previous layout.
+    @State private var bioExpanded = false
 
     private var artURL: URL? { heroImage ?? tracks.first?.artURL(size: 1280) }
 
@@ -97,7 +104,22 @@ struct ArtistView: View {
                             Text(bio)
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.dim)
-                                .lineLimit(4)
+                                .lineLimit(bioExpanded ? nil : 4)
+                            // Only for a bio long enough to be truncated
+                            // (4 lines hold ~200 chars at this width): a
+                            // short bio never needs the button. Sits UNDER
+                            // the bio only, and toggles nothing else.
+                            if bio.count > 200 {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.25)) { bioExpanded.toggle() }
+                                } label: {
+                                    Text(bioExpanded ? "See less" : "See more")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Theme.text)
+                                }
+                                .buttonStyle(PlainHit())
+                                .accessibilityLabel(bioExpanded ? "Show less of the biography" : "Show more of the biography")
+                            }
                             if !originLine.isEmpty {
                                 Text(originLine)
                                     .font(.system(size: 12.5))
@@ -111,7 +133,7 @@ struct ArtistView: View {
                     ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { offset, track in
                         ArtistRow(track: track, index: offset + 1,
                                   playing: player.current?.id == track.id) {
-                            player.play(tracks, startAt: offset)
+                            player.play(tracks, startAt: offset, artist: name)
                             showNowPlaying = true
                         }
                                     }
@@ -124,7 +146,7 @@ struct ArtistView: View {
                         ForEach(Array(tracks.dropFirst(10).enumerated()), id: \.element.id) { offset, track in
                             ArtistRow(track: track, index: offset + 11,
                                       playing: player.current?.id == track.id) {
-                                player.play(tracks, startAt: offset + 10)
+                                player.play(tracks, startAt: offset + 10, artist: name)
                                 showNowPlaying = true
                             }
                                             }
@@ -264,7 +286,7 @@ struct ArtistView: View {
                 // Play: the big white circle, centre of the group.
                 Button {
                     guard !tracks.isEmpty else { return }
-                    player.play(tracks, startAt: 0)
+                    player.play(tracks, startAt: 0, artist: name)
                     showNowPlaying = true
                 } label: {
                     ZStack {
@@ -309,7 +331,7 @@ struct ArtistView: View {
             HStack(spacing: 12) {
                 Button {
                     guard !tracks.isEmpty else { return }
-                    player.play(tracks.shuffled(), startAt: 0)
+                    player.play(tracks.shuffled(), startAt: 0, artist: name)
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
@@ -395,33 +417,7 @@ struct ArtistView: View {
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $showInfo) {
             // The artist info the "i" button opens.
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(name)
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(Theme.text)
-                        if let bio, !bio.isEmpty {
-                            Text(bio)
-                                .font(.system(size: 15))
-                                .foregroundStyle(Theme.text)
-                        }
-                        if !originLine.isEmpty {
-                            Text(originLine)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.dim)
-                        }
-                        if !listenersLine.isEmpty {
-                            Text(listenersLine)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.dim)
-                        }
-                    }
-                    .padding(20)
-                }
-                .screenBackground()
-                .toolbar(.hidden, for: .navigationBar)
-            }
+            ArtistInfoSheet(name: name, bio: bio, originLine: originLine, listenersLine: listenersLine)
         }
     }
 
@@ -487,6 +483,59 @@ struct ArtistView: View {
             self.error = error.localizedDescription
         }
         loading = false
+    }
+}
+
+/// The artist info sheet the "i" button opens: full bio (no line
+/// limit -- this is the whole bio, separate from the About section's
+/// truncated bio with See more / See less on the artist page itself),
+/// origin and listeners. The navigation bar used to be hidden entirely,
+/// so the sheet had NO close button and the only way out was the
+/// undiscoverable drag gesture. Now a Done button sits at the top (the
+/// same control the app's other sheets use), wired to
+/// @Environment(\.dismiss); drag-to-dismiss keeps working alongside it
+/// -- no .interactiveDismissDisabled() anywhere here.
+private struct ArtistInfoSheet: View {
+    let name: String
+    let bio: String?
+    let originLine: String
+    let listenersLine: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(name)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                    if let bio, !bio.isEmpty {
+                        Text(bio)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.text)
+                    }
+                    if !originLine.isEmpty {
+                        Text(originLine)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    if !listenersLine.isEmpty {
+                        Text(listenersLine)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .padding(20)
+            }
+            .screenBackground()
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }
 

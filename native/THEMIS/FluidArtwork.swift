@@ -22,22 +22,75 @@ enum FluidArtwork {
 
     /// A looping mp4 for this cover, or nil when it cannot be built.
     /// `aspect` is width/height (1.0 square, 0.75 tall 3:4).
+    ///
+    /// - One render at a time (a serial queue): two renders in parallel
+    ///   fought over the one CPU and both came out slow.
+    /// - De-duplicated per file: concurrent requests for the same file
+    ///   share one in-flight render instead of each rendering it.
+    /// - Aborted when a newer track is requested: a render whose
+    ///   generation is no longer current stops at the next frame instead
+    ///   of burning CPU on art nobody will see.
+    /// - A file that FAILED to render is never retried in this session:
+    ///   retrying it on every track change just re-burned the CPU.
+    ///   (An aborted render is not a failure and is not recorded.)
     static func video(for image: UIImage, aspect: CGFloat, key: String) async -> URL? {
         let safe = key.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
         let name = "\(safe)-\(aspect == 1 ? "sq" : "tall").mp4"
         let url = dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
-        let built = await render(image: image, aspect: aspect, to: url)
-        return built ? url : nil
+        lock.lock()
+        if failedNames.contains(name) { lock.unlock(); return nil }
+        if let running = inFlight[name] { lock.unlock(); return await running.value }
+        generation += 1
+        let myGeneration = generation
+        let task = Task<URL?, Never> { [url] in
+            let ok = await render(image: image, aspect: aspect, to: url) {
+                // Current while no newer request arrived.
+                lock.lock()
+                let current = generation == myGeneration
+                lock.unlock()
+                return current
+            }
+            // Aborted is not failed: the newer track's render is the one
+            // that matters, and this file may still be wanted later.
+            // (NSLock is not re-entrant: read the generation first,
+            // then take the lock once for the bookkeeping.)
+            let aborted: Bool = {
+                lock.lock()
+                defer { lock.unlock() }
+                return generation != myGeneration
+            }()
+            lock.lock()
+            inFlight[name] = nil
+            if !ok, !aborted { failedNames.insert(name) }
+            lock.unlock()
+            return ok ? url : nil
+        }
+        inFlight[name] = task
+        lock.unlock()
+        return await task.value
     }
 
-    private static func render(image: UIImage, aspect: CGFloat, to url: URL) async -> Bool {
-        await Task.detached(priority: .utility) {
-            renderSync(image: image, aspect: aspect, to: url)
-        }.value
+    private static let lock = NSLock()
+    private static var inFlight: [String: Task<URL?, Never>] = [:]
+    private static var failedNames = Set<String>()
+    private static var generation = 0
+    /// One render at a time: the heavy CoreGraphics + H.264 work runs
+    /// on this serial queue, so a second render waits instead of
+    /// fighting the first for the one CPU.
+    private static let serial = DispatchQueue(label: "themis.fluidArtwork.render", qos: .utility)
+
+    private static func render(image: UIImage, aspect: CGFloat, to url: URL,
+                               isCurrent: @escaping @Sendable () -> Bool) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            serial.async {
+                continuation.resume(returning: renderSync(image: image, aspect: aspect, to: url, isCurrent: isCurrent))
+            }
+        }
     }
 
-    private static func renderSync(image: UIImage, aspect: CGFloat, to url: URL) -> Bool {
+    private static func renderSync(image: UIImage, aspect: CGFloat, to url: URL,
+                                   isCurrent: () -> Bool) -> Bool {
         // 640 on the long side, 12 fps, 2.5 seconds (30 frames). A
         // breathing zoom (1.00 -> 1.12 -> 1.00) plus a drift that also
         // returns to zero, so the end frame matches the start frame and
@@ -82,6 +135,10 @@ enum FluidArtwork {
         guard let cg = image.cgImage else { return false }
         var ok = true
         for frame in 0..<frameCount {
+            // A newer track was requested: stop now instead of burning
+            // CPU on art nobody will see. The partial file is removed
+            // by the guard below, like any failed render.
+            guard isCurrent() else { ok = false; break }
             let t = Double(frame) / Double(max(frameCount - 1, 1))
             // Breathing zoom + drift, both back to zero at t == 1.
             let scale = 1.0 + 0.12 * sin(Double.pi * t)
@@ -118,9 +175,18 @@ enum FluidArtwork {
             let y = (CGFloat(height) - drawH) / 2
             ctx.draw(cg, in: CGRect(x: x, y: y, width: drawW, height: drawH))
             let pts = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
+            // The writer can fail mid-render (disk full, codec error):
+            // spinning here forever on an input that will never be ready
+            // used to wedge the render. Bail out when the writer is no
+            // longer writing, and cap the wait at ~10s either way.
+            var spins = 0
             while !input.isReadyForMoreMediaData {
+                if writer.status != .writing { ok = false; break }
+                if spins > 5000 { ok = false; break }
+                spins += 1
                 Thread.sleep(forTimeInterval: 0.002)
             }
+            guard ok else { break }
             if !adaptor.append(buffer, withPresentationTime: pts) { ok = false; break }
         }
         input.markAsFinished()

@@ -60,6 +60,21 @@ struct HomeView: View {
     }
     @State private var loading = true
     @State private var error: String?
+    /// Endless Home: the offset (in seeds) for the next /personal/home/more
+    /// page, whether the server has more seeds, and a guard so one page
+    /// loads at a time. Reset by load().
+    @State private var moreOffset = 0
+    @State private var hasMore = true
+    @State private var loadingMore = false
+    /// When the shelves were last loaded, so returning to the tab
+    /// refreshes them when they are stale (>60s) instead of showing
+    /// yesterday's Home forever.
+    @State private var lastLoadAt: Date?
+
+    private var shelvesStale: Bool {
+        guard let last = lastLoadAt else { return true }
+        return Date().timeIntervalSince(last) > 60
+    }
 
     var body: some View {
         NavigationStack(path: $nav.homePath) {
@@ -84,6 +99,18 @@ struct HomeView: View {
                                 }
                             }
                         }
+                        // Endless Home: a spinner at the very bottom while
+                        // the next page loads (the scroll trigger above
+                        // fires loadMore()). Hidden once the server says
+                        // there are no more seeds.
+                        if hasMore {
+                            HStack {
+                                Spacer()
+                                if loadingMore { ProgressView() }
+                                Spacer()
+                            }
+                            .padding(.vertical, 16)
+                        }
                     }
                 }
                 .padding(.vertical, 14)
@@ -91,6 +118,18 @@ struct HomeView: View {
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await load() }
+            // Endless Home: when the user scrolls to the bottom, fetch
+            // the next few "More from <artist>" shelves instead of
+            // ending the page. Only when the content is actually
+            // scrollable (taller than the screen) and the bottom is
+            // near -- a short Home must not cascade-load every page
+            // on sight. loadMore() is a no-op once hasMore is false.
+            .onScrollGeometryChange(for: Bool.self, of: { geo in
+                geo.contentSize.height > geo.visibleSize.height + 50
+                    && geo.contentOffset.y + geo.visibleSize.height > geo.contentSize.height - 300
+            }, update: { _, nearBottom in
+                if nearBottom { Task { await loadMore() } }
+            })
             .contentMargins(.top, 100, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
@@ -103,7 +142,7 @@ struct HomeView: View {
                 }
             }
         }
-        .task { if shelves.isEmpty { await load() } }
+        .task { if shelves.isEmpty || shelvesStale { await load() } }
     }
 
     private var skeleton: some View {
@@ -138,6 +177,10 @@ struct HomeView: View {
                 }
             }
             shelves = loaded
+            lastLoadAt = Date()
+            // A fresh load restarts the endless pages from the first seed.
+            moreOffset = 0
+            hasMore = true
             if let data = try? JSONEncoder().encode(loaded) {
                 UserDefaults.standard.set(data, forKey: "themis.cachedShelves")
             }
@@ -147,6 +190,27 @@ struct HomeView: View {
             if shelves.isEmpty { self.error = error.localizedDescription }
         }
         loading = false
+    }
+
+    /// Endless Home: fetch the next page of "More from <artist>" shelves
+    /// from GET /personal/home/more and append them. Paginated (k=3 seeds
+    /// a page), never one giant up-front load. Best-effort: a failed page
+    /// is silently skipped so a slow page never breaks the Home the user
+    /// is already looking at; the next near-bottom scroll retries it.
+    private func loadMore() async {
+        guard !loadingMore, hasMore, !loading else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = try await API.shared.homeMore(userId: session.userId, offset: moreOffset)
+            // Dedup by id: a refresh racing a page must not double a shelf.
+            let known = Set(shelves.map { $0.id })
+            shelves.append(contentsOf: page.shelves.filter { !known.contains($0.id) })
+            moreOffset += 3
+            hasMore = page.hasMore
+        } catch {
+            // Best-effort: leave hasMore true so the next scroll retries.
+        }
     }
 
     // MARK: - Shelf sections
