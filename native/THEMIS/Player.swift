@@ -935,6 +935,21 @@ final class Player {
     /// slow 3G resolve.
     private func loadCurrent(autoplay: Bool, preferProxy: Bool = false) {
         cancelCrossfade()
+        // DESYNC FIX: stop the old audio the moment a new track is chosen.
+        // The async resolve Task below guards on `timeControlStatus !=
+        // .playing` (so a late resolve never overrides a proxy that already
+        // started). While the old song is still playing that guard is
+        // false, so the new track's setCurrentItem never ran -- the UI
+        // showed the new song while the old audio kept playing. Pausing
+        // both players up front makes the guard pass and the old song stop.
+        player.pause()
+        idlePlayer.pause()
+        // LOCKSCREEN ART: drop the previous track's cover and animation
+        // now, so the lock screen never shows the wrong song's sleeve
+        // under the new title while the new cover loads on 3G. The new
+        // cover replaces it when loadArtwork finishes.
+        lastArtwork = nil
+        if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
         guard let track = current else { return }
         guard let videoId = track.videoId else {
             // A track with no audio id can never play: move on instead of
@@ -1128,6 +1143,11 @@ final class Player {
         item.preferredForwardBufferDuration = 10
         // Pitch-preserving speed, and the visualizer tap on every item.
         item.audioTimePitchAlgorithm = .timeDomain
+        // Audio effects (Sing / reverb / crossfeed) run through an
+        // MTAudioProcessingTap on the item's audio mix. The tap must be
+        // attached BEFORE play; attaching it to a playing item rebuilds
+        // the render chain and drops ~1s of audio. Nil when nothing is on.
+        item.audioMix = AudioEffects.shared.audioMix(for: item)
         player.defaultRate = Float(playbackRate)
         AudioVisualizer.shared.attach(to: item)
         player.volume = 1

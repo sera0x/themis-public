@@ -288,6 +288,21 @@ struct SettingsView: View {
                           subtitle: "What's playing stays live on the Lock Screen",
                           isOn: Binding(get: { LiveActivityManager.isEnabled }, set: { LiveActivityManager.isEnabled = $0 }))
                 divider
+                // Audio effects: Sing (vocal removal), reverb, crossfeed.
+                // They run through an MTAudioProcessingTap on each track,
+                // so a toggle applies to the next song, not the one playing.
+                toggleRow(icon: .musical_notes, title: "Sing",
+                          subtitle: "Pull the vocals down so you can sing over the track",
+                          isOn: Binding(get: { AudioEffects.shared.settings.sing }, set: { AudioEffects.shared.settings.sing = $0 }))
+                divider
+                toggleRow(icon: .sparkles_outline, title: "Reverb",
+                          subtitle: "A little room sound on every track",
+                          isOn: Binding(get: { AudioEffects.shared.settings.reverb }, set: { AudioEffects.shared.settings.reverb = $0 }))
+                divider
+                toggleRow(icon: .swap_horizontal, title: "Crossfeed",
+                          subtitle: "Blend the channels a little so headphones sound less hard-panned",
+                          isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))
+                divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))

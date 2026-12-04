@@ -277,7 +277,8 @@ struct MiniPlayer: View {
             Button { Haptics.light(); player.previous() } label: {
                 WebIcon(name: .play_back, size: 20)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Previous")
@@ -291,7 +292,8 @@ struct MiniPlayer: View {
             Button { Haptics.light(); player.next() } label: {
                 WebIcon(name: .play_forward, size: 20)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Next")
