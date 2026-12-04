@@ -579,25 +579,19 @@ struct LyricsPanel: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             let active = player.position >= line.start
                                 && (i + 1 >= lines.count || player.position < lines[i + 1].start)
-                            // Karaoke: split the line into words and give each
-                            // a slice of the line's span, proportional to its
-                            // length. The word being sung now is full white;
-                            // sung words are dimmed, upcoming words mid-grey.
+                            // Karaoke: one Text per line, words coloured by
+                            // an AttributedString so the line wraps naturally
+                            // and reads straight, line by line. The word being
+                            // sung now is bold white; sung words are dimmed;
+                            // upcoming words are mid-grey.
                             let lineEnd = i + 1 < lines.count ? lines[i + 1].start : (player.duration > 0 ? player.duration : line.start + 4)
-                            let words = karaokeWords(line: line.text, start: line.start, end: lineEnd)
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                ForEach(Array(words.enumerated()), id: \.offset) { _, w in
-                                    let isCurrent = player.position >= w.start && player.position < w.end
-                                    let isSung = player.position >= w.end
-                                    Text(w.text)
-                                        .font(.system(size: active ? 19 : 16, weight: isCurrent ? .bold : (active ? .semibold : .regular)))
-                                        .foregroundStyle(isCurrent ? Theme.text : (isSung ? Theme.dim.opacity(0.6) : (active ? Theme.dim : Theme.dim)))
+                            Text(karaokeText(line: line.text, start: line.start, end: lineEnd, active: active))
+                                .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(i)
+                                .onChange(of: active) { _, now in
+                                    if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
                                 }
-                            }
-                            .id(i)
-                            .onChange(of: active) { _, now in
-                                if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
-                            }
                         }
                     }
                 }
@@ -608,25 +602,38 @@ struct LyricsPanel: View {
         .task(id: track?.id) { await load() }
     }
 
-    /// Split a lyric line into words with start/end times. The line spans
-    /// start..end; each word gets a slice proportional to its length, so a
-    /// long word holds its highlight longer than a short one. The server
-    /// only sends line timing, so this is an approximation -- but it tracks
-    /// the singing far better than a whole-line highlight.
-    private func karaokeWords(line: String, start: Double, end: Double) -> [(text: String, start: Double, end: Double)] {
+    /// Build one AttributedString for a lyric line, colouring each word
+    /// by where the playhead is. The line spans start..end; each word gets
+    /// a slice proportional to its length, so a long word holds its
+    /// highlight longer than a short one. The server only sends line
+    /// timing, so this is an approximation -- but it tracks the singing
+    /// far better than a whole-line highlight, and a single Text wraps
+    /// naturally so the lyrics read straight, line by line.
+    private func karaokeText(line: String, start: Double, end: Double, active: Bool) -> AttributedString {
         let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        guard !parts.isEmpty else { return [] }
+        guard !parts.isEmpty else { return AttributedString(line) }
         let span = max(0.1, end - start)
         let total = parts.reduce(0) { $0 + max(1, $1.count) }
-        var out: [(text: String, start: Double, end: Double)] = []
+        var result = AttributedString()
         var t = start
         for (i, w) in parts.enumerated() {
             let share = Double(max(1, w.count)) / Double(total) * span
             let wEnd = i + 1 == parts.count ? end : t + share
-            out.append((text: w, start: t, end: wEnd))
+            var part = AttributedString(w + (i + 1 == parts.count ? "" : " "))
+            let isCurrent = player.position >= t && player.position < wEnd
+            let isSung = player.position >= wEnd
+            if isCurrent {
+                part.foregroundColor = Theme.text
+                part.font = .system(size: active ? 19 : 16, weight: .bold)
+            } else if isSung {
+                part.foregroundColor = Theme.dim.opacity(0.6)
+            } else {
+                part.foregroundColor = active ? Theme.dim : Theme.dim
+            }
+            result.append(part)
             t = wEnd
         }
-        return out
+        return result
     }
 
     private func load() async {
@@ -650,6 +657,7 @@ struct LyricsPanel: View {
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }
                     .map { (start: $0.startMs / 1000, text: $0.text) }
+                    .sorted { $0.start < $1.start }
             } else if let text = payload.plain, !text.isEmpty {
                 plain = text
             }
