@@ -1,0 +1,62 @@
+import SwiftUI
+
+/// The Translate / Meanings switches for the lyrics panel. They used to
+/// live as pills on the panel itself; the user asked for them in the
+/// Now Playing three-dot (...) pop-up instead, so the state is shared
+/// between the panel (which reads it) and the action sheet (which
+/// toggles it). Translation is off until asked -- most of the catalogue
+/// is already English. Meanings are on by default.
+@MainActor
+@Observable
+final class LyricsSettings {
+    static let shared = LyricsSettings()
+    var translateOn = false
+    var meaningsOn = true
+}
+
+/// Does this track actually have lyrics? The /lyrics endpoint is the
+/// source of truth: a track has lyrics when the payload is available
+/// and has timed lines or plain text. The Translate lyrics, Meanings
+/// and Share lyrics rows in the three-dot menu consult this, so the
+/// user never taps one of them on a track that has none. Results are
+/// cached per video id for the session, so opening the sheet twice
+/// does not fetch twice; the lyrics panel publishes its own result
+/// too, so a track whose lyrics are already on screen is instant.
+@MainActor
+@Observable
+final class LyricsAvailability {
+    static let shared = LyricsAvailability()
+
+    enum State {
+        case unknown
+        case hasLyrics
+        case noLyrics
+    }
+
+    private var cache: [String: State] = [:]
+
+    func state(for track: Track) -> State {
+        guard let vid = track.videoId else { return .noLyrics }
+        return cache[vid] ?? .unknown
+    }
+
+    func record(videoId: String, hasLyrics: Bool) {
+        cache[videoId] = hasLyrics ? .hasLyrics : .noLyrics
+    }
+
+    /// Ask the server once per track (cached after). A failed fetch
+    /// stays unknown -- the rows show disabled, never a wrong answer.
+    func check(track: Track) async {
+        guard let vid = track.videoId else { return }
+        guard cache[vid] == nil else { return }
+        do {
+            let payload = try await API.shared.lyrics(
+                videoId: vid, title: track.title, artist: track.artist,
+                durationMs: track.durationMs ?? 0)
+            let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            record(videoId: vid, hasLyrics: payload.available && (!payload.lines.isEmpty || !text.isEmpty))
+        } catch {
+            // Stay unknown; the menu rows stay disabled.
+        }
+    }
+}

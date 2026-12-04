@@ -500,10 +500,87 @@ struct THEMISLiveActivity: Widget {
     }
 }
 
+/// Tap-to-resume lockscreen widget: just the THEMIS logo. Tapping it
+/// plays the last track (ResumeLastIntent -> "resume-last" -> the app
+/// resumes, or restores the last played song when nothing is loaded).
+/// Spotify's lock screen shows just the Spotify logo as its art; this
+/// is the same idea in THEMIS's own black-and-white identity -- the
+/// waveform mark, no cover, no text. The home widget and the Live
+/// Activity are untouched.
+struct THEMISResumeWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "THEMISResume", provider: NowPlayingProvider()) { entry in
+            THEMISResumeWidgetView(entry: entry)
+        }
+        .configurationDisplayName("THEMIS Resume")
+        .description("Tap the THEMIS logo on the Lock Screen to play the last track.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular])
+    }
+}
+
+struct THEMISResumeWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NowPlayingEntry
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryRectangular: rectangular
+            default: circular
+            }
+        }
+        .containerBackground(for: .widget) {
+            AccessoryWidgetBackground()
+        }
+    }
+
+    /// Circular: just the logo, nothing else.
+    private var circular: some View {
+        Button(intent: ResumeLastIntent()) {
+            Image("ThemisLogo")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .padding(8)
+                .widgetAccentable()
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Rectangular: logo + THEMIS + the last track, tap anywhere to resume.
+    private var rectangular: some View {
+        Button(intent: ResumeLastIntent()) {
+            HStack(spacing: 10) {
+                Image("ThemisLogo")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 30, height: 30)
+                    .widgetAccentable()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("THEMIS")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(entry.snapshot?.title ?? "Tap to play")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 @main
 struct THEMISWidgets: WidgetBundle {
     var body: some Widget {
         THEMISNowPlayingWidget()
         THEMISLiveActivity()
+        THEMISResumeWidget()
     }
 }

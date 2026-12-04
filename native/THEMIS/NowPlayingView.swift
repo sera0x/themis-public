@@ -564,22 +564,14 @@ struct LyricsPanel: View {
     @State private var plain: String? = nil
     @State private var loading = true
     /// Translation (English) and line meanings are Groq-generated,
-    /// fetched on demand and cached per song on the server. Meanings
-    /// are on by default; translation is off until the user asks --
-    /// most of the catalogue is already English.
-    @State private var translateOn = false
-    @State private var meaningsOn = true
+    /// fetched on demand and cached per song on the server. The
+    /// switches live in the Now Playing three-dot (...) menu now, not
+    /// on the panel -- this just reads the shared state.
+    @State private var lyricsSettings = LyricsSettings.shared
     @State private var expandedMeaning: Int? = nil
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                explainPill("Translate", on: translateOn) { translateOn.toggle() }
-                explainPill("Meanings", on: meaningsOn) { meaningsOn.toggle() }
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
             ScrollViewReader { proxy in
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -614,13 +606,13 @@ struct LyricsPanel: View {
                                         .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
                                         .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
                                 }
-                                if translateOn, let tr = line.translation, !tr.isEmpty {
+                                if lyricsSettings.translateOn, let tr = line.translation, !tr.isEmpty {
                                     Text(tr)
                                         .font(.system(size: 15))
                                         .italic()
                                         .foregroundStyle(Theme.dim.opacity(0.85))
                                 }
-                                if meaningsOn, let meaning = line.meaning, expandedMeaning == i {
+                                if lyricsSettings.meaningsOn, let meaning = line.meaning, expandedMeaning == i {
                                     Text(meaning)
                                         .font(.system(size: 14))
                                         .foregroundStyle(Theme.dim)
@@ -660,23 +652,8 @@ struct LyricsPanel: View {
         }
         }
         .task(id: track?.id) { await load() }
-        .onChange(of: translateOn) { _, _ in Task { await load(silent: true) } }
-        .onChange(of: meaningsOn) { _, _ in Task { await load(silent: true) } }
-    }
-
-    /// A small on/off pill for the Translate / Meanings toggles.
-    private func explainPill(_ title: String, on: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            Text(title)
-                .font(.system(size: 13, weight: on ? .semibold : .regular))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .foregroundStyle(on ? Color.black : Theme.dim)
-                .background(on ? Theme.text : Color.clear)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Theme.dim.opacity(0.4), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        .onChange(of: lyricsSettings.translateOn) { _, _ in Task { await load(silent: true) } }
+        .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
     }
 
     /// Build one AttributedString for a lyric line from REAL word
@@ -725,8 +702,14 @@ struct LyricsPanel: View {
             let payload = try await API.shared.lyrics(
                 videoId: vid, title: track.title, artist: track.artist,
                 durationMs: track.durationMs ?? 0,
-                translate: translateOn ? "English" : nil,
-                meanings: meaningsOn)
+                translate: lyricsSettings.translateOn ? "English" : nil,
+                meanings: lyricsSettings.meaningsOn)
+            // Publish whether this track has lyrics, so the three-dot
+            // menu knows without fetching again. Only on a successful
+            // fetch -- a failed fetch must not record "no lyrics".
+            LyricsAvailability.shared.record(
+                videoId: vid,
+                hasLyrics: payload.available && (!payload.lines.isEmpty || !(payload.plain ?? "").isEmpty))
             if payload.available, !payload.lines.isEmpty {
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }

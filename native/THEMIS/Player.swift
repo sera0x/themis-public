@@ -590,7 +590,7 @@ final class Player {
     }
 
     /// Act on a widget AppIntent command (toggle-play / next /
-    /// previous) written into the shared Keychain. The nonce makes
+    /// previous / resume-last) written into the shared Keychain. The nonce makes
     /// each tap fire exactly once, even though the time observer
     /// and the timer both poll.
     func checkWidgetCommands() {
@@ -605,6 +605,7 @@ final class Player {
         case "toggle-play": toggleOrResumeLast()
         case "next": next()
         case "previous": previous()
+        case "resume-last": resume()
         default: break
         }
     }

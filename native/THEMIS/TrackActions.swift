@@ -110,6 +110,8 @@ struct TrackActionSheet: View {
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
+    @State private var lyricsSettings = LyricsSettings.shared
+    @State private var lyricsAvail = LyricsAvailability.shared
     @StateObject private var share = ShareCenter.shared
     @State private var showPlaylists = false
     @State private var playlistName = ""
@@ -191,8 +193,30 @@ struct TrackActionSheet: View {
                     row(.image_outline, "Share artwork", "save or send the card") {
                         share.shareArtwork(track: track)
                     }
-                    row(.document_text_outline, "Share lyrics", nil) {
-                        share.shareLyrics(track: track)
+                    // Lyrics rows: only when the track is known to have
+                    // lyrics. While the check is still running they show
+                    // disabled; when the track has none they are hidden
+                    // entirely -- the menu knows, so the user never taps
+                    // one of them on a track that has no lyrics.
+                    if lyricsAvail.state(for: track) != .noLyrics {
+                        let lstate = lyricsAvail.state(for: track)
+                        row(.swap_horizontal, "Translate lyrics",
+                            lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.translateOn ? "English · On" : "English"),
+                            checked: lyricsSettings.translateOn,
+                            disabled: lstate != .hasLyrics) {
+                            lyricsSettings.translateOn.toggle()
+                        }
+                        row(.sparkles_outline, "Meanings",
+                            lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.meaningsOn ? "AI-generated · On" : "AI-generated line meanings"),
+                            checked: lyricsSettings.meaningsOn,
+                            disabled: lstate != .hasLyrics) {
+                            lyricsSettings.meaningsOn.toggle()
+                        }
+                        row(.document_text_outline, "Share lyrics",
+                            lstate != .hasLyrics ? "Checking for lyrics…" : nil,
+                            disabled: lstate != .hasLyrics) {
+                            share.shareLyrics(track: track)
+                        }
                     }
 
                     if let notice = notice ?? share.notice {
@@ -218,19 +242,22 @@ struct TrackActionSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
-        .onAppear { Task { await library.refresh() } }
+        .onAppear {
+            Task { await library.refresh() }
+            Task { await lyricsAvail.check(track: track) }
+        }
     }
 
-    private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {
+    private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, checked: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 WebIcon(name: icon, size: 18)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(disabled ? Theme.dim : Theme.text)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(disabled ? Theme.dim : Theme.text)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 11.5))
@@ -238,12 +265,18 @@ struct TrackActionSheet: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if checked {
+                    WebIcon(name: .checkmark, size: 18)
+                        .foregroundStyle(Theme.text)
+                }
             }
             .padding(.horizontal, 20)
             .frame(height: 55)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
+        .disabled(disabled)
+        .opacity(disabled ? 0.55 : 1)
     }
 
     private var playlistPicker: some View {

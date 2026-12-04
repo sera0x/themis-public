@@ -44,3 +44,16 @@ struct PreviousTrackIntent: AppIntent {
         return .result()
     }
 }
+
+/// Tap-to-resume lockscreen widget: always plays the last track, never
+/// toggles. The app's resume() plays when paused, restores the last
+/// played song when nothing is loaded, and is a no-op when already
+/// playing -- so a tap on the logo just plays.
+struct ResumeLastIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play Last Track"
+    static var openAppWhenRun: Bool = false
+    func perform() async throws -> some IntentResult {
+        WidgetCommand.send("resume-last")
+        return .result()
+    }
+}
