@@ -68,6 +68,13 @@ final class Player {
     /// + same-feel tracks, endlessly, instead of drifting back to random
     /// songs from history. Cleared by any other play.
     var radioArtist: String?
+    /// A queue started by playSingle (one track + recommender top-up),
+    /// as opposed to a user-chosen playlist/album. A radio queue re-seeds
+    /// from every track: each song starts its own algorithm.
+    private var isRadioQueue = false
+    /// The track the current radio queue was seeded from. When a different
+    /// track starts, the queue re-seeds from it and this moves to it.
+    private var radioSeedId: String?
 
     /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
     /// Wi-Fi and Data saver on mobile data (an expensive network).
@@ -422,6 +429,10 @@ final class Player {
         guard !playable.isEmpty else { return }
         // The user chose this music: flow is no longer driving.
         isAutomixing = false
+        // A list the user picked (playlist / album / shelf) is theirs,
+        // not the recommender's: it never re-seeds.
+        isRadioQueue = false
+        radioSeedId = nil
         // An artist shelf hands its artist along, and the queue then keeps
         // topping up from that artist's world. Any other play clears it.
         radioArtist = artist
@@ -443,6 +454,8 @@ final class Player {
     func playSingle(_ track: Track) {
         radioArtist = nil
         play([track], startAt: 0)
+        isRadioQueue = true
+        radioSeedId = track.id
         if let videoId = track.videoId { topUpRadio(seed: videoId) }
     }
 
@@ -1121,6 +1134,46 @@ final class Player {
         saveLastPlayed()
         // The Home Screen menu names the song that is playing now.
         Task { @MainActor in ShortcutCenter.update() }
+        // Radio queue: each song starts its own algorithm. When the track
+        // that just started is not the one the queue was seeded from,
+        // replace what is coming next with fresh recommendations from
+        // THIS song. Playlists, albums and artist radio are untouched.
+        if isRadioQueue, let track = current, track.id != radioSeedId,
+           let videoId = track.videoId {
+            radioSeedId = track.id
+            reseedRadio(from: videoId)
+        }
+    }
+
+    /// Fetch fresh radio/flow from the track that just started and make
+    /// it the upcoming queue, replacing the old seed's recommendations.
+    /// The track playing now and anything already played are kept out.
+    private func reseedRadio(from videoId: String) {
+        guard !extending else { return }
+        extending = true
+        Task { [weak self] in
+            defer { self?.extending = false }
+            guard let self else { return }
+            let played = Set(self.queue.prefix(self.index + 1).map { $0.id })
+            var fresh: [Track] = []
+            if self.flowMixOn,
+               let flow = try? await API.shared.flow(seedVideoId: videoId,
+                                                     userId: Session.shared.userId),
+               !flow.isEmpty {
+                self.isAutomixing = true
+                fresh = flow
+            } else if let radio = try? await API.shared.radio(seedVideoId: videoId,
+                                                               userId: Session.shared.userId) {
+                fresh = radio
+            }
+            guard !fresh.isEmpty else { return }
+            let currentId = self.current?.id
+            let upcoming = fresh.filter { $0.id != currentId && !played.contains($0.id) }
+            guard !upcoming.isEmpty else { return }
+            // Keep everything up to and including the track playing now;
+            // what comes after it is the new song's algorithm.
+            self.queue = Array(self.queue.prefix(self.index + 1)) + upcoming
+        }
     }
 
     /// Sets the AVPlayerItem for the current track and starts it when asked.
@@ -1666,6 +1719,16 @@ final class Player {
         }
         if let art = lastArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+        } else {
+            // No art for this track: REMOVE the key. `info` starts from
+            // the existing now-playing dict, which still holds the
+            // previous track's artwork -- skipping the set left the old
+            // cover under the new title ("Devon has fakemink art").
+            info.removeValue(forKey: MPMediaItemPropertyArtwork)
+            if #available(iOS 26.0, *) {
+                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if #available(iOS 13.0, *) {
@@ -1761,7 +1824,20 @@ final class Player {
                         track.thumbnail.flatMap(URL.init(string:))] {
                 if let u = url, let found = await ImageStore.shared.image(for: u) { image = found; break }
             }
-            guard let image, let self, token == self.artworkToken else { return }
+            guard let self, token == self.artworkToken else { return }
+            guard let image else {
+                // Nothing found for this track: do not leave the previous
+                // track's cover on the lock screen. Clear the key.
+                self.lastArtwork = nil
+                var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                info.removeValue(forKey: MPMediaItemPropertyArtwork)
+                if #available(iOS 26.0, *) {
+                    info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+                    info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                }
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+                return
+            }
             self.lastArtwork = image
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
