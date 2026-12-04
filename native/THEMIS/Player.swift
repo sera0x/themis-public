@@ -162,6 +162,10 @@ final class Player {
         set { UserDefaults.standard.set(newValue, forKey: "themis.muted") }
     }
     private var timeObserver: Any?
+    /// Widget commands (AppIntent -> Keychain -> here). The nonce of
+    /// the last command acted on, so a tap is never executed twice.
+    private var lastWidgetCommandNonce: String?
+    private var widgetCommandTimer: Timer?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -280,6 +284,14 @@ final class Player {
         registerRemoteCommands()
         observeSessionEvents()
         restoreLastPlayed()
+        // Widget AppIntents write commands into the shared Keychain;
+        // poll them so the widget toggles in place without opening
+        // the app. Fires while the app is alive (foreground, or
+        // background with audio); a suspended app picks the command
+        // up when it wakes.
+        widgetCommandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkWidgetCommands() }
+        }
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] note in
@@ -537,6 +549,26 @@ final class Player {
             toggle()
         } else {
             restoreLastPlayed()
+        }
+    }
+
+    /// Act on a widget AppIntent command (toggle-play / next /
+    /// previous) written into the shared Keychain. The nonce makes
+    /// each tap fire exactly once, even though the time observer
+    /// and the timer both poll.
+    func checkWidgetCommands() {
+        guard let raw = ThemisKeychain.loadCommand(), !raw.isEmpty else { return }
+        let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { ThemisKeychain.clearCommand(); return }
+        let (name, nonce) = (parts[0], parts[1])
+        guard nonce != lastWidgetCommandNonce else { return }
+        lastWidgetCommandNonce = nonce
+        ThemisKeychain.clearCommand()
+        switch name {
+        case "toggle-play": toggleOrResumeLast()
+        case "next": next()
+        case "previous": previous()
+        default: break
         }
     }
 
@@ -1550,6 +1582,7 @@ final class Player {
         ) { [weak self] time in
             Task { @MainActor in
                 guard let self else { return }
+                self.checkWidgetCommands()
                 let seconds = time.seconds
                 if seconds.isFinite { self.position = max(0, seconds) }
                 // The track is really playing: clear the failure streak, so

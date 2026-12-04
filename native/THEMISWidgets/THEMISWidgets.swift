@@ -203,12 +203,24 @@ struct NowPlayingWidgetView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
-                HStack(spacing: 8) {
-                    progressBar
-                    Link(destination: URL(string: "themis://toggle-play")!) {
+                HStack(spacing: 14) {
+                    Button(intent: PreviousTrackIntent()) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .widgetAccentable()
+                    }
+                    Button(intent: TogglePlayIntent()) {
                         playGlyph(size: 11, box: 26)
                     }
+                    Button(intent: NextTrackIntent()) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .widgetAccentable()
+                    }
                 }
+                .buttonStyle(.plain)
                 .padding(.top, 2)
             }
             .padding(12)
@@ -240,17 +252,25 @@ struct NowPlayingWidgetView: View {
                     .foregroundStyle(.white.opacity(0.68))
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    progressBar
-                    if let snapshot = entry.snapshot, snapshot.duration > 1 {
-                        Text(clock(snapshot.estimatedPosition))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.5))
+                HStack(spacing: 18) {
+                    Button(intent: PreviousTrackIntent()) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .widgetAccentable()
+                    }
+                    Button(intent: TogglePlayIntent()) {
+                        playGlyph(size: 16, box: 40)
+                    }
+                    Button(intent: NextTrackIntent()) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .widgetAccentable()
                     }
                 }
+                .buttonStyle(.plain)
             }
-            Spacer(minLength: 0)
-            playButton
         }
         .padding(14)
         .widgetURL(URL(string: "themis://nowplaying"))
@@ -259,14 +279,16 @@ struct NowPlayingWidgetView: View {
     // MARK: - Lock screen
 
     private var circular: some View {
-        ZStack {
-            filledArtwork
-            Color.black.opacity(0.28)
-            Image(systemName: isPlaying ? "waveform" : "play.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
+        Button(intent: TogglePlayIntent()) {
+            ZStack {
+                filledArtwork
+                Color.black.opacity(0.28)
+                Image(systemName: isPlaying ? "waveform" : "play.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
         }
-        .widgetURL(URL(string: "themis://nowplaying"))
+        .buttonStyle(.plain)
     }
 
     private var rectangular: some View {
@@ -285,11 +307,24 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Link(destination: URL(string: "themis://toggle-play")!) {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+            HStack(spacing: 12) {
+                Button(intent: PreviousTrackIntent()) {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                Button(intent: TogglePlayIntent()) {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                Button(intent: NextTrackIntent()) {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
+            .buttonStyle(.plain)
         }
         .widgetURL(URL(string: "themis://nowplaying"))
     }
@@ -301,14 +336,15 @@ struct NowPlayingWidgetView: View {
 
     // MARK: - Pieces
 
-    /// Play / pause. A Link, not an AppIntent: it opens THEMIS at
-    /// themis://toggle-play and the app toggles playback there (or
-    /// resumes the last track when nothing is loaded). The rest of
-    /// the widget opens the player on tap; this button acts instead.
+    /// Play / pause, in place. An AppIntent (Button(intent:)), not a
+    /// Link: it writes a command to the shared Keychain and the app
+    /// toggles playback without opening. The rest of the widget opens
+    /// the player on tap; this button acts instead.
     private var playButton: some View {
-        Link(destination: URL(string: "themis://toggle-play")!) {
+        Button(intent: TogglePlayIntent()) {
             playGlyph(size: 18, box: 44)
         }
+        .buttonStyle(.plain)
     }
 
     /// Tinted / clear Home Screen styles (iOS 18+/26) re-colour every
@@ -367,26 +403,9 @@ struct NowPlayingWidgetView: View {
         }
     }
 
-    private var progressBar: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.22))
-                Capsule().fill(Color.white)
-                    .frame(width: max(0, min(1, entry.snapshot?.fraction ?? 0)) * geo.size.width)
-            }
-        }
-        .frame(height: 3)
-    }
-
     private var title: String { entry.snapshot?.title ?? "Nothing playing" }
     private var artist: String { entry.snapshot?.artist ?? "Open THEMIS" }
     private var isPlaying: Bool { entry.snapshot?.isPlaying ?? false }
-
-    private func clock(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
 struct THEMISNowPlayingWidget: Widget {
@@ -398,6 +417,23 @@ struct THEMISNowPlayingWidget: Widget {
         .description("What THEMIS is playing, on the Home Screen and the Lock Screen.")
         .supportedFamilies([.systemSmall, .systemMedium,
                             .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+/// The Live Activity's cover, read from the shared Keychain like
+/// the home widget does (the 4KB Live Activity state cap is far too
+/// small for a JPEG, so the art rides in the Keychain instead).
+private func liveArtworkView() -> some View {
+    Group {
+        if let data = ThemisKeychain.loadArtwork(), let img = UIImage(data: data) {
+            Image(uiImage: img).resizable().scaledToFill()
+        } else {
+            ZStack {
+                Color.white.opacity(0.14)
+                Image(systemName: "music.note")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+        }
     }
 }
 
@@ -415,8 +451,9 @@ struct THEMISLiveActivity: Widget {
             let progress = state.duration > 0 ? min(1, max(0, elapsed / state.duration)) : 0
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 16, weight: .semibold))
+                    liveArtworkView()
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(state.title)
                             .font(.system(size: 15, weight: .semibold))
@@ -427,8 +464,21 @@ struct THEMISLiveActivity: Widget {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                    HStack(spacing: 14) {
+                        Button(intent: PreviousTrackIntent()) {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        Button(intent: TogglePlayIntent()) {
+                            Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        Button(intent: NextTrackIntent()) {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 ProgressView(value: progress)
                     .tint(.white)
@@ -446,10 +496,26 @@ struct THEMISLiveActivity: Widget {
                     Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.state.artist)
-                        .font(.system(size: 12))
-                        .opacity(0.7)
-                        .lineLimit(1)
+                    HStack {
+                        Text(context.state.artist)
+                            .font(.system(size: 12))
+                            .opacity(0.7)
+                            .lineLimit(1)
+                        Spacer()
+                        Button(intent: PreviousTrackIntent()) {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Button(intent: TogglePlayIntent()) {
+                            Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Button(intent: NextTrackIntent()) {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
             } compactLeading: {
                 Image(systemName: "music.note")

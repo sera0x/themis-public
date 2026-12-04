@@ -615,13 +615,16 @@ final class API: @unchecked Sendable {
     /// The server needs title + artist to prove the match and duration to pick
     /// the right version: video_id alone always came back empty, which is why
     /// the lyrics panel said "No lyrics for this one" for every song.
-    func lyrics(videoId: String, title: String, artist: String, durationMs: Int) async throws -> LyricsPayload {
-        try await get("lyrics", query: [
+    func lyrics(videoId: String, title: String, artist: String, durationMs: Int, translate: String? = nil, meanings: Bool = false) async throws -> LyricsPayload {
+        var query = [
             URLQueryItem(name: "video_id", value: videoId),
             URLQueryItem(name: "title", value: title),
             URLQueryItem(name: "artist", value: artist),
             URLQueryItem(name: "duration_ms", value: String(durationMs)),
-        ])
+        ]
+        if let translate { query.append(URLQueryItem(name: "translate", value: translate)) }
+        if meanings { query.append(URLQueryItem(name: "meanings", value: "1")) }
+        return try await get("lyrics", query: query)
     }
 
     func markPlayed(_ track: Track, msPlayed: Int, learnedDurationMs: Int? = nil) {

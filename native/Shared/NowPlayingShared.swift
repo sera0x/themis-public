@@ -55,6 +55,61 @@ enum ThemisKeychain {
     static let account = "nowplaying"
     static let artworkService = "app.themis.player.nowplaying.artwork"
     static let artworkAccount = "artwork"
+    /// Widget commands (play/pause/next/previous) from an AppIntent.
+    /// The widget extension and the app share only the Keychain, so
+    /// an intent writes "<command>:<nonce>" here and the app polls it.
+    static let commandService = "app.themis.player.nowplaying.command"
+    static let commandAccount = "command"
+
+    /// Write a widget command. The nonce makes every tap distinct so
+    /// the app never executes a stale command twice.
+    static func saveCommand(_ command: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: commandService,
+            kSecAttrAccount as String: commandAccount,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        let attrs: [String: Any] = [
+            kSecValueData as String: Data(command.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = Data(command.utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            NSLog("THEMIS keychain save command failed: \(status)")
+        }
+    }
+
+    static func loadCommand() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: commandService,
+            kSecAttrAccount as String: commandAccount,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func clearCommand() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: commandService,
+            kSecAttrAccount as String: commandAccount,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 
     static func save(_ data: Data) {
         let query: [String: Any] = [

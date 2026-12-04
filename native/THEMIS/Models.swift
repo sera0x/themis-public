@@ -797,6 +797,12 @@ struct LyricsPayload: Decodable {
         /// it. Nil for most tracks -- then the panel highlights the
         /// whole line instead of guessing word timing.
         let words: [LyricWord]?
+        /// Groq-generated English translation (null when the line is
+        /// already English) and one-sentence meaning, when the panel
+        /// asked for them. Generated, not authoritative -- the panel
+        /// labels them AI-generated.
+        let translation: String?
+        let meaning: String?
     }
 
     struct LyricWord: Decodable {

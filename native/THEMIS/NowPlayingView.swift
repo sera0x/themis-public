@@ -560,14 +560,29 @@ private extension View {
 struct LyricsPanel: View {
     let track: Track?
     @State private var player = Player.shared
-    @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?)] = []
+    @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?, translation: String?, meaning: String?)] = []
     @State private var plain: String? = nil
     @State private var loading = true
+    /// Translation (English) and line meanings are Groq-generated,
+    /// fetched on demand and cached per song on the server. Meanings
+    /// are on by default; translation is off until the user asks --
+    /// most of the catalogue is already English.
+    @State private var translateOn = false
+    @State private var meaningsOn = true
+    @State private var expandedMeaning: Int? = nil
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                explainPill("Translate", on: translateOn) { translateOn.toggle() }
+                explainPill("Meanings", on: meaningsOn) { meaningsOn.toggle() }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+            ScrollViewReader { proxy in
+                ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
                     if loading {
                         ProgressView().padding(.top, 120)
                     } else if lines.isEmpty {
@@ -586,29 +601,82 @@ struct LyricsPanel: View {
                             // proportional word split guessed timing by word
                             // length and drifted from the voice, so it is
                             // gone: no fake word timing.
-                            Group {
+                            // Apple Music style: the line being sung is
+                            // large, bold and white; the rest are smaller
+                            // and dim. The flip is a spring (scale +
+                            // opacity + a slight rise), not a snap.
+                            VStack(alignment: .leading, spacing: 4) {
                                 if let words = line.words, !words.isEmpty {
                                     Text(karaokeRealText(words: words, active: active))
-                                        .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
+                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
                                 } else {
                                     Text(line.text)
-                                        .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
-                                        .foregroundStyle(active ? Theme.text : Theme.dim)
+                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
+                                        .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
+                                }
+                                if translateOn, let tr = line.translation, !tr.isEmpty {
+                                    Text(tr)
+                                        .font(.system(size: 15))
+                                        .italic()
+                                        .foregroundStyle(Theme.dim.opacity(0.85))
+                                }
+                                if meaningsOn, let meaning = line.meaning, expandedMeaning == i {
+                                    Text(meaning)
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Theme.dim)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
+                            .opacity(active ? 1.0 : 0.55)
+                            .offset(y: active ? 0 : 2)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.85), value: active)
                             .id(i)
                             .onChange(of: active) { _, now in
-                                if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                                if now {
+                                    withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) {
+                                        proxy.scrollTo(i, anchor: .center)
+                                    }
+                                }
+                            }
+                            .onTapGesture {
+                                if line.meaning != nil {
+                                    expandedMeaning = expandedMeaning == i ? nil : i
+                                }
                             }
                         }
+                    }
+                    if lines.contains(where: { $0.translation != nil || $0.meaning != nil }) {
+                        Text("Translations & meanings are AI-generated and may be wrong.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim.opacity(0.7))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 12)
             }
         }
+        }
         .task(id: track?.id) { await load() }
+        .onChange(of: translateOn) { _, _ in Task { await load(silent: true) } }
+        .onChange(of: meaningsOn) { _, _ in Task { await load(silent: true) } }
+    }
+
+    /// A small on/off pill for the Translate / Meanings toggles.
+    private func explainPill(_ title: String, on: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Text(title)
+                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(on ? Color.black : Theme.dim)
+                .background(on ? Theme.text : Color.clear)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Theme.dim.opacity(0.4), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     /// Build one AttributedString for a lyric line from REAL word
@@ -624,26 +692,31 @@ struct LyricsPanel: View {
             let isSung = player.position >= w.end
             if isCurrent {
                 part.foregroundColor = Theme.text
-                part.font = .system(size: active ? 19 : 16, weight: .bold)
+                part.font = .system(size: active ? 24 : 18, weight: .bold)
             } else if isSung {
                 part.foregroundColor = Theme.dim.opacity(0.6)
+                part.font = .system(size: active ? 24 : 18, weight: active ? .bold : .regular)
             } else {
                 part.foregroundColor = Theme.dim
+                part.font = .system(size: active ? 24 : 18, weight: active ? .bold : .regular)
             }
             result.append(part)
         }
         return result
     }
 
-    private func load() async {
-        loading = true
-        defer { loading = false }
+    private func load(silent: Bool = false) async {
+        if !silent { loading = true }
+        defer { if !silent { loading = false } }
         // Clear the previous song's words first: without this a failed or
         // empty fetch for the new track left the old lyrics on screen,
         // which is exactly the stuck-lyrics bug (only visible when the
         // lyrics page stays open across a track change).
-        lines = []
-        plain = nil
+        if !silent {
+            lines = []
+            plain = nil
+            expandedMeaning = nil
+        }
         guard let track, let vid = track.videoId else { plain = "No lyrics for this one"; return }
         // The web sends title + artist + duration with every lyrics request:
         // video_id alone makes the server answer empty for every song.
@@ -651,12 +724,15 @@ struct LyricsPanel: View {
         do {
             let payload = try await API.shared.lyrics(
                 videoId: vid, title: track.title, artist: track.artist,
-                durationMs: track.durationMs ?? 0)
+                durationMs: track.durationMs ?? 0,
+                translate: translateOn ? "English" : nil,
+                meanings: meaningsOn)
             if payload.available, !payload.lines.isEmpty {
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }
                     .map { (start: $0.startMs / 1000, text: $0.text,
-                            words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000, end: $0.endMs / 1000) }) }
+                            words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000, end: $0.endMs / 1000) },
+                            translation: $0.translation, meaning: $0.meaning) }
                     .sorted { $0.start < $1.start }
             } else if let text = payload.plain, !text.isEmpty {
                 plain = text

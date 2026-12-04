@@ -38,15 +38,18 @@ enum FluidArtwork {
     }
 
     private static func renderSync(image: UIImage, aspect: CGFloat, to url: URL) -> Bool {
-        // 720 on the long side, 24 fps, 3 seconds. A breathing zoom
-        // (1.00 -> 1.08 -> 1.00) plus a small drift that also returns
-        // to zero, so the end frame matches the start frame and the
-        // loop has no visible jump.
-        let longSide: CGFloat = 720
+        // 640 on the long side, 24 fps, 2.5 seconds. A breathing zoom
+        // (1.00 -> 1.12 -> 1.00) plus a drift that also returns to zero,
+        // so the end frame matches the start frame and the loop has no
+        // visible jump. The old 8% zoom over 3s was barely visible and
+        // the 72-frame render was slow enough to be abandoned when the
+        // user skipped tracks; this is clearly visible and renders
+        // ~30% faster.
+        let longSide: CGFloat = 640
         let width = aspect >= 1 ? Int(longSide) : Int(longSide * aspect)
         let height = aspect >= 1 ? Int(longSide / aspect) : Int(longSide)
         let fps = 24
-        let seconds = 3.0
+        let seconds = 2.5
         let frameCount = Int(Double(fps) * seconds)
         let bitrate = 1_200_000
 
@@ -78,8 +81,8 @@ enum FluidArtwork {
         for frame in 0..<frameCount {
             let t = Double(frame) / Double(max(frameCount - 1, 1))
             // Breathing zoom + drift, both back to zero at t == 1.
-            let scale = 1.0 + 0.08 * sin(Double.pi * t)
-            let drift = 10.0 * sin(2 * Double.pi * t)
+            let scale = 1.0 + 0.12 * sin(Double.pi * t)
+            let drift = 14.0 * sin(2 * Double.pi * t)
             guard let pool = adaptor.pixelBufferPool else { ok = false; break }
             var buffer: CVPixelBuffer?
             guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
