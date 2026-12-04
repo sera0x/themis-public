@@ -206,7 +206,7 @@ struct HomeView: View {
                     ForEach(shelves) { shelf in
                         MixCard(shelf: shelf, width: cardWidth) {
                             if !shelf.items.isEmpty {
-                                path.append(shelf.id)
+                                nav.homePath.append(shelf.id)
                             }
                         }
                     }
