@@ -126,7 +126,7 @@ struct MainTabs: View {
                 .padding(.vertical, 12)
                 // iOS glass pill, not a solid dark Android toast: blur
                 // material, a hairline border, a soft shadow.
-                .background(.ultraThinMaterial, in: Capsule())
+                .liquidGlass(Capsule())
                 .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
                 .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 4)

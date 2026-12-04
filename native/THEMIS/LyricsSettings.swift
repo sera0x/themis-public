@@ -6,12 +6,40 @@ import SwiftUI
 /// between the panel (which reads it) and the action sheet (which
 /// toggles it). Translation is off until asked -- most of the catalogue
 /// is already English. Meanings are on by default.
+/// The languages Translate lyrics can target. The server takes the
+/// language name (Groq `target_lang`, default English) and caches per
+/// language, so every name here must be short (the /lyrics `translate`
+/// param is max 10 chars -- "Portuguese" is exactly 10). Nigerian
+/// languages are in the list because that is where the user listens.
+enum TranslateLanguage: String, CaseIterable, Identifiable {
+    case english = "English"
+    case spanish = "Spanish"
+    case french = "French"
+    case portuguese = "Portuguese"
+    case german = "German"
+    case italian = "Italian"
+    case japanese = "Japanese"
+    case korean = "Korean"
+    case yoruba = "Yoruba"
+    case igbo = "Igbo"
+    case hausa = "Hausa"
+    case pidgin = "Pidgin"
+    var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class LyricsSettings {
     static let shared = LyricsSettings()
+    private static let languageKey = "themis.translateLanguage"
     var translateOn = false
     var meaningsOn = true
+    /// The language Translate lyrics targets. Remembered in UserDefaults
+    /// so the choice survives a force-close and is the default next time.
+    var translateLanguage: String {
+        get { UserDefaults.standard.string(forKey: Self.languageKey) ?? TranslateLanguage.english.rawValue }
+        set { UserDefaults.standard.set(newValue, forKey: Self.languageKey) }
+    }
 }
 
 /// Does this track actually have lyrics? The /lyrics endpoint is the

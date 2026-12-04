@@ -82,7 +82,7 @@ struct GlassTopBar: View {
                     WebIcon(name: .chevron_back, size: 24)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(Circle().fill(Color.white.opacity(0.16)))
+                        .liquidGlass(Circle())
                         .modifier(PrismWarpGlass(shape: Circle(), wash: false))
                         .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
                         .contentShape(Circle())
@@ -98,7 +98,7 @@ struct GlassTopBar: View {
                     WebIcon(name: .settings_outline, size: 24)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(Circle().fill(Color.white.opacity(0.16)))
+                        .liquidGlass(Circle())
                         .modifier(PrismWarpGlass(shape: Circle(), wash: false))
                         .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
                         .contentShape(Circle())

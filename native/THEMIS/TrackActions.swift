@@ -114,6 +114,7 @@ struct TrackActionSheet: View {
     @State private var lyricsAvail = LyricsAvailability.shared
     @StateObject private var share = ShareCenter.shared
     @State private var showPlaylists = false
+    @State private var showLanguages = false
     @State private var playlistName = ""
     @State private var creating = false
     @State private var notice: String?
@@ -201,10 +202,14 @@ struct TrackActionSheet: View {
                     if lyricsAvail.state(for: track) != .noLyrics {
                         let lstate = lyricsAvail.state(for: track)
                         row(.swap_horizontal, "Translate lyrics",
-                            lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.translateOn ? "English · On" : "English"),
+                            lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.translateOn ? "\(lyricsSettings.translateLanguage) · On" : lyricsSettings.translateLanguage),
                             checked: lyricsSettings.translateOn,
                             disabled: lstate != .hasLyrics) {
                             lyricsSettings.translateOn.toggle()
+                            showLanguages = lyricsSettings.translateOn
+                        }
+                        if showLanguages, lyricsSettings.translateOn, lstate == .hasLyrics {
+                            languagePicker
                         }
                         row(.sparkles_outline, "Meanings",
                             lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.meaningsOn ? "AI-generated · On" : "AI-generated line meanings"),
@@ -245,6 +250,35 @@ struct TrackActionSheet: View {
         .onAppear {
             Task { await library.refresh() }
             Task { await lyricsAvail.check(track: track) }
+        }
+    }
+
+    /// The Translate target language, as chips. Tapping one sets it
+    /// (remembered in UserDefaults by LyricsSettings) and the lyrics
+    /// panel reloads in that language.
+    private var languagePicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(TranslateLanguage.allCases) { lang in
+                    Button {
+                        lyricsSettings.translateLanguage = lang.rawValue
+                    } label: {
+                        Text(lang.rawValue)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(lyricsSettings.translateLanguage == lang.rawValue ? Theme.bg : Theme.text)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(
+                                lyricsSettings.translateLanguage == lang.rawValue
+                                    ? Theme.accent
+                                    : Theme.surface,
+                                in: Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
         }
     }
 

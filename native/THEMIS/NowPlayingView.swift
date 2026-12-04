@@ -547,8 +547,7 @@ struct QueuePanel: View {
 private extension View {
     func npCircle() -> some View {
         self
-            .background(.ultraThinMaterial, in: Circle())
-            .background(Circle().fill(Color.white.opacity(0.07)))
+            .liquidGlass(Circle())
             .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
             .clipShape(Circle())
     }
@@ -653,6 +652,7 @@ struct LyricsPanel: View {
         }
         .task(id: track?.id) { await load() }
         .onChange(of: lyricsSettings.translateOn) { _, _ in Task { await load(silent: true) } }
+        .onChange(of: lyricsSettings.translateLanguage) { _, _ in Task { await load(silent: true) } }
         .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
     }
 
@@ -702,7 +702,7 @@ struct LyricsPanel: View {
             let payload = try await API.shared.lyrics(
                 videoId: vid, title: track.title, artist: track.artist,
                 durationMs: track.durationMs ?? 0,
-                translate: lyricsSettings.translateOn ? "English" : nil,
+                translate: lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil,
                 meanings: lyricsSettings.meaningsOn)
             // Publish whether this track has lyrics, so the three-dot
             // menu knows without fetching again. Only on a successful

@@ -87,11 +87,17 @@ extension View {
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
         Group {
             if #available(iOS 26.0, *), Theme.glass {
-                self.glassEffect(.regular, in: shape)
+                // Clear native Liquid Glass: no frost, no blur, the
+                // background shows through and only the rim (PrismWarp)
+                // draws the light. .regular is the frosted variant --
+                // the user asked for white and clear.
+                self.glassEffect(.clear, in: shape)
             } else if Theme.glass {
+                // No glassEffect here (older iOS): no material at all,
+                // just a faint white fill and the hairline, so the
+                // surface reads clear instead of frosted.
                 self
-                    .background(shape.fill(.ultraThinMaterial))
-                    .background(shape.fill(Theme.glassTint))
+                    .background(shape.fill(Color.white.opacity(0.05)))
                     .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
             } else {
                 self
@@ -99,9 +105,9 @@ extension View {
                     .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
             }
         }
-        // Prism Warp is the glass itself: iOS 26 glassEffect does real
-        // refraction (the background warps through it, rainbow at the
-        // rim from the bend). No painted rainbow overlay on top -- an
+        // Prism Warp is only the light on the edge: iOS 26
+        // glassEffect (.clear) does the real refraction, and the rim
+        // draws the white top light. No painted overlay on top -- an
         // overlay both fakes the effect and eats touches (it covered
         // the tab bar, so Home/Discover/Search/Library/You stopped
         // tapping). The glass is clear; the system does the prism.

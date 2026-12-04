@@ -1,22 +1,22 @@
 import SwiftUI
 
 /// The Liquid Glass rim for THEMIS's glass surfaces: light from above,
-/// a bright specular line on the top edge, a thin dark inner edge, and
-/// no colour anywhere. Apple's material is refraction + specular
-/// highlights, not rainbows -- the old rainbow AngularGradient rim and
-/// the drifting rainbow sheen are gone. The real refraction/blur still
-/// comes from the system's glassEffect underneath; this is only the
-/// light on the edge.
+/// a bright specular line on the top edge, and no colour anywhere.
+/// Apple's material is refraction + specular highlights, not rainbows
+/// -- the old rainbow AngularGradient rim and the drifting rainbow sheen
+/// are gone. The glass itself is clear (glassEffect .clear); this is
+/// only the white light on the edge. There is deliberately no dark inner
+/// edge: on clear white glass it read as darkness/frost, and the user
+/// asked for white and clear.
 ///
 /// - Light angle: vertical, from above (Apple's Icon Composer lighting).
 ///   The top-edge stroke is brightest and fades toward the bottom.
-/// - Specular (iOS 27): a brighter top highlight than the old faint rim.
-/// - Darker edge (iOS 27): a thin dark line just inside the rim.
+/// - Specular: a bright top highlight, white only.
 /// - Splay: the top highlight is a soft, wide wash across the top arc
 ///   (and, when `wash` is true, a faint light wash spreading down from
 ///   the top of the surface), not a point.
-/// - Dispersion: none. White highlight + black edge only, so the glass
-///   stays black-and-white like the rest of THEMIS.
+/// - Dispersion: none. White highlight only, so the glass stays
+///   black-and-white like the rest of THEMIS.
 ///
 /// It only draws in glass mode (Theme.glass); classic mode is untouched.
 /// The overlays never take touches, so the rim can never cover a button
@@ -29,15 +29,6 @@ struct PrismWarpGlass<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // Dark inner edge: a thin dark line just inside the rim.
-            .overlay {
-                if Theme.glass {
-                    shape
-                        .inset(by: 1.5)
-                        .stroke(Color.black.opacity(0.35), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
             // Top light wash (splay): a soft white wash spreading from
             // the top across the surface. Only where the rim is behind
             // the content; elsewhere it would veil text and icons.

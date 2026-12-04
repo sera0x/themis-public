@@ -1101,10 +1101,31 @@ final class Player {
             let quality = isDataSaver ? "low" : "high"
             let fallback = serverURL
             let trackId = track.id
-            // Reopen fast path: the server has this audio cached, so
-            // play it at once instead of waiting on the on-device
-            // YouTube resolve (slow on 3G).
-            if preferProxy, let proxy = serverURL {
+            // Reopen from the cached playable URL: the proxy URL saved
+            // to disk when this track started (saveLastPlayed), so a
+            // force-close/reopen plays it at once with no re-resolve
+            // and no on-device resolve task is even started. A dead
+            // cached URL (stale token) fails fast; the watchdog below
+            // falls back to the proxy instead of stalling.
+            if let cachedURL = cachedPlayURL, cachedPlayVideoId == videoId {
+                cachedPlayURL = nil
+                cachedPlayVideoId = nil
+                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay)
+                if let fallback = serverURL {
+                    Task { @MainActor in
+                        let deadline = Date().addingTimeInterval(6)
+                        while Date() < deadline {
+                            if self.current?.id != trackId { return }
+                            if let item = self.player.currentItem, item.status == .failed { break }
+                            if self.player.timeControlStatus == .playing { return }
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                        }
+                        guard self.current?.id == trackId,
+                              self.player.timeControlStatus != .playing else { return }
+                        self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
+                    }
+                }
+            } else if preferProxy, let proxy = serverURL {
                 setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else if let cached = prefetchedURLs[videoId] {
                 // A URL resolved ahead of time (dur-30 prefetch) starts at
@@ -1328,6 +1349,18 @@ final class Player {
     private static let savedQueueKey = "themis.savedQueue"
     private static let savedIndexKey = "themis.savedIndex"
     private static let savedPositionKey = "themis.savedPosition"
+    /// The playable proxy URL for the last track, saved with the queue:
+    /// the in-memory prefetchedURLs is lost on a force-close, so without
+    /// this the reopened app re-resolves the song (4-6s on 3G). The proxy
+    /// URL carries the session token, so it plays at once with no resolve
+    /// and no token lookup at launch.
+    private static let savedPlayURLKey = "themis.savedPlayURL"
+    private static let savedPlayVideoIdKey = "themis.savedPlayVideoId"
+    /// A cached playable URL waiting to be used by the next loadCurrent.
+    /// Set only by restoreLastPlayed, consumed (cleared) by the first
+    /// loadCurrent whose video id matches it.
+    private var cachedPlayURL: URL?
+    private var cachedPlayVideoId: String?
     /// A position saved from the last session, waiting for the item to
     /// load before it can be sought to. Applied in setCurrentItem.
     private var pendingRestorePosition: Double?
@@ -1338,6 +1371,18 @@ final class Player {
         d.set(data, forKey: Self.savedQueueKey)
         d.set(index, forKey: Self.savedIndexKey)
         d.set(position, forKey: Self.savedPositionKey)
+        // The playable URL for this track, so a reopened app resumes
+        // from it instead of re-resolving. The tick calls this every
+        // 2s and the track-change/background paths call it too, so the
+        // URL is always the one for the song now playing. Only when the
+        // session token exists: audioURL without a token builds a
+        // token-less URL the server 401s, and that would be worse than
+        // re-resolving.
+        if let vid = current?.videoId, API.sessionToken() != nil,
+           let url = API.audioURL(videoId: vid, quality: isDataSaver ? "low" : "high") {
+            d.set(url.absoluteString, forKey: Self.savedPlayURLKey)
+            d.set(vid, forKey: Self.savedPlayVideoIdKey)
+        }
     }
 
     private func restoreLastPlayed() {
@@ -1371,6 +1416,24 @@ final class Player {
         // item is in the player and the duration is real.
         if savedPosition > 1 {
             pendingRestorePosition = savedPosition
+        }
+        // Resume from the cached playable URL: the proxy URL saved to
+        // disk when this track started, so the reopened app plays it at
+        // once with no re-resolve. Only when it belongs to this exact
+        // track; anything else falls through to the proxy fast path.
+        if let vid = queue[index].videoId,
+           UserDefaults.standard.string(forKey: Self.savedPlayVideoIdKey) == vid,
+           let urlString = UserDefaults.standard.string(forKey: Self.savedPlayURLKey),
+           let url = URL(string: urlString) {
+            cachedPlayURL = url
+            cachedPlayVideoId = vid
+        }
+        // Warm the server's audio cache for this track: if the file is
+        // not on the server's disk the proxy has to cold-resolve it (the
+        // 4-6s), so start that download now, in parallel with the player
+        // opening the cached URL.
+        if let vid = queue[index].videoId {
+            API.shared.prepare(videoId: vid, download: true)
         }
         loadCurrent(autoplay: true, preferProxy: true)
         publishNowPlaying(reloadWidget: true)
