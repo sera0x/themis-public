@@ -4,18 +4,18 @@ import SwiftUI
 /// prism. A faint spectrum rim around the glass edge (the light
 /// splitting into colour) plus a slow rainbow sheen drifting across
 /// the surface (the warp). It sits on top of the real glassEffect /
-/// material, so the glass still refracts what's behind it. It is a
-/// property of the glass, applied inside `liquidGlass`, so every glass
-/// surface (mini player, tab bar, top bar) gets it when it is on.
+/// material, so the glass still refracts what's behind it. It is part
+/// of the Glass appearance mode, not its own option: every glass
+/// surface (mini player, tab bar, top bar) gets it when Glass is on,
+/// and Classic gets none of it.
 struct PrismWarpGlass<S: Shape>: ViewModifier {
     let shape: S
-    @AppStorage("themis.prismWarp") private var isOn = true
     @State private var phase: Double = 0
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isOn && Theme.glass {
+                if Theme.glass {
                     shape
                         .stroke(
                             AngularGradient(
@@ -31,7 +31,7 @@ struct PrismWarpGlass<S: Shape>: ViewModifier {
                 }
             }
             .overlay {
-                if isOn && Theme.glass {
+                if Theme.glass {
                     shape
                         .fill(
                             LinearGradient(
@@ -60,11 +60,3 @@ struct PrismWarpGlass<S: Shape>: ViewModifier {
     }
 }
 
-/// The Prism Warp switch. On by default: the user asked for it.
-/// Reads the same key the glass modifier observes.
-enum PrismWarp {
-    static var isOn: Bool {
-        get { UserDefaults.standard.object(forKey: "themis.prismWarp") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.prismWarp") }
-    }
-}

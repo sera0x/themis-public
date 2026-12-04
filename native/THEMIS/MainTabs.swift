@@ -338,8 +338,27 @@ struct MiniPlayer: View {
 /// outline icons (iOS 26's system tab bar draws a pill; the web has none).
 struct CustomTabBar: View {
     @State private var nav = Navigation.shared
+    @Namespace private var lens
 
     var body: some View {
+        bar
+            .padding(4)
+            .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+    }
+
+    /// iOS 26: every glass piece lives in one container, so the selection
+    /// lens can morph and slide between tabs (the system Phone / Music
+    /// tab bar behaviour). Older iOS gets a flat capsule.
+    @ViewBuilder private var bar: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) { row }
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 2) {
             tab(.home, "Home", filled: .home, outline: .home_outline)
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
@@ -347,9 +366,23 @@ struct CustomTabBar: View {
             tab(.library, "Library", filled: .library, outline: .library_outline)
             tab(.you, "You", filled: .person, outline: .person_outline)
         }
-        .padding(4)
-        .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+    }
+
+    /// The selection lens: real Liquid Glass (interactive, so it bulges
+    /// under the finger), matched across tabs so it slides and stretches,
+    /// with the Prism Warp rim on its edge.
+    @ViewBuilder private var lensShape: some View {
+        if #available(iOS 26.0, *) {
+            Capsule()
+                .fill(Color.clear)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .glassEffectID("tabLens", in: lens)
+                .modifier(PrismWarpGlass(shape: Capsule()))
+        } else {
+            Capsule()
+                .fill(Color.white.opacity(0.12))
+                .modifier(PrismWarpGlass(shape: Capsule()))
+        }
     }
 
     private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
@@ -360,7 +393,7 @@ struct CustomTabBar: View {
                 // Already on Search: pop back to the Search page itself.
                 nav.searchPath = NavigationPath()
             }
-            nav.tab = tab
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) { nav.tab = tab }
         } label: {
             VStack(spacing: 3) {
                 WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
@@ -368,7 +401,9 @@ struct CustomTabBar: View {
                     .font(.system(size: 10.5, weight: .medium))
             }
             .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.6))
+            .scaleEffect(active ? 1.1 : 1)   // the lens magnifies what is under it
             .frame(maxWidth: .infinity, minHeight: 48)
+            .background { if active { lensShape } }
         }
         .buttonStyle(PlainHit())
     }

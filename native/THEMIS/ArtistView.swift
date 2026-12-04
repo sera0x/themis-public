@@ -206,24 +206,24 @@ struct ArtistView: View {
                 if let artURL {
                     Artwork(url: artURL)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 460)
+                        .frame(height: 300)
                         .clipped()
                 } else {
                     Theme.surfaceHi
-                        .frame(height: 460)
+                        .frame(height: 300)
                 }
                 LinearGradient(
                     colors: [Theme.bg.opacity(0), Theme.bg.opacity(0.55), Theme.bg],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: 460)
+                .frame(height: 300)
             }
-            .frame(height: 460)
+            .frame(height: 300)
 
             // Name + meta, left-aligned and large, the way iOS 27 sets it.
             VStack(alignment: .leading, spacing: 4) {
                 Text(name)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 28, weight: .bold))
                     .tracking(-0.5)
                     .foregroundStyle(Theme.text)
                 if !metaLine.isEmpty {
@@ -248,7 +248,10 @@ struct ArtistView: View {
             // Info on the left, play CENTERED, Follow on the right as
             // a WHITE capsule (white bg, black text) to match the play
             // button. Two spacers centre the play button exactly.
-            HStack(spacing: 16) {
+            // Three equal columns (info | play | follow): each side is
+            // constrained to a third of the width, so Play stays centred
+            // and the Follow capsule can never run off the right edge.
+            HStack(spacing: 0) {
                 // Info: the bio / origin / followers.
                 Button { showInfo = true } label: {
                     ZStack {
@@ -260,7 +263,7 @@ struct ArtistView: View {
                     .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PlainHit())
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 // Play: the big white circle, centred.
                 Button {
                     guard !tracks.isEmpty else { return }
@@ -278,7 +281,6 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
-                Spacer()
                 // Follow: white capsule on the right.
                 Button {
                     Task {
@@ -292,13 +294,16 @@ struct ArtistView: View {
                             .font(.system(size: 12, weight: .semibold))
                         Text(isFollowing ? "Following" : "Follow")
                             .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(isFollowing ? Color.black.opacity(0.6) : Color.black)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Color.white, in: Capsule())
                 }
                 .buttonStyle(PlainHit())
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, 18)
             .padding(.top, 20)

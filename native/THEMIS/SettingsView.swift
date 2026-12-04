@@ -280,10 +280,6 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                toggleRow(icon: .sparkles_outline, title: "Prism warp",
-                          subtitle: "The Liquid Glass refracts light like a prism, with a rainbow edge",
-                          isOn: Binding(get: { PrismWarp.isOn }, set: { PrismWarp.isOn = $0 }))
-                divider
                 toggleRow(icon: .play, title: "Live Activity",
                           subtitle: "What's playing stays live on the Lock Screen",
                           isOn: Binding(get: { LiveActivityManager.isEnabled }, set: { LiveActivityManager.isEnabled = $0 }))

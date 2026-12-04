@@ -166,6 +166,7 @@ final class Player {
     /// the last command acted on, so a tap is never executed twice.
     private var lastWidgetCommandNonce: String?
     private var widgetCommandTimer: Timer?
+    private var backgroundSaveObserver: NSObjectProtocol?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -284,6 +285,13 @@ final class Player {
         registerRemoteCommands()
         observeSessionEvents()
         restoreLastPlayed()
+        // Persist the last played song when the app backgrounds, so a
+        // force-quit or a background kill never loses it: the tick saves
+        // are the freshness, this is the guarantee.
+        backgroundSaveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil,
+            queue: .main
+        ) { [weak self] _ in self?.saveLastPlayed() }
         // Widget AppIntents write commands into the shared Keychain;
         // poll them so the widget toggles in place without opening
         // the app. Fires while the app is alive (foreground, or
@@ -582,7 +590,18 @@ final class Player {
     }
 
     func resume() {
-        guard player.currentItem != nil else { return }
+        // No item yet (fresh launch, or the launch restore bailed): the
+        // play button must still start the song. Load the current track
+        // on the proxy fast path instead of swallowing the tap; when
+        // nothing is loaded at all, restore the last played song first.
+        guard player.currentItem != nil else {
+            if current != nil {
+                loadCurrent(autoplay: true, preferProxy: true)
+            } else {
+                restoreLastPlayed()
+            }
+            return
+        }
         // A failed item never plays again: tapping play on it is a
         // no-op, which is how the player wedged silent and only a
         // force-close fixed it. Reload the track (fresh resolve)
@@ -1284,6 +1303,23 @@ final class Player {
         queue = saved
         index = min(UserDefaults.standard.integer(forKey: Self.savedIndexKey), saved.count - 1)
         let savedPosition = UserDefaults.standard.double(forKey: Self.savedPositionKey)
+        // Show the song with its duration at once: the mini player and
+        // the full player read these before any stream item exists, so
+        // set them from the saved track now instead of waiting for
+        // loadCurrent (which bails without a session token and would
+        // leave 0:00 and an empty progress bar).
+        if queue.indices.contains(index) {
+            let track = queue[index]
+            if let ms = track.durationMs, ms > 5000 {
+                duration = Double(ms) / 1000
+            } else if let vid = track.videoId, let learned = learnedDuration(for: vid) {
+                duration = learned
+            }
+            if duration > 1 {
+                catalogueDuration = duration
+            }
+        }
+        position = savedPosition
         // Do not seek here: duration is still 0 (the item has not
         // loaded), so the old guard never fired and playback always
         // restarted from 0:00. Stash it; setCurrentItem seeks once the

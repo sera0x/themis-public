@@ -21,7 +21,7 @@ final class Appearance {
 
         var detail: String {
             switch self {
-            case .glass: return "Translucent panels, softer curves"
+            case .glass: return "Translucent panels, softer curves, prism edge"
             case .classic: return "Flat panels, tighter curves"
             }
         }
