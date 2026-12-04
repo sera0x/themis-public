@@ -152,10 +152,12 @@ struct NowPlayingProvider: TimelineProvider {
     }
 }
 
-extension Image {
+extension View {
     /// Keep the cover in colour under tinted / clear Home Screen styles
     /// (iOS 18+). Without it the opaque JPEG becomes a white rectangle.
-    func keepFullColor() -> Image {
+    /// A View extension (not Image): widgetAccentedRenderingMode
+    /// returns some View, so it goes after resizable/scaledToFill.
+    func keepFullColor() -> some View {
         if #available(iOS 18.0, *) { return self.widgetAccentedRenderingMode(.fullColor) }
         return self
     }
@@ -337,7 +339,7 @@ struct NowPlayingWidgetView: View {
 
     @ViewBuilder private var artwork: some View {
         if let image = entry.artwork {
-            Image(uiImage: image).keepFullColor().resizable().scaledToFill()
+            Image(uiImage: image).resizable().scaledToFill().keepFullColor()
         } else {
             placeholderFill
         }
@@ -349,7 +351,7 @@ struct NowPlayingWidgetView: View {
         ZStack {
             placeholderFill
             if let image = entry.artwork {
-                Image(uiImage: image).keepFullColor().resizable().scaledToFill()
+                Image(uiImage: image).resizable().scaledToFill().keepFullColor()
             } else {
                 Image(systemName: "music.note")
                     .font(.system(size: 28))
