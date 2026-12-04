@@ -793,6 +793,16 @@ struct LyricsPayload: Decodable {
     struct LyricLine: Decodable {
         let startMs: Double
         let text: String
+        /// Real per-word timing from enhanced LRC, when the track has
+        /// it. Nil for most tracks -- then the panel highlights the
+        /// whole line instead of guessing word timing.
+        let words: [LyricWord]?
+    }
+
+    struct LyricWord: Decodable {
+        let text: String
+        let startMs: Double
+        let endMs: Double
     }
 }
 

@@ -560,7 +560,7 @@ private extension View {
 struct LyricsPanel: View {
     let track: Track?
     @State private var player = Player.shared
-    @State private var lines: [(start: Double, text: String)] = []
+    @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?)] = []
     @State private var plain: String? = nil
     @State private var loading = true
 
@@ -579,19 +579,28 @@ struct LyricsPanel: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             let active = player.position >= line.start
                                 && (i + 1 >= lines.count || player.position < lines[i + 1].start)
-                            // Karaoke: one Text per line, words coloured by
-                            // an AttributedString so the line wraps naturally
-                            // and reads straight, line by line. The word being
-                            // sung now is bold white; sung words are dimmed;
-                            // upcoming words are mid-grey.
-                            let lineEnd = i + 1 < lines.count ? lines[i + 1].start : (player.duration > 0 ? player.duration : line.start + 4)
-                            Text(karaokeText(line: line.text, start: line.start, end: lineEnd, active: active))
-                                .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(i)
-                                .onChange(of: active) { _, now in
-                                    if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                            // Karaoke: when the server has REAL word timing
+                            // (enhanced LRC), highlight word by word from it.
+                            // When it does not -- most tracks -- highlight
+                            // the WHOLE LINE, which is accurate. The old
+                            // proportional word split guessed timing by word
+                            // length and drifted from the voice, so it is
+                            // gone: no fake word timing.
+                            Group {
+                                if let words = line.words, !words.isEmpty {
+                                    Text(karaokeRealText(words: words, active: active))
+                                        .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
+                                } else {
+                                    Text(line.text)
+                                        .font(.system(size: active ? 19 : 16, weight: active ? .semibold : .regular))
+                                        .foregroundStyle(active ? Theme.text : Theme.dim)
                                 }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(i)
+                            .onChange(of: active) { _, now in
+                                if now { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                            }
                         }
                     }
                 }
@@ -602,36 +611,26 @@ struct LyricsPanel: View {
         .task(id: track?.id) { await load() }
     }
 
-    /// Build one AttributedString for a lyric line, colouring each word
-    /// by where the playhead is. The line spans start..end; each word gets
-    /// a slice proportional to its length, so a long word holds its
-    /// highlight longer than a short one. The server only sends line
-    /// timing, so this is an approximation -- but it tracks the singing
-    /// far better than a whole-line highlight, and a single Text wraps
-    /// naturally so the lyrics read straight, line by line.
-    private func karaokeText(line: String, start: Double, end: Double, active: Bool) -> AttributedString {
-        let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        guard !parts.isEmpty else { return AttributedString(line) }
-        let span = max(0.1, end - start)
-        let total = parts.reduce(0) { $0 + max(1, $1.count) }
+    /// Build one AttributedString for a lyric line from REAL word
+    /// timing (enhanced LRC from the server). The word being sung now
+    /// is bold white; sung words are dimmed; upcoming words mid-grey.
+    /// A single Text wraps naturally so the lyrics read straight,
+    /// line by line.
+    private func karaokeRealText(words: [(text: String, start: Double, end: Double)], active: Bool) -> AttributedString {
         var result = AttributedString()
-        var t = start
-        for (i, w) in parts.enumerated() {
-            let share = Double(max(1, w.count)) / Double(total) * span
-            let wEnd = i + 1 == parts.count ? end : t + share
-            var part = AttributedString(w + (i + 1 == parts.count ? "" : " "))
-            let isCurrent = player.position >= t && player.position < wEnd
-            let isSung = player.position >= wEnd
+        for (i, w) in words.enumerated() {
+            var part = AttributedString(w.text + (i + 1 == words.count ? "" : " "))
+            let isCurrent = player.position >= w.start && player.position < w.end
+            let isSung = player.position >= w.end
             if isCurrent {
                 part.foregroundColor = Theme.text
                 part.font = .system(size: active ? 19 : 16, weight: .bold)
             } else if isSung {
                 part.foregroundColor = Theme.dim.opacity(0.6)
             } else {
-                part.foregroundColor = active ? Theme.dim : Theme.dim
+                part.foregroundColor = Theme.dim
             }
             result.append(part)
-            t = wEnd
         }
         return result
     }
@@ -656,7 +655,8 @@ struct LyricsPanel: View {
             if payload.available, !payload.lines.isEmpty {
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }
-                    .map { (start: $0.startMs / 1000, text: $0.text) }
+                    .map { (start: $0.startMs / 1000, text: $0.text,
+                            words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000, end: $0.endMs / 1000) }) }
                     .sorted { $0.start < $1.start }
             } else if let text = payload.plain, !text.isEmpty {
                 plain = text
