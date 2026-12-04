@@ -274,19 +274,22 @@ enum NowPlayingStore {
     }
 
     static func publishArtwork(_ image: UIImage) {
-        guard let url = ThemisGroup.artworkURL,
-              let data = image.jpegData(compressionQuality: 0.82) else { return }
-        try? data.write(to: url, options: .atomic)
-        // The widget's copy: a small JPEG in the keychain, so the widget
-        // never has to fetch the cover over the network. 320px is more
-        // than the 104pt widget art needs.
+        // Keychain FIRST. It needs no App Group, so it must never sit
+        // behind the App Group container check (artworkURL is nil on the
+        // free cert, which used to return before this write ran).
         let small = image.resized(to: 320)
         if let smallData = small.jpegData(compressionQuality: 0.7) {
             ThemisKeychain.saveArtwork(smallData)
         }
+        // Optional App Group copy, only when a container exists.
+        if let url = ThemisGroup.artworkURL,
+           let data = image.jpegData(compressionQuality: 0.82) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     static func clear() {
+        ThemisKeychain.clearArtwork()
         NowPlayingSnapshot.clear()
     }
 }

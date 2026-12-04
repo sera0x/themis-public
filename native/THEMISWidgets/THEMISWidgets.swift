@@ -152,8 +152,18 @@ struct NowPlayingProvider: TimelineProvider {
     }
 }
 
+extension Image {
+    /// Keep the cover in colour under tinted / clear Home Screen styles
+    /// (iOS 18+). Without it the opaque JPEG becomes a white rectangle.
+    func keepFullColor() -> Image {
+        if #available(iOS 18.0, *) { return self.widgetAccentedRenderingMode(.fullColor) }
+        return self
+    }
+}
+
 struct NowPlayingWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: NowPlayingEntry
 
     var body: some View {
@@ -194,11 +204,7 @@ struct NowPlayingWidgetView: View {
                 HStack(spacing: 8) {
                     progressBar
                     Link(destination: URL(string: "themis://toggle-play")!) {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .frame(width: 26, height: 26)
-                            .background(.white, in: Circle())
+                        playGlyph(size: 11, box: 26)
                     }
                 }
                 .padding(.top, 2)
@@ -299,19 +305,41 @@ struct NowPlayingWidgetView: View {
     /// the widget opens the player on tap; this button acts instead.
     private var playButton: some View {
         Link(destination: URL(string: "themis://toggle-play")!) {
-            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.black)
-                .frame(width: 44, height: 44)
-                .background(.white, in: Circle())
+            playGlyph(size: 18, box: 44)
         }
+    }
+
+    /// Tinted / clear Home Screen styles (iOS 18+/26) re-colour every
+    /// widget to one accent: a black glyph on a white circle turns into
+    /// a plain white circle. Use an outline ring there so the glyph
+    /// stays visible.
+    @ViewBuilder private func playGlyph(size: CGFloat, box: CGFloat) -> some View {
+        let name = isPlaying ? "pause.fill" : "play.fill"
+        if renderingMode == .fullColor {
+            Image(systemName: name)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.black)
+                .frame(width: box, height: box)
+                .background(.white, in: Circle())
+        } else {
+            Image(systemName: name)
+                .font(.system(size: size, weight: .semibold))
+                .widgetAccentable()
+                .frame(width: box, height: box)
+                .overlay(Circle().strokeBorder(.primary, lineWidth: 1.5))
+        }
+    }
+
+    private var placeholderFill: Color {
+        renderingMode == .fullColor ? Color(red: 0.11, green: 0.11, blue: 0.13)
+                                    : Color.white.opacity(0.14)
     }
 
     @ViewBuilder private var artwork: some View {
         if let image = entry.artwork {
-            Image(uiImage: image).resizable().scaledToFill()
+            Image(uiImage: image).keepFullColor().resizable().scaledToFill()
         } else {
-            Color(red: 0.11, green: 0.11, blue: 0.13)
+            placeholderFill
         }
     }
 
@@ -319,9 +347,9 @@ struct NowPlayingWidgetView: View {
     /// shapes where the art is not merely a background.
     private var filledArtwork: some View {
         ZStack {
-            Color(red: 0.11, green: 0.11, blue: 0.13)
+            placeholderFill
             if let image = entry.artwork {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image).keepFullColor().resizable().scaledToFill()
             } else {
                 Image(systemName: "music.note")
                     .font(.system(size: 28))
