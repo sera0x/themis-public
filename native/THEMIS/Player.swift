@@ -227,6 +227,16 @@ final class Player {
     /// or the music never comes back on its own.
     private var userStopped = false
     private var extending = false
+    /// When the current refill started. A refill's awaits are bounded
+    /// by the API session (30s request / 120s resource), so a fetch
+    /// older than 150s is stale by definition -- a hung task must never
+    /// freeze every later refill forever (1.17df).
+    private var extendingSince: Date?
+    /// True when a refill is in flight AND fresh. A stale one counts as free.
+    private var isExtendingStale: Bool {
+        guard extending, let since = extendingSince else { return false }
+        return Date().timeIntervalSince(since) > 150
+    }
     /// Guard so one track end advances the queue exactly once (web's
     /// _advancedFor). Without it the 0.25s clock and the end notification
     /// can both fire for the same ending and skip tracks into silence.
@@ -533,35 +543,84 @@ final class Player {
         if let videoId = track.videoId { topUpRadio(seed: videoId) }
     }
 
-    private func topUpRadio(seed: String) {
-        guard !extending else { return }
+    /// Claim the refill slot: false when a fresh refill is already in
+    /// flight, true otherwise (free, or stale -- the old flag is reset).
+    private func claimExtending() -> Bool {
+        guard !extending || isExtendingStale else { return false }
         extending = true
+        extendingSince = Date()
+        return true
+    }
+
+    private func releaseExtending() {
+        extending = false
+        extendingSince = nil
+    }
+
+    /// One retry for a transient failure: a single 500 / blip must not
+    /// leave the queue stale. Returns nil only if both attempts fail.
+    private func retryOnce<T>(_ work: () async throws -> T) async -> T? {
+        if let v = try? await work() { return v }
+        return try? await work()
+    }
+
+    private func topUpRadio(seed: String) {
+        guard claimExtending() else { return }
         Task { [weak self] in
-            defer { self?.extending = false }
+            defer { self?.releaseExtending() }
             guard let self else { return }
+            let queued = self.queue.map { $0.id }
             // An artist radio is running: stay in that artist's world
             // (more of them, similar artists, same-feel tracks), endlessly.
             if let artist = self.radioArtist,
-               let radio = try? await API.shared.artistRadio(
-                   artist: artist, userId: Session.shared.userId,
-                   exclude: self.queue.map { $0.id }),
-               !radio.isEmpty {
+               let radio = await self.retryOnce({
+                   try await API.shared.artistRadio(
+                       artist: artist, userId: Session.shared.userId,
+                       exclude: queued)
+               }),
+               !radio.isEmpty, self.enqueueNext(radio) > 0 {
                 // Artist radio, not automixing: the pill stays for flow.
-                self.enqueueNext(radio)
                 return
             }
             if self.flowMixOn,
-               let flow = try? await API.shared.flow(seedVideoId: seed,
-                                                     userId: Session.shared.userId,
-                                                     exclude: self.queue.map { $0.id }),
-               !flow.isEmpty {
+               let flow = await self.retryOnce({
+                   try await API.shared.flow(seedVideoId: seed,
+                                             userId: Session.shared.userId,
+                                             exclude: queued)
+               }),
+               !flow.isEmpty, self.enqueueNext(flow) > 0 {
                 self.isAutomixing = true
-                self.enqueueNext(flow)
                 return
             }
-            guard let radio = try? await API.shared.radio(seedVideoId: seed,
-                                                          userId: Session.shared.userId) else { return }
-            self.enqueueNext(radio)
+            if let radio = await self.retryOnce({
+                try await API.shared.radio(seedVideoId: seed,
+                                           userId: Session.shared.userId)
+            }),
+               !radio.isEmpty, self.enqueueNext(radio) > 0 {
+                return
+            }
+            // Every fetch failed or handed back only duplicates: fall
+            // back to a fresh fetch for the track playing NOW (its
+            // artist's radio), then radio from an earlier queue track
+            // -- the same fallbacks extendQueue has -- instead of
+            // leaving the stale queue silently in place.
+            if let artist = self.current?.artist,
+               let radio = await self.retryOnce({
+                   try await API.shared.artistRadio(
+                       artist: artist, userId: Session.shared.userId,
+                       exclude: queued)
+               }),
+               !radio.isEmpty, self.enqueueNext(radio) > 0 {
+                return
+            }
+            for track in self.queue.reversed().prefix(3) where track.videoId != seed {
+                if let vid = track.videoId,
+                   let radio = try? await API.shared.radio(seedVideoId: vid,
+                                                           userId: Session.shared.userId),
+                   !radio.isEmpty, self.enqueueNext(radio) > 0 {
+                    return
+                }
+            }
         }
     }
 
@@ -576,14 +635,17 @@ final class Player {
     /// track. Only when every fallback is empty does the caller stop.
     private func extendQueue(from seed: String) async {
         if extending {
-            // A top-up is already in flight for this song; wait for it to land.
-            for _ in 0..<20 where extending {
-                try? await Task.sleep(nanoseconds: 150_000_000)
+            // A top-up is already in flight for this song; wait for it
+            // to land (up to 10s -- a slow 3G refill that landed just
+            // after the old 3s wait used to make Next give up and pause
+            // while the queue refilled a second later). A stale flag
+            // does not wait at all: claimExtending below resets it.
+            for _ in 0..<40 where extending && !isExtendingStale {
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
-        guard !extending else { return }
-        extending = true
-        defer { extending = false }
+        guard claimExtending() else { return }
+        defer { releaseExtending() }
         let queued = queue.map { $0.id }
         // An artist radio is running: stay in that artist's world.
         if let artist = radioArtist,
@@ -952,12 +1014,35 @@ final class Player {
         }
         if let found = queue.firstIndex(where: { $0.id == track.id }) {
             index = found
+            switchQueueContextIfNeeded(to: track)
             loadCurrent(autoplay: true)
         } else {
             queue.insert(track, at: min(index + 1, queue.count))
             index = min(index + 1, queue.count - 1)
+            switchQueueContextIfNeeded(to: track)
             loadCurrent(autoplay: true)
         }
+    }
+
+    /// Up Next tap jumped to a track from a different artist than the
+    /// one whose radio is driving the queue (1.17df: LUCKI's radio kept
+    /// feeding Up Next after the user tapped a King Krule track inside
+    /// it). The tapped track is a new context: the old artist's radio
+    /// must not keep inheriting. Clear it and turn the queue into a
+    /// radio queue seeded from the tapped track; loadCurrent's tail
+    /// re-seeds the upcoming tracks from it. A tap on another track
+    /// by the SAME artist keeps the radio running, and playlists /
+    /// albums (no radioArtist) are untouched.
+    private func switchQueueContextIfNeeded(to track: Track) {
+        guard let radio = radioArtist,
+              track.artist != "Unknown Artist",
+              track.artist.lowercased() != radio.lowercased() else { return }
+        radioArtist = nil
+        isRadioQueue = true
+        // Nil, not the tapped track: loadCurrent's tail re-seeds
+        // exactly when the playing track differs from the seed,
+        // and sets the seed there.
+        radioSeedId = nil
     }
 
     /// Appends fresh tracks after the current one. Returns how many were
@@ -1485,21 +1570,32 @@ final class Player {
     /// it the upcoming queue, replacing the old seed's recommendations.
     /// The track playing now and anything already played are kept out.
     private func reseedRadio(from videoId: String) {
-        guard !extending else { return }
-        extending = true
+        guard claimExtending() else { return }
         Task { [weak self] in
-            defer { self?.extending = false }
+            defer { self?.releaseExtending() }
             guard let self else { return }
             let played = Set(self.queue.prefix(self.index + 1).map { $0.id })
             var fresh: [Track] = []
             if self.flowMixOn,
-               let flow = try? await API.shared.flow(seedVideoId: videoId,
-                                                     userId: Session.shared.userId),
+               let flow = await self.retryOnce({
+                   try await API.shared.flow(seedVideoId: videoId,
+                                             userId: Session.shared.userId)
+               }),
                !flow.isEmpty {
                 self.isAutomixing = true
                 fresh = flow
-            } else if let radio = try? await API.shared.radio(seedVideoId: videoId,
-                                                               userId: Session.shared.userId) {
+            } else if let radio = await self.retryOnce({
+                try await API.shared.radio(seedVideoId: videoId,
+                                           userId: Session.shared.userId)
+            }) {
+                fresh = radio
+            } else if let artist = self.current?.artist,
+                      let radio = await self.retryOnce({
+                          try await API.shared.artistRadio(
+                              artist: artist, userId: Session.shared.userId)
+                      }) {
+                // Last resort: a fresh fetch for the track playing
+                // now, instead of keeping the stale queue in place.
                 fresh = radio
             }
             guard !fresh.isEmpty else { return }
