@@ -127,7 +127,8 @@ struct MainTabs: View {
                 // iOS glass pill, not a solid dark Android toast: blur
                 // material, a hairline border, a soft shadow.
                 .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5))
+                .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
+                .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
                 .padding(.bottom, 150)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -301,6 +302,7 @@ struct MiniPlayer: View {
         .padding(.horizontal, 12)
         .frame(height: 56)
         .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
         // A horizontal swipe on the bar changes the song: left for next,
@@ -344,6 +346,7 @@ struct CustomTabBar: View {
         row
             .padding(4)
             .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), wash: false))
             .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
     }
 

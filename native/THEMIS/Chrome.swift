@@ -83,7 +83,8 @@ struct GlassTopBar: View {
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(Color.white.opacity(0.16)))
-                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .modifier(PrismWarpGlass(shape: Circle(), wash: false))
+                        .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
                         .contentShape(Circle())
                 }
                 .buttonStyle(PlainHit())
@@ -98,7 +99,8 @@ struct GlassTopBar: View {
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(Color.white.opacity(0.16)))
-                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .modifier(PrismWarpGlass(shape: Circle(), wash: false))
+                        .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
                         .contentShape(Circle())
                 }
                 .buttonStyle(PlainHit())
@@ -178,6 +180,7 @@ struct GlassTopBar: View {
         .padding(.horizontal, 11)
         .frame(height: 36)
         .liquidGlass(Capsule())
+        .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
         .contentShape(Capsule())
         .onTapGesture {
             nav.tab = .search
