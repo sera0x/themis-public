@@ -1063,6 +1063,32 @@ final class Player {
                 API.shared.prepare(videoId: nextId, download: true)
             }
         }
+        // Buffer the next track NOW, when this song starts -- not 30s
+        // before it ends. The user asked why it waited until before the
+        // end: the next track should start buffering the moment the
+        // current one starts playing, and keep doing that for every
+        // track, so it has the whole song to buffer instead of 30s.
+        // The dur-30 warm-up stays as a fallback for a queue that was
+        // topped up late.
+        if index + 1 < queue.count,
+           let nid = queue[index + 1].videoId,
+           !DownloadStore.shared.isDownloaded(nid),
+           !lowDataOn, !isDataSaver,
+           prebufferedVid != nid {
+            Task {
+                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                    self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                    if !self.isCrossfading,
+                       self.index + 1 < self.queue.count,
+                       self.queue[self.index + 1].videoId == nid {
+                        let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+                        self.idlePlayer.volume = 0
+                        self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                        self.prebufferedVid = nid
+                    }
+                }
+            }
+        }
         // A single-track play only tops the queue up with radio after the
         // song starts; warm that next file now, not when this one ends.
         if index + 1 >= queue.count, let seed = track.videoId { topUpRadio(seed: seed) }

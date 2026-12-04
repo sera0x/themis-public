@@ -7,7 +7,8 @@ struct HomeView: View {
     @State private var shelves: [Shelf] = []
     /// Shelf ids pushed as detail pages. Tapping a mix / essentials /
     /// radio / album card opens its page instead of playing at once.
-    @State private var path: [String] = []
+    /// This lives on the shared Navigation now, so the floating top bar
+    /// knows a detail is open and shows a back button, not the gear.
 
     // Web .hero at phone width: the "Personal radio" kicker pill, the
     // big title, the subtitle — and no ledger (the web hides .ledger
@@ -61,7 +62,7 @@ struct HomeView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $nav.homePath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     if loading {

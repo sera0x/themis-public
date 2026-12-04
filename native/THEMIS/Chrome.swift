@@ -15,6 +15,10 @@ final class Navigation {
     /// Search page itself (the root); once an artist or album page is pushed
     /// on top of it, the field hides.
     var searchPath = NavigationPath()
+    /// The Home tab's pushed detail pages (a Mix, a shelf). HomeView binds
+    /// its NavigationStack to this, so the top bar knows when a detail is
+    /// open and can show a back button instead of the settings gear.
+    var homePath: [String] = []
     var showSettings = false
     /// Bumped when settings closes, so Library picks up imports and likes.
     var libraryVersion = 0
@@ -25,9 +29,24 @@ final class Navigation {
     /// floating top bar's gear would sit on the navigation back button.
     var isPushed: Bool {
         switch tab {
+        case .home: return !homePath.isEmpty
         case .search: return !searchPath.isEmpty
         case .library: return libraryPushed
         default: return false
+        }
+    }
+
+    /// Pop the current tab's pushed page. The top bar's back button calls
+    /// this; it is the same height and position as the settings gear, so
+    /// every pushed page gets a back button where the gear was.
+    func goBack() {
+        switch tab {
+        case .home:
+            if !homePath.isEmpty { homePath.removeLast() }
+        case .search:
+            if !searchPath.isEmpty { searchPath.removeLast() }
+        default:
+            break
         }
     }
 }
@@ -52,6 +71,24 @@ struct GlassTopBar: View {
         HStack(spacing: 8) {
             if nav.tab == .search && nav.searchPath.isEmpty && ActionCenter.shared.artist == nil {
                 searchField
+            } else if nav.isPushed {
+                // A detail page is open: a BACK button, same 44pt circle
+                // and same height as the settings gear, in its place.
+                // The gear lives on the Home root page alone; it never
+                // sits on top of a back button again.
+                Button {
+                    nav.goBack()
+                } label: {
+                    WebIcon(name: .chevron_back, size: 24)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.white.opacity(0.16)))
+                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Back")
+                Spacer(minLength: 0)
             } else if nav.tab == .home {
                 Button {
                     searchFocused = false
