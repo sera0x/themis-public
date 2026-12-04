@@ -124,10 +124,13 @@ struct HomeView: View {
             // scrollable (taller than the screen) and the bottom is
             // near -- a short Home must not cascade-load every page
             // on sight. loadMore() is a no-op once hasMore is false.
+            // (The modifier's label is `action:`, and the viewport size
+            // on ScrollGeometry is `containerSize` -- `update:` /
+            // `visibleSize` do not exist in this SDK.)
             .onScrollGeometryChange(for: Bool.self, of: { geo in
-                geo.contentSize.height > geo.visibleSize.height + 50
-                    && geo.contentOffset.y + geo.visibleSize.height > geo.contentSize.height - 300
-            }, update: { _, nearBottom in
+                geo.contentSize.height > geo.containerSize.height + 50
+                    && geo.contentOffset.y + geo.containerSize.height > geo.contentSize.height - 300
+            }, action: { _, nearBottom in
                 if nearBottom { Task { await loadMore() } }
             })
             .contentMargins(.top, 100, for: .scrollContent)

@@ -29,24 +29,20 @@ enum AnimatedArtDiag {
     /// Build an animated artwork object, counting the set and every
     /// preview/video handler call the system makes on it. Use this for
     /// every 1x1 / 3x4 animated artwork object instead of constructing
-    /// MPMediaItemAnimatedArtwork directly.
+    /// MPMediaItemAnimatedArtwork directly. Scoped withLock (not
+    /// lock/unlock): the handlers run in async contexts, where the
+    /// manual pair warns.
     @available(iOS 26.0, *)
     static func make(id: String, tall: Bool, preview: UIImage, url: URL) -> MPMediaItemAnimatedArtwork {
-        lock.lock()
-        if tall { tallSet += 1 } else { squareSet += 1 }
-        lock.unlock()
+        lock.withLock { if tall { tallSet += 1 } else { squareSet += 1 } }
         return MPMediaItemAnimatedArtwork(
             artworkID: id,
             previewImageRequestHandler: { _ in
-                lock.lock()
-                if tall { tallPreview += 1 } else { squarePreview += 1 }
-                lock.unlock()
+                lock.withLock { if tall { tallPreview += 1 } else { squarePreview += 1 } }
                 return preview
             },
             videoAssetFileURLRequestHandler: { _ in
-                lock.lock()
-                if tall { tallVideo += 1 } else { squareVideo += 1 }
-                lock.unlock()
+                lock.withLock { if tall { tallVideo += 1 } else { squareVideo += 1 } }
                 return url
             }
         )
@@ -58,8 +54,8 @@ enum AnimatedArtDiag {
     /// object but never asked for the video; a zero set count means no
     /// animated artwork was ever offered for the tracks played.
     static var summary: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return "Square set \(squareSet) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) · preview \(tallPreview) · video \(tallVideo)"
+        lock.withLock {
+            "Square set \(squareSet) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) · preview \(tallPreview) · video \(tallVideo)"
+        }
     }
 }

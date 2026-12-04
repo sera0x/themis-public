@@ -38,36 +38,37 @@ enum FluidArtwork {
         let name = "\(safe)-\(aspect == 1 ? "sq" : "tall").mp4"
         let url = dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
-        lock.lock()
-        if failedNames.contains(name) { lock.unlock(); return nil }
-        if let running = inFlight[name] { lock.unlock(); return await running.value }
-        generation += 1
-        let myGeneration = generation
-        let task = Task<URL?, Never> { [url] in
-            let ok = await render(image: image, aspect: aspect, to: url) {
-                // Current while no newer request arrived.
-                lock.lock()
-                let current = generation == myGeneration
-                lock.unlock()
-                return current
+        // Scoped withLock (not lock/unlock): the manual pair warns in
+        // async contexts, and this whole function is async. The
+        // check-and-insert stays inside ONE withLock so two callers
+        // racing the same file cannot both start a render for it: the
+        // second finds the first one's task in inFlight and awaits it.
+        // (The task body only touches the lock after this block returns
+        // -- it suspends on the serial render first -- so creating the
+        // task inside the lock cannot deadlock.)
+        let task: Task<URL?, Never>? = lock.withLock {
+            if failedNames.contains(name) { return nil }
+            if let running = inFlight[name] { return running }
+            generation += 1
+            let myGeneration = generation
+            let task = Task<URL?, Never> { [url] in
+                let ok = await render(image: image, aspect: aspect, to: url) {
+                    // Current while no newer request arrived.
+                    lock.withLock { generation == myGeneration }
+                }
+                // Aborted is not failed: the newer track's render is the
+                // one that matters, and this file may still be wanted later.
+                let aborted = lock.withLock { generation != myGeneration }
+                lock.withLock {
+                    inFlight[name] = nil
+                    if !ok, !aborted { failedNames.insert(name) }
+                }
+                return ok ? url : nil
             }
-            // Aborted is not failed: the newer track's render is the one
-            // that matters, and this file may still be wanted later.
-            // (NSLock is not re-entrant: read the generation first,
-            // then take the lock once for the bookkeeping.)
-            let aborted: Bool = {
-                lock.lock()
-                defer { lock.unlock() }
-                return generation != myGeneration
-            }()
-            lock.lock()
-            inFlight[name] = nil
-            if !ok, !aborted { failedNames.insert(name) }
-            lock.unlock()
-            return ok ? url : nil
+            inFlight[name] = task
+            return task
         }
-        inFlight[name] = task
-        lock.unlock()
+        guard let task else { return nil }
         return await task.value
     }
 

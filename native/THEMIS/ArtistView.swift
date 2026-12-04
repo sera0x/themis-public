@@ -32,7 +32,6 @@ struct ArtistView: View {
     @State private var similar: [SimilarArtist] = []
     @State private var totalCount = 0
     @State private var isFollowing = false
-    @State private var showInfo = false
     /// About "See more / See less": the bio is truncated to 4 lines
     /// until the user asks for the rest. Toggles only this bio's
     /// line limit and its own button -- hero, Play/Shuffle, Popular,
@@ -262,28 +261,18 @@ struct ArtistView: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
 
-            // ACTION ROW — info, Follow, play. Follow is a capsule,
-            // not a star (THEMIS uses a heart for like and a Follow
-            // button for artists). Shuffle + Make Playlist stay, as a
-            // quieter row below. The three sit as one centred group with
-            // tight spacing, not stretched to the edges: the equal
-            // columns pushed Info to the far left and Follow to the far
-            // right, so they read as far apart. Play stays in the
-            // middle of the group; Follow keeps its capsule and its
-            // shrink, so it still cannot run off the right edge.
+            // ACTION ROW — play + Follow. Follow is a capsule, not a
+            // star (THEMIS uses a heart for like and a Follow button for
+            // artists). Shuffle + Make Playlist stay, as a quieter row
+            // below. The two sit as one centred group with tight spacing,
+            // not stretched to the edges. The "i" info button used to sit
+            // here, but the About section below already shows the same
+            // bio, so it was redundant and is gone (1.17de) -- nothing
+            // takes its place yet. Play stays on the left of the group;
+            // Follow keeps its capsule and its shrink, so it still cannot
+            // run off the right edge.
             HStack(spacing: 16) {
-                // Info: the bio / origin / followers.
-                Button { showInfo = true } label: {
-                    ZStack {
-                        Circle().fill(Theme.surfaceHi)
-                        Text("i")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                    }
-                    .frame(width: 44, height: 44)
-                }
-                .buttonStyle(PlainHit())
-                // Play: the big white circle, centre of the group.
+                // Play: the big white circle.
                 Button {
                     guard !tracks.isEmpty else { return }
                     player.play(tracks, startAt: 0, artist: name)
@@ -415,10 +404,6 @@ struct ArtistView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .sheet(isPresented: $showInfo) {
-            // The artist info the "i" button opens.
-            ArtistInfoSheet(name: name, bio: bio, originLine: originLine, listenersLine: listenersLine)
-        }
     }
 
     /// The server searches the artist's catalogue and writes a real playlist,
@@ -483,59 +468,6 @@ struct ArtistView: View {
             self.error = error.localizedDescription
         }
         loading = false
-    }
-}
-
-/// The artist info sheet the "i" button opens: full bio (no line
-/// limit -- this is the whole bio, separate from the About section's
-/// truncated bio with See more / See less on the artist page itself),
-/// origin and listeners. The navigation bar used to be hidden entirely,
-/// so the sheet had NO close button and the only way out was the
-/// undiscoverable drag gesture. Now a Done button sits at the top (the
-/// same control the app's other sheets use), wired to
-/// @Environment(\.dismiss); drag-to-dismiss keeps working alongside it
-/// -- no .interactiveDismissDisabled() anywhere here.
-private struct ArtistInfoSheet: View {
-    let name: String
-    let bio: String?
-    let originLine: String
-    let listenersLine: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(name)
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Theme.text)
-                    if let bio, !bio.isEmpty {
-                        Text(bio)
-                            .font(.system(size: 15))
-                            .foregroundStyle(Theme.text)
-                    }
-                    if !originLine.isEmpty {
-                        Text(originLine)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    if !listenersLine.isEmpty {
-                        Text(listenersLine)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.dim)
-                    }
-                }
-                .padding(20)
-            }
-            .screenBackground()
-            .navigationTitle(name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
     }
 }
 
