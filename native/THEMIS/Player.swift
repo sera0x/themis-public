@@ -1026,9 +1026,13 @@ final class Player {
         if !usePrebuffered {
             if let direct {
                 let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
-                incoming.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                let freshItem = AVPlayerItem(asset: asset)
+                incoming.replaceCurrentItem(with: freshItem)
+                AudioTap.attach(to: freshItem, on: incoming)
             } else if let proxy {
-                incoming.replaceCurrentItem(with: AVPlayerItem(url: proxy))
+                let freshItem = AVPlayerItem(url: proxy)
+                incoming.replaceCurrentItem(with: freshItem)
+                AudioTap.attach(to: freshItem, on: incoming)
             }
             prebufferedVid = nil
         }
@@ -1417,7 +1421,9 @@ final class Player {
                 if prebufferedVid != nid, !isCrossfading,
                    let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
                     idlePlayer.volume = 0
-                    idlePlayer.replaceCurrentItem(with: AVPlayerItem(url: proxyURL))
+                    let warmItem = AVPlayerItem(url: proxyURL)
+                    idlePlayer.replaceCurrentItem(with: warmItem)
+                    AudioTap.attach(to: warmItem, on: idlePlayer)
                     prebufferedVid = nid
                 }
                 Task {
@@ -1428,7 +1434,9 @@ final class Player {
                            self.queue[self.index + 1].videoId == nid {
                             let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
                             self.idlePlayer.volume = 0
-                            self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                            let warmItem = AVPlayerItem(asset: asset)
+                            self.idlePlayer.replaceCurrentItem(with: warmItem)
+                            AudioTap.attach(to: warmItem, on: self.idlePlayer)
                             self.prebufferedVid = nid
                         }
                     }
@@ -1524,13 +1532,14 @@ final class Player {
         item.preferredForwardBufferDuration = 10
         // Pitch-preserving speed, and the visualizer tap on every item.
         item.audioTimePitchAlgorithm = .timeDomain
-        // Audio effects (Sing / reverb / crossfeed) run through an
-        // MTAudioProcessingTap on the item's audio mix. The tap must be
-        // attached BEFORE play; attaching it to a playing item rebuilds
-        // the render chain and drops ~1s of audio. Nil when nothing is on.
-        item.audioMix = AudioEffects.shared.audioMix(for: item)
+        // Audio effects (Sing / reverb / crossfeed) plus the visualizer
+        // levels run through ONE combined MTAudioProcessingTap on the
+        // item's audio mix (AudioTap). One tap only: an item has a single
+        // audioMix, so the old two installers overwrote each other and
+        // the effects tap never ran. Installed ALWAYS, even with no
+        // effect on -- the visualizer needs it on every track.
+        AudioTap.attach(to: item, on: player)
         player.defaultRate = Float(playbackRate)
-        AudioVisualizer.shared.attach(to: item)
         player.volume = 1
         player.replaceCurrentItem(with: item)
         // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
@@ -2132,7 +2141,9 @@ final class Player {
                                        self.queue[self.index + 1].videoId == nid {
                                         let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
                                         self.idlePlayer.volume = 0
-                                        self.idlePlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                                        let warmItem = AVPlayerItem(asset: asset)
+                                        self.idlePlayer.replaceCurrentItem(with: warmItem)
+                                        AudioTap.attach(to: warmItem, on: self.idlePlayer)
                                         self.prebufferedVid = nid
                                     }
                                 }

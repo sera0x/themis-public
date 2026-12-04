@@ -6,6 +6,12 @@ import CoreMedia
 /// AVMutableAudioMix BEFORE play; attaching it to a playing item rebuilds
 /// the render chain and causes ~1s of audible dropout.
 ///
+/// Installed by AudioTap (AudioTap.swift): ONE combined tap per item,
+/// shared with the visualizer. An item has a single audioMix, so the
+/// old installer here and the visualizer's installer overwrote each
+/// other and the effects tap never ran (1.17df). The DSP itself
+/// (TapState, below) is unchanged.
+///
 /// Effects (all in one tap, in order):
 ///  1. Sing (vocal removal): mid/side centre pull-out. The vocal is
 ///     usually centred (equal in L and R); subtracting a fraction of the
@@ -55,52 +61,10 @@ final class AudioEffects {
         didSet { settings.save() }
     }
 
-    /// Attach the tap to an item's audio mix. Call BEFORE the item plays.
-    /// Returns the audio mix to set on the item, or nil when no effect is on.
-    func audioMix(for item: AVPlayerItem) -> AVMutableAudioMix? {
-        guard settings.anyOn else { return nil }
-        guard let audioTrack = item.asset.tracks(withMediaType: .audio).first else { return nil }
-        let mix = AVMutableAudioMix()
-        let params = AVMutableAudioMixInputParameters(track: audioTrack)
-        let state = TapState(settings: settings)
-        let clientInfo = UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque())
-        var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: clientInfo,
-            init: { _, clientInfo, tapStorageOut in
-                tapStorageOut.pointee = clientInfo
-            },
-            finalize: { tap in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                Unmanaged<TapState>.fromOpaque(info).release()
-            },
-            prepare: { tap, _, processingFormat in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
-                let fmt = processingFormat.pointee
-                state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
-            },
-            unprepare: { _ in },
-            process: { tap, numberFrames, flags, bufferListInOut, numberFramesOut, flagsOut in
-                let info = MTAudioProcessingTapGetStorage(tap)
-                let state = Unmanaged<TapState>.fromOpaque(info).takeUnretainedValue()
-                var framesOut: CMItemCount = 0
-                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, &framesOut)
-                guard status == noErr else { return }
-                state.process(bufferListInOut, frames: Int(numberFrames))
-                numberFramesOut.pointee = numberFrames
-            }
-        )
-        var tap: MTAudioProcessingTap?
-        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tap)
-        guard status == noErr, let tap else {
-            Unmanaged<TapState>.fromOpaque(clientInfo).release()
-            return nil
-        }
-        params.audioTapProcessor = tap
-        mix.inputParameters = [params]
-        return mix
-    }
+    /// NOTE (1.17df): the tap installer used to live here
+    /// (`audioMix(for:)`), but an item has ONE audioMix and this
+    /// installer and the visualizer's overwrote each other. The
+    /// single combined installer is AudioTap (AudioTap.swift).
 
     /// Per-tap mutable state. The process callback touches only these
     /// fields, so it never allocates or locks.
