@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMedia
 import MediaPlayer
 import Observation
 import UIKit
@@ -284,6 +285,18 @@ final class Player {
         }
     }
     private var lastArtworkItem: MPMediaItemArtwork?
+    /// The animated artwork objects for the current track, stored like
+    /// lastArtworkItem and re-applied on every publishNowPlaying. The
+    /// animated keys used to be set once, at the end of
+    /// loadAnimatedArtwork, and every later publish rebuilt the dict
+    /// from the getter: if the system does not hand the animated
+    /// objects back, the tick publish (every 2s) silently dropped them
+    /// within seconds of them being set, so the lock screen never
+    /// animated while the in-app player -- which plays the HLS directly
+    /// and never touches these keys -- worked fine. Stored as Any so
+    /// the iOS 26-only type needs no availability on the property.
+    private var lastAnimatedSquare: Any?
+    private var lastAnimatedTall: Any?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
@@ -2624,6 +2637,11 @@ final class Player {
                 info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
             }
         }
+        if #available(iOS 26.0, *) {
+            // Animated artwork, re-applied on every publish like the
+            // static artwork above (see applyAnimatedArtwork).
+            applyAnimatedArtwork(to: &info)
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -2721,6 +2739,8 @@ final class Player {
                 if #available(iOS 26.0, *) {
                     info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
                     info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                    self.lastAnimatedSquare = nil
+                    self.lastAnimatedTall = nil
                 }
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
                 return
@@ -2731,9 +2751,39 @@ final class Player {
             if let item = self.lastArtworkItem {
                 info[MPMediaItemPropertyArtwork] = item
             }
+            // A late cover load must not drop animation set meanwhile.
+            if #available(iOS 26.0, *) {
+                self.applyAnimatedArtwork(to: &info)
+            }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             NowPlayingStore.publishArtwork(image)
             WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    /// Re-apply (or remove) the current track's animated artwork keys in
+    /// a now-playing dict about to be written. Every direct
+    /// nowPlayingInfo write must go through this: a write that only
+    /// carries the keys the getter returned silently drops the animation
+    /// when the system does not hand the animated objects back (the tick
+    /// publish did exactly that every 2s). Same artworkID every publish,
+    /// so the system does not re-request the assets. No animated art for
+    /// this track (or no static art to pair it with): the keys are
+    /// removed, so a previous track's animation can never leak under
+    /// the new title.
+    @available(iOS 26.0, *)
+    private func applyAnimatedArtwork(to info: inout [String: Any]) {
+        if lastArtworkItem != nil,
+           let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork {
+            info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = square
+        } else {
+            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        }
+        if lastArtworkItem != nil,
+           let tall = lastAnimatedTall as? MPMediaItemAnimatedArtwork {
+            info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = tall
+        } else {
+            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
         }
     }
 
@@ -2747,6 +2797,8 @@ final class Player {
     /// under its own title — the "wrong song's art" on the lock screen.
     @available(iOS 26.0, *)
     private func clearStaleAnimatedArtwork() {
+        lastAnimatedSquare = nil
+        lastAnimatedTall = nil
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
@@ -2890,6 +2942,8 @@ final class Player {
             // title while this song's video is being fetched.
             info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
             info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            lastAnimatedSquare = nil
+            lastAnimatedTall = nil
             // lastArtwork's didSet already built the item for this preview.
             if let item = lastArtworkItem {
                 info[MPMediaItemPropertyArtwork] = item
@@ -2940,13 +2994,24 @@ final class Player {
             // AnimatedArtDiag.make counts each set + each preview/video
             // handler call, so Settings can show what the system
             // actually asked for.
-            if let localSquare {
-                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = AnimatedArtDiag.make(
-                    id: key, tall: false, preview: preview, url: localSquare)
+            // Build once and keep: publishNowPlaying re-applies these
+            // same objects on every publish (see above), so make() is
+            // still called once per set and the diag "set" count stays
+            // accurate. Same artworkID across publishes, so the system
+            // does not re-request the assets.
+            let squareArtwork = localSquare.map {
+                AnimatedArtDiag.make(id: key, tall: false, preview: preview, url: $0)
             }
-            if let localTall {
-                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = AnimatedArtDiag.make(
-                    id: key + "|tall", tall: true, preview: tallPreview, url: localTall)
+            let tallArtwork = localTall.map {
+                AnimatedArtDiag.make(id: key + "|tall", tall: true, preview: tallPreview, url: $0)
+            }
+            lastAnimatedSquare = squareArtwork
+            lastAnimatedTall = tallArtwork
+            if let squareArtwork {
+                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = squareArtwork
+            }
+            if let tallArtwork {
+                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = tallArtwork
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
             if localSquare != nil || localTall != nil {
@@ -3075,16 +3140,24 @@ final class AnimatedArtworkCache: @unchecked Sendable {
             lock.unlock()
             return await running.value
         }
-        if FileManager.default.fileExists(atPath: destination.path) {
-            // A previous failed / partial export used to be cached forever.
-            // Validate size before reusing it; a tiny file is a bad export.
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
-               let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
-                lock.unlock()
-                return destination
-            }
-            try? FileManager.default.removeItem(at: destination)
+        lock.unlock()
+        // A previous failed / partial export used to be cached forever.
+        // Validate size AND playability before reusing it; a tiny file
+        // is a bad export, and so is an error page / HEVC file that
+        // happens to be >= 1024 bytes. Checked outside the lock: the
+        // validation awaits, and a lock must never be held across one.
+        if FileManager.default.fileExists(atPath: destination.path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+           let size = attrs[.size] as? NSNumber, size.intValue >= 1024,
+           await Self.playableVideo(destination) {
+            return destination
         }
+        lock.lock()
+        if let running = inFlight[key] {
+            lock.unlock()
+            return await running.value
+        }
+        try? FileManager.default.removeItem(at: destination)
         let task = Task<URL?, Never> { [destination] in
             await Self.export(hls: hls, to: destination)
         }
@@ -3105,15 +3178,25 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         let destination = directory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path),
            let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
-           let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
+           let size = attrs[.size] as? NSNumber, size.intValue >= 1024,
+           await Self.playableVideo(destination) {
             return destination
         }
+        // A cached file that fails validation is dropped, not kept: the
+        // old size-only check reused an error page / truncated / HEVC
+        // file forever, and the system then silently showed the still.
+        try? FileManager.default.removeItem(at: destination)
         do {
-            let (tmpURL, _) = try await URLSession.shared.download(from: mp4)
+            let (tmpURL, response) = try await URLSession.shared.download(from: mp4)
+            // The response used to be ignored: a 401/502 body was moved
+            // into place as the "video" when it happened to be >= 1024
+            // bytes. Only a 200 is a video.
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: tmpURL, to: destination)
             if let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
-               let size = attrs[.size] as? NSNumber, size.intValue >= 1024 {
+               let size = attrs[.size] as? NSNumber, size.intValue >= 1024,
+               await Self.playableVideo(destination) {
                 return destination
             }
             try? FileManager.default.removeItem(at: destination)
@@ -3121,6 +3204,25 @@ final class AnimatedArtworkCache: @unchecked Sendable {
             // Falls back to the HLS export in the caller.
         }
         return nil
+    }
+
+    /// True when the file is a playable H.264 mp4 the lock screen can
+    /// show: a video track, a positive duration, and an H.264 format
+    /// description. Anything else -- an error page, a truncated
+    /// download, an HEVC stream-copy the server cached as a last resort
+    /// when its re-encode failed under load -- is not a video the lock
+    /// screen can play, and must be re-downloaded, never reused.
+    private static func playableVideo(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let tracks = try? await asset.load(.tracks) else { return false }
+        guard let duration = try? await asset.load(.duration), duration.seconds > 0 else { return false }
+        for track in tracks where track.mediaType == .video {
+            guard let descriptions = try? await track.load(.formatDescriptions) else { continue }
+            for desc in descriptions where CMFormatDescriptionGetMediaSubType(desc) == kCMVideoCodecType_H264 {
+                return true
+            }
+        }
+        return false
     }
 
     private static func export(hls: URL, to destination: URL) async -> URL? {
@@ -3147,6 +3249,12 @@ final class AnimatedArtworkCache: @unchecked Sendable {
             try? FileManager.default.removeItem(at: destination)
             return nil
         }
+        // An export that is not a playable H.264 mp4 must not be cached:
+        // handing it to the lock screen shows the still, forever.
+        guard await playableVideo(destination) else {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
         return destination
     }
 
@@ -3156,6 +3264,11 @@ final class AnimatedArtworkCache: @unchecked Sendable {
             hash ^= UInt64(byte)
             hash = hash &* 0x100000001b3
         }
-        return String(hash, radix: 16) + ".mp4"
+        // v2: files cached by earlier builds are abandoned, not reused.
+        // The cache used to trust any file >= 1024 bytes, so one bad
+        // download (an error page, a truncated file, an HEVC stream-copy
+        // the server cached as a last resort) was served to the lock
+        // screen forever. Fresh files are validated below.
+        return "v2-" + String(hash, radix: 16) + ".mp4"
     }
 }
