@@ -42,7 +42,13 @@ struct ArtworkWash: View {
             colors: [
                 (color ?? Theme.surface).opacity(0.42),
                 (color ?? Theme.surface).opacity(0.16),
-                Theme.bg,
+                // (1.17dj) Not opaque at the bottom: the wash ended
+                // in solid black, so the blurred cover behind it was
+                // hidden exactly where the transport dock sits -- the
+                // glass had a flat black backdrop and read as a grey
+                // bar. At 0.55 the blurred cover shows through and
+                // the glass has something varied to refract.
+                Theme.bg.opacity(0.55),
             ],
             startPoint: .top,
             endPoint: .bottom

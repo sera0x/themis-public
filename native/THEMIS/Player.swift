@@ -2240,16 +2240,39 @@ final class Player {
         isLoading = false
         let failedId = current?.id
         guard let failedId else { return }
-        if retryCount < 1 {
+        // (1.17dj) A track that starts then dies a few seconds in is
+        // NOT unplayable -- it is a stream that broke. The old code
+        // retried once, then advanced (next()), so two tracks that
+        // both die early bounced back and forth forever (the flip
+        // the user recorded: Do Sum <-> Heaven, each restarting at
+        // 0:00). Retry the SAME track up to 3 times, alternating the
+        // proxy and the direct URL like retryMidSongStall does, and
+        // only advance once both paths have failed. A genuinely dead
+        // track still advances (bounded), and the consecutiveFailures
+        // circuit breaker still stops the queue after ~4 dead tracks.
+        if retryCount < 3 {
             retryCount += 1
             lastError = nil
             // Resume where it stopped, not from the start.
             pendingResumeAt = max(0, position - 1)
             isLoading = true
+            let attempt = retryCount
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(500 * attempt) * 1_000_000)
                 guard let self, self.current?.id == failedId else { return }
-                self.loadCurrent(autoplay: true)
+                // Even attempts take the direct URL: the proxy may
+                // have died with a stale session token, and the
+                // direct resolve needs no server token at all.
+                if attempt % 2 == 0, let videoId = self.current?.videoId,
+                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high") {
+                    guard self.current?.id == failedId else { return }
+                    self.resetStallClock()
+                    if let track = self.current {
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
+                    }
+                } else {
+                    self.loadCurrent(autoplay: true)
+                }
             }
             return
         }
@@ -2793,6 +2816,15 @@ final class Player {
             AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
             clearStaleAnimatedArtwork()
             return
+        }
+        // (1.17dj) Reduce Motion was a gate the diag never named:
+        // the in-app player checks it (bigAnimated) but this path
+        // did not, so a phone with Reduce Motion on showed zeros in
+        // Settings with no explanation. Noted, not blocking: the
+        // system itself shows a still on the lock screen when Reduce
+        // Motion is on, so the keys are still set for it.
+        if UIAccessibility.isReduceMotionEnabled {
+            AnimatedArtDiag.note("Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on.")
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             AnimatedArtDiag.note("Could not build the animated-art request.")

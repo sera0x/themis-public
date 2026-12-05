@@ -44,6 +44,20 @@ struct NowPlayingView: View {
             && !player.lowDataOn && !connectivity.isConstrained
             && !UIAccessibility.isReduceMotionEnabled
     }
+
+    /// Why motion is off when a real cover exists (1.17dj): the
+    /// videocam badge proves the cover was fetched, so a static
+    /// square means one of these gates is closed. Named here so the
+    /// player itself says which switch to flip, instead of leaving
+    /// the user to dig into Settings -> Animated artwork.
+    private var motionBlocker: String? {
+        guard motionCover != nil else { return nil }
+        if !art.enabled { return "Moving covers is off — tap the camera badge on the art to turn it back on." }
+        if player.lowDataOn { return "Low Data Mode is on (THEMIS Settings → Playback) — motion stays off while it is on." }
+        if connectivity.isConstrained { return "iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on." }
+        if UIAccessibility.isReduceMotionEnabled { return "Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on." }
+        return nil
+    }
     @StateObject private var share = ShareCenter.shared
 
     @ObservedObject private var visualizer = AudioVisualizer.shared
@@ -79,6 +93,18 @@ struct NowPlayingView: View {
             VStack(spacing: 0) {
                 topBar
                 stage
+
+                // (1.17dj) Only when a real cover was fetched but a
+                // gate keeps it still: say which switch, in the
+                // player, so the user is not left guessing.
+                if let blocker = motionBlocker {
+                    Text(blocker)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                }
 
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -334,7 +360,12 @@ struct NowPlayingView: View {
     }
 
     // Web .np-art: width min(78vw, 312px).
-    private var artSize: CGFloat { min(UIScreen.main.bounds.width * 0.78, 312) }
+    // Full-screen art (1.17dj): the 312pt cap left a ~165pt dead gap
+    // between the art and the scrubber, so the player read as empty
+    // and unfinished. The art now fills the stage width (the full
+    // content width inside the 24pt margins), so the player looks
+    // full whether or not the motion video is playing.
+    private var artSize: CGFloat { min(UIScreen.main.bounds.width - 48, 380) }
 
     /// Swipe the stage: left next, right previous, down close.
     private var stageDrag: some Gesture {
@@ -521,13 +552,17 @@ struct NowPlayingView: View {
             .accessibilityLabel("Repeat")
         }
         .tint(.white)
-        // The transport row is a floating Liquid Glass dock now, not
-        // bare icons on the wash: the pill refracts the blurred cover
-        // behind it, the way the tab bar pill does over Home. The solid
-        // white play disc stays as the accent inside it.
+        // (1.17dj) The dock overflowed the screen (~727pt wide, next
+        // button cut off) and the clear glass rendered as a flat
+        // opaque grey bar over the wash. Two fixes: a hard width cap
+        // so the pill can never exceed the screen, and miniPlayerGlass
+        // (dark tinted glass) -- the same treatment as the
+        // mini-player pill, which renders as proper frosted glass on
+        // this phone -- instead of the clear liquidGlass.
+        .frame(maxWidth: 320)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .liquidGlass(Capsule())
+        .miniPlayerGlass(Capsule())
         .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
         .padding(.top, 10)
     }
