@@ -26,6 +26,13 @@ enum AnimatedArtDiag {
     private static var tallPreview = 0
     private static var tallVideo = 0
 
+    /// Why the last track did or did not get animated art. The set /
+    /// preview / video counters above stay silent when a load never
+    /// starts (a Low Data switch, the toggle off, no cover): the
+    /// status names the blocker so Settings can say which switch to
+    /// flip instead of showing zeros with no explanation.
+    private static var lastStatus = "Not tried yet — play a track with an animated cover."
+
     /// Build an animated artwork object, counting the set and every
     /// preview/video handler call the system makes on it. Use this for
     /// every 1x1 / 3x4 animated artwork object instead of constructing
@@ -48,6 +55,13 @@ enum AnimatedArtDiag {
         )
     }
 
+    /// Record why the current track did or did not get animated art
+    /// (callers: Player.loadAnimatedArtwork). Shown as the second
+    /// line of `summary`.
+    static func note(_ text: String) {
+        lock.withLock { lastStatus = text }
+    }
+
     /// One line for Settings -> Animated artwork, e.g.
     /// "Square set 3 · preview 2 · video 1 — Tall set 3 · preview 1 · video 0".
     /// A set count with a zero video count means the system took the
@@ -55,7 +69,7 @@ enum AnimatedArtDiag {
     /// animated artwork was ever offered for the tracks played.
     static var summary: String {
         lock.withLock {
-            "Square set \(squareSet) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) · preview \(tallPreview) · video \(tallVideo)"
+            "Square set \(squareSet) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) · preview \(tallPreview) · video \(tallVideo)\n\(lastStatus)"
         }
     }
 }
