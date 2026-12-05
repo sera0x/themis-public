@@ -279,10 +279,15 @@ struct MiniPlayer: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
+                        // (1.17dk) Legibility over a light card scrolling
+                        // behind the bar: a soft text shadow, never an
+                        // opaque fill. The bar itself is clear glass now.
+                        .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                     Text(player.current?.artist ?? "")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.white.opacity(0.65))
                         .lineLimit(1)
+                        .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                 }
             }
             Spacer(minLength: 0)
@@ -315,7 +320,13 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        .miniPlayerGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        // (1.17dk) Real Liquid Glass, the tab bar's exact treatment.
+        // miniPlayerGlass's #18181B fill at 0.85 hid the backdrop, so
+        // the bar read as solid black (4:07 screenshot). The tab bar's
+        // white icons read fine on the same liquidGlass over the same
+        // scrolling Home content, so the bar's white text carries too;
+        // the text shadows above cover a white card scrolling behind.
+        .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.

@@ -102,6 +102,13 @@ struct NowPlayingView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                         .multilineTextAlignment(.center)
+                        // (1.17dk) fixedSize(horizontal: false): this
+                        // Text's ideal width is its full single line
+                        // (~490pt), and an uncapped Text reports that
+                        // ideal width to the VStack, widening the whole
+                        // column past the screen. Take the proposed
+                        // width and wrap instead; the caption stays.
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24)
                         .padding(.top, 8)
                 }
@@ -189,7 +196,15 @@ struct NowPlayingView: View {
                         .accessibilityLabel("Like")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // (1.17dk) minWidth: 0 pins this row to the proposed
+                // width. Plain maxWidth: .infinity passes the child's
+                // width through as its lower bound, so the row's
+                // lineLimit(1) title/artist Texts -- whose ideal width
+                // is their full unwrapped length -- reported that width
+                // to the VStack, which adopted it and centred on the
+                // screen, clipping every row on both sides. Pinned,
+                // the Texts truncate inside 366pt instead.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 16)
 
                 scrubber
@@ -200,6 +215,12 @@ struct NowPlayingView: View {
 
                 extraRow
             }
+            // (1.17dk) Structural guarantee for the whole column: a
+            // FINITE maxWidth clamps the frame's reported size, so no
+            // child -- content-wide or glass-inflated -- can push the
+            // VStack past the screen again. 366pt of content + the
+            // 24pt margins below = exactly the screen width.
+            .frame(maxWidth: UIScreen.main.bounds.width - 48)
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
         }
@@ -552,17 +573,22 @@ struct NowPlayingView: View {
             .accessibilityLabel("Repeat")
         }
         .tint(.white)
-        // (1.17dj) The dock overflowed the screen (~727pt wide, next
-        // button cut off) and the clear glass rendered as a flat
-        // opaque grey bar over the wash. Two fixes: a hard width cap
-        // so the pill can never exceed the screen, and miniPlayerGlass
-        // (dark tinted glass) -- the same treatment as the
-        // mini-player pill, which renders as proper frosted glass on
-        // this phone -- instead of the clear liquidGlass.
+        // (1.17dk) Real Liquid Glass, the tab bar's exact treatment:
+        // liquidGlass (white 0.18 body + .clear glass) + PrismWarp.
+        // miniPlayerGlass is gone here: its #18181B fill at 0.85 hid
+        // the backdrop almost entirely, so the .regular glass had
+        // nothing to refract and the pill read as solid black (4:50
+        // screenshot). Clear glass reads as glass now because the
+        // 1.17dj blurred-cover backdrop gives it texture to bend --
+        // the 1.17di grey bar was clear glass over a flat wash. The
+        // 320 cap stays: it is load-bearing (the uncapped dock
+        // measured ~727pt in 1.17di). It is applied BEFORE the glass,
+        // so the glassEffect lays out inside the capped frame.
         .frame(maxWidth: 320)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .miniPlayerGlass(Capsule())
+        .liquidGlass(Capsule())
+        .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
         .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
         .padding(.top, 10)
     }

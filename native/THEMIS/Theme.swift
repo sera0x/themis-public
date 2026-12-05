@@ -117,46 +117,6 @@ extension View {
         // tapping). The glass is clear; the system does the prism.
     }
 
-    /// The mini player's own glass (1.17dh): the shared liquidGlass
-    /// is clear glass over a white 0.18 body, so over a white or light
-    /// album cover the bar stays white and the near-white title, the
-    /// white 0.5 artist and the white transport icons wash out --
-    /// white on white, ~1:1 contrast. A whiter body cannot fix that
-    /// (white over white is still white), so this bar gets a dark
-    /// scrim instead: the web player's own glass tint (#18181B) at
-    /// 0.85, which is opaque enough that the art behind it cannot
-    /// reach the text. Worst case, a fully white cover behind the
-    /// bar: 0.85 x #18181B + 0.15 x white = ~(59,59,61), relative
-    /// luminance ~0.045, so the #F4F4F6 title reads at ~10:1 and the
-    /// white 0.65 artist at ~5.7:1 (WCAG AA is 4.5:1). On iOS 26 the
-    /// regular glass, tinted black 0.45, sits on top of that fill and
-    /// darkens the frosted backdrop further, so either layer alone
-    /// already clears AA and the two together land at ~13-15:1.
-    /// The bar still reads as glass (refraction + edge from the
-    /// system material), just frosted dark instead of clear -- the
-    /// gloss the user is pushing back on is gone here. Only the
-    /// mini player uses this; every other surface keeps liquidGlass.
-    @ViewBuilder
-    func miniPlayerGlass<S: Shape>(_ shape: S) -> some View {
-        Group {
-            if #available(iOS 26.0, *), Theme.glass {
-                self
-                    .background(shape.fill(Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.85)))
-                    .glassEffect(.regular.tint(Color.black.opacity(0.45)), in: shape)
-            } else if Theme.glass {
-                // No glassEffect here (older iOS): the dark fill alone
-                // carries the legibility; the hairline keeps the edge.
-                self
-                    .background(shape.fill(Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.85)))
-                    .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
-            } else {
-                self
-                    .background(shape.fill(Theme.surface))
-                    .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
-            }
-        }
-    }
-
     func screenBackground() -> some View {
         background(
             ZStack {
