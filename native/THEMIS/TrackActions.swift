@@ -256,33 +256,41 @@ struct TrackActionSheet: View {
         }
     }
 
-    /// The Translate target language, as chips. Tapping one sets it
-    /// (remembered in UserDefaults by LyricsSettings) and the lyrics
-    /// panel reloads in that language.
+    /// The Translate target language, as full-width 44pt+ rows -- the
+    /// same pattern as the playback-speed sheet in 1.17de, whose Menu
+    /// rows never landed their taps. The old strip was 32pt chips in a
+    /// horizontal ScrollView nested inside the sheet's vertical
+    /// ScrollView, and tapping one wrote UserDefaults through a
+    /// computed property no view observed, so nothing visibly happened.
+    /// Each row sets the language directly; the checkmark and the row
+    /// subtitle move at once and the lyrics panel reloads in that
+    /// language. The sheet stays open so Meanings / Share stay one tap
+    /// away.
     private var languagePicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(TranslateLanguage.allCases) { lang in
-                    Button {
-                        lyricsSettings.translateLanguage = lang.rawValue
-                    } label: {
+        VStack(spacing: 0) {
+            ForEach(TranslateLanguage.allCases) { lang in
+                Button {
+                    lyricsSettings.translateLanguage = lang.rawValue
+                    ToastCenter.shared.show("Lyrics in \(lang.rawValue).")
+                } label: {
+                    HStack(spacing: 14) {
                         Text(lang.rawValue)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(lyricsSettings.translateLanguage == lang.rawValue ? Theme.bg : Theme.text)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(
-                                lyricsSettings.translateLanguage == lang.rawValue
-                                    ? Theme.accent
-                                    : Theme.surface,
-                                in: Capsule())
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Spacer(minLength: 8)
+                        if lyricsSettings.translateLanguage == lang.rawValue {
+                            WebIcon(name: .checkmark, size: 18)
+                                .foregroundStyle(Theme.text)
+                        }
                     }
-                    .buttonStyle(PlainHit())
+                    .padding(.horizontal, 20)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(PlainHit())
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 6)
         }
+        .padding(.vertical, 4)
     }
 
     private func row(_ icon: WebIconName, _ title: String, _ subtitle: String?, checked: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
