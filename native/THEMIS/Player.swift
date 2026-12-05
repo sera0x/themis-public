@@ -396,6 +396,7 @@ final class Player {
                 guard let self else { return }
                 if self.systemLowData {
                     self.motionToken += 1
+                    AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
                     if #available(iOS 26.0, *) { self.clearStaleAnimatedArtwork() }
                 }
             }
@@ -2742,6 +2743,19 @@ final class Player {
         return await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
     }
 
+    /// One shape's local video file: the server mp4 first, the phone's
+    /// own HLS export as the fallback. Shared by the square and tall
+    /// keys so they can be fetched concurrently (see below).
+    private func localMotionVideo(for key: String, mp4: URL?, hls: URL?, token: Int, trackId: String) async -> URL? {
+        if let mp4, let url = await self.downloadMotionMP4(for: key, mp4: mp4, token: token, trackId: trackId) {
+            return url
+        }
+        if let hls {
+            return await AnimatedArtworkCache.shared.video(for: key, hls: hls)
+        }
+        return nil
+    }
+
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
@@ -2756,11 +2770,32 @@ final class Player {
         // is caught live by the .themisLowDataModeChanged observer in
         // init, which bumps motionToken and clears the keys; this guard
         // stops any new load from starting.
-        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled, !lowDataOn, !systemLowData else {
-            if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
+        // One check per blocker, so the diag can name the exact reason
+        // motion did not start: a zero set count with no reason left the
+        // user (and us) guessing which switch was on. Behaviour is
+        // unchanged: off, or either Low Data switch, still means the
+        // small static cover only, and the stale keys are still cleared.
+        guard #available(iOS 26.0, *) else {
+            AnimatedArtDiag.note("Animated art needs iOS 26.")
+            return
+        }
+        guard AnimatedArt.shared.enabled else {
+            AnimatedArtDiag.note("Moving covers is off (Settings → Animated artwork).")
+            clearStaleAnimatedArtwork()
+            return
+        }
+        guard !lowDataOn else {
+            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on.")
+            clearStaleAnimatedArtwork()
+            return
+        }
+        guard !systemLowData else {
+            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
+            clearStaleAnimatedArtwork()
             return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
+            AnimatedArtDiag.note("Could not build the animated-art request.")
             clearStaleAnimatedArtwork()
             return
         }
@@ -2785,15 +2820,22 @@ final class Player {
                 guard let self, token == self.motionToken, self.current?.id == track.id else { return }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
-            guard let payload, payload.available,
-                  let square = payload.square else {
-                // No real animated cover for this release (or still
-                // unreachable after retries): static cover only.
+            guard let payload else {
+                // Still unreachable after retries: static cover only.
                 // Generated Fluid motion is gone -- it put fake
                 // movement on tracks without a real animated cover,
                 // and a real cover that failed to load must show
                 // static, not fake motion, until its own video lands.
                 if let self, token == self.motionToken, self.current?.id == track.id {
+                    AnimatedArtDiag.note("Could not reach the server for animated art.")
+                    self.clearStaleAnimatedArtwork()
+                }
+                return
+            }
+            guard payload.available, let square = payload.square else {
+                // A definitive "no animated cover" for this release.
+                if let self, token == self.motionToken, self.current?.id == track.id {
+                    AnimatedArtDiag.note("No animated cover for this release.")
                     self.clearStaleAnimatedArtwork()
                 }
                 return
@@ -2832,25 +2874,19 @@ final class Player {
             // variant; the app used to set only the square key, so the system
             // ignored it there and showed the still. Each key is only set
             // when the system says it supports it.
-            var localSquare: URL?
-            if let mp4 = payload.mp4 {
-                localSquare = await self.downloadMotionMP4(for: key, mp4: mp4, token: token, trackId: track.id)
-            }
-            if localSquare == nil, let hls = square.hls {
-                localSquare = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
-            }
-            var localTall: URL?
-            if let mp4Tall = payload.mp4_tall {
-                localTall = await self.downloadMotionMP4(for: key + "|tall", mp4: mp4Tall, token: token, trackId: track.id)
-            }
-            if localTall == nil, let tallHLS = payload.tall?.hls {
-                localTall = await AnimatedArtworkCache.shared.video(for: key + "|tall", hls: tallHLS)
-            }
+            async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: square.hls, token: token, trackId: track.id)
+            async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
+            let localSquare = await squareLocal
+            var localTall = await tallLocal
             // No tall variant for this release: fall back to the square
             // video for the tall key, so the lock screen still goes
             // full-screen instead of staying a still card. The tall
             // preview is already centre-cropped to 3:4.
             if localTall == nil { localTall = localSquare }
+            if localSquare == nil, localTall == nil {
+                AnimatedArtDiag.note("Animated cover found, but its video could not be downloaded.")
+                return
+            }
             guard token == self.motionToken, self.current?.id == track.id,
                   let preview else { return }
             // Apple: the preview image's aspect ratio must match the key's.
@@ -2881,6 +2917,9 @@ final class Player {
                     id: key + "|tall", tall: true, preview: tallPreview, url: localTall)
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
+            if localSquare != nil || localTall != nil {
+                AnimatedArtDiag.note("Animated art set for \(albumName.isEmpty ? track.title : albumName).")
+            }
         }
     }
 
