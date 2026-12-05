@@ -56,6 +56,24 @@ struct NowPlayingView: View {
             if bigAnimated, let cover = motionCover {
                 AnimatedArtBackground(cover: cover, track: track)
             }
+            if !bigAnimated {
+                // Blurred cover filling the screen behind the wash. The
+                // wash alone is one flat colour fading into black, and
+                // clear glass has nothing to refract over a flat
+                // gradient -- that is why the glass circles read as plain
+                // discs here while the tab bar (over scrolling art)
+                // reads as glass. The blurred cover gives the glass
+                // texture to bend and the background depth; the wash
+                // stays on top, so the artwork-colour accent is
+                // unchanged. The animated case needs none of this: the
+                // video is already the textured background. Same call
+                // AnimatedArtBackground uses (640, blur 60).
+                Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .blur(radius: 60)
+                    .scaleEffect(1.3)
+                    .ignoresSafeArea()
+            }
             ArtworkWash(color: wash)
                 .opacity(bigAnimated ? 0 : 1)
             VStack(spacing: 0) {
@@ -120,8 +138,7 @@ struct NowPlayingView: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .frame(width: 44, height: 44)
-                                .background(Color.white.opacity(0.14))
-                                .clipShape(Capsule())
+                                .liquidGlass(Capsule())
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainHit())
@@ -504,6 +521,14 @@ struct NowPlayingView: View {
             .accessibilityLabel("Repeat")
         }
         .tint(.white)
+        // The transport row is a floating Liquid Glass dock now, not
+        // bare icons on the wash: the pill refracts the blurred cover
+        // behind it, the way the tab bar pill does over Home. The solid
+        // white play disc stays as the accent inside it.
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .liquidGlass(Capsule())
+        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
         .padding(.top, 10)
     }
 
@@ -668,13 +693,17 @@ struct QueuePanel: View {
     }
 }
 
-/// Web .np-icon: 40px glass circle, white .07 over blur(14px), hairline.
+/// Web .np-icon: 40px Liquid Glass circle. The glass itself comes from
+/// the shared liquidGlass; the shadow lifts it off the wash the way the
+/// tab bar pill's shadow does. No clipShape: the fill and the glass
+/// effect are already constrained to the Circle, and clipping a
+/// glassEffect view flattens its edge refraction.
 private extension View {
     func npCircle() -> some View {
         self
             .liquidGlass(Circle())
             .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
-            .clipShape(Circle())
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
 
