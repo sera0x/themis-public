@@ -401,7 +401,12 @@ struct SettingsView: View {
                     .lineLimit(2)
             }
             Spacer()
-            Toggle("", isOn: isOn).labelsHidden().tint(.white)
+            // (1.17dn) .tint(.white) made the ON track white, and the
+            // iOS knob is white too, so the whole pill was one solid
+            // white block with no visible knob. A mid-grey track
+            // reads as on (knob right, track filled) without the
+            // glare, and stays distinct from the dark off track.
+            Toggle("", isOn: isOn).labelsHidden().tint(Theme.dim)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 58)

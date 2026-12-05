@@ -144,6 +144,7 @@ struct TrackActionSheet: View {
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                 }
+                .frame(minWidth: 0, maxWidth: .infinity)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
@@ -246,6 +247,13 @@ struct TrackActionSheet: View {
                 }
             }
         }
+        // (1.17dn) Finite width cap, the same guarantee that fixed
+        // the main player in 1.17dk and the queue sheet: a long
+        // track title (lineLimit(1) in the header) reports its full
+        // unwrapped ideal width and inflated this menu past the
+        // screen, clipping the title. The cap clamps the menu to
+        // the screen; the header truncates inside it.
+        .frame(maxWidth: UIScreen.main.bounds.width - 16)
         .background(Theme.bg)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)

@@ -1601,62 +1601,7 @@ final class Player {
                 API.shared.prepare(videoId: nextId, download: true)
             }
         }
-        // Buffer the next track NOW, when this song starts -- not 30s
-        // before it ends. The user asked why it waited until before the
-        // end: the next track should start buffering the moment the
-        // current one starts playing, and keep doing that for every
-        // track, so it has the whole song to buffer instead of 30s.
-        // The dur-30 warm-up stays as a fallback for a queue that was
-        // topped up late.
-        if index + 1 < queue.count,
-           let nid = queue[index + 1].videoId,
-           !DownloadStore.shared.isDownloaded(nid) {
-            // The next track's warm URL, stored at once. A URL costs no
-            // data, so this is not gated by data saver; the audio
-            // buffering below still is. Without this, the next track only
-            // got a URL after the slow on-device resolve finished, which
-            // on 3G often never landed before the song ended.
-            if prefetchedURLs[nid] == nil,
-               let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
-                prefetchedURLs[nid] = (proxy, [:])
-            }
-            if !lowDataOn, !isDataSaver {
-                // WARM-UP AT TRACK START (1.17de): put the next track's
-                // item on the idle player NOW, from the proxy URL,
-                // instead of waiting for the on-device resolve (which on
-                // 3G often never landed before the song ended). The proxy
-                // URL is ready at once, so beginCrossfade finds a
-                // pre-buffered item (prebufferedVid == vid) and starts it
-                // with no 4s wait. The resolve below still runs in the
-                // background and swaps the item for the direct URL when
-                // it lands. Installing the item starts the download, so
-                // this stays gated on Low Data / data saver like the
-                // audio buffering it is.
-                if prebufferedVid != nid, !isCrossfading,
-                   let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
-                    idlePlayer.volume = 0
-                    let warmItem = AVPlayerItem(url: proxyURL)
-                    idlePlayer.replaceCurrentItem(with: warmItem)
-                    AudioTap.attach(to: warmItem, on: idlePlayer)
-                    prebufferedVid = nid
-                }
-                Task {
-                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
-                        self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                        if !self.isCrossfading,
-                           self.index + 1 < self.queue.count,
-                           self.queue[self.index + 1].videoId == nid {
-                            let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
-                            self.idlePlayer.volume = 0
-                            let warmItem = AVPlayerItem(asset: asset)
-                            self.idlePlayer.replaceCurrentItem(with: warmItem)
-                            AudioTap.attach(to: warmItem, on: self.idlePlayer)
-                            self.prebufferedVid = nid
-                        }
-                    }
-                }
-            }
-        }
+        warmNextTrack()
         // The previous track gets the same warm-up as the next one,
         // so tapping Previous never waits on a cold resolve either.
         warmPreviousTrack()
@@ -1695,9 +1640,74 @@ final class Player {
         }
     }
 
+    /// Warm the next track on the idle player at track start
+    /// (1.17de), so beginCrossfade finds a pre-buffered item.
+    /// Extracted from loadCurrent so reseedRadio can re-warm after
+    /// it replaces the tail: the warm-up runs before the reseed,
+    /// so without this the warmed item was for a track that is no
+    /// longer next (the user's "warm-up doesn't work").
+    private func warmNextTrack() {
+        // Buffer the next track NOW, when this song starts -- not 30s
+        // before it ends. The user asked why it waited until before the
+        // end: the next track should start buffering the moment the
+        // current one starts playing, and keep doing that for every
+        // track, so it has the whole song to buffer instead of 30s.
+        // The dur-30 warm-up stays as a fallback for a queue that was
+        // topped up late.
+        if index + 1 < queue.count,
+           let nid = queue[index + 1].videoId,
+           !DownloadStore.shared.isDownloaded(nid) {
+            // The next track's warm URL, stored at once. A URL costs no
+            // data, so this is not gated by data saver; the audio
+            // buffering below still is. Without this, the next track only
+            // got a URL after the slow on-device resolve finished, which
+            // on 3G often never landed before the song ended.
+            if prefetchedURLs[nid] == nil,
+               let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
+                prefetchedURLs[nid] = (proxy, [:])
+            }
+            if !lowDataOn, !isDataSaver, !systemLowData {
+                // WARM-UP AT TRACK START (1.17de): put the next track's
+                // item on the idle player NOW, from the proxy URL,
+                // instead of waiting for the on-device resolve (which on
+                // 3G often never landed before the song ended). The proxy
+                // URL is ready at once, so beginCrossfade finds a
+                // pre-buffered item (prebufferedVid == vid) and starts it
+                // with no 4s wait. The resolve below still runs in the
+                // background and swaps the item for the direct URL when
+                // it lands. Installing the item starts the download, so
+                // this stays gated on Low Data / data saver like the
+                // audio buffering it is.
+                if prebufferedVid != nid, !isCrossfading,
+                   let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
+                    idlePlayer.volume = 0
+                    let warmItem = AVPlayerItem(url: proxyURL)
+                    idlePlayer.replaceCurrentItem(with: warmItem)
+                    AudioTap.attach(to: warmItem, on: idlePlayer)
+                    prebufferedVid = nid
+                }
+                Task {
+                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                        self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                        if !self.isCrossfading,
+                           self.index + 1 < self.queue.count,
+                           self.queue[self.index + 1].videoId == nid {
+                            let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+                            self.idlePlayer.volume = 0
+                            let warmItem = AVPlayerItem(asset: asset)
+                            self.idlePlayer.replaceCurrentItem(with: warmItem)
+                            AudioTap.attach(to: warmItem, on: self.idlePlayer)
+                            self.prebufferedVid = nid
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Fetch fresh radio/flow from the track that just started and make
-    /// it the upcoming queue, replacing the old seed's recommendations.
-    /// The track playing now and anything already played are kept out.
+    /// it the upcoming queue. The track playing now and anything already
+    /// played are kept out.
     private func reseedRadio(from videoId: String) {
         guard claimExtending() else { return }
         Task { [weak self] in
@@ -1729,13 +1739,19 @@ final class Player {
             }
             guard !fresh.isEmpty else { return }
             let currentId = self.current?.id
-            // The user's own picks survive the reseed: keep every
-            // manually queued track that is still upcoming, in place,
-            // ahead of the fresh radio -- and never let the fresh
-            // fetch duplicate one (same song, different upload:
-            // compare on the title+artist words, like enqueueNext).
+            // (1.17dn) The existing upcoming queue is kept EXACTLY
+            // as it is -- every track, in order, not just the user's
+            // own picks. Adding a song must only insert that song; the
+            // old reseed wiped every non-pick upcoming track and
+            // replaced it with fresh radio, so the Up Next list the user
+            // was looking at changed under them (and an in-flight reseed
+            // landing right after an add read as the add changing the
+            // queue). Fresh recommendations are appended only to fill
+            // the upcoming list up to 30, deduped against what is
+            // already there, so the queue stays endless and still
+            // follows the current song as the old tail plays out.
             self.userQueuedIds.formIntersection(self.queue.map { $0.id })
-            let kept = self.queue.dropFirst(self.index + 1).filter { self.userQueuedIds.contains($0.id) }
+            let kept = Array(self.queue.dropFirst(self.index + 1))
             let keptIds = Set(kept.map { $0.id })
             func key(_ track: Track) -> String {
                 let raw = "\(track.title) \(track.artist)".lowercased()
@@ -1744,10 +1760,14 @@ final class Player {
             let keptKeys = Set(kept.map(key))
             let upcoming = fresh.filter { $0.id != currentId && !played.contains($0.id) && !keptIds.contains($0.id) && !keptKeys.contains(key($0)) }
             guard !upcoming.isEmpty || !kept.isEmpty else { return }
-            // Keep everything up to and including the track playing now;
-            // the user's picks stay next, and what comes after them is
-            // the new song's algorithm.
-            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + upcoming
+            // Keep everything up to and including the track playing now,
+            // then the existing upcoming list untouched, then fresh
+            // radio only to fill up to 30 upcoming.
+            let want = max(0, 30 - kept.count)
+            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + Array(upcoming.prefix(want))
+            // The warm-up ran before this reseed, for a next track that
+            // may no longer be next: re-warm for the actual next track.
+            self.warmNextTrack()
         }
     }
 
@@ -2523,9 +2543,17 @@ final class Player {
                 // the catalogue value alone: most catalogue rows have no
                 // duration, so gating on catalogueDuration meant the
                 // crossfade never fired for those songs at all.
-                if !self.isCrossfading, self.crossfadeSeconds > 0, self.duration > 5,
-                   self.duration > self.crossfadeSeconds + 5,
-                   self.position >= self.duration - self.crossfadeSeconds, self.isPlaying,
+                // (1.17dn) The crossfade fires on the AUDIO's own
+                // duration, not the capped display duration: a
+                // wrong-short catalogue/learned duration cut songs
+                // off mid-play (the track "changed on its own").
+                // The audio is the ground truth for when it ends --
+                // the end observer already uses this principle. The
+                // display keeps the catalogue length.
+                let audioEnd = (itemDuration.isFinite && itemDuration > 0) ? itemDuration : self.duration
+                if !self.isCrossfading, self.crossfadeSeconds > 0, audioEnd > 5,
+                   audioEnd > self.crossfadeSeconds + 5,
+                   self.position >= audioEnd - self.crossfadeSeconds, self.isPlaying,
                    self.repeatMode != .one,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()
@@ -2533,7 +2561,7 @@ final class Player {
                 // Web prefetches the next file at dur-30 and tops the queue
                 // up before it runs out, so the next song is already on the
                 // server instead of starting a cold resolve at the last second.
-                if !self.lowDataOn, !self.isDataSaver, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                if !self.lowDataOn, !self.isDataSaver, !self.systemLowData, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         if let nid = self.queue[self.index + 1].videoId {
@@ -2867,14 +2895,23 @@ final class Player {
             clearStaleAnimatedArtwork()
             return
         }
-        guard !lowDataOn else {
-            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on.")
+        // (1.17dn) Low Data blocks MOTION (the video), not the static
+        // Fluid still: the still is rendered from the cover already on
+        // the phone, so it costs no data and no motion. A track with no
+        // real cover still gets its Fluid still with Low Data on; a
+        // track with a real cover just stays static (the motion fetch
+        // is skipped). The old code returned here without the still, so
+        // with Low Data on no Fluid ever showed even though the still
+        // is data-free -- the 1.17dm "no Fluid" report.
+        if lowDataOn || systemLowData {
+            AnimatedArtDiag.note(lowDataOn
+                ? "Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on."
+                : "iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
             clearStaleAnimatedArtwork()
-            return
-        }
-        guard !systemLowData else {
-            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
-            clearStaleAnimatedArtwork()
+            Task { [weak self] in
+                guard let self, token == self.motionToken, self.current?.id == track.id else { return }
+                await self.setFluidStill(for: track, token: token)
+            }
             return
         }
         // (1.17dj) Reduce Motion was a gate the diag never named:
@@ -2913,14 +2950,19 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
             guard let payload else {
-                // Still unreachable after retries: static cover only.
-                // Generated Fluid motion is gone -- it put fake
-                // movement on tracks without a real animated cover,
-                // and a real cover that failed to load must show
-                // static, not fake motion, until its own video lands.
+                // Still unreachable after retries. The 1.17dm rule was
+                // "a failed fetch is not no-cover, show static only" --
+                // but the Fluid still IS static (the track's own cover,
+                // no motion), so showing it when the motion lookup fails
+                // is not fake motion standing in for a real cover; it is
+                // the track's own art, sharp and full-screen, instead of
+                // the blurred cover. A real cover that loads later still
+                // wins (bigAnimated), and the still is cleared on track
+                // change. (1.17dn: the old rule left no-cover tracks with
+                // no Fluid at all whenever the lookup failed.)
                 if let self, token == self.motionToken, self.current?.id == track.id {
                     AnimatedArtDiag.note("Could not reach the server for animated art.")
-                    self.clearStaleAnimatedArtwork()
+                    await self.setFluidStill(for: track, token: token)
                 }
                 return
             }

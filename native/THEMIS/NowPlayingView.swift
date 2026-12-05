@@ -89,7 +89,11 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
                     .clipped()
             }
-            if !bigAnimated && !showFluidBackground {
+            // (1.17dn) "Follow artwork colours" off means a neutral
+            // background: no blurred cover and no colour wash. The
+            // setting was a dead toggle -- nothing read it -- so the
+            // player stayed blue from the cover even with it off.
+            if !bigAnimated && !showFluidBackground && player.followArtworkColors {
                 // Blurred cover filling the screen behind the wash. The
                 // wash alone is one flat colour fading into black, and
                 // clear glass has nothing to refract over a flat
@@ -107,7 +111,7 @@ struct NowPlayingView: View {
                     .scaleEffect(1.3)
                     .ignoresSafeArea()
             }
-            ArtworkWash(color: wash)
+            ArtworkWash(color: player.followArtworkColors ? wash : nil)
                 .opacity(bigAnimated ? 0 : 1)
             VStack(spacing: 0) {
                 topBar
@@ -657,6 +661,7 @@ struct QueuePanel: View {
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
+                    .frame(minWidth: 0, maxWidth: .infinity)
                     Spacer()
                     EqBars(color: Theme.accent)
                 }
@@ -701,6 +706,7 @@ struct QueuePanel: View {
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
+                            .frame(minWidth: 0, maxWidth: .infinity)
                             Spacer()
                             WebIcon(name: .reorder_three_outline, size: 18)
                                 .foregroundStyle(Theme.dim)
@@ -746,6 +752,13 @@ struct QueuePanel: View {
             .scrollContentBackground(.hidden)
             .frame(height: 260)
         }
+        // (1.17dn) Finite width cap, the same guarantee that fixed
+        // the main player in 1.17dk: a long queue title (lineLimit(1)
+        // in the rows) reports its full unwrapped ideal width and
+        // inflated this sheet ~190pt past the screen, clipping the
+        // title. The cap clamps the sheet to the screen; rows
+        // truncate inside it.
+        .frame(maxWidth: UIScreen.main.bounds.width - 24)
         .background(Color(red: 0x0C / 255, green: 0x0A / 255, blue: 0x08 / 255), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -804,6 +817,11 @@ struct LyricsPanel: View {
     /// user expands a meaning once, then never again.
     private static let meaningHintKey = "themis.meaningHintSeen"
     @State private var meaningHintSeen = UserDefaults.standard.bool(forKey: LyricsPanel.meaningHintKey)
+    /// Meanings were requested but none came back (fetch failed or
+    /// Groq returned none): show a retry instead of a dead tap.
+    @State private var meaningsFailed = false
+    /// A silent meanings reload is in flight (toggle-on / retry).
+    @State private var meaningsLoading = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -815,6 +833,16 @@ struct LyricsPanel: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Translating to \(translatingLanguage)\u{2026}")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if meaningsLoading {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading meanings\u{2026}")
                                 .font(.system(size: 13))
                                 .foregroundStyle(Theme.dim)
                         }
@@ -926,6 +954,20 @@ struct LyricsPanel: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
                     }
+                    if lyricsSettings.meaningsOn, meaningsFailed, !lines.isEmpty {
+                        Button {
+                            Task { await load(silent: true) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.circle")
+                                Text("Meanings didn't load — tap to retry")
+                            }
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                    }
                     if lines.contains(where: { $0.translation != nil || $0.meaning != nil }) {
                         Text("Translations & meanings are AI-generated and may be wrong.")
                             .font(.system(size: 12))
@@ -981,9 +1023,10 @@ struct LyricsPanel: View {
         loadToken += 1
         let token = loadToken
         if !silent { loading = true }
+        if silent, lyricsSettings.meaningsOn { meaningsLoading = true; meaningsFailed = false }
         defer {
             if !silent { loading = false }
-            if token == loadToken { translatingLanguage = nil }
+            if token == loadToken { translatingLanguage = nil; meaningsLoading = false }
         }
         // Clear the previous song's words first: without this a failed or
         // empty fetch for the new track left the old lyrics on screen,
@@ -993,20 +1036,36 @@ struct LyricsPanel: View {
             lines = []
             plain = nil
             expandedMeaning = nil
+            meaningsFailed = false
         }
         guard let track, let vid = track.videoId else { plain = "No lyrics for this one"; return }
         // The web sends title + artist + duration with every lyrics request:
         // video_id alone makes the server answer empty for every song.
         // The plain text lives under "plain", not "lyrics" or "text".
-        do {
-            let payload = try await API.shared.lyrics(
-                videoId: vid, title: track.title, artist: track.artist,
-                durationMs: track.durationMs ?? 0,
-                translate: lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil,
-                meanings: lyricsSettings.meaningsOn)
-            // A newer load started while this one was in flight: its
-            // result wins, this one is stale -- see loadToken above.
+        // (1.17dn) Meanings fetch, with one automatic retry. A cold
+        // Groq explain is slow and can 429 / time out; the old code
+        // swallowed the failure and left meaning-less lines with no
+        // feedback, so tapping a line did nothing and read as broken.
+        // Two attempts, then the panel says so and offers a retry.
+        var payload: LyricsPayload? = nil
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
             guard token == loadToken else { return }
+            do {
+                payload = try await API.shared.lyrics(
+                    videoId: vid, title: track.title, artist: track.artist,
+                    durationMs: track.durationMs ?? 0,
+                    translate: lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil,
+                    meanings: lyricsSettings.meaningsOn)
+                break
+            } catch {
+                continue
+            }
+        }
+        // A newer load started while this one was in flight: its
+        // result wins, this one is stale -- see loadToken above.
+        guard token == loadToken else { return }
+        if let payload {
             // Publish whether this track has lyrics, so the three-dot
             // menu knows without fetching again. Only on a successful
             // fetch -- a failed fetch must not record "no lyrics".
@@ -1023,8 +1082,16 @@ struct LyricsPanel: View {
             } else if let text = payload.plain, !text.isEmpty {
                 plain = text
             }
-        } catch {
-            // A failed fetch stays a miss; the panel says so instead of spinning.
+            // Meanings were requested and there are timed lines, but
+            // none of them has one: the enrichment failed. Say so
+            // (retry row below) instead of leaving lines with no info
+            // mark and a dead tap.
+            meaningsFailed = lyricsSettings.meaningsOn && !lines.isEmpty
+                && !lines.contains(where: { $0.meaning != nil })
+        } else if lyricsSettings.meaningsOn {
+            // Both attempts failed: keep the old lines (if any) but
+            // say the meanings did not load, with a tap to retry.
+            meaningsFailed = true
         }
         if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
     }
