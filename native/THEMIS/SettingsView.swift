@@ -290,10 +290,6 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                toggleRow(icon: .play, title: "Live Activity",
-                          subtitle: "What's playing stays live on the Lock Screen",
-                          isOn: Binding(get: { LiveActivityManager.isEnabled }, set: { LiveActivityManager.isEnabled = $0 }))
-                divider
                 // Audio effects: Sing (vocal removal), reverb, crossfeed.
                 // They run through an MTAudioProcessingTap on each track,
                 // so a toggle applies to the next song, not the one playing.

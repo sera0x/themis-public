@@ -1,7 +1,6 @@
 import WidgetKit
 import SwiftUI
 import UIKit
-import ActivityKit
 
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
@@ -408,105 +407,13 @@ struct THEMISNowPlayingWidget: Widget {
     }
 }
 
-/// The Live Activity's cover, read from the shared Keychain like
-/// the home widget does (the 4KB Live Activity state cap is far too
-/// small for a JPEG, so the art rides in the Keychain instead).
-private func liveArtworkView() -> some View {
-    Group {
-        if let data = ThemisKeychain.loadArtwork(), let img = UIImage(data: data) {
-            Image(uiImage: img).resizable().scaledToFill()
-        } else {
-            ZStack {
-                Color.white.opacity(0.14)
-                Image(systemName: "music.note")
-                    .font(.system(size: 16, weight: .semibold))
-            }
-        }
-    }
-}
-
-/// The Live Activity: what's playing, live on the Lock Screen and
-/// the Dynamic Island. The app starts/updates it; this only renders it.
-/// The progress bar is computed from the last reported position plus the
-/// time since the update, so it keeps moving between updates.
-struct THEMISLiveActivity: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: ThemisLiveActivityAttributes.self) { context in
-            let state = context.state
-            let elapsed = state.isPlaying
-                ? state.position + Date().timeIntervalSince(state.updatedAt)
-                : state.position
-            let progress = state.duration > 0 ? min(1, max(0, elapsed / state.duration)) : 0
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    liveArtworkView()
-                        .frame(width: 60, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.title)
-                            .font(.system(size: 17, weight: .semibold))
-                            .lineLimit(1)
-                        Text(state.artist)
-                            .font(.system(size: 14))
-                            .opacity(0.7)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button(intent: TogglePlayIntent()) {
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                }
-                ProgressView(value: progress)
-                    .tint(.white)
-            }
-            .padding(16)
-            .widgetURL(URL(string: "themis://nowplaying"))
-        } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Text(context.state.title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        Text(context.state.artist)
-                            .font(.system(size: 12))
-                            .opacity(0.7)
-                            .lineLimit(1)
-                        Spacer()
-                        Button(intent: TogglePlayIntent()) {
-                            Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            } compactLeading: {
-                Image(systemName: "music.note")
-            } compactTrailing: {
-                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-            } minimal: {
-                Image(systemName: "music.note")
-            }
-            .widgetURL(URL(string: "themis://nowplaying"))
-            .keylineTint(.white)
-        }
-    }
-}
-
 /// Tap-to-resume lockscreen widget: just the THEMIS logo. Tapping it
 /// plays the last track (ResumeLastIntent -> "resume-last" -> the app
 /// resumes, or restores the last played song when nothing is loaded).
 /// Spotify's lock screen shows just the Spotify logo as its art; this
 /// is the same idea in THEMIS's own black-and-white identity -- the
-/// waveform mark, no cover, no text. The home widget and the Live
-/// Activity are untouched.
+/// waveform mark, no cover, no text. The home widget is untouched;
+/// the Live Activity was removed in 1.17dg, this widget is separate.
 struct THEMISResumeWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "THEMISResume", provider: NowPlayingProvider()) { entry in
@@ -580,7 +487,6 @@ struct THEMISResumeWidgetView: View {
 struct THEMISWidgets: WidgetBundle {
     var body: some Widget {
         THEMISNowPlayingWidget()
-        THEMISLiveActivity()
         THEMISResumeWidget()
     }
 }

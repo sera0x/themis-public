@@ -131,15 +131,22 @@ final class ShareCenter: ObservableObject {
     }
 
     /// The artist share sheet: the card image plus the artist link as
-    /// text. There is no artist deep-link scheme in the app (artists
+    /// a first-class URL item. The link used to ride inside a plain
+    /// String ("NAME on THEMIS\n<link>"), which receiving apps may
+    /// drop or show as dead text -- the user reported the link never
+    /// arrived. A URL activity item is treated as a tappable link by
+    /// Messages, WhatsApp and Mail. The card itself carries the artist
+    /// name. There is no artist deep-link scheme in the app (artists
     /// open in-app), so the link is the YouTube Music artist search --
     /// the same fallback copyLink uses when a track has no video id.
     private func presentArtistShare(card: UIImage, name: String) {
-        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let link = "https://music.youtube.com/search?q=\(q)"
         guard let vc = topViewController() else { return }
+        var items: [Any] = [card]
+        if let link = URL(string: "https://music.youtube.com/search?q=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
+            items.append(link)
+        }
         let sheet = UIActivityViewController(
-            activityItems: [card, "\(name) on THEMIS\n\(link)"],
+            activityItems: items,
             applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = vc.view
         sheet.popoverPresentationController?.sourceRect = CGRect(

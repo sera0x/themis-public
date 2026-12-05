@@ -255,18 +255,16 @@ struct MainTabs: View {
 /// desktop bar, which is why the pills wrapped and the bar was crowded.)
 struct MiniPlayer: View {
     @State private var player = Player.shared
-    /// Scrub position (seconds) while the mini progress strip is being
-    /// dragged/tapped; nil otherwise.
-    @State private var miniScrub: Double?
     var namespace: Namespace.ID
     var onOpen: () -> Void
 
-    /// Progress shown in the mini bar: the scrub position while
-    /// scrubbing, else the player's.
+    /// Progress shown in the mini bar: the player's position. The bar
+    /// is display-only -- tapping it must never seek (the user kept
+    /// moving the duration by accident). The full player's scrubber
+    /// still seeks; this bar does nothing on tap.
     private var miniProgress: Double {
         let total = max(player.duration, 1)
-        let value = miniScrub ?? player.position
-        return min(1, max(0, value / total))
+        return min(1, max(0, player.position / total))
     }
 
     var body: some View {
@@ -346,29 +344,11 @@ struct MiniPlayer: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 1)
         }
-        // Seek strip: the 2pt bar was display-only, and a tap on it
-        // just opened the player. This clear 18pt strip over the
-        // bottom edge seeks on tap or drag; as the deepest view its
-        // gesture claims the touch, so the bar does not open.
-        .overlay(alignment: .bottom) {
-            GeometryReader { geo in
-                Color.clear
-                    .frame(height: 18)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { gesture in
-                                let total = max(player.duration, 1)
-                                miniScrub = min(1, max(0, gesture.location.x / geo.size.width)) * total
-                            }
-                            .onEnded { _ in
-                                if let target = miniScrub { player.seek(target) }
-                                miniScrub = nil
-                            }
-                    )
-            }
-            .frame(height: 18)
-        }
+        // No seek strip here any more: the 2pt bar above is display
+        // only. The old 18pt clear strip over the bottom edge sought
+        // on tap/drag, so tapping the mini player moved the duration.
+        // Tapping the bar now just opens the full player (onTapGesture
+        // above); seeking lives in the full player's scrubber.
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
     }
 }

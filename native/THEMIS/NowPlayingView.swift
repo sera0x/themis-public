@@ -28,6 +28,22 @@ struct NowPlayingView: View {
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
+    @State private var art = AnimatedArt.shared
+    @State private var connectivity = Connectivity.shared
+    /// The track's real animated cover (nil when Apple has none).
+    /// Hoisted here so the full-screen background and the small
+    /// square share one fetch -- the square no longer fetches itself.
+    @State private var motionCover: MotionCover?
+
+    /// The real animated cover is the full-screen background only
+    /// when the track actually has one, animation is on, and neither
+    /// Low Data Mode is on: on Low Data the art stays small and
+    /// static. Tracks without a real cover never get generated motion.
+    private var bigAnimated: Bool {
+        motionCover != nil && art.enabled
+            && !player.lowDataOn && !connectivity.isConstrained
+            && !UIAccessibility.isReduceMotionEnabled
+    }
     @StateObject private var share = ShareCenter.shared
 
     @ObservedObject private var visualizer = AudioVisualizer.shared
@@ -37,7 +53,11 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
+            if bigAnimated, let cover = motionCover {
+                AnimatedArtBackground(cover: cover, track: track)
+            }
             ArtworkWash(color: wash)
+                .opacity(bigAnimated ? 0 : 1)
             VStack(spacing: 0) {
                 topBar
                 stage
@@ -187,6 +207,19 @@ struct NowPlayingView: View {
             if player.presentQueue { showQueue = true; player.presentQueue = false }
         }
         .task { await library.refresh() }
+        .task(id: track?.id) {
+            // Fetch the cover even when animation is off: the toggle
+            // only appears when a cover exists, so gating the fetch
+            // on the setting meant turning it off once removed the
+            // way back. Only the video itself is gated on the
+            // setting, in bigAnimated above. MotionCache retries a
+            // failed fetch itself (cold server, 3G).
+            motionCover = nil
+            guard let track else { return }
+            let found = await MotionCache.shared.cover(for: track)
+            guard !Task.isCancelled else { return }
+            motionCover = found
+        }
         .sheet(isPresented: $showSpeed) { speedSheet }
     }
 
@@ -286,32 +319,57 @@ struct NowPlayingView: View {
     // Web .np-art: width min(78vw, 312px).
     private var artSize: CGFloat { min(UIScreen.main.bounds.width * 0.78, 312) }
 
+    /// Swipe the stage: left next, right previous, down close.
+    private var stageDrag: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onEnded { g in
+                if g.translation.width < -60 { player.next() }
+                else if g.translation.width > 60 { player.previous() }
+                else if g.translation.height > 60 { close() }
+            }
+    }
+
     // Web .np-stage: flex:1, the cover centred in the space between the top
     // bar and the titles — not pushed up against the top bar.
     private var stage: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            // The moving cover sits on the still, with a one-tap badge to
-            // turn it off; the still is now a full 1280 px render.
             if showLyrics {
                 // Web keeps lyrics inside the player sheet (np-lyrics),
                 // not in a separate popup: the cover swaps for the words.
                 LyricsPanel(track: track)
                     .frame(height: artSize)
                     .transition(.opacity)
+            } else if bigAnimated {
+                // The animated cover IS the background now: no small
+                // square. The stage keeps its height so the titles and
+                // controls do not jump, with the off-badge floating in
+                // the corner and the same swipe gestures.
+                ZStack(alignment: .bottomTrailing) {
+                    Color.clear
+                    Button {
+                        art.enabled.toggle()
+                    } label: {
+                        WebIcon(name: .videocam_outline, size: 14)
+                            .foregroundStyle(Theme.text)
+                            .opacity(art.enabled ? 1 : 0.45)
+                            .frame(width: 34, height: 34)
+                            .liquidGlass(Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Turn off animated artwork")
+                    .padding(10)
+                }
+                .frame(height: artSize)
+                .transition(.opacity)
+                .gesture(stageDrag)
             } else {
-                NowPlayingArtwork(track: track, size: artSize, color: $wash)
+                NowPlayingArtwork(track: track, size: artSize, color: $wash, cover: motionCover)
                     .playerArtMorph(namespace: namespace)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
-                    .gesture(
-                        DragGesture(minimumDistance: 30)
-                            .onEnded { g in
-                                if g.translation.width < -60 { player.next() }
-                                else if g.translation.width > 60 { player.previous() }
-                                else if g.translation.height > 60 { close() }
-                            }
-                    )
+                    .gesture(stageDrag)
             }
             Spacer(minLength: 0)
         }
@@ -624,6 +682,10 @@ struct LyricsPanel: View {
     /// on the panel -- this just reads the shared state.
     @State private var lyricsSettings = LyricsSettings.shared
     @State private var expandedMeaning: Int? = nil
+    /// The "Tap a line to see what it means" hint shows until the
+    /// user expands a meaning once, then never again.
+    private static let meaningHintKey = "themis.meaningHintSeen"
+    @State private var meaningHintSeen = UserDefaults.standard.bool(forKey: LyricsPanel.meaningHintKey)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -652,8 +714,25 @@ struct LyricsPanel: View {
                             // large, bold and white; the rest are smaller
                             // and dim. The flip is a spring (scale +
                             // opacity + a slight rise), not a snap.
+                            // Translating: the translated line IS the
+                            // main line (large, bold when active) and
+                            // the original drops to a small plain line
+                            // under it -- the user reads the translation
+                            // first and still sees what was sung.
+                            // Karaoke word highlighting only runs on the
+                            // main line when NOT translating: the
+                            // translation has no word timing.
+                            let translating = lyricsSettings.translateOn
+                                && (line.translation ?? "").isEmpty == false
                             VStack(alignment: .leading, spacing: 4) {
-                                if let words = line.words, !words.isEmpty {
+                                if translating, let tr = line.translation {
+                                    Text(tr)
+                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
+                                        .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
+                                    Text(line.text)
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(Theme.dim.opacity(0.85))
+                                } else if let words = line.words, !words.isEmpty {
                                     Text(karaokeRealText(words: words, active: active))
                                         .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
                                 } else {
@@ -661,19 +740,26 @@ struct LyricsPanel: View {
                                         .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
                                         .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
                                 }
-                                if lyricsSettings.translateOn, let tr = line.translation, !tr.isEmpty {
-                                    Text(tr)
-                                        .font(.system(size: 15))
-                                        .italic()
-                                        .foregroundStyle(Theme.dim.opacity(0.85))
-                                }
                                 if lyricsSettings.meaningsOn, let meaning = line.meaning, expandedMeaning == i {
+                                    Text("Meaning")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Theme.dim.opacity(0.7))
+                                        .textCase(.uppercase)
                                     Text(meaning)
                                         .font(.system(size: 14))
                                         .foregroundStyle(Theme.dim)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(alignment: .topTrailing) {
+                                // A line with a meaning says so: a small
+                                // info mark until it is expanded.
+                                if lyricsSettings.meaningsOn, line.meaning != nil, expandedMeaning != i {
+                                    Image(systemName: "info.circle")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.dim.opacity(0.7))
+                                }
+                            }
                             .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
                             .opacity(active ? 1.0 : 0.55)
                             .offset(y: active ? 0 : 2)
@@ -688,10 +774,29 @@ struct LyricsPanel: View {
                             }
                             .onTapGesture {
                                 if line.meaning != nil {
-                                    expandedMeaning = expandedMeaning == i ? nil : i
+                                    if expandedMeaning == i {
+                                        expandedMeaning = nil
+                                    } else {
+                                        expandedMeaning = i
+                                        // First expansion: the hint has
+                                        // done its job, never show it again.
+                                        if !meaningHintSeen {
+                                            meaningHintSeen = true
+                                            UserDefaults.standard.set(true, forKey: Self.meaningHintKey)
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                    if lyricsSettings.meaningsOn,
+                       lines.contains(where: { $0.meaning != nil }),
+                       !meaningHintSeen {
+                        Text("Tap a line to see what it means")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
                     }
                     if lines.contains(where: { $0.translation != nil || $0.meaning != nil }) {
                         Text("Translations & meanings are AI-generated and may be wrong.")

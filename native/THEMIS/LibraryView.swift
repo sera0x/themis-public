@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var showTaste = false
     @State private var showDownloads = false
     @State private var downloads = DownloadStore.shared
+    @State private var connectivity = Connectivity.shared
     @State private var showJoin = false
     @State private var showArtist = false
     @State private var showTransfer = false
@@ -301,11 +302,70 @@ struct LibraryView: View {
 
     // MARK: - Sections
 
+    /// The Downloads tile, pulled out of the playlists grid so the
+    /// loading and error branches can show it too. Offline, the
+    /// library call fails and the grid used to show only an error --
+    /// the only way to reach downloaded songs was the "you are
+    /// offline" popup. Downloads is fully local (DownloadStore loads
+    /// index.json from disk, no network), so the tile is always usable.
+    @ViewBuilder
+    private var downloadsTile: some View {
+        // Downloads: the offline playlist. Always first after
+        // Taste Match, so it is there when the internet is not.
+        // It shows as a normal playlist tile: the first
+        // downloaded song's cover, not a generic icon.
+        Button { showDownloads = true } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                GeometryReader { geo in
+                    if let first = downloads.downloaded.first,
+                       let art = API.artURL(videoId: first.videoId, size: 640) {
+                        Artwork(url: art)
+                            .frame(width: geo.size.width, height: geo.size.width)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    } else {
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                            .fill(Theme.surfaceHi)
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay(
+                                WebIcon(name: .download_outline, size: 34)
+                                    .foregroundStyle(Theme.text)
+                            )
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                Text("Downloads")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text(downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .buttonStyle(PlainHit())
+    }
+
     @ViewBuilder
     private var playlistsGrid: some View {
         if loading {
-            SkeletonGrid(count: 6)
+            if connectivity.isOffline {
+                // Offline the library call never returns, so the grid
+                // would sit on skeletons: show the Downloads tile
+                // instead -- it is fully local and always works.
+                LazyVGrid(columns: columns, spacing: 18) {
+                    downloadsTile
+                }
+                Text("You're offline — your downloaded songs are above.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 12)
+            } else {
+                SkeletonGrid(count: 6)
+            }
         } else if let error {
+            LazyVGrid(columns: columns, spacing: 18) {
+                downloadsTile
+            }
             ErrorNote(message: error) { Task { await load() } }
         } else {
             // Taste Match is always first in the grid, even with no
@@ -332,39 +392,7 @@ struct LibraryView: View {
                     }
                 }
                 .buttonStyle(PlainHit())
-                // Downloads: the offline playlist. Always first after
-                // Taste Match, so it is there when the internet is not.
-                // It shows as a normal playlist tile: the first
-                // downloaded song's cover, not a generic icon.
-                Button { showDownloads = true } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        GeometryReader { geo in
-                            if let first = downloads.downloaded.first,
-                               let art = API.artURL(videoId: first.videoId, size: 640) {
-                                Artwork(url: art)
-                                    .frame(width: geo.size.width, height: geo.size.width)
-                                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                            } else {
-                                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                                    .fill(Theme.surfaceHi)
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay(
-                                        WebIcon(name: .download_outline, size: 34)
-                                            .foregroundStyle(Theme.text)
-                                    )
-                            }
-                        }
-                        .aspectRatio(1, contentMode: .fit)
-                        Text("Downloads")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text(downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                }
-                .buttonStyle(PlainHit())
+                downloadsTile
                 ForEach(smartLists) { smart in
                     Button { smartOpened = smart } label: {
                         VStack(alignment: .leading, spacing: 8) {

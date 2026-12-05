@@ -316,6 +316,7 @@ final class Player {
     }
 
     private init() {
+        MainThreadWatchdog.start()
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
@@ -950,6 +951,12 @@ final class Player {
     }
 
     func previous() {
+        // A fade in flight when Previous is tapped must die: the user
+        // explicitly navigated, and a crossfade that keeps running
+        // finishes by advancing to the NEXT track -- the opposite of
+        // what was asked -- while its volume ramp leaves this player
+        // quiet. (The seek(0) branch below used to leave it running.)
+        cancelCrossfade()
         // Mid-track "previous" restarts the song, like every player people
         // already use; before three seconds it moves to the last track.
         if position > 3 {
@@ -1859,10 +1866,27 @@ final class Player {
         }
     }
 
+    /// Bumped on every sleep-timer fade start, so a fading Task that
+    /// finishes late can only clear fadeTask when it is still the
+    /// current fade. Without this the tick's volume restore (which
+    /// requires fadeTask == nil) stayed disabled forever after one
+    /// sleep-timer fade, and a track left at volume 0 by an
+    /// interrupted fade never came back -- "stays mute".
+    private var fadeGeneration = 0
+
     private func fadeOutAndPause() {
         let startVolume = player.volume
         fadeTask?.cancel()
+        fadeGeneration += 1
+        let generation = fadeGeneration
         fadeTask = Task { [weak self] in
+            defer {
+                // The fade is over (finished, cancelled or stopped
+                // early): clear the flag, but only when this Task is
+                // still the current fade -- a newer fade must not be
+                // wiped by an older Task finishing late.
+                if self?.fadeGeneration == generation { self?.fadeTask = nil }
+            }
             for step in 1...8 {
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 guard let self, !Task.isCancelled else { self?.player.volume = startVolume; return }
@@ -2270,7 +2294,6 @@ final class Player {
                 lastWidgetTrackId = nil
                 WidgetCenter.shared.reloadAllTimelines()
             }
-            Task { @MainActor in LiveActivityManager.end() }
             return
         }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
@@ -2330,13 +2353,6 @@ final class Player {
             lastWidgetTrackId = track.id
             lastWidgetIsPlaying = isPlaying
             WidgetCenter.shared.reloadAllTimelines()
-        }
-        // Live Activity: the lock screen / Dynamic Island copy of what's
-        // playing. The manager throttles itself (track / play-pause change,
-        // plus at most once per 30s for progress).
-        Task { @MainActor in
-            LiveActivityManager.update(track: track, isPlaying: isPlaying,
-                                       position: position, duration: duration)
         }
     }
 
@@ -2449,6 +2465,19 @@ final class Player {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// Download a server-converted motion mp4, retrying once after a
+    /// delay: the server converts on first hit (ffmpeg, up to minutes)
+    /// and the phone's 60s request timeout kills the first download
+    /// before the file exists. The converted file is cached on the
+    /// server, so the retry is a plain download. Token-guarded: a
+    /// track change abandons the retry.
+    private func downloadMotionMP4(for key: String, mp4: URL, token: Int, trackId: String) async -> URL? {
+        if let url = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4) { return url }
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard token == motionToken, current?.id == trackId else { return nil }
+        return await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+    }
+
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
@@ -2480,15 +2509,28 @@ final class Player {
         let albumName = (track.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let key = albumName.isEmpty ? (track.videoId ?? track.id) : "\(track.artist)|\(albumName)"
         Task { [weak self] in
-            guard let payload = await MotionPayload.fetch(apiURL), payload.available,
+            // Retry a failed fetch: a cold server scrape (Apple lookup)
+            // routinely takes longer than one fetch timeout, and a
+            // failed fetch is NOT "no animated cover" -- it must not
+            // fall back to generated motion. A definitive "no animated
+            // cover" (available == false) is not retried.
+            var payload: MotionPayload?
+            for _ in 0..<3 {
+                payload = await MotionPayload.fetch(apiURL)
+                if payload != nil { break }
+                guard let self, token == self.motionToken, self.current?.id == track.id else { return }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            guard let payload, payload.available,
                   let square = payload.square else {
-                // No Apple motion cover for this track. The mod's
-                // answer is Fluid artwork: generate motion from the
-                // static cover itself, so the lock screen still
-                // animates instead of sitting still. Only if Fluid
-                // cannot be built do we drop the last song's art.
+                // No real animated cover for this release (or still
+                // unreachable after retries): static cover only.
+                // Generated Fluid motion is gone -- it put fake
+                // movement on tracks without a real animated cover,
+                // and a real cover that failed to load must show
+                // static, not fake motion, until its own video lands.
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    await self.setFluidArtwork(for: track, key: key, token: token)
+                    self.clearStaleAnimatedArtwork()
                 }
                 return
             }
@@ -2528,14 +2570,14 @@ final class Player {
             // when the system says it supports it.
             var localSquare: URL?
             if let mp4 = payload.mp4 {
-                localSquare = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+                localSquare = await self.downloadMotionMP4(for: key, mp4: mp4, token: token, trackId: track.id)
             }
             if localSquare == nil, let hls = square.hls {
                 localSquare = await AnimatedArtworkCache.shared.video(for: key, hls: hls)
             }
             var localTall: URL?
             if let mp4Tall = payload.mp4_tall {
-                localTall = await AnimatedArtworkCache.shared.download(for: key + "|tall", mp4: mp4Tall)
+                localTall = await self.downloadMotionMP4(for: key + "|tall", mp4: mp4Tall, token: token, trackId: track.id)
             }
             if localTall == nil, let tallHLS = payload.tall?.hls {
                 localTall = await AnimatedArtworkCache.shared.video(for: key + "|tall", hls: tallHLS)
@@ -2576,65 +2618,6 @@ final class Player {
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
         }
-    }
-
-    /// Fluid artwork: a looping video generated from the track's static
-    /// cover (breathing zoom + drift), used when Apple has no animated
-    /// cover for this release. Same keys and album-stable ID as the real
-    /// covers, so the system treats it identically.
-    @available(iOS 26.0, *)
-    private func setFluidArtwork(for track: Track, key: String, token: Int) async {
-        // System Low Data Mode: never render or play Fluid video. The
-        // motionToken bump in the .themisLowDataModeChanged observer
-        // cancels an in-flight call; this guard covers a call that
-        // starts after the switch was flipped. Static cover only.
-        guard !systemLowData else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        guard token == motionToken, current?.id == track.id else { return }
-        var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))
-        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
-        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
-        guard let cover, token == motionToken, current?.id == track.id else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        // The static sleeve is the preview the lock screen shows while
-        // the video loads, so set it first.
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-        lastArtwork = cover
-        // lastArtwork's didSet already built the item for this cover.
-        if let item = lastArtworkItem {
-            info[MPMediaItemPropertyArtwork] = item
-        }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        NowPlayingStore.publishArtwork(cover)
-        // Wait before the expensive video render: a track skipped
-        // within seconds never needs its motion video. If the track
-        // changed meanwhile the token guard bails and nothing renders.
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        guard token == motionToken, current?.id == track.id else { return }
-        guard let squareURL = await FluidArtwork.video(for: cover, aspect: 1, key: key),
-              token == motionToken, current?.id == track.id else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        let tallURL = await FluidArtwork.video(for: cover, aspect: 0.75, key: key)
-        guard token == motionToken, current?.id == track.id else { return }
-        let tallPreview = cover.centerCropped(toAspect: 3.0 / 4.0)
-        var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-        animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-        animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = AnimatedArtDiag.make(
-            id: key, tall: false, preview: cover, url: squareURL)
-        if let tallURL {
-            animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = AnimatedArtDiag.make(
-                id: key + "|tall", tall: true, preview: tallPreview, url: tallURL)
-        }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
     }
 
     // MARK: - Remote commands
@@ -2718,7 +2701,10 @@ struct MotionPayload: Codable {
 
     static func fetch(_ url: URL) async -> MotionPayload? {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 12
+        // 30s: a cold server scrape (Apple lookup) routinely takes
+        // longer than 12s, and a timed-out fetch used to mean the
+        // track's real animated cover never played at all.
+        request.timeoutInterval = 30
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
         else { return nil }

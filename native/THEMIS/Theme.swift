@@ -87,21 +87,21 @@ extension View {
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
         Group {
             if #available(iOS 26.0, *), Theme.glass {
-                // Clear native Liquid Glass with a faint white body
-                // underneath: 1.17dc's bare .clear read as too glossy
-                // and too see-through. The 0.08 fill gives the glass
-                // substance without frost or blur (.regular /
-                // .ultraThinMaterial stay out -- the user still wants
-                // clear glass, just not a bare window).
+                // Clear native Liquid Glass with a white body underneath:
+                // 1.17dd's 0.08 fill still read as too glossy and too
+                // see-through. The 0.18 fill gives the glass real
+                // substance -- frosted, not shiny -- without blur
+                // (.regular / .ultraThinMaterial stay out; the user
+                // still wants clear glass, just not a bare window).
                 self
-                    .background(shape.fill(Color.white.opacity(0.08)))
+                    .background(shape.fill(Color.white.opacity(0.18)))
                     .glassEffect(.clear, in: shape)
             } else if Theme.glass {
                 // No glassEffect here (older iOS): no material at all,
-                // just a faint white fill and the hairline, so the
-                // surface reads clear instead of frosted.
+                // just a white fill and the hairline, so the surface
+                // reads frosted instead of see-through.
                 self
-                    .background(shape.fill(Color.white.opacity(0.08)))
+                    .background(shape.fill(Color.white.opacity(0.18)))
                     .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
             } else {
                 self
@@ -123,8 +123,10 @@ extension View {
                 Theme.bg
                 if Theme.glass {
                     // A soft top wash is what makes the translucent panels
-                    // read as glass instead of flat grey.
-                    RadialGradient(colors: [Color.white.opacity(0.07), .clear],
+                    // read as glass instead of flat grey. Kept faint
+                    // (0.04): the wash itself is part of the gloss the
+                    // user is pushing back on.
+                    RadialGradient(colors: [Color.white.opacity(0.04), .clear],
                                    center: .top, startRadius: 10, endRadius: 620)
                 }
             }
@@ -180,6 +182,12 @@ struct TrackRow: View {
     /// slides with the finger and a Queue pill fades in, so the swipe
     /// feels like it does something instead of firing silently.
     @State private var dragX: CGFloat = 0
+    /// Set the moment a rightward swipe is recognised, before the
+    /// finger lifts: the row slides with the finger, so at lift the
+    /// touch is still inside the play Button and the Button fires --
+    /// the swiped song started playing instead of queueing. The
+    /// Button action consumes this flag and does nothing.
+    @State private var swipeQueued = false
 
     /// The mod labels a row "Single" when the release is named after the
     /// song itself, and "Song" otherwise.
@@ -194,6 +202,14 @@ struct TrackRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Button {
+                // A swipe-to-queue must never fall through to play:
+                // the row slides with the finger, so at lift the touch
+                // is still inside this Button. The gesture sets
+                // swipeQueued mid-drag; consume it here and stay put.
+                if swipeQueued {
+                    swipeQueued = false
+                    return
+                }
                 onPlay()
             } label: {
                 HStack(spacing: 12) {
@@ -344,6 +360,10 @@ struct TrackRow: View {
                     if value.translation.width > 0,
                        abs(value.translation.height) < 50 {
                         dragX = min(110, value.translation.width)
+                        // The swipe is recognised mid-drag, before the
+                        // finger lifts -- the Button guard needs the
+                        // flag set by then, not only at onEnded.
+                        if value.translation.width > 24 { swipeQueued = true }
                     }
                 }
                 .onEnded { value in
@@ -353,6 +373,14 @@ struct TrackRow: View {
                         ToastCenter.shared.show("Added to queue.")
                     }
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
+                    // The Button action consumes swipeQueued when it
+                    // fires; if it never fires (lift outside the
+                    // button), clear it shortly after so the next tap
+                    // still plays.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        swipeQueued = false
+                    }
                 }
         )
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {

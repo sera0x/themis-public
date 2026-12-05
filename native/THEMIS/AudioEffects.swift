@@ -66,6 +66,27 @@ final class AudioEffects {
     /// installer and the visualizer's overwrote each other. The
     /// single combined installer is AudioTap (AudioTap.swift).
 
+    /// The reverb delay lines are reference types (DelayLine), not
+    /// [[Float]]: the old code did `var line = combs[ch][t];
+    /// line[idx] = ...; combs[ch][t] = line` per sample, and Swift
+    /// arrays are copy-on-write, so EVERY sample copied a ~50k-float
+    /// buffer and wrote it back -- ~1MB of memcpy per sample, ~44GB/s
+    /// at 44.1kHz. The audio thread saturated, the UI starved, and the
+    /// app froze the moment a track played with reverb on (1.17df made
+    /// the tap actually run, which is when this started). A DelayLine
+    /// mutates its buffer in place: O(1) per sample, no copies.
+    final class DelayLine {
+        var buf: [Float]
+        var pos = 0
+        init(count: Int) { buf = [Float](repeating: 0, count: max(1, count)) }
+        @inline(__always) func read() -> Float { buf[pos] }
+        @inline(__always) func write(_ x: Float) {
+            buf[pos] = x
+            pos += 1
+            if pos >= buf.count { pos = 0 }
+        }
+    }
+
     /// Per-tap mutable state. The process callback touches only these
     /// fields, so it never allocates or locks.
     final class TapState {
@@ -74,11 +95,10 @@ final class AudioEffects {
         var channels: Int = 2
         var singRamp: Float = 0
         // Schroeder reverb, per channel: 4 combs, then 2 allpass.
-        // combs[ch][tap] is the delay line; combPos[ch][tap] its write head.
-        var combs: [[[Float]]] = []
-        var combPos: [[Int]] = []
-        var allpass: [[[Float]]] = []
-        var allpassPos: [[Int]] = []
+        // DelayLine (reference type): per-sample writes mutate the
+        // buffer in place instead of copying it (see DelayLine).
+        var combs: [[DelayLine]] = []
+        var allpass: [[DelayLine]] = []
         // Crossfeed: 1ms delay line per channel.
         var xfeed: [[Float]] = []
         var xfeedPos: [Int] = []
@@ -94,14 +114,12 @@ final class AudioEffects {
             self.channels = max(1, channels)
             let combMs: [Double] = [1116, 1188, 1277, 1356]
             combs = (0..<self.channels).map { _ in
-                combMs.map { ms in [Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000))) }
+                combMs.map { ms in DelayLine(count: Int(ms * sampleRate / 1000)) }
             }
-            combPos = (0..<self.channels).map { _ in [Int](repeating: 0, count: 4) }
             let apMs: [Double] = [556, 441]
             allpass = (0..<self.channels).map { _ in
-                apMs.map { ms in [Float](repeating: 0, count: max(1, Int(ms * sampleRate / 1000))) }
+                apMs.map { ms in DelayLine(count: Int(ms * sampleRate / 1000)) }
             }
-            allpassPos = (0..<self.channels).map { _ in [Int](repeating: 0, count: 2) }
             xfeedLen = max(1, Int(0.001 * sampleRate))
             xfeed = (0..<self.channels).map { _ in [Float](repeating: 0, count: xfeedLen) }
             xfeedPos = [Int](repeating: 0, count: self.channels)
@@ -162,23 +180,17 @@ final class AudioEffects {
             guard ch < combs.count, ch < allpass.count else { return x }
             var sum: Float = 0
             for t in 0..<4 {
-                var line = combs[ch][t]
-                let idx = combPos[ch][t]
-                let delayed = line[idx]
-                line[idx] = x + delayed * 0.84
-                combs[ch][t] = line
-                combPos[ch][t] = (idx + 1) % line.count
+                let line = combs[ch][t]
+                let delayed = line.read()
+                line.write(x + delayed * 0.84)
                 sum += delayed
             }
             var y = sum * 0.25
             for t in 0..<2 {
-                var line = allpass[ch][t]
-                let idx = allpassPos[ch][t]
-                let delayed = line[idx]
+                let line = allpass[ch][t]
+                let delayed = line.read()
                 let out = -y + delayed
-                line[idx] = y + delayed * 0.5
-                allpass[ch][t] = line
-                allpassPos[ch][t] = (idx + 1) % line.count
+                line.write(y + delayed * 0.5)
                 y = out
             }
             return y

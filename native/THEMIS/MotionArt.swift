@@ -34,7 +34,6 @@ actor MotionCache {
     static let shared = MotionCache()
 
     private var covers: [String: MotionCover] = [:]
-    private var misses: Set<String> = []
 
     func cover(for track: Track) async -> MotionCover? {
         // Do not require an album: tracks without one never animated before.
@@ -42,33 +41,33 @@ actor MotionCache {
         let album = track.album ?? ""
         let key = track.videoId ?? "\(track.artist)|\(album)|\(track.title)"
         if let hit = covers[key] { return hit }
-        if misses.contains(key) { return nil }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: album) else {
             return nil
         }
-        guard let payload = await MotionPayload.fetch(apiURL) else {
-            // The fetch itself failed (slow network, timeout). Do NOT cache
-            // a miss: the next track change retries, instead of the
-            // animation being gone for the rest of the session because of
-            // one bad fetch on 3G.
-            return nil
+        // Retry a failed fetch: a cold server scrape (Apple lookup)
+        // routinely takes longer than one fetch timeout, and a failed
+        // fetch is NOT "no animated cover" -- one bad fetch on 3G must
+        // not leave a real cover static for the whole song. A
+        // definitive "no animated cover" (available == false) is not
+        // retried. Nothing is cached as a miss, so a transient "no"
+        // never poisons the session either.
+        for _ in 0..<3 {
+            guard !Task.isCancelled else { return nil }
+            if let payload = await MotionPayload.fetch(apiURL) {
+                guard payload.available else { return nil }
+                let asset = payload.square ?? payload.tall
+                guard let hls = asset?.hls else { return nil }
+                let poster = payload.square?.poster
+                    .flatMap { API.artURL(src: $0.absoluteString, size: 1280) }
+                    ?? asset?.poster
+                let cover = MotionCover(hls: hls, poster: poster)
+                covers[key] = cover
+                return cover
+            }
+            guard !Task.isCancelled else { return nil }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
-        guard payload.available else {
-            // The server definitively says there is no animated cover.
-            misses.insert(key)
-            return nil
-        }
-        let asset = payload.square ?? payload.tall
-        guard let hls = asset?.hls else {
-            misses.insert(key)
-            return nil
-        }
-        let poster = payload.square?.poster
-            .flatMap { API.artURL(src: $0.absoluteString, size: 1280) }
-            ?? asset?.poster
-        let cover = MotionCover(hls: hls, poster: poster)
-        covers[key] = cover
-        return cover
+        return nil
     }
 }
 
@@ -140,29 +139,24 @@ struct MotionVideo: UIViewRepresentable {
     }
 }
 
-/// The player's artwork: the still cover, with Apple's moving cover over it
-/// when one exists. The small badge in the corner is the one-tap way to turn
-/// the animation on or off, so it is never buried in Settings.
+/// The player's artwork: the still cover, small. The animated cover
+/// never plays in this square any more: when a track has a real
+/// animated cover it is the full-screen background of the player
+/// (AnimatedArtBackground in NowPlayingView), not the small square.
+/// The small badge in the corner is the one-tap way to turn the
+/// animation on or off, so it is never buried in Settings. It only
+/// appears when a real cover exists (cover != nil).
 struct NowPlayingArtwork: View {
     let track: Track?
     var size: CGFloat
     @Binding var color: Color?
+    var cover: MotionCover?
 
     @State private var art = AnimatedArt.shared
-    @State private var cover: MotionCover?
-    @State private var showVideo = false
 
     var body: some View {
         ZStack {
             HeroArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
-
-            if let cover, showVideo, !UIAccessibility.isReduceMotionEnabled {
-                MotionVideo(url: cover.hls)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
 
             if cover != nil {
                 VStack {
@@ -170,10 +164,7 @@ struct NowPlayingArtwork: View {
                     HStack {
                         Spacer(minLength: 0)
                         Button {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                art.enabled.toggle()
-                                showVideo = art.enabled && cover != nil
-                            }
+                            art.enabled.toggle()
                         } label: {
                             WebIcon(name: .videocam_outline, size: 14)
                                 .foregroundStyle(Theme.text)
@@ -191,25 +182,41 @@ struct NowPlayingArtwork: View {
         }
         .frame(width: size, height: size)
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
-        .task(id: track?.id) {
-            cover = nil
-            showVideo = false
-            guard let track else { return }
-            // Fetch the cover even when animation is off: the toggle only
-            // appears when a cover exists, so gating the fetch on the
-            // setting meant turning it off once removed the way back.
-            // Only the video itself is gated on the setting, below.
-            let found = await MotionCache.shared.cover(for: track)
-            guard !Task.isCancelled else { return }
-            cover = found
-            withAnimation(.easeInOut(duration: 0.4)) {
-                showVideo = art.enabled && found != nil
-            }
+    }
+}
+
+/// The real animated cover as the full-screen background of the
+/// player: the video fills the screen, with the static cover blurred
+/// behind it so the screen is never black while the video buffers,
+/// and a dark scrim top and bottom so the titles and controls stay
+/// legible over moving art. Only for tracks with a real animated
+/// cover -- tracks without one show the small static square and no
+/// motion at all (the generated Fluid motion is gone).
+struct AnimatedArtBackground: View {
+    let cover: MotionCover
+    let track: Track?
+
+    var body: some View {
+        ZStack {
+            // Static cover, blurred: the fallback while the video
+            // buffers, and the backdrop if it fails to start.
+            Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .blur(radius: 60)
+            MotionVideo(url: cover.hls)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Legibility scrim: dark at the top (back button) and the
+            // bottom (titles, controls), clear in the middle so the
+            // motion shows through.
+            LinearGradient(
+                gradient: Gradient(stops: [
+                    .init(color: .black.opacity(0.55), location: 0),
+                    .init(color: .black.opacity(0.1), location: 0.3),
+                    .init(color: .black.opacity(0.1), location: 0.6),
+                    .init(color: .black.opacity(0.75), location: 1),
+                ]),
+                startPoint: .top, endPoint: .bottom)
         }
-        .onChange(of: art.enabled) { _, on in
-            withAnimation(.easeInOut(duration: 0.3)) {
-                showVideo = on && cover != nil
-            }
-        }
+        .ignoresSafeArea()
     }
 }
