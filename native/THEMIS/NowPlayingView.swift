@@ -676,6 +676,18 @@ struct LyricsPanel: View {
     @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?, translation: String?, meaning: String?)] = []
     @State private var plain: String? = nil
     @State private var loading = true
+    /// The language a translation is loading into right now, if any.
+    /// Set the moment the language changes (before the fetch even
+    /// starts) so the panel acknowledges the tap instantly; the old
+    /// lyrics stay visible underneath until the new ones land. Without
+    /// this the silent reload showed nothing for the ~3s a cold Groq
+    /// translation takes, which read as "the tap does nothing".
+    @State private var translatingLanguage: String? = nil
+    /// Monotonic load id: a load that finishes after a newer one
+    /// started is stale and must not overwrite the newer result (a
+    /// cached language answers in ~6ms, a cold one in ~3s, so two fast
+    /// taps would otherwise end on the slower, wrong language).
+    @State private var loadToken = 0
     /// Translation (English) and line meanings are Groq-generated,
     /// fetched on demand and cached per song on the server. The
     /// switches live in the Now Playing three-dot (...) menu now, not
@@ -692,6 +704,16 @@ struct LyricsPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let translatingLanguage {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Translating to \(translatingLanguage)\u{2026}")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if loading {
                         ProgressView().padding(.top, 120)
                     } else if lines.isEmpty {
@@ -812,8 +834,14 @@ struct LyricsPanel: View {
         }
         }
         .task(id: track?.id) { await load() }
-        .onChange(of: lyricsSettings.translateOn) { _, _ in Task { await load(silent: true) } }
-        .onChange(of: lyricsSettings.translateLanguage) { _, _ in Task { await load(silent: true) } }
+        .onChange(of: lyricsSettings.translateOn) { _, _ in
+            if lyricsSettings.translateOn { translatingLanguage = lyricsSettings.translateLanguage }
+            Task { await load(silent: true) }
+        }
+        .onChange(of: lyricsSettings.translateLanguage) { _, _ in
+            if lyricsSettings.translateOn { translatingLanguage = lyricsSettings.translateLanguage }
+            Task { await load(silent: true) }
+        }
         .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
     }
 
@@ -844,8 +872,13 @@ struct LyricsPanel: View {
     }
 
     private func load(silent: Bool = false) async {
+        loadToken += 1
+        let token = loadToken
         if !silent { loading = true }
-        defer { if !silent { loading = false } }
+        defer {
+            if !silent { loading = false }
+            if token == loadToken { translatingLanguage = nil }
+        }
         // Clear the previous song's words first: without this a failed or
         // empty fetch for the new track left the old lyrics on screen,
         // which is exactly the stuck-lyrics bug (only visible when the
@@ -865,6 +898,9 @@ struct LyricsPanel: View {
                 durationMs: track.durationMs ?? 0,
                 translate: lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil,
                 meanings: lyricsSettings.meaningsOn)
+            // A newer load started while this one was in flight: its
+            // result wins, this one is stale -- see loadToken above.
+            guard token == loadToken else { return }
             // Publish whether this track has lyrics, so the three-dot
             // menu knows without fetching again. Only on a successful
             // fetch -- a failed fetch must not record "no lyrics".

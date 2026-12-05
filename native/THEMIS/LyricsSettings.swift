@@ -38,11 +38,12 @@ final class LyricsSettings {
     /// so the choice survives a force-close and is the default next time.
     /// Stored, not computed: @Observable only publishes changes to
     /// stored properties, so this used to be a computed UserDefaults
-    /// wrapper -- tapping a language wrote the value but no view ever
-    /// re-rendered, the chip highlight never moved and the lyrics
-    /// panel's onChange never fired, so the tap looked dead. As a
-    /// stored property the setter publishes, the highlight moves and
-    /// the panel reloads in the new language.
+    /// wrapper -- tapping a language wrote the value but no view was
+    /// told, the chip highlight never moved and the lyrics panel's
+    /// onChange only fired on an incidental re-render, so the tap
+    /// looked dead for seconds. As a stored property the setter
+    /// publishes at once, the highlight moves and the panel reloads
+    /// in the new language.
     var translateLanguage: String = UserDefaults.standard.string(forKey: Self.languageKey) ?? TranslateLanguage.english.rawValue {
         didSet { UserDefaults.standard.set(translateLanguage, forKey: Self.languageKey) }
     }
