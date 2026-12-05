@@ -573,23 +573,9 @@ struct NowPlayingView: View {
             .accessibilityLabel("Repeat")
         }
         .tint(.white)
-        // (1.17dk) Real Liquid Glass, the tab bar's exact treatment:
-        // liquidGlass (white 0.18 body + .clear glass) + PrismWarp.
-        // miniPlayerGlass is gone here: its #18181B fill at 0.85 hid
-        // the backdrop almost entirely, so the .regular glass had
-        // nothing to refract and the pill read as solid black (4:50
-        // screenshot). Clear glass reads as glass now because the
-        // 1.17dj blurred-cover backdrop gives it texture to bend --
-        // the 1.17di grey bar was clear glass over a flat wash. The
-        // 320 cap stays: it is load-bearing (the uncapped dock
-        // measured ~727pt in 1.17di). It is applied BEFORE the glass,
-        // so the glassEffect lays out inside the capped frame.
-        .frame(maxWidth: 320)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .liquidGlass(Capsule())
-        .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
-        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+        // (1.17dl) Dock removed at the user's request: the transport
+        // is bare icons again, exactly as in 1.17dh -- no capsule, no
+        // glass, no background, no shadow, no width cap.
         .padding(.top, 10)
     }
 
