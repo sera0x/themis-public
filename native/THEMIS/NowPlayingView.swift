@@ -45,6 +45,15 @@ struct NowPlayingView: View {
             && !UIAccessibility.isReduceMotionEnabled
     }
 
+    /// Static Fluid still as the full-screen background (1.17dm): only
+    /// when the track has no real animated cover and Player rendered
+    /// the still. The real cover (bigAnimated) always wins; a cover
+    /// still loading (motionCover nil, no still yet) keeps the blurred
+    /// cover behind the wash.
+    private var showFluidBackground: Bool {
+        !bigAnimated && motionCover == nil && player.fluidArtwork != nil
+    }
+
     /// Why motion is off when a real cover exists (1.17dj): the
     /// videocam badge proves the cover was fetched, so a static
     /// square means one of these gates is closed. Named here so the
@@ -69,8 +78,18 @@ struct NowPlayingView: View {
         ZStack {
             if bigAnimated, let cover = motionCover {
                 AnimatedArtBackground(cover: cover, track: track)
+            } else if showFluidBackground, let fluid = player.fluidArtwork {
+                // Static Fluid still, full-screen: the Fluid look with
+                // no motion. Sharp, not blurred -- the still IS the art.
+                // The wash below stays, for the legibility scrim.
+                Image(uiImage: fluid)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .clipped()
             }
-            if !bigAnimated {
+            if !bigAnimated && !showFluidBackground {
                 // Blurred cover filling the screen behind the wash. The
                 // wash alone is one flat colour fading into black, and
                 // clear glass has nothing to refract over a flat

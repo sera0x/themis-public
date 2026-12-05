@@ -297,6 +297,13 @@ final class Player {
     /// the iOS 26-only type needs no availability on the property.
     private var lastAnimatedSquare: Any?
     private var lastAnimatedTall: Any?
+    /// The static Fluid still for the current track (1.17dm): one 3:4
+    /// image rendered from the cover when Apple has no animated cover
+    /// for this release. The in-app full-screen background for such
+    /// tracks (NowPlayingView); the same image is the lock-screen art
+    /// via lastArtwork. Nil for tracks with a real cover, cleared on
+    /// track change in loadCurrent. A still, never motion.
+    var fluidArtwork: UIImage?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
@@ -399,7 +406,7 @@ final class Player {
         }
         // System Low Data Mode flipped while the app is alive: stop the
         // animated art at once (no restart needed). Bumping motionToken
-        // cancels any in-flight loadAnimatedArtwork / Fluid render, and
+        // cancels any in-flight loadAnimatedArtwork, and
         // clearing the keys drops the animation the lock screen is
         // showing; the static cover (lastArtwork) stays in place.
         constrainedObserver = NotificationCenter.default.addObserver(
@@ -1393,6 +1400,7 @@ final class Player {
         // under the new title while the new cover loads on 3G. The new
         // cover replaces it when loadArtwork finishes.
         lastArtwork = nil
+        fluidArtwork = nil
         if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
         guard let track = current else { return }
         guard let videoId = track.videoId else {
@@ -2917,10 +2925,15 @@ final class Player {
                 return
             }
             guard payload.available, let square = payload.square else {
-                // A definitive "no animated cover" for this release.
+                // A definitive "no animated cover" for this release:
+                // the Fluid look comes back as ONE STILL image rendered
+                // from the static cover (1.17dm) -- no video, no motion.
+                // It is the lock-screen art (full-screen still) and the
+                // in-app background for this track. A failed fetch is NOT
+                // "no cover" and never lands here (see above).
                 if let self, token == self.motionToken, self.current?.id == track.id {
                     AnimatedArtDiag.note("No animated cover for this release.")
-                    self.clearStaleAnimatedArtwork()
+                    await self.setFluidStill(for: track, token: token)
                 }
                 return
             }
@@ -3018,6 +3031,43 @@ final class Player {
                 AnimatedArtDiag.note("Animated art set for \(albumName.isEmpty ? track.title : albumName).")
             }
         }
+    }
+
+    /// Fluid still for a track with no real animated cover (1.17dm): one
+    /// 3:4 still rendered from the static cover, used as this track's art
+    /// -- the lock-screen art (full-screen still) and the in-app
+    /// background (fluidArtwork). STATIC ONLY: no animated keys are set
+    /// here, so the system shows the still and nothing moves. Called only
+    /// on a definitive "no animated cover", never on a failed fetch (a
+    /// failed fetch must not stand in for a real cover).
+    @available(iOS 26.0, *)
+    private func setFluidStill(for track: Track, token: Int) async {
+        guard token == motionToken, current?.id == track.id else { return }
+        var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
+        guard let cover, token == motionToken, current?.id == track.id else {
+            clearStaleAnimatedArtwork()
+            return
+        }
+        guard let still = FluidArtwork.still(for: cover) else {
+            clearStaleAnimatedArtwork()
+            return
+        }
+        // The Fluid still IS this track's art now: lock screen (via
+        // lastArtwork, full-screen still) and in-app background (via
+        // fluidArtwork). The animated keys stay cleared -- the system
+        // shows the still, never motion, for this track.
+        clearStaleAnimatedArtwork()
+        lastArtwork = still
+        fluidArtwork = still
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        if let item = lastArtworkItem {
+            info[MPMediaItemPropertyArtwork] = item
+        }
+        applyAnimatedArtwork(to: &info)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        NowPlayingStore.publishArtwork(still)
     }
 
     // MARK: - Remote commands
