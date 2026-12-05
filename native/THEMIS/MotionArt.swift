@@ -174,24 +174,35 @@ struct MotionVideo: UIViewRepresentable {
     }
 }
 
-/// The player's artwork: the still cover, small. The animated cover
-/// never plays in this square any more: when a track has a real
-/// animated cover it is the full-screen background of the player
-/// (AnimatedArtBackground in NowPlayingView), not the small square.
-/// The small badge in the corner is the one-tap way to turn the
-/// animation on or off, so it is never buried in Settings. It only
-/// appears when a real cover exists (cover != nil).
+/// The player's artwork: the still cover, small -- and, for a track
+/// with a real animated cover, the motion plays INSIDE this square
+/// (1.17dn). Full-screen animated is lockscreen only; in-app the
+/// video is the square's content, layered over the static cover so
+/// a slow/failed video still shows the art. The small badge in the
+/// corner is the one-tap way to turn the animation on or off, so it
+/// is never buried in Settings. It only appears when a real cover
+/// exists (cover != nil).
 struct NowPlayingArtwork: View {
     let track: Track?
     var size: CGFloat
     @Binding var color: Color?
     var cover: MotionCover?
-
+    /// Motion plays in the square (== NowPlayingView.bigAnimated:
+    /// a real cover, animation on, Low Data off, Reduce Motion off).
+    var motionActive: Bool = false
     @State private var art = AnimatedArt.shared
 
     var body: some View {
         ZStack {
             HeroArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
+
+            // (1.17dn) Motion in the square: the video fills the
+            // square over the static cover. Same source the
+            // full-screen background used (hls, mp4 fallback).
+            if motionActive, let cover {
+                MotionVideo(url: cover.hls, fallback: cover.mp4)
+                    .frame(width: size, height: size)
+            }
 
             if cover != nil {
                 VStack {
@@ -220,38 +231,3 @@ struct NowPlayingArtwork: View {
     }
 }
 
-/// The real animated cover as the full-screen background of the
-/// player: the video fills the screen, with the static cover blurred
-/// behind it so the screen is never black while the video buffers,
-/// and a dark scrim top and bottom so the titles and controls stay
-/// legible over moving art. Only for tracks with a real animated
-/// cover -- tracks without one show the small static square and no
-/// motion at all (the generated Fluid motion is gone).
-struct AnimatedArtBackground: View {
-    let cover: MotionCover
-    let track: Track?
-
-    var body: some View {
-        ZStack {
-            // Static cover, blurred: the fallback while the video
-            // buffers, and the backdrop if it fails to start.
-            Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .blur(radius: 60)
-            MotionVideo(url: cover.hls, fallback: cover.mp4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Legibility scrim: dark at the top (back button) and the
-            // bottom (titles, controls), clear in the middle so the
-            // motion shows through.
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .black.opacity(0.55), location: 0),
-                    .init(color: .black.opacity(0.1), location: 0.3),
-                    .init(color: .black.opacity(0.1), location: 0.6),
-                    .init(color: .black.opacity(0.75), location: 1),
-                ]),
-                startPoint: .top, endPoint: .bottom)
-        }
-        .ignoresSafeArea()
-    }
-}

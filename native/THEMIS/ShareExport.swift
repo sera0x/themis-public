@@ -629,7 +629,14 @@ extension ShareCenter {
                 let x = artRect.minX + (artRect.width - w) / 2
                 let y = artRect.minY + (artRect.height - h) / 2
                 artDrawRect = CGRect(x: x, y: y, width: w, height: h)
+                // (1.17dn) Clip to the art rect: aspect fill used to
+                // overflow into the spine, so the spine title sat on
+                // black art instead of the cream spine (black on
+                // black). The spine stays the theme background now.
+                cg.saveGState()
+                cg.clip(to: artRect)
                 art.draw(in: artDrawRect)
+                cg.restoreGState()
             } else {
                 artDrawRect = artRect
                 // (the else body below still fills the dark placeholder)
@@ -690,6 +697,17 @@ extension ShareCenter {
                 .foregroundColor: wmColor,
                 .kern: 24 * 0.5,
             ]
+            // (1.17dn) Scrim behind the run, in the tone opposite
+            // the sampled colour, so the run reads even if the
+            // sampled patch was the wrong part of the art. The run
+            // occupies x 37...65, y (S-54-wmW)...(S-54).
+            let wmScrim = wmColor == .white
+                ? UIColor.black.withAlphaComponent(0.5)
+                : UIColor.white.withAlphaComponent(0.55)
+            cg.saveGState()
+            cg.setFillColor(wmScrim.cgColor)
+            cg.fill(CGRect(x: 33, y: S - 54 - wmW - 10, width: 36, height: wmW + 20))
+            cg.restoreGState()
             cg.saveGState()
             cg.translateBy(x: 65, y: S - 54)
             cg.rotate(by: .pi / 2)

@@ -35,10 +35,11 @@ struct NowPlayingView: View {
     /// square share one fetch -- the square no longer fetches itself.
     @State private var motionCover: MotionCover?
 
-    /// The real animated cover is the full-screen background only
-    /// when the track actually has one, animation is on, and neither
-    /// Low Data Mode is on: on Low Data the art stays small and
-    /// static. Tracks without a real cover never get generated motion.
+    /// (1.17dn) Motion plays inside the SHORT square in-app (the
+    /// video is the square's content, not the full-screen
+    /// background). Full-screen animated is lockscreen only. On Low
+    /// Data the art stays small and static. Tracks without a real
+    /// cover never get generated motion.
     private var bigAnimated: Bool {
         motionCover != nil && art.enabled
             && !player.lowDataOn && !connectivity.isConstrained
@@ -76,9 +77,11 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            if bigAnimated, let cover = motionCover {
-                AnimatedArtBackground(cover: cover, track: track)
-            } else if showFluidBackground, let fluid = player.fluidArtwork {
+            // (1.17dn) Animated art is SHORT in-app: the motion plays
+            // inside the square (NowPlayingArtwork), never full-bleed
+            // behind the controls. Full-screen animated is lockscreen
+            // only. So no AnimatedArtBackground branch here any more.
+            if showFluidBackground, let fluid = player.fluidArtwork {
                 // Static Fluid still, full-screen: the Fluid look with
                 // no motion. Sharp, not blurred -- the still IS the art.
                 // The wash below stays, for the legibility scrim.
@@ -93,7 +96,7 @@ struct NowPlayingView: View {
             // background: no blurred cover and no colour wash. The
             // setting was a dead toggle -- nothing read it -- so the
             // player stayed blue from the cover even with it off.
-            if !bigAnimated && !showFluidBackground && player.followArtworkColors {
+            if !showFluidBackground && player.followArtworkColors {
                 // Blurred cover filling the screen behind the wash. The
                 // wash alone is one flat colour fading into black, and
                 // clear glass has nothing to refract over a flat
@@ -104,7 +107,7 @@ struct NowPlayingView: View {
                 // stays on top, so the artwork-colour accent is
                 // unchanged. The animated case needs none of this: the
                 // video is already the textured background. Same call
-                // AnimatedArtBackground uses (640, blur 60).
+                // (640, blur 60) -- the blurred-cover backdrop.
                 Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .blur(radius: 60)
@@ -112,7 +115,6 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
             }
             ArtworkWash(color: player.followArtworkColors ? wash : nil)
-                .opacity(bigAnimated ? 0 : 1)
             VStack(spacing: 0) {
                 topBar
                 stage
@@ -432,32 +434,11 @@ struct NowPlayingView: View {
                 LyricsPanel(track: track)
                     .frame(height: artSize)
                     .transition(.opacity)
-            } else if bigAnimated {
-                // The animated cover IS the background now: no small
-                // square. The stage keeps its height so the titles and
-                // controls do not jump, with the off-badge floating in
-                // the corner and the same swipe gestures.
-                ZStack(alignment: .bottomTrailing) {
-                    Color.clear
-                    Button {
-                        art.enabled.toggle()
-                    } label: {
-                        WebIcon(name: .videocam_outline, size: 14)
-                            .foregroundStyle(Theme.text)
-                            .opacity(art.enabled ? 1 : 0.45)
-                            .frame(width: 34, height: 34)
-                            .liquidGlass(Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                    }
-                    .buttonStyle(PlainHit())
-                    .accessibilityLabel("Turn off animated artwork")
-                    .padding(10)
-                }
-                .frame(height: artSize)
-                .transition(.opacity)
-                .gesture(stageDrag)
             } else {
-                NowPlayingArtwork(track: track, size: artSize, color: $wash, cover: motionCover)
+                // (1.17dn) Animated tracks show the SHORT square too,
+                // with the motion inside it (motionActive). The
+                // square carries its own videocam badge.
+                NowPlayingArtwork(track: track, size: artSize, color: $wash, cover: motionCover, motionActive: bigAnimated)
                     .playerArtMorph(namespace: namespace)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
@@ -548,6 +529,7 @@ struct NowPlayingView: View {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .shuffle24, size: 26)
                         .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
                 }
                 .frame(width: 46, height: 46)
@@ -558,6 +540,7 @@ struct NowPlayingView: View {
             Button { player.previous() } label: {
                 WebIcon(name: .play_back, size: 30)
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
@@ -565,6 +548,7 @@ struct NowPlayingView: View {
             Button { player.toggle() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
+                        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
                     WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 34)
                         .foregroundStyle(Color.black)
                 }
@@ -576,6 +560,7 @@ struct NowPlayingView: View {
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 30)
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
@@ -584,6 +569,7 @@ struct NowPlayingView: View {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .repeat24, size: 26)
                         .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                     if player.repeatMode == .one {
                         Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.white).offset(y: 8)
                     } else if player.repeatMode == .all {
@@ -779,10 +765,22 @@ struct QueuePanel: View {
 /// glassEffect view flattens its edge refraction.
 private extension View {
     func npCircle() -> some View {
-        self
-            .liquidGlass(Circle())
-            .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        Group {
+            if Theme.glass {
+                self
+                    .liquidGlass(Circle())
+                    .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+            } else {
+                // (1.17dn) Glass off: NOT solid black (Theme.surface
+                // read as black discs on light art). A translucent
+                // dark fill + hairline reads as a button on light
+                // and dark art alike.
+                self
+                    .background(Circle().fill(Color.black.opacity(0.45)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+            }
+        }
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
 

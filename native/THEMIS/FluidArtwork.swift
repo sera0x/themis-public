@@ -46,7 +46,10 @@ enum FluidArtwork {
         return renderer.image { ctx in
             UIColor.black.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            ctx.cgContext.draw(cg, in: CGRect(x: x, y: y, width: drawW, height: drawH))
+            // Orientation-aware UIImage draw (1.17dn): the raw cgImage
+            // draw flipped the still 180 deg -- the square HeroArtwork
+            // renders the UIImage and is upright, the still must match.
+            image.draw(in: CGRect(x: x, y: y, width: drawW, height: drawH))
         }
     }
 }
