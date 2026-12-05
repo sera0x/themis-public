@@ -281,7 +281,7 @@ struct MiniPlayer: View {
                         .lineLimit(1)
                     Text(player.current?.artist ?? "")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.5))
+                        .foregroundStyle(Color.white.opacity(0.65))
                         .lineLimit(1)
                 }
             }
@@ -315,7 +315,7 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .miniPlayerGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
