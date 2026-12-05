@@ -436,6 +436,17 @@ struct NowPlayingView: View {
             }
             .font(.system(size: 13, design: .monospaced))
             .foregroundStyle(Color.white.opacity(0.58))
+            // A stop after the mid-song retries ran out used to leave
+            // a dead player with no explanation (lastError was never
+            // shown anywhere). Surface it under the times so the
+            // listener knows the song is held, not finished — tapping
+            // play reloads it from the held position.
+            if let error = player.lastError {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
         }
     }
 
