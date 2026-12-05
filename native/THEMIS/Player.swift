@@ -208,6 +208,23 @@ final class Player {
     private var lastAdvancePosition = 0.0
     /// When the player has been waiting for data this long, it is stuck.
     private var stalledSince: Date?
+    /// Mid-song stall recovery (1.17dh): a song that played fine and
+    /// then died partway through must hold its position and retry
+    /// until the audio is back — not be abandoned after one retry.
+    /// `midSongRetryCount` is the attempts spent on THIS track since
+    /// it was last really playing; `midSongStallPosition` is where
+    /// the audio died; `midSongRetrying` means a retry is in flight
+    /// or the song is being watched after one; `midSongBackoffPending`
+    /// means a retry is queued (so the 12s detector cannot queue a
+    /// second one for the same stall). A track gets at most
+    /// `midSongMaxRetries` attempts, alternating the proxy and the
+    /// direct URL, before the player stops on it with a message.
+    private var midSongRetryCount = 0
+    private var midSongStallPosition = 0.0
+    private var midSongRetrying = false
+    private var midSongBackoffPending = false
+    private var midSongStallTask: Task<Void, Never>?
+    private let midSongMaxRetries = 6
 
     /// The stall detector compares the clock with the last position that
     /// moved. That bookkeeping belongs to one song: carrying it over made a
@@ -310,6 +327,17 @@ final class Player {
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasTrack: Bool { current != nil }
+    /// Confirmed audio playback: the player is actually rendering
+    /// sound right now — rate above zero, timeControlStatus .playing,
+    /// and the item ready. timeControlStatus alone is not enough: a
+    /// stalled or failed item can sit in a "playing" state while
+    /// nothing comes out, and the lock screen already gates its rate
+    /// on this same condition (see publishNowPlaying). The progress
+    /// bar and the play/pause state follow this, never the bare flag.
+    private var isConfirmedPlaying: Bool {
+        player.rate > 0 && player.timeControlStatus == .playing
+            && player.currentItem?.status == .readyToPlay
+    }
     var progress: Double {
         guard duration > 1 else { return 0 }
         return min(1, max(0, position / duration))
@@ -745,6 +773,13 @@ final class Player {
         userStopped = true
         resumeAfterInterruption = false
         player.pause()
+        // A user pause stops the mid-song retry loop too: the user
+        // asked for silence, and a queued retry must not start the
+        // song back up on its own.
+        midSongStallTask?.cancel()
+        midSongStallTask = nil
+        midSongRetrying = false
+        midSongBackoffPending = false
         isPlaying = false
         // A pause mid-load must clear the loading flag too, or the
         // button keeps showing pause on a song that is now paused.
@@ -783,13 +818,17 @@ final class Player {
         }
         // A failed item never plays again: tapping play on it is a
         // no-op, which is how the player wedged silent and only a
-        // force-close fixed it. Reload the track (fresh resolve)
-        // instead of playing the dead item.
-        if player.currentItem?.status == .failed {
+        // force-close fixed it. The same goes for a track the player
+        // stopped on after its mid-song retries ran out (lastError
+        // set, item wedged but not .failed): tapping play must reload
+        // the track (fresh resolve) instead of playing the dead item.
+        if player.currentItem?.status == .failed || lastError != nil {
             // The last attempt failed: retry the resolve from scratch,
             // resuming from the paused position instead of 0.
             if position > 1 { pendingResumeAt = max(0, position - 1) }
             retryCount = 0
+            midSongRetryCount = 0
+            midSongRetrying = false
             loadCurrent(autoplay: true)
             return
         }
@@ -889,6 +928,13 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
+        // An explicit skip cancels a queued mid-song retry: the user
+        // has moved on, and a retry firing into the new (or restarted)
+        // track would drag it back to the old dropout point.
+        midSongStallTask?.cancel()
+        midSongStallTask = nil
+        midSongRetrying = false
+        midSongBackoffPending = false
         // Repeat-one must never override an explicit Next: remember the
         // track being skipped from, so a late end notification for it
         // cannot replay it (see advanceAfterEnd).
@@ -951,6 +997,13 @@ final class Player {
     }
 
     func previous() {
+        // As in next(): an explicit navigation cancels a queued
+        // mid-song retry (a Previous restart from 0 must not be
+        // dragged back to the old dropout point by a late retry).
+        midSongStallTask?.cancel()
+        midSongStallTask = nil
+        midSongRetrying = false
+        midSongBackoffPending = false
         // A fade in flight when Previous is tapped must die: the user
         // explicitly navigated, and a crossfade that keeps running
         // finishes by advancing to the NEXT track -- the opposite of
@@ -1016,6 +1069,12 @@ final class Player {
     }
 
     func skip(to track: Track) {
+        // As in next()/previous(): explicit navigation cancels a
+        // queued mid-song retry for the old track.
+        midSongStallTask?.cancel()
+        midSongStallTask = nil
+        midSongRetrying = false
+        midSongBackoffPending = false
         if let t = current, position > 3, position < 30 || position < duration * 0.5 {
             API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
@@ -1313,6 +1372,15 @@ final class Player {
             retryTrackId = track.id
             retryCount = 0
             pendingResumeAt = nil
+            // A new track starts its own stall history: retries
+            // queued for the old track must never fire into this
+            // one, and the old track's attempts do not count here.
+            midSongRetryCount = 0
+            midSongStallPosition = 0
+            midSongRetrying = false
+            midSongBackoffPending = false
+            midSongStallTask?.cancel()
+            midSongStallTask = nil
         }
         lastError = nil
         advancingFor = nil
@@ -2079,14 +2147,33 @@ final class Player {
         }
     }
 
-    /// One retry in place, then stop. A stale session token in a queue that
-    /// was built hours ago fails exactly once, and rebuilding the URL picks
-    /// up the fresh token. After that the player stops with a message — it
-    /// never advances to the next track on its own. Advancing on a failure
-    /// is what made a stalled song jump away while the user was listening;
-    /// a stall is the network, not the song, so the user taps play (same
-    /// song, re-resolves) or next.
+    /// One retry in place, then stop — for a track that never really
+    /// started. A stale session token in a queue that was built hours
+    /// ago fails exactly once, and rebuilding the URL picks up the
+    /// fresh token. After that the player stops with a message — it
+    /// never advances to the next track on its own. Advancing on a
+    /// failure is what made a stalled song jump away while the user
+    /// was listening; a stall is the network, not the song, so the
+    /// user taps play (same song, re-resolves) or next.
+    ///
+    /// A track that was REALLY PLAYING and died mid-song never
+    /// reaches this logic: it routes to retryMidSongStall (below),
+    /// which holds the position and retries in place until the
+    /// audio is back.
     private func handleFailure(_ error: Error?) {
+        // MID-SONG STALL (1.17dh): the track was playing and died
+        // partway through. Hold the position and retry it — do not
+        // spend the single in-place retry and fail fast to next(),
+        // which at the end of a queue ends in pause() on the dead
+        // track (the silent 1:11 the user reported). This runs
+        // before the offline check on purpose: a flapping
+        // reachability reading must not kill a song that was
+        // playing, and the retry loop is bounded (6 attempts), so
+        // a truly dead connection costs little.
+        if position > 5, !userStopped {
+            retryMidSongStall()
+            return
+        }
         // Offline: retrying a dead connection only burns battery and
         // spins the queue through tracks that will all fail the same
         // way. Stop here; the Downloads playlist is the offline answer.
@@ -2139,6 +2226,89 @@ final class Player {
         repeatMode = savedRepeat
     }
 
+    /// Hold the position and retry a song that died mid-play until
+    /// the audio is back (1.17dh). The position is never reset and
+    /// the queue never advances from here: the song was playing, so
+    /// the failure is the stream, not the song. Retries alternate
+    /// the proxy and the direct URL — the proxy URL carries the
+    /// stored session token, and rebuilding it from the same cookie
+    /// can hand back the same dead token, so a stale-token death
+    /// needs the token-free direct URL to escape it. Each attempt
+    /// resumes 1s before the dropout point. After 6 attempts the
+    /// player stops ON the song, holding the dropout position with
+    /// a message; tapping play reloads it (see resume()).
+    ///
+    /// The 20s stuck-track watchdog cannot fight this: it only
+    /// fires while position is still ~0, and a mid-song hold keeps
+    /// the dropout position. Cold-start stalls keep the old
+    /// handleFailure path, which still advances past a genuinely
+    /// unplayable track.
+    private func retryMidSongStall() {
+        guard !userStopped, let track = current, let videoId = track.videoId else { return }
+        guard position > 5 else { return }
+        // One retry already queued: the detector fires every 12s of
+        // frozen clock while a retry is in flight, so without this
+        // the same stall would queue attempt after attempt.
+        guard !midSongBackoffPending else { return }
+        if midSongRetryCount >= midSongMaxRetries {
+            midSongRetrying = false
+            isPlaying = false
+            isLoading = false
+            lastError = "Couldn't keep playing — tap play to try again"
+            publishNowPlaying(reloadWidget: true)
+            return
+        }
+        midSongRetryCount += 1
+        midSongRetrying = true
+        midSongBackoffPending = true
+        midSongStallPosition = position
+        // HOLD: the position stays exactly where the audio died.
+        // The playhead is frozen there anyway; nothing here resets
+        // it, and the retry resumes 1s before it.
+        pendingResumeAt = max(0, position - 1)
+        isPlaying = false
+        isLoading = true
+        publishNowPlaying(reloadWidget: true)
+        let attempt = midSongRetryCount
+        let trackId = track.id
+        // Backoff grows with the attempt so a flapping source is not
+        // hammered: 2s, 5s, then 10s. The detector's patience is 12s,
+        // so the next attempt is always queued before it fires again.
+        let backoff: UInt64 = UInt64([2, 5, 10, 10, 10, 10][min(attempt - 1, 5)]) * 1_000_000_000
+        midSongStallTask?.cancel()
+        midSongStallTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: backoff)
+            guard let self, !Task.isCancelled else { return }
+            self.midSongBackoffPending = false
+            guard !self.userStopped, self.current?.id == trackId else { return }
+            // Even attempts take the direct URL: the proxy just died
+            // with a URL built from the stored session token, and
+            // rebuilding it from the same cookie can hand back the
+            // same dead token. The direct resolve needs no server
+            // token at all. Odd attempts rebuild the proxy (the
+            // token may have refreshed via an API call since, and
+            // the proxy is the reliable path for this phone).
+            if attempt % 2 == 0 {
+                Task { [weak self] in
+                    guard let self else { return }
+                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high") {
+                        guard !self.userStopped, self.current?.id == trackId,
+                              self.midSongRetryCount == attempt, self.midSongRetrying else { return }
+                        self.resetStallClock()
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
+                    } else {
+                        // No direct URL: fall back to a fresh proxy
+                        // item instead of leaving the song held.
+                        guard !self.userStopped, self.current?.id == trackId else { return }
+                        self.loadCurrent(autoplay: true)
+                    }
+                }
+            } else {
+                self.loadCurrent(autoplay: true)
+            }
+        }
+    }
+
     // MARK: - Clock
 
     private func installTimeObserver() {
@@ -2153,7 +2323,22 @@ final class Player {
                 guard let self else { return }
                 self.checkWidgetCommands()
                 let seconds = time.seconds
-                if seconds.isFinite { self.position = max(0, seconds) }
+                // RULE 1 (1.17dh): the duration only moves when audio
+                // is CONFIRMED playing. Adopting the playhead
+                // unconditionally let the bar count while the player
+                // was stalled or failed but still claiming to play.
+                // While unconfirmed the position HOLDS at the last
+                // confirmed value — exactly where the sound stopped.
+                if seconds.isFinite, self.isConfirmedPlaying { self.position = max(0, seconds) }
+                // A retry that worked: the song is really playing
+                // again past the stall point, so this track's stall
+                // history resets and the detector stops watching it
+                // as a retry in flight.
+                if self.midSongRetrying, self.isConfirmedPlaying,
+                   self.position > self.midSongStallPosition + 10 {
+                    self.midSongRetryCount = 0
+                    self.midSongRetrying = false
+                }
                 // The track is really playing: clear the failure streak, so
                 // one genuinely broken song can still be skipped later.
                 if self.position > 5 { self.consecutiveFailures = 0 }
@@ -2169,7 +2354,11 @@ final class Player {
                 // up goes silent while the clock runs. If the player is
                 // waiting for data, or the clock has not moved at all,
                 // for 10s while it claims to be playing, retry the track.
-                if self.isPlaying, !self.userStopped {
+                // Runs while the player is meant to be playing — the
+                // isPlaying flag alone would stop it the moment the
+                // tick flips the flag off on a stall, and a retry in
+                // flight must stay watched until it really plays.
+                if (self.isPlaying || self.midSongRetrying), !self.userStopped {
                     let waiting = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                     if waiting {
                         if self.stalledSince == nil { self.stalledSince = Date() }
@@ -2191,7 +2380,17 @@ final class Player {
                         self.stalledSince = nil
                         self.lastAdvanceAt = Date()
                         self.lastAdvancePosition = self.position
-                        self.handleFailure(nil)
+                        // A stall partway through a song that was
+                        // playing is a hold-and-retry, not a dead
+                        // track: the mid-song path holds the position
+                        // and retries in place. A stall before the
+                        // song ever started keeps the old path, which
+                        // advances past a genuinely unplayable track.
+                        if self.position > 5 {
+                            self.retryMidSongStall()
+                        } else {
+                            self.handleFailure(nil)
+                        }
                     }
                 }
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
@@ -2273,9 +2472,20 @@ final class Player {
                         self.topUpRadio(seed: seed)
                     }
                 }
-                if self.player.timeControlStatus == .playing {
+                // The play state follows CONFIRMED playback, not the
+                // bare timeControlStatus: a stalled or failed item can
+                // report .playing while nothing comes out, and the
+                // button must not show pause for silence. The latch
+                // on the else branch matters: once the player has
+                // genuinely stopped (end of queue, fail-fast stop)
+                // the tick must not resurrect isLoading — only a
+                // stall out of a playing state flips it.
+                if self.isConfirmedPlaying {
                     self.isPlaying = true
                     self.isLoading = false
+                } else if self.isPlaying, !self.userStopped {
+                    self.isPlaying = false
+                    self.isLoading = true
                 }
                 self.tickCounter += 1
                 if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true); self.saveLastPlayed() }
@@ -2305,8 +2515,9 @@ final class Player {
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         // Lock screen rate must follow the real player, not the isPlaying
-        // flag, or it says Playing while stalled / silent.
-        info[MPNowPlayingInfoPropertyPlaybackRate] = (player.rate > 0 && player.timeControlStatus == .playing) ? 1.0 : 0.0
+        // flag, or it says Playing while stalled / silent. Same
+        // confirmed-playing condition as the in-app progress bar.
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isConfirmedPlaying ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
         info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
         // Without these the system can treat the session as something other
