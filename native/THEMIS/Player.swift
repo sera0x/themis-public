@@ -309,6 +309,13 @@ final class Player {
     private var sleepTask: Task<Void, Never>?
 
     private(set) var queue: [Track] = []
+    /// Tracks the user explicitly queued (Add to queue / Play next).
+    /// The radio reseed (reseedRadio) rebuilds everything after the
+    /// current track from the new song's algorithm, and without this
+    /// it wiped those picks the moment the next track started -- the
+    /// song sat in Up Next until the current track ended, then was
+    /// gone. Kept picks survive a reseed, ahead of the fresh radio.
+    private var userQueuedIds: Set<String> = []
     private(set) var index = 0
     private(set) var isPlaying = false
     private(set) var isLoading = false
@@ -554,6 +561,9 @@ final class Player {
         // the old index, which made Shuffle resume the same audio.
         let wanted = current?.id
         queue = playable
+        // A list the user picked replaces the queue outright: any
+        // picks queued into the old queue belonged to it, not this one.
+        userQueuedIds = []
         index = min(max(0, start), playable.count - 1)
         if let wanted, playable[index].id == wanted, player.currentItem != nil {
             resume()
@@ -832,6 +842,17 @@ final class Player {
             loadCurrent(autoplay: true)
             return
         }
+        // The stall detector's clock froze at the pause: while paused
+        // the tick skips its stall block (isPlaying false, userStopped
+        // true), so lastAdvanceAt is still the pre-pause time. Without
+        // a reset, a pause longer than the 12s patience makes the very
+        // first tick after resume read "frozen for 12s" and fire
+        // retryMidSongStall, which re-resolves the track 2s later --
+        // the play -> quiet -> play stutter. A resume is a new
+        // playback epoch: restart the clock here, like loadCurrent
+        // and seek do. (Resetting in pause() would NOT fix it: the
+        // pause itself still accrues after that reset.)
+        resetStallClock()
         userStopped = false
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
@@ -871,6 +892,10 @@ final class Player {
             retryResumeLater()
             return
         }
+        // As in resume(): the stall clock froze while the session was
+        // away, and a stale lastAdvanceAt would fire a false mid-song
+        // retry on the first tick back.
+        resetStallClock()
         player.volume = loudnessFactor
         player.play()
         isPlaying = true
@@ -1031,6 +1056,7 @@ final class Player {
         if let videoId = track.videoId,
            queue.contains(where: { $0.videoId == videoId }) { return }
         queue.append(track)
+        userQueuedIds.insert(track.id)
         publishNowPlaying()
     }
 
@@ -1051,6 +1077,7 @@ final class Player {
         // Already up next: do not stack a second copy behind the current one.
         if queue.indices.contains(index + 1), queue[index + 1].id == track.id { return }
         queue.insert(track, at: min(index + 1, queue.count))
+        userQueuedIds.insert(track.id)
         publishNowPlaying()
     }
 
@@ -1133,7 +1160,12 @@ final class Player {
             fresh.append(track)
         }
         guard !fresh.isEmpty else { return 0 }
-        let at = min(index + 1, queue.count)
+        // A "Play next" pick sits right behind the current track:
+        // radio goes after it, not in front of it, or the pick the
+        // user just made would be pushed behind a fresh block of
+        // radio and would not play next at all.
+        var at = min(index + 1, queue.count)
+        while at < queue.count, userQueuedIds.contains(queue[at].id) { at += 1 }
         queue.insert(contentsOf: fresh, at: at)
         return fresh.count
     }
@@ -1675,11 +1707,25 @@ final class Player {
             }
             guard !fresh.isEmpty else { return }
             let currentId = self.current?.id
-            let upcoming = fresh.filter { $0.id != currentId && !played.contains($0.id) }
-            guard !upcoming.isEmpty else { return }
+            // The user's own picks survive the reseed: keep every
+            // manually queued track that is still upcoming, in place,
+            // ahead of the fresh radio -- and never let the fresh
+            // fetch duplicate one (same song, different upload:
+            // compare on the title+artist words, like enqueueNext).
+            self.userQueuedIds.formIntersection(self.queue.map { $0.id })
+            let kept = self.queue.dropFirst(self.index + 1).filter { self.userQueuedIds.contains($0.id) }
+            let keptIds = Set(kept.map { $0.id })
+            func key(_ track: Track) -> String {
+                let raw = "\(track.title) \(track.artist)".lowercased()
+                return raw.filter { $0.isLetter || $0.isNumber }
+            }
+            let keptKeys = Set(kept.map(key))
+            let upcoming = fresh.filter { $0.id != currentId && !played.contains($0.id) && !keptIds.contains($0.id) && !keptKeys.contains(key($0)) }
+            guard !upcoming.isEmpty || !kept.isEmpty else { return }
             // Keep everything up to and including the track playing now;
-            // what comes after it is the new song's algorithm.
-            self.queue = Array(self.queue.prefix(self.index + 1)) + upcoming
+            // the user's picks stay next, and what comes after them is
+            // the new song's algorithm.
+            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + upcoming
         }
     }
 
@@ -1761,6 +1807,7 @@ final class Player {
     // MARK: - Last played (the mini player keeps the song that was there
     // before the app closed, like the web bar does on reload)
     private static let savedQueueKey = "themis.savedQueue"
+    private static let savedUserQueuedKey = "themis.savedUserQueued"
     private static let savedIndexKey = "themis.savedIndex"
     private static let savedPositionKey = "themis.savedPosition"
     /// The playable proxy URL for the last track, saved with the queue:
@@ -1783,6 +1830,7 @@ final class Player {
         guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
         let d = UserDefaults.standard
         d.set(data, forKey: Self.savedQueueKey)
+        d.set(Array(userQueuedIds), forKey: Self.savedUserQueuedKey)
         d.set(index, forKey: Self.savedIndexKey)
         d.set(position, forKey: Self.savedPositionKey)
         // The playable URL for this track, so a reopened app resumes
@@ -1812,6 +1860,10 @@ final class Player {
               let saved = try? JSONDecoder().decode([Track].self, from: data),
               !saved.isEmpty else { return }
         queue = saved
+        // Picks queued in the last session are picks still: restore
+        // them (intersected with the restored queue) so the first
+        // reseed after relaunch keeps them instead of wiping them.
+        userQueuedIds = Set(UserDefaults.standard.stringArray(forKey: Self.savedUserQueuedKey) ?? []).intersection(saved.map { $0.id })
         index = min(UserDefaults.standard.integer(forKey: Self.savedIndexKey), saved.count - 1)
         let savedPosition = UserDefaults.standard.double(forKey: Self.savedPositionKey)
         // Show the song with its duration at once: the mini player and
@@ -1886,6 +1938,7 @@ final class Player {
     func removeFromQueue(at offsets: IndexSet) {
         let cur = current
         for i in offsets.sorted(by: >) where queue.indices.contains(i) { queue.remove(at: i) }
+        userQueuedIds.formIntersection(queue.map { $0.id })
         if let cur, let found = queue.firstIndex(where: { $0.id == cur.id }) { index = found }
         else if !queue.isEmpty { index = min(index, queue.count - 1) }
         saveLastPlayed()
