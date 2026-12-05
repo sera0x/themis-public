@@ -140,6 +140,32 @@ extension View {
         // tapping). The glass is clear; the system does the prism.
     }
 
+    /// Dimmer glass for the bottom bars only (1.17dp): the mini
+    /// player and the tab bar sit over the black page, and the shared
+    /// liquidGlass white 0.18 fill read as bright frosted grey there
+    /// (10:13 screenshot). The full player uses controlGlass and is
+    /// untouched. Same treatment as liquidGlass with the white body
+    /// halved (0.08), so the bars stay glass but stop glowing over
+    /// black.
+    @ViewBuilder
+    func barGlass<S: Shape>(_ shape: S) -> some View {
+        Group {
+            if #available(iOS 26.0, *), Theme.glass {
+                self
+                    .background(shape.fill(Color.white.opacity(0.08)))
+                    .glassEffect(.clear, in: shape)
+            } else if Theme.glass {
+                self
+                    .background(shape.fill(Color.white.opacity(0.08)))
+                    .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
+            } else {
+                self
+                    .background(shape.fill(Theme.surface))
+                    .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+            }
+        }
+    }
+
     func screenBackground() -> some View {
         background(
             ZStack {

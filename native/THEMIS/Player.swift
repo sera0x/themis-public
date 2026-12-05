@@ -81,7 +81,15 @@ final class Player {
     /// Wi-Fi and Data saver on mobile data (an expensive network).
     var audioQuality: Int {
         get { UserDefaults.standard.integer(forKey: "themis.audioQuality") }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.audioQuality") }
+        set {
+            let old = UserDefaults.standard.integer(forKey: "themis.audioQuality")
+            UserDefaults.standard.set(newValue, forKey: "themis.audioQuality")
+            // (1.17dp) Turning Data saver off must start motion on the
+            // track already playing, not only on the next one.
+            if old != newValue {
+                NotificationCenter.default.post(name: .themisDataSaverChanged, object: nil)
+            }
+        }
     }
 
     /// Audio visualizer (the mod's): the Now Playing background pulses
@@ -184,6 +192,7 @@ final class Player {
     private var widgetCommandTimer: Timer?
     private var backgroundSaveObserver: NSObjectProtocol?
     private var constrainedObserver: NSObjectProtocol?
+    private var dataSaverObserver: NSObjectProtocol?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -425,6 +434,21 @@ final class Player {
                     // isConstrained, both directions.
                     self.loadAnimatedArtwork(for: current)
                 }
+            }
+        }
+        // Data saver flipped while the app is alive: re-run the motion
+        // load for the track playing now (1.17dp). Turning it off did
+        // nothing until the next song; turning it on left the animation
+        // playing. loadAnimatedArtwork re-checks the gates itself, so
+        // one call covers both directions (off -> real motion, on ->
+        // Fluid still).
+        dataSaverObserver = NotificationCenter.default.addObserver(
+            forName: .themisDataSaverChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let current = self.current else { return }
+                self.motionToken += 1
+                self.loadAnimatedArtwork(for: current)
             }
         }
         itemEndObserver = NotificationCenter.default.addObserver(
@@ -2451,7 +2475,22 @@ final class Player {
                 // was stalled or failed but still claiming to play.
                 // While unconfirmed the position HOLDS at the last
                 // confirmed value — exactly where the sound stopped.
-                if seconds.isFinite, self.isConfirmedPlaying { self.position = max(0, seconds) }
+                // (1.17dp) The clock must never run past the displayed
+                // total: the catalogue length is the song's length, and
+                // the file/stream can be longer (a longer upload, a
+                // trailing tail). Coping Mechanism showed 3:44 against
+                // a 2:49 total because this line adopted the raw
+                // playhead with no cap -- the rule was already stated
+                // on catalogueDuration and never enforced here. The
+                // track still advances on the audio's real end (the
+                // end observer / crossfade), so a longer file's tail
+                // plays out with the bar full instead of an impossible
+                // time; the catalogue is never trusted to cut a song
+                // short.
+                if seconds.isFinite, self.isConfirmedPlaying {
+                    let cap = self.duration > 0 ? self.duration : seconds
+                    self.position = max(0, min(seconds, cap))
+                }
                 // A retry that worked: the song is really playing
                 // again past the stall point, so this track's stall
                 // history resets and the detector stops watching it
@@ -2911,18 +2950,36 @@ final class Player {
         // re-streams ~1 MB (p90 ~13 MB) per animated track, and Data
         // saver is the user's "save my data" switch.
         guard !lowDataOn else {
-            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on.")
-            clearStaleAnimatedArtwork()
+            // (1.17dp) Low Data blocks MOTION (the video), not the
+            // static Fluid still: the still is rendered from the cover
+            // already on the phone, so it costs no data and no motion.
+            // Divert to the still instead of returning with nothing.
+            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off; showing the Fluid still instead.")
+            Task { [weak self] in
+                guard let self else { return }
+                await self.setFluidStill(for: track, token: token)
+            }
             return
         }
         guard !systemLowData else {
-            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
-            clearStaleAnimatedArtwork()
+            // (1.17dp) Same divert as lowDataOn above: the gate stops
+            // the video, the Fluid still still shows.
+            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off; showing the Fluid still instead.")
+            Task { [weak self] in
+                guard let self else { return }
+                await self.setFluidStill(for: track, token: token)
+            }
             return
         }
         guard !isDataSaver else {
-            AnimatedArtDiag.note("Data saver is on (Settings → Audio quality) — motion stays off while it is on.")
-            clearStaleAnimatedArtwork()
+            // (1.17dp) Same divert: Data saver stops the video, the
+            // Fluid still still shows -- the lock screen keeps its
+            // full-screen art while saving data.
+            AnimatedArtDiag.note("Data saver is on (Settings → Audio quality) — motion stays off; showing the Fluid still instead.")
+            Task { [weak self] in
+                guard let self else { return }
+                await self.setFluidStill(for: track, token: token)
+            }
             return
         }
         // (1.17dj) Reduce Motion was a gate the diag never named:
@@ -3102,12 +3159,38 @@ final class Player {
             return
         }
         // The Fluid still IS this track's art now: lock screen (via
-        // lastArtwork) and in-app stage art. The animated keys stay
-        // cleared -- the system shows the still, never motion, for
-        // this track. (1.17do) Restored 1.17dm: no in-app full-screen
-        // background; the still is the track's art, not a backdrop.
+        // lastArtwork) and in-app stage art. (1.17do) Restored 1.17dm:
+        // no in-app full-screen background; the still is the track's
+        // art, not a backdrop. (1.17dp) The animated keys below now
+        // carry the still itself (one-frame video), so the lock screen
+        // shows it full-screen; nothing moves.
         clearStaleAnimatedArtwork()
         lastArtwork = still
+        // (1.17dp) Full-screen Fluid still: the lock screen goes
+        // full-screen only through the 3:4 animated-artwork key, so the
+        // still is ALSO offered there as a one-frame video -- the same
+        // still image, no motion. Stored in Application Support, never
+        // purged (Dec 2 broke because Caches/fluid-art/ was cleared).
+        // The in-app stage still shows the static still above; nothing
+        // moves anywhere. A real animated cover always replaces these
+        // keys when its load finishes (loadAnimatedArtwork clears them
+        // first), and the 2s tick re-applies them like the real ones.
+        if let tallStill = FluidArtwork.still(for: cover, aspect: 0.75) {
+            async let squareVideo = FluidStillVideo.url(for: still, key: "fluid-square-\(track.id)")
+            async let tallVideo = FluidStillVideo.url(for: tallStill, key: "fluid-tall-\(track.id)")
+            let squareURL = await squareVideo
+            let tallURL = await tallVideo
+            guard token == motionToken, current?.id == track.id else { return }
+            lastAnimatedSquare = squareURL.map {
+                AnimatedArtDiag.make(id: "fluid-\(track.id)", tall: false, preview: still, url: $0)
+            }
+            lastAnimatedTall = tallURL.map {
+                AnimatedArtDiag.make(id: "fluid-\(track.id)|tall", tall: true, preview: tallStill, url: $0)
+            }
+            if lastAnimatedTall != nil {
+                AnimatedArtDiag.note("Fluid still full-screen on the lock screen (no animated cover).")
+            }
+        }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         if let item = lastArtworkItem {
             info[MPMediaItemPropertyArtwork] = item
@@ -3322,7 +3405,7 @@ final class AnimatedArtworkCache: @unchecked Sendable {
     /// download, an HEVC stream-copy the server cached as a last resort
     /// when its re-encode failed under load -- is not a video the lock
     /// screen can play, and must be re-downloaded, never reused.
-    private static func playableVideo(_ url: URL) async -> Bool {
+    static func playableVideo(_ url: URL) async -> Bool {
         let asset = AVURLAsset(url: url)
         guard let tracks = try? await asset.load(.tracks) else { return false }
         guard let duration = try? await asset.load(.duration), duration.seconds > 0 else { return false }

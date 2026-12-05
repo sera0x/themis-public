@@ -226,6 +226,12 @@ struct NowPlayingArtwork: View {
             }
         }
         .frame(width: size, height: size)
+        // (1.17dp) The frame is 312pt, exactly the 1.17dh size -- but
+        // the motion layer was never clipped to the rounded rect, so
+        // on animated tracks (RKS) its square corners stuck out past
+        // the still beneath and the art read as bigger than the
+        // square. Same corner radius as the still.
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
     }
 }

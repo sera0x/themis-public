@@ -5,6 +5,9 @@ import Network
 /// changes, so Player can stop animated art at once without a restart.
 extension Notification.Name {
     static let themisLowDataModeChanged = Notification.Name("themis.lowDataModeChanged")
+    /// Posted when the Audio quality setting changes, so Player can
+    /// re-run the motion load on the track already playing (1.17dp).
+    static let themisDataSaverChanged = Notification.Name("themis.dataSaverChanged")
 }
 
 /// Reachability, so the app can stop retrying a dead connection and

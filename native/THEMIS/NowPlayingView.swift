@@ -58,6 +58,7 @@ struct NowPlayingView: View {
         if !art.enabled { return "Moving covers is off — tap the camera badge on the art to turn it back on." }
         if player.lowDataOn { return "Low Data Mode is on (THEMIS Settings → Playback) — motion stays off while it is on." }
         if connectivity.isConstrained { return "iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on." }
+        if player.isDataSaver { return "Data saver is on (Settings → Audio quality) — motion stays off while it is on. Turn it off to see the animation." }
         if UIAccessibility.isReduceMotionEnabled { return "Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on." }
         return nil
     }
