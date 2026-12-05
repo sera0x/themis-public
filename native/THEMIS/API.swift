@@ -133,13 +133,20 @@ final class API: @unchecked Sendable {
         return components?.url
     }
 
-    nonisolated static func motionArtURL(artist: String, album: String) -> URL? {
+    nonisolated static func motionArtURL(artist: String, album: String, title: String = "") -> URL? {
         var components = URLComponents(url: base.appendingPathComponent("motion-art"),
                                        resolvingAgainstBaseURL: false)
-        components?.queryItems = [
+        var items = [
             URLQueryItem(name: "artist", value: artist),
             URLQueryItem(name: "album", value: album),
         ]
+        // The server resolves the album from the title when the track
+        // has none (downloads, radio rows, null-album DB rows), so the
+        // track's real animated cover is found either way.
+        if !title.isEmpty {
+            items.append(URLQueryItem(name: "title", value: title))
+        }
+        components?.queryItems = items
         return components?.url
     }
 

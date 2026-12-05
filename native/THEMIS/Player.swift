@@ -2496,7 +2496,7 @@ final class Player {
             if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
             return
         }
-        guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "") else {
+        guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             clearStaleAnimatedArtwork()
             return
         }
