@@ -26,6 +26,9 @@ final class AnimatedArt {
 struct MotionCover: Equatable {
     let hls: URL
     let poster: URL?
+    /// The server-converted mp4 for the same asset, for MotionVideo to
+    /// fall back to if this phone will not play the raw HLS.
+    let mp4: URL?
 }
 
 /// Release-level cache. `/motion-art` is a per-artist lookup on the server, and
@@ -36,12 +39,13 @@ actor MotionCache {
     private var covers: [String: MotionCover] = [:]
 
     func cover(for track: Track) async -> MotionCover? {
-        // Do not require an album: tracks without one never animated before.
+        // Do not require an album: the server resolves it from the
+        // track title when the track has none (see /motion-art).
         // Use a track-specific key so same-album tracks do not share art.
         let album = track.album ?? ""
         let key = track.videoId ?? "\(track.artist)|\(album)|\(track.title)"
         if let hit = covers[key] { return hit }
-        guard let apiURL = API.motionArtURL(artist: track.artist, album: album) else {
+        guard let apiURL = API.motionArtURL(artist: track.artist, album: album, title: track.title) else {
             return nil
         }
         // Retry a failed fetch: a cold server scrape (Apple lookup)
@@ -60,7 +64,10 @@ actor MotionCache {
                 let poster = payload.square?.poster
                     .flatMap { API.artURL(src: $0.absoluteString, size: 1280) }
                     ?? asset?.poster
-                let cover = MotionCover(hls: hls, poster: poster)
+                // The mp4 for the asset actually picked: square's mp4
+                // when the square asset was picked, else the tall one.
+                let mp4 = payload.square != nil ? payload.mp4 : payload.mp4_tall
+                let cover = MotionCover(hls: hls, poster: poster, mp4: mp4)
                 covers[key] = cover
                 return cover
             }
@@ -76,15 +83,16 @@ actor MotionCache {
 /// without letterboxing.
 struct MotionVideo: UIViewRepresentable {
     let url: URL
+    let fallback: URL?
 
     func makeUIView(context: Context) -> MotionLayerView {
         let view = MotionLayerView()
-        view.play(url)
+        view.play(url, fallback: fallback)
         return view
     }
 
     func updateUIView(_ uiView: MotionLayerView, context: Context) {
-        uiView.play(url)
+        uiView.play(url, fallback: fallback)
     }
 
     static func dismantleUIView(_ uiView: MotionLayerView, coordinator: ()) {
@@ -96,16 +104,25 @@ struct MotionVideo: UIViewRepresentable {
 
         private var player: AVPlayer?
         private var loadedURL: URL?
+        private var fallbackURL: URL?
+        private var failedURL: URL?
         private var endObserver: NSObjectProtocol?
+        private var failObserver: NSObjectProtocol?
 
-        func play(_ url: URL) {
-            guard loadedURL != url else {
+        func play(_ url: URL, fallback: URL? = nil) {
+            // A URL that already failed on this view goes straight to
+            // its fallback: without this, a later SwiftUI update would
+            // restart the broken stream and loop forever.
+            let target = (url == failedURL && fallback != nil && fallback != url) ? fallback! : url
+            let targetFallback = target == url ? fallback : nil
+            guard loadedURL != target else {
                 player?.play()
                 return
             }
             stop()
-            loadedURL = url
-            let item = AVPlayerItem(url: url)
+            loadedURL = target
+            fallbackURL = targetFallback
+            let item = AVPlayerItem(url: target)
             let player = AVPlayer(playerItem: item)
             player.isMuted = true
             player.actionAtItemEnd = .none
@@ -119,6 +136,18 @@ struct MotionVideo: UIViewRepresentable {
                 player?.seek(to: .zero)
                 player?.play()
             }
+            // The raw Apple HLS is a standard stream and normally plays,
+            // but if this phone will not play it, the server-converted
+            // mp4 for the same release plays instead of a frozen frame.
+            failObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.failedURL = self.loadedURL
+                if let fallback = self.fallbackURL {
+                    self.play(fallback)
+                }
+            }
             player.play()
         }
 
@@ -127,14 +156,20 @@ struct MotionVideo: UIViewRepresentable {
                 NotificationCenter.default.removeObserver(endObserver)
                 self.endObserver = nil
             }
+            if let failObserver {
+                NotificationCenter.default.removeObserver(failObserver)
+                self.failObserver = nil
+            }
             player?.pause()
             player = nil
             (layer as? AVPlayerLayer)?.player = nil
             loadedURL = nil
+            fallbackURL = nil
         }
 
         deinit {
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+            if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
         }
     }
 }
@@ -203,7 +238,7 @@ struct AnimatedArtBackground: View {
             Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .blur(radius: 60)
-            MotionVideo(url: cover.hls)
+            MotionVideo(url: cover.hls, fallback: cover.mp4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Legibility scrim: dark at the top (back button) and the
             // bottom (titles, controls), clear in the middle so the
