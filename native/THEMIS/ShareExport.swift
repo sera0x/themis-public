@@ -865,6 +865,7 @@ struct LyricsPickerView: View {
                 Text("Tap to select — up to 4 lines fit the card. \(data.track.title) · \(data.track.artist)")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                 ScrollView {
@@ -936,6 +937,11 @@ struct LyricsPickerView: View {
                 }
             }
         }
+        // (1.17do) Same finite width cap as the queue and "..."
+        // sheets: the picker is a custom overlay, so the system does
+        // not cap its width and long titles stretched it past the
+        // screen.
+        .frame(maxWidth: UIScreen.main.bounds.width)
     }
 }
 
@@ -1054,6 +1060,7 @@ struct SharePreviewView: View {
                         .padding(.top, 6)
                         .padding(.bottom, 8)
                 }
+                .frame(maxWidth: UIScreen.main.bounds.width - 24)
                 .background(Theme.bg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)

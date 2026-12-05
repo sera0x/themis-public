@@ -216,8 +216,7 @@ struct NowPlayingArtwork: View {
                                 .foregroundStyle(Theme.text)
                                 .opacity(art.enabled ? 1 : 0.45)
                                 .frame(width: 34, height: 34)
-                                .liquidGlass(Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                .controlGlass(Circle())
                         }
                         .buttonStyle(PlainHit())
                         .accessibilityLabel(art.enabled ? "Turn off animated artwork" : "Turn on animated artwork")

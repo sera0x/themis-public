@@ -42,13 +42,12 @@ struct ArtworkWash: View {
             colors: [
                 (color ?? Theme.surface).opacity(0.42),
                 (color ?? Theme.surface).opacity(0.16),
-                // (1.17dj) Not opaque at the bottom: the wash ended
-                // in solid black, so the blurred cover behind it was
-                // hidden exactly where the transport dock sits -- the
-                // glass had a flat black backdrop and read as a grey
-                // bar. At 0.55 the blurred cover shows through and
-                // the glass has something varied to refract.
-                Theme.bg.opacity(0.55),
+                // (1.17do) Restored 1.17dh: opaque at the bottom. The
+                // dj 0.55 stop existed to let the blurred cover show
+                // through where the transport dock sat -- both the
+                // blurred backdrop and the dock are gone now, so the
+                // wash fades into the background as it did before.
+                Theme.bg,
             ],
             startPoint: .top,
             endPoint: .bottom

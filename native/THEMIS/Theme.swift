@@ -75,6 +75,29 @@ func hideKeyboard() {
 
 extension View {
 
+    /// One shared treatment for every control disc/pill (top buttons,
+    /// 1x pill, videocam badge) -- the 1.17do glass fix. The old
+    /// liquidGlass is a fixed white 0.18 fill under clear glass, so on
+    /// light art the disc went near-white with a white glyph on top.
+    /// controlGlass puts a translucent dark fill underneath instead,
+    /// so the glyph reads on light AND dark art; the clear-glass layer
+    /// still applies when Glass is ON, so it reads as glass, not as a
+    /// solid disc.
+    @ViewBuilder
+    func controlGlass<S: Shape>(_ shape: S) -> some View {
+        Group {
+            if #available(iOS 26.0, *), Theme.glass {
+                self
+                    .background(shape.fill(Color.black.opacity(0.45)))
+                    .glassEffect(.clear, in: shape)
+            } else {
+                self
+                    .background(shape.fill(Color.black.opacity(0.45)))
+            }
+        }
+        .overlay(shape.stroke(Color.white.opacity(0.25), lineWidth: 1))
+    }
+
     /// Real iOS 26 Liquid Glass. The old "glass mode" was just a dark
     /// translucent fill on a dark background, which is why it looked
     /// identical to classic — no refraction, no specular edge, only a

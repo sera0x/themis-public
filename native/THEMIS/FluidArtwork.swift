@@ -9,16 +9,16 @@ import UIKit
 /// tracks without a real cover, so only the mid-breath frame is rendered
 /// now, once per track, in memory only.
 ///
-/// The still is the cover drawn to fill a tall (3:4) frame, centred, at
-/// the old loop's mid-breath zoom: the frame the lock screen shows
-/// full-screen, and the in-app full-screen background for tracks without
-/// a real cover. One CoreGraphics draw of an already-downloaded cover, so
-/// there is nothing to cache on disk and nothing to re-render.
+/// The still is the cover drawn to fill a square (1:1) frame, centred,
+/// at the old loop's mid-breath zoom: the frame the lock screen shows,
+/// and the in-app stage art for tracks without a real cover. One
+/// CoreGraphics draw of an already-downloaded cover, so there is
+/// nothing to cache on disk and nothing to re-render.
 enum FluidArtwork {
     /// One still Fluid frame for this cover, or nil when it cannot be
-    /// built. `aspect` is width/height (0.75 tall 3:4 for the lock
-    /// screen; 1.0 square).
-    static func still(for image: UIImage, aspect: CGFloat = 0.75) -> UIImage? {
+    /// built. `aspect` is width/height (1.0 square, the pre-1.17dg
+    /// sizing; 0.75 tall 3:4 for the lock screen).
+    static func still(for image: UIImage, aspect: CGFloat = 1.0) -> UIImage? {
         let longSide: CGFloat = 1080
         let width = aspect >= 1 ? Int(longSide) : Int(longSide * aspect)
         let height = aspect >= 1 ? Int(longSide / aspect) : Int(longSide)

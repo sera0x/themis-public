@@ -269,6 +269,11 @@ final class Player {
     /// then froze the last snapshot. Only a real change reloads it.
     private var lastWidgetTrackId: String?
     private var lastWidgetIsPlaying = false
+    /// Track id whose cover art was last uploaded to /nowplaying. The
+    /// 2s tick reports position every time, but the ~239 KB base64
+    /// cover is only (re-)sent when the track changes. (1.17do: the
+    /// every-2s full-art upload was ~4.5 MB/min -- the 4.32 GB leak.)
+    private var lastReportedArtworkTrackId: String?
     /// Last static artwork, re-applied on every publish so a later publish
     /// can never lose the lock-screen cover.
     /// The MPMediaItemArtwork built ONCE per image (in didSet), reused by
@@ -297,13 +302,6 @@ final class Player {
     /// the iOS 26-only type needs no availability on the property.
     private var lastAnimatedSquare: Any?
     private var lastAnimatedTall: Any?
-    /// The static Fluid still for the current track (1.17dm): one 3:4
-    /// image rendered from the cover when Apple has no animated cover
-    /// for this release. The in-app full-screen background for such
-    /// tracks (NowPlayingView); the same image is the lock-screen art
-    /// via lastArtwork. Nil for tracks with a real cover, cleared on
-    /// track change in loadCurrent. A still, never motion.
-    var fluidArtwork: UIImage?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
@@ -418,6 +416,14 @@ final class Player {
                     self.motionToken += 1
                     AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
                     if #available(iOS 26.0, *) { self.clearStaleAnimatedArtwork() }
+                } else if !self.lowDataOn, let current = self.current {
+                    // (1.17do) Low Data just turned off: re-run the
+                    // motion load for the track playing now. The old
+                    // code only ever loaded on track change, so
+                    // flipping the switch did nothing until the next
+                    // song. The notification fires on any change of
+                    // isConstrained, both directions.
+                    self.loadAnimatedArtwork(for: current)
                 }
             }
         }
@@ -1400,7 +1406,6 @@ final class Player {
         // under the new title while the new cover loads on 3G. The new
         // cover replaces it when loadArtwork finishes.
         lastArtwork = nil
-        fluidArtwork = nil
         if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
         guard let track = current else { return }
         guard let videoId = track.videoId else {
@@ -1674,8 +1679,9 @@ final class Player {
                 // URL is ready at once, so beginCrossfade finds a
                 // pre-buffered item (prebufferedVid == vid) and starts it
                 // with no 4s wait. The resolve below still runs in the
-                // background and swaps the item for the direct URL when
-                // it lands. Installing the item starts the download, so
+                // background and stores the direct URL for later use;
+                // the buffered proxy item stays in place. Installing
+                // the item starts the download, so
                 // this stays gated on Low Data / data saver like the
                 // audio buffering it is.
                 if prebufferedVid != nid, !isCrossfading,
@@ -1689,16 +1695,14 @@ final class Player {
                 Task {
                     if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                        if !self.isCrossfading,
-                           self.index + 1 < self.queue.count,
-                           self.queue[self.index + 1].videoId == nid {
-                            let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
-                            self.idlePlayer.volume = 0
-                            let warmItem = AVPlayerItem(asset: asset)
-                            self.idlePlayer.replaceCurrentItem(with: warmItem)
-                            AudioTap.attach(to: warmItem, on: self.idlePlayer)
-                            self.prebufferedVid = nid
-                        }
+                        // (1.17do) Do NOT swap the idle item to the
+                        // direct URL: the proxy item is already
+                        // buffering, and replacing it discards those
+                        // bytes and downloads the track a second time
+                        // from Google. The direct URL stays in
+                        // prefetchedURLs for loadCurrent /
+                        // beginCrossfade to use if the proxy item fails;
+                        // beginCrossfade reuses the buffered proxy item.
                     }
                 }
             }
@@ -2705,6 +2709,10 @@ final class Player {
     private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
                                           position: Double, duration: Double) {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
+        // Art goes up once per track. Position-only heartbeats keep the
+        // widget's progress live for ~0.3 KB instead of ~239 KB.
+        let sendArt = track.id != lastReportedArtworkTrackId
+        if sendArt { lastReportedArtworkTrackId = track.id }
         // Serve the widget art through the THEMIS server, not
         // YouTube's CDN: the widget extension reaches the server
         // reliably (the now-playing fetch works) but the raw CDN
@@ -2731,13 +2739,14 @@ final class Player {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.timeoutInterval = 8
             var artB64: String?
-            if let img = embeddedArt, let data = img.jpegData(compressionQuality: 0.7) {
+            // Only on a track change. The else-if branch is deleted,
+            // not kept: it re-downloaded the cover through
+            // URLSession.shared (bypassing ImageStore) on every 2s
+            // tick while lastArtwork was nil. If the art is not in
+            // hand yet, the heartbeat carries the artwork URL and the
+            // next track-change post carries the bytes.
+            if sendArt, let img = embeddedArt, let data = img.jpegData(compressionQuality: 0.7) {
                 artB64 = data.base64EncodedString()
-            } else if let artURL = URL(string: art ?? ""),
-                      let (data, _) = try? await URLSession.shared.data(from: artURL),
-                      let img = UIImage(data: data),
-                      let jpeg = img.jpegData(compressionQuality: 0.7) {
-                artB64 = jpeg.base64EncodedString()
             }
             let body: [String: Any] = [
                 "device_id": deviceId,
@@ -2895,23 +2904,25 @@ final class Player {
             clearStaleAnimatedArtwork()
             return
         }
-        // (1.17dn) Low Data blocks MOTION (the video), not the static
-        // Fluid still: the still is rendered from the cover already on
-        // the phone, so it costs no data and no motion. A track with no
-        // real cover still gets its Fluid still with Low Data on; a
-        // track with a real cover just stays static (the motion fetch
-        // is skipped). The old code returned here without the still, so
-        // with Low Data on no Fluid ever showed even though the still
-        // is data-free -- the 1.17dm "no Fluid" report.
-        if lowDataOn || systemLowData {
-            AnimatedArtDiag.note(lowDataOn
-                ? "Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on."
-                : "iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
+        // (1.17dm, 1.17do) Low Data blocks MOTION (the video), not the
+        // static Fluid still: the still is rendered from the cover
+        // already on the phone, so it costs no data and no motion.
+        // (1.17do) Data saver blocks motion too: the in-app HLS
+        // re-streams ~1 MB (p90 ~13 MB) per animated track, and Data
+        // saver is the user's "save my data" switch.
+        guard !lowDataOn else {
+            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off while it is on.")
             clearStaleAnimatedArtwork()
-            Task { [weak self] in
-                guard let self, token == self.motionToken, self.current?.id == track.id else { return }
-                await self.setFluidStill(for: track, token: token)
-            }
+            return
+        }
+        guard !systemLowData else {
+            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
+            clearStaleAnimatedArtwork()
+            return
+        }
+        guard !isDataSaver else {
+            AnimatedArtDiag.note("Data saver is on (Settings → Audio quality) — motion stays off while it is on.")
+            clearStaleAnimatedArtwork()
             return
         }
         // (1.17dj) Reduce Motion was a gate the diag never named:
@@ -2950,19 +2961,13 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
             guard let payload else {
-                // Still unreachable after retries. The 1.17dm rule was
-                // "a failed fetch is not no-cover, show static only" --
-                // but the Fluid still IS static (the track's own cover,
-                // no motion), so showing it when the motion lookup fails
-                // is not fake motion standing in for a real cover; it is
-                // the track's own art, sharp and full-screen, instead of
-                // the blurred cover. A real cover that loads later still
-                // wins (bigAnimated), and the still is cleared on track
-                // change. (1.17dn: the old rule left no-cover tracks with
-                // no Fluid at all whenever the lookup failed.)
+                // Still unreachable after retries. (1.17do) Restored
+                // the 1.17dm rule: a failed fetch is NOT "no animated
+                // cover", so it must not fall back to the Fluid still.
+                // A real cover that loads later still wins.
                 if let self, token == self.motionToken, self.current?.id == track.id {
                     AnimatedArtDiag.note("Could not reach the server for animated art.")
-                    await self.setFluidStill(for: track, token: token)
+                    self.clearStaleAnimatedArtwork()
                 }
                 return
             }
@@ -3075,13 +3080,13 @@ final class Player {
         }
     }
 
-    /// Fluid still for a track with no real animated cover (1.17dm): one
-    /// 3:4 still rendered from the static cover, used as this track's art
-    /// -- the lock-screen art (full-screen still) and the in-app
-    /// background (fluidArtwork). STATIC ONLY: no animated keys are set
-    /// here, so the system shows the still and nothing moves. Called only
-    /// on a definitive "no animated cover", never on a failed fetch (a
-    /// failed fetch must not stand in for a real cover).
+    /// Fluid still for a track with no real animated cover (1.17dm,
+    /// 1.17do): one SQUARE still rendered from the static cover, used
+    /// as this track's art -- the lock-screen art and the in-app stage
+    /// art (via lastArtwork). STATIC ONLY: no animated keys are set
+    /// here, so the system shows the still and nothing moves. Called
+    /// only on a definitive "no animated cover", never on a failed
+    /// fetch (a failed fetch must not stand in for a real cover).
     @available(iOS 26.0, *)
     private func setFluidStill(for track: Track, token: Int) async {
         guard token == motionToken, current?.id == track.id else { return }
@@ -3097,12 +3102,12 @@ final class Player {
             return
         }
         // The Fluid still IS this track's art now: lock screen (via
-        // lastArtwork, full-screen still) and in-app background (via
-        // fluidArtwork). The animated keys stay cleared -- the system
-        // shows the still, never motion, for this track.
+        // lastArtwork) and in-app stage art. The animated keys stay
+        // cleared -- the system shows the still, never motion, for
+        // this track. (1.17do) Restored 1.17dm: no in-app full-screen
+        // background; the still is the track's art, not a backdrop.
         clearStaleAnimatedArtwork()
         lastArtwork = still
-        fluidArtwork = still
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         if let item = lastArtworkItem {
             info[MPMediaItemPropertyArtwork] = item
@@ -3265,6 +3270,19 @@ final class AnimatedArtworkCache: @unchecked Sendable {
 
     /// Download a server-converted mp4 straight into the cache. No export
     /// step: the file is already what the lock screen wants.
+    /// Lockscreen mp4s must survive a slow first-hit conversion + 3G
+    /// transfer: URLSession.shared caps an idle request at 60s, and the
+    /// Caddy log shows the phone aborting /motion-art.mp4 at 58-61s with
+    /// 0 bytes while the server was still converting. A dedicated
+    /// session with a 600s idle timeout gives a first-hit convert
+    /// (up to ~300s) room to finish.
+    private static let downloadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 600
+        config.timeoutIntervalForResource = 3600
+        return URLSession(configuration: config)
+    }()
+
     func download(for key: String, mp4: URL) async -> URL? {
         let name = Self.filename(key)
         let destination = directory.appendingPathComponent(name)
@@ -3279,7 +3297,7 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         // file forever, and the system then silently showed the still.
         try? FileManager.default.removeItem(at: destination)
         do {
-            let (tmpURL, response) = try await URLSession.shared.download(from: mp4)
+            let (tmpURL, response) = try await Self.downloadSession.download(from: mp4)
             // The response used to be ignored: a 401/502 body was moved
             // into place as the "video" when it happened to be >= 1024
             // bytes. Only a 200 is a video.

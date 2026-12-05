@@ -43,17 +43,10 @@ struct NowPlayingView: View {
     private var bigAnimated: Bool {
         motionCover != nil && art.enabled
             && !player.lowDataOn && !connectivity.isConstrained
+            && !player.isDataSaver
             && !UIAccessibility.isReduceMotionEnabled
     }
 
-    /// Static Fluid still as the full-screen background (1.17dm): only
-    /// when the track has no real animated cover and Player rendered
-    /// the still. The real cover (bigAnimated) always wins; a cover
-    /// still loading (motionCover nil, no still yet) keeps the blurred
-    /// cover behind the wash.
-    private var showFluidBackground: Bool {
-        !bigAnimated && motionCover == nil && player.fluidArtwork != nil
-    }
 
     /// Why motion is off when a real cover exists (1.17dj): the
     /// videocam badge proves the cover was fetched, so a static
@@ -77,43 +70,12 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            // (1.17dn) Animated art is SHORT in-app: the motion plays
-            // inside the square (NowPlayingArtwork), never full-bleed
-            // behind the controls. Full-screen animated is lockscreen
-            // only. So no AnimatedArtBackground branch here any more.
-            if showFluidBackground, let fluid = player.fluidArtwork {
-                // Static Fluid still, full-screen: the Fluid look with
-                // no motion. Sharp, not blurred -- the still IS the art.
-                // The wash below stays, for the legibility scrim.
-                Image(uiImage: fluid)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea()
-                    .clipped()
-            }
-            // (1.17dn) "Follow artwork colours" off means a neutral
-            // background: no blurred cover and no colour wash. The
-            // setting was a dead toggle -- nothing read it -- so the
-            // player stayed blue from the cover even with it off.
-            if !showFluidBackground && player.followArtworkColors {
-                // Blurred cover filling the screen behind the wash. The
-                // wash alone is one flat colour fading into black, and
-                // clear glass has nothing to refract over a flat
-                // gradient -- that is why the glass circles read as plain
-                // discs here while the tab bar (over scrolling art)
-                // reads as glass. The blurred cover gives the glass
-                // texture to bend and the background depth; the wash
-                // stays on top, so the artwork-colour accent is
-                // unchanged. The animated case needs none of this: the
-                // video is already the textured background. Same call
-                // (640, blur 60) -- the blurred-cover backdrop.
-                Artwork(url: track?.artURL(size: 640), fallbacks: track?.artFallbacks ?? [])
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .blur(radius: 60)
-                    .scaleEffect(1.3)
-                    .ignoresSafeArea()
-            }
+            // (1.17do) Restored 1.17dh: the background is the wash
+            // only. No full-screen Fluid still behind the stage (dm),
+            // no blurred-cover backdrop (di) -- both were added after
+            // dh without a user complaint behind them. The Fluid
+            // branch was also the Follow-colours leak: it showed the
+            // cover-tinted still full-screen even with the setting off.
             ArtworkWash(color: player.followArtworkColors ? wash : nil)
             VStack(spacing: 0) {
                 topBar
@@ -194,9 +156,9 @@ struct NowPlayingView: View {
                         } label: {
                             Text("\(String(format: "%g", player.playbackRate))x")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
-                                .liquidGlass(Capsule())
+                                .controlGlass(Capsule())
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainHit())
@@ -210,7 +172,8 @@ struct NowPlayingView: View {
                             Task { await library.toggleLike(track) }
                         } label: {
                             WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 22)
-                                .foregroundStyle(library.isLiked(track) ? .white : Color.white.opacity(0.55))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
                                 .frame(width: 44, height: 44)
                                 // Full player only: spin + splash as the
                                 // heart fills. Mini player and rows keep
@@ -406,12 +369,10 @@ struct NowPlayingView: View {
     }
 
     // Web .np-art: width min(78vw, 312px).
-    // Full-screen art (1.17dj): the 312pt cap left a ~165pt dead gap
-    // between the art and the scrubber, so the player read as empty
-    // and unfinished. The art now fills the stage width (the full
-    // content width inside the 24pt margins), so the player looks
-    // full whether or not the motion video is playing.
-    private var artSize: CGFloat { min(UIScreen.main.bounds.width - 48, 380) }
+    // (1.17do) Restored 1.17dh. The dj full-width art (366pt on
+    // iPhone 11) is the +54pt that made the square taller than the
+    // older builds.
+    private var artSize: CGFloat { min(UIScreen.main.bounds.width * 0.78, 312) }
 
     /// Swipe the stage: left next, right previous, down close.
     private var stageDrag: some Gesture {
@@ -529,7 +490,7 @@ struct NowPlayingView: View {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .shuffle24, size: 26)
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                        .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
                 }
                 .frame(width: 46, height: 46)
@@ -540,7 +501,7 @@ struct NowPlayingView: View {
             Button { player.previous() } label: {
                 WebIcon(name: .play_back, size: 30)
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
@@ -560,7 +521,7 @@ struct NowPlayingView: View {
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 30)
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
@@ -569,7 +530,7 @@ struct NowPlayingView: View {
                 ZStack(alignment: .bottom) {
                     WebIcon(name: .repeat24, size: 26)
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                        .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.repeatMode == .one {
                         Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.white).offset(y: 8)
                     } else if player.repeatMode == .all {
@@ -758,29 +719,19 @@ struct QueuePanel: View {
     }
 }
 
-/// Web .np-icon: 40px Liquid Glass circle. The glass itself comes from
-/// the shared liquidGlass; the shadow lifts it off the wash the way the
-/// tab bar pill's shadow does. No clipShape: the fill and the glass
-/// effect are already constrained to the Circle, and clipping a
-/// glassEffect view flattens its edge refraction.
+/// Web .np-icon: 40px control circle. The disc comes from the shared
+/// controlGlass (Theme.swift) -- one treatment for every glass icon,
+/// readable on light and dark art in both Glass states. No clipShape:
+/// the fill and the glass effect are already constrained to the Circle,
+/// and clipping a glassEffect view flattens its edge refraction.
 private extension View {
     func npCircle() -> some View {
-        Group {
-            if Theme.glass {
-                self
-                    .liquidGlass(Circle())
-                    .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
-            } else {
-                // (1.17dn) Glass off: NOT solid black (Theme.surface
-                // read as black discs on light art). A translucent
-                // dark fill + hairline reads as a button on light
-                // and dark art alike.
-                self
-                    .background(Circle().fill(Color.black.opacity(0.45)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
-            }
-        }
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        // (1.17do) The old branch split (liquidGlass when ON,
+        // translucent black when OFF) is what left the ON discs
+        // near-white and unreadable on light art.
+        self
+            .controlGlass(Circle())
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
 
