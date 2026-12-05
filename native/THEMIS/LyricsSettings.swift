@@ -44,7 +44,7 @@ final class LyricsSettings {
     /// looked dead for seconds. As a stored property the setter
     /// publishes at once, the highlight moves and the panel reloads
     /// in the new language.
-    var translateLanguage: String = UserDefaults.standard.string(forKey: Self.languageKey) ?? TranslateLanguage.english.rawValue {
+    var translateLanguage: String = UserDefaults.standard.string(forKey: LyricsSettings.languageKey) ?? TranslateLanguage.english.rawValue {
         didSet { UserDefaults.standard.set(translateLanguage, forKey: Self.languageKey) }
     }
 }
