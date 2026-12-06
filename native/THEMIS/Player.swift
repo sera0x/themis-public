@@ -3351,7 +3351,10 @@ final class Player {
         // the app instead of the server video. Skips the server fetch
         // entirely, so a failure here is the setup, not the pipeline.
         if AnimatedArt.shared.diagnostic {
-            await self.setDiagnosticAnimatedArtwork(for: track, token: token)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.setDiagnosticAnimatedArtwork(for: track, token: token)
+            }
             return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
