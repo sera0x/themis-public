@@ -138,7 +138,7 @@ struct MotionVideo: UIViewRepresentable {
             player.actionAtItemEnd = .none
             player.preventsDisplaySleepDuringVideoPlayback = false
             (layer as? AVPlayerLayer)?.player = player
-            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill
+            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspect
             self.player = player
             endObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main

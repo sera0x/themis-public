@@ -2802,17 +2802,19 @@ final class Player {
                 // compared the capped position against the ITEM's duration,
                 // which can be longer than the catalogue (so position never
                 // reaches it). This version: if the player has actually
-                // stopped (rate 0), the user did not pause, and the playhead
-                // sits at/near the DISPLAYED end and hasn't moved for ~2s,
-                // the track is done — advance. The "player stopped" +
-                // "hasn't moved" guards mean it only fires when the audio
-                // really stopped, not while a long tail plays past the
-                // catalogue duration (rate stays > 0 then). Only fires when
+                // (du/154) The playhead sits at/near the DISPLAYED end and
+                // hasn't moved for ~2s, and the user did not pause — the
+                // track is done, advance. The "hasn't moved" guard is what
+                // protects a long tail playing past the catalogue duration
+                // (a tail advances the position, so lastAdvanceAt stays
+                // fresh; a stuck track freezes it). No rate check: a stuck
+                // track keeps the player "playing" (rate > 0) with a frozen
+                // position, and requiring rate == 0 blocked the net in
+                // exactly the case it exists for. Only fires when
                 // DidPlayToEndTime hasn't already advanced (advancingFor).
                 do {
                     let _end = self.duration
                     if _end > 5, self.position >= _end - 2, !self.userStopped,
-                       self.player.rate == 0,
                        self.advancingFor != self.current?.id {
                         let _now = Date()
                         if self.lastAdvanceAt.timeIntervalSince(_now) < -2.0 {
