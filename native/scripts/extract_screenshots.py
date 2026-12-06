@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Pull the PNG screenshot attachments out of an .xcresult bundle.
 Usage: extract_screenshots.py <TestResults.xcresult> <outdir>
-Walks the xcresult JSON for test-plan refs, then for PNG attachments,
-and exports each with xcresulttool. Never fails the run: on any error
-it prints a line and exits 0 (the IPA is the deliverable, not this).
+Xcode 16+ (the runner is Xcode 26): `xcresulttool export attachments`
+writes every attachment straight into <outdir>, no JSON walking.
+If that fails, fall back to the legacy JSON walk
+(`get --legacy --format json`). Never fails the run: on any error
+it prints the reason and exits 0 (the IPA is the deliverable).
 """
 import json
 import os
@@ -45,24 +47,24 @@ def find_attachments(node, acc):
             find_attachments(v, acc)
 
 
-def main():
-    result, outdir = sys.argv[1], sys.argv[2]
-    os.makedirs(outdir, exist_ok=True)
-    root = run("xcrun", "xcresulttool", "get", "--path", result, "--format", "json")
+def legacy_walk(result, outdir):
+    root = run("xcrun", "xcresulttool", "get", "--legacy",
+               "--path", result, "--format", "json")
     if root.returncode != 0:
-        print("xcresulttool get failed; no screenshots extracted")
-        return
+        print("legacy xcresulttool get failed:", root.stderr.strip()[:500])
+        return 0
     try:
         data = json.loads(root.stdout)
     except Exception:
-        print("could not parse xcresult json; no screenshots extracted")
-        return
+        print("could not parse xcresult json")
+        return 0
     refs = set()
     find_tests_refs(data, refs)
     print("tests refs:", sorted(refs))
     count = 0
     for ref in sorted(refs):
-        r = run("xcrun", "xcresulttool", "get", "--path", result, "--id", ref, "--format", "json")
+        r = run("xcrun", "xcresulttool", "get", "--legacy",
+                "--path", result, "--id", ref, "--format", "json")
         if r.returncode != 0:
             continue
         try:
@@ -78,7 +80,24 @@ def main():
             if e.returncode == 0 and os.path.exists(dest):
                 count += 1
                 print("exported", dest)
-    print("exported", count, "screenshots")
+    return count
+
+
+def main():
+    result, outdir = sys.argv[1], sys.argv[2]
+    os.makedirs(outdir, exist_ok=True)
+    # Modern path (Xcode 16+): export every attachment at once.
+    r = run("xcrun", "xcresulttool", "export", "attachments",
+            "--path", result, "--output-path", outdir)
+    if r.returncode == 0:
+        pngs = sorted(f for f in os.listdir(outdir)
+                      if f.lower().endswith(".png"))
+        print("exported", len(pngs), "screenshots:", pngs)
+        return
+    print("export attachments failed:",
+          (r.stderr or r.stdout).strip()[:500])
+    count = legacy_walk(result, outdir)
+    print("exported", count, "screenshots (legacy walk)")
 
 
 if __name__ == "__main__":
