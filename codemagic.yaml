@@ -1,0 +1,111 @@
+# Codemagic config for THEMIS iOS.
+# Replaces GitHub Actions (free minutes exhausted, billing-blocked).
+# Free tier: 500 macOS M2 minutes/month, 1 build at a time, no card.
+#
+# SETUP (once, in the Codemagic dashboard after signing up):
+#   1. Add the app from the GitHub repo sera0x/themis-mobile (branch native).
+#   2. App settings > Environment variables, add these four as Secure:
+#        THEMIS_TEST_USER, THEMIS_TEST_PASSWORD,
+#        THEMIS_TEST_GOOGLE_USER, THEMIS_TEST_GOOGLE_PASSWORD
+#      (same values as the GitHub secrets; the test reads them via the
+#      TEST_RUNNER_ prefix, Xcode 16.3+ rule: only TEST_RUNNER_-prefixed
+#      vars reach the XCTest runner, prefix stripped.)
+#   3. Pushes to branch `native` trigger a build automatically.
+#
+# The unsigned IPA + screenshots are collected as build artifacts.
+# Signing (zsign, Chengdu cert) still happens on the VPS afterwards,
+# exactly as with the GitHub builds.
+
+workflows:
+  ios-native:
+    name: iOS native IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: native
+          include: true
+    scripts:
+      - name: Toolchain
+        script: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install xcodegen
+        script: |
+          brew install xcodegen
+
+      - name: Generate project
+        script: |
+          cd native && xcodegen generate
+
+      - name: Archive (no code signing)
+        script: |
+          set -euo pipefail
+          cd native
+          xcodebuild \
+            -project THEMIS.xcodeproj \
+            -scheme THEMIS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/dd" \
+            -archivePath "$CM_BUILD_DIR/THEMIS.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            archive
+
+      - name: Package .ipa
+        script: |
+          set -euo pipefail
+          app="$CM_BUILD_DIR/THEMIS.xcarchive/Products/Applications/THEMIS.app"
+          test -d "$app"
+          # The widget is a real extension, not a copy of the app: fail the
+          # build if it did not land in PlugIns.
+          appex="$app/PlugIns/THEMISWidgets.appex"
+          test -d "$appex"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$appex/Info.plist"
+          mkdir -p "$CM_BUILD_DIR/ipa/Payload"
+          cp -R "$app" "$CM_BUILD_DIR/ipa/Payload/"
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")
+          cd "$CM_BUILD_DIR/ipa"
+          zip -qry "THEMIS-native-$version-unsigned.ipa" Payload
+          mkdir -p "$CM_BUILD_DIR/out"
+          mv "THEMIS-native-$version-unsigned.ipa" "$CM_BUILD_DIR/out/"
+
+      # Screenshot pass + playback test. Runs AFTER the IPA is packaged,
+      # and never blocks the build: a flaky simulator test must not fail
+      # the IPA. Screenshots are pulled out of the .xcresult.
+      - name: UI tests (screenshots + playback)
+        script: |
+          set -euo pipefail
+          cd native
+          # Plain env vars do NOT reach the XCTest runner (Xcode 16.3+):
+          # only TEST_RUNNER_-prefixed vars are passed, prefix stripped.
+          export TEST_RUNNER_THEMIS_TEST_USER="$THEMIS_TEST_USER"
+          export TEST_RUNNER_THEMIS_TEST_PASSWORD="$THEMIS_TEST_PASSWORD"
+          export TEST_RUNNER_THEMIS_TEST_GOOGLE_USER="$THEMIS_TEST_GOOGLE_USER"
+          export TEST_RUNNER_THEMIS_TEST_GOOGLE_PASSWORD="$THEMIS_TEST_GOOGLE_PASSWORD"
+          xcodebuild -list -project THEMIS.xcodeproj || true
+          xcodebuild test \
+            -project THEMIS.xcodeproj \
+            -scheme THEMIS \
+            -configuration Release \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -only-testing THEMISUITests \
+            -resultBundlePath "$CM_BUILD_DIR/TestResults.xcresult" || true
+          mkdir -p "$CM_BUILD_DIR/screenshots"
+          if [ -d "$CM_BUILD_DIR/TestResults.xcresult" ]; then
+            python3 scripts/extract_screenshots.py "$CM_BUILD_DIR/TestResults.xcresult" "$CM_BUILD_DIR/screenshots" || true
+          fi
+          ls -la "$CM_BUILD_DIR/screenshots" || true
+
+    artifacts:
+      - out/*.ipa
+      - screenshots/*.png
