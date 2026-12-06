@@ -6,6 +6,13 @@ import XCTest
 /// playback when the player is actually open. A missing element never
 /// fails the run -- the workflow runs this with continue-on-error, so
 /// the IPA is safe either way. The screenshots are the deliverable.
+///
+/// Sign-in: tries the real "Continue with Google" flow first
+/// (THEMIS_TEST_GOOGLE_USER / THEMIS_TEST_GOOGLE_PASSWORD), and falls
+/// back to the username/password form (THEMIS_TEST_USER /
+/// THEMIS_TEST_PASSWORD) when the Google creds are absent. Google may
+/// challenge a datacenter sign-in; a challenge is screenshotted and
+/// logged, never retried.
 final class THEMISUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -57,12 +64,70 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.state == .runningForeground, "app must still be in the foreground")
     }
 
-    // MARK: - Login (best effort; needs THEMIS_TEST_USER/PASSWORD)
+    // MARK: - Login
 
     private func signInIfNeeded() {
+        // Already in? Nothing to do.
+        if app.buttons["Search"].waitForExistence(timeout: 5) { return }
+        if signInWithGoogleIfNeeded() { return }
+        signInWithPasswordIfNeeded()
+    }
+
+    /// The real "Continue with Google" flow. Returns true when Home
+    /// (the Search tab) appears afterwards.
+    private func signInWithGoogleIfNeeded() -> Bool {
+        let guser = ProcessInfo.processInfo.environment["THEMIS_TEST_GOOGLE_USER"] ?? ""
+        let gpass = ProcessInfo.processInfo.environment["THEMIS_TEST_GOOGLE_PASSWORD"] ?? ""
+        print("[THEMIS-TEST] google env present: \(!guser.isEmpty)")
+        guard !guser.isEmpty, !gpass.isEmpty else { return false }
+        let googleButton = app.buttons["Continue with Google"]
+        guard googleButton.waitForExistence(timeout: 10) else {
+            print("[THEMIS-TEST] Continue with Google button not found")
+            return false
+        }
+        googleButton.tap()
+        // The system consent sheet ("allow THEMIS to sign in with
+        // Google?") may appear first; accept it.
+        let consent = app.buttons["Continue"]
+        if consent.waitForExistence(timeout: 5) { consent.tap() }
+        // Google email field.
+        let emailField = app.textFields.firstMatch
+        guard emailField.waitForExistence(timeout: 20) else {
+            print("[THEMIS-TEST] google email field never appeared")
+            shot("google-no-email-field")
+            return false
+        }
+        emailField.tap()
+        emailField.typeText(guser)
+        if app.buttons["Next"].exists {
+            app.buttons["Next"].tap()
+        }
+        // Google password field. If it never appears, Google is
+        // challenging the sign-in (verify-it's-you / 2FA / captcha);
+        // screenshot it and stop -- the run still has the login shot.
+        let passwordField = app.secureTextFields.firstMatch
+        guard passwordField.waitForExistence(timeout: 20) else {
+            print("[THEMIS-TEST] google password field never appeared (challenge?)")
+            shot("google-challenge")
+            return false
+        }
+        passwordField.tap()
+        passwordField.typeText(gpass)
+        if app.buttons["Next"].exists {
+            app.buttons["Next"].tap()
+        }
+        let home = app.buttons["Search"].waitForExistence(timeout: 30)
+        print("[THEMIS-TEST] Search appeared after google sign-in: \(home)")
+        if !home { shot("google-after-signin") }
+        return home
+    }
+
+    /// The "Use username & password" form. Returns nothing; the caller
+    /// proceeds to onboarding/Home regardless.
+    private func signInWithPasswordIfNeeded() {
         let user = ProcessInfo.processInfo.environment["THEMIS_TEST_USER"] ?? ""
         let pass = ProcessInfo.processInfo.environment["THEMIS_TEST_PASSWORD"] ?? ""
-        print("[THEMIS-TEST] sign-in env present: \(!user.isEmpty)")
+        print("[THEMIS-TEST] password env present: \(!user.isEmpty)")
         guard !user.isEmpty, !pass.isEmpty else { return }
         // The login is an email-code form by default; the test account is
         // a username/password account, so switch to that form first.

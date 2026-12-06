@@ -92,6 +92,8 @@ jobs:
           # only TEST_RUNNER_-prefixed vars are passed, prefix stripped.
           TEST_RUNNER_THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
           TEST_RUNNER_THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
+          TEST_RUNNER_THEMIS_TEST_GOOGLE_USER: ${{ secrets.THEMIS_TEST_GOOGLE_USER }}
+          TEST_RUNNER_THEMIS_TEST_GOOGLE_PASSWORD: ${{ secrets.THEMIS_TEST_GOOGLE_PASSWORD }}
         run: |
           set -euo pipefail
           cd native
