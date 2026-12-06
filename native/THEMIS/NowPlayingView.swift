@@ -695,7 +695,10 @@ struct QueuePanel: View {
                         .contentShape(Rectangle())
                     .onTapGesture { player.skip(to: track) }
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                    // (du/151) Tighten the Up Next rows — the sheet read
+                    // as spaced out with 2pt top/bottom insets on every
+                    // row. 0 keeps the rows driven by their content.
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                     .trackMenu(track)
                     // Swipe left to remove, the way Spotify does it — no red
                     // minus circles sitting on every row.
@@ -810,29 +813,6 @@ struct LyricsPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // (dt/150) Vocal slider (Taurus Sing): drag to pull
-                    // the vocals down and sing over the track. Live
-                    // mid-song — the tap reads the shared settings every
-                    // buffer. Dragging it turns Sing on.
-                    HStack(spacing: 12) {
-                        WebIcon(name: .musical_notes, size: 18)
-                            .foregroundStyle(Theme.dim)
-                        Text("Vocals")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.dim)
-                        Slider(value: Binding(
-                            get: { AudioEffects.shared.settings.sing ? AudioEffects.shared.settings.singAmount : 0 },
-                            set: { v in
-                                AudioEffects.shared.settings.sing = v > 0.02
-                                AudioEffects.shared.settings.singAmount = v
-                            }), in: 0...1)
-                            .tint(.white)
-                        Text("\(Int((AudioEffects.shared.settings.sing ? AudioEffects.shared.settings.singAmount : 0) * 100))%")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     if let translatingLanguage {
                         HStack(spacing: 8) {
                             ProgressView()

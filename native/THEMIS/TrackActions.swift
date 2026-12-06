@@ -189,31 +189,6 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Download removed.")
                         }
                     } else {
-                        // (dt/150) Reverb slider (Taurus): drag for room
-                    // sound. Live mid-song — the tap reads the shared
-                    // settings every buffer. Dragging it turns Reverb on.
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 12) {
-                            WebIcon(name: .sparkles_outline, size: 20)
-                                .foregroundStyle(Theme.text)
-                            Text("Reverb")
-                                .font(.system(size: 16))
-                                .foregroundStyle(Theme.text)
-                            Spacer(minLength: 8)
-                            Text("\(Int((AudioEffects.shared.settings.reverb ? AudioEffects.shared.settings.reverbMix : 0) * 100))%")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.dim)
-                        }
-                        Slider(value: Binding(
-                            get: { AudioEffects.shared.settings.reverb ? AudioEffects.shared.settings.reverbMix : 0 },
-                            set: { v in
-                                AudioEffects.shared.settings.reverb = v > 0.02
-                                AudioEffects.shared.settings.reverbMix = v
-                            }), in: 0...1)
-                            .tint(.white)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
                     row(.download_outline, "Download",
                             connectivity.isOffline ? "needs internet" : "keep offline",
                             disabled: connectivity.isOffline) {

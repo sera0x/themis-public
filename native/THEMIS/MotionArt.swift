@@ -16,8 +16,18 @@ final class AnimatedArt {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.key) }
     }
 
+    /// (du/151) Diagnostic: use the tiny known-good mp4s bundled in the
+    /// app instead of the server video. Takes the server pipeline out of
+    /// the equation — if the bundled video animates, the pipeline was
+    /// the problem; if it doesn't, the setup is.
+    private static let diagKey = "themis.animatedArtDiag"
+    var diagnostic: Bool {
+        didSet { UserDefaults.standard.set(diagnostic, forKey: Self.diagKey) }
+    }
+
     private init() {
         enabled = (UserDefaults.standard.object(forKey: Self.key) as? Bool) ?? true
+        diagnostic = (UserDefaults.standard.object(forKey: Self.diagKey) as? Bool) ?? false
     }
 }
 

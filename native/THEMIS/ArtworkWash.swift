@@ -67,7 +67,7 @@ struct HeroArtwork: View {
         ZStack {
             Theme.surfaceHi
             if let image = loaded {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image).resizable().scaledToFit()
             }
         }
         .frame(width: size, height: size)

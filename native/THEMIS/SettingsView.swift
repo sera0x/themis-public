@@ -308,6 +308,35 @@ struct SettingsView: View {
             }
             .buttonStyle(PlainHit())
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            // (du/151) Diagnostic: play the tiny known-good video bundled
+            // in the app instead of the server's motion cover. If this
+            // animates on the lock screen, the server pipeline was the
+            // problem; if it doesn't, the setup is. Tap the lock-screen
+            // artwork to open the full-screen presentation.
+            Button {
+                animatedArt.diagnostic.toggle()
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Test with bundled video")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Use a tiny known-good clip instead of the server cover")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    if animatedArt.diagnostic {
+                        WebIcon(name: .checkmark, size: 14)
+                            .foregroundStyle(Theme.text)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             // Animated-art diagnostics (1.17de): what the system actually
             // did with the animated artwork objects -- set / preview
             // asked / video asked, per shape. A set count with a zero
@@ -349,17 +378,12 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                // Audio effects: Sing (vocal removal), reverb, crossfeed.
-                // They run through an MTAudioProcessingTap on each track,
-                // so a toggle applies to the next song, not the one playing.
-                toggleRow(icon: .musical_notes, title: "Sing",
-                          subtitle: "Pull the vocals down so you can sing over the track",
-                          isOn: Binding(get: { AudioEffects.shared.settings.sing }, set: { AudioEffects.shared.settings.sing = $0 }))
-                divider
-                toggleRow(icon: .sparkles_outline, title: "Reverb",
-                          subtitle: "A little room sound on every track",
-                          isOn: Binding(get: { AudioEffects.shared.settings.reverb }, set: { AudioEffects.shared.settings.reverb = $0 }))
-                divider
+                // Audio effects: crossfeed only. Sing (vocal removal)
+                // and reverb were removed in 1.17du — the vocal pull-out
+                // was too weak on chopped/screwed vocals and the reverb
+                // bled into every track. They run through an
+                // MTAudioProcessingTap on each track, so a toggle applies
+                // to the next song, not the one playing.
                 toggleRow(icon: .swap_horizontal, title: "Crossfeed",
                           subtitle: "Blend the channels a little so headphones sound less hard-panned",
                           isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))

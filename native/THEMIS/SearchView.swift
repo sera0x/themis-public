@@ -15,6 +15,10 @@ struct SearchView: View {
     @State private var searching = false
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    /// (du/151) Monotonically increasing search sequence. A fetch applies
+    /// its results only when its sequence is still the latest — a stale
+    /// response that lands after a newer query must not overwrite it.
+    @State private var searchSeq = 0
     @State private var genres: [GenreBrowseItem] = []
     @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "themis.recentSearches") ?? []
 
@@ -369,11 +373,13 @@ struct SearchView: View {
             searching = false
             return
         }
+        searchSeq += 1
+        let seq = searchSeq
         task = Task {
             // One request per pause in typing, not one per keystroke.
             try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
-            await fetch(trimmed)
+            await fetch(trimmed, seq: seq)
         }
         suggestTask?.cancel()
         suggestTask = Task {
@@ -390,10 +396,12 @@ struct SearchView: View {
         task?.cancel()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        task = Task { await fetch(trimmed) }
+        searchSeq += 1
+        let seq = searchSeq
+        task = Task { await fetch(trimmed, seq: seq) }
     }
 
-    private func fetch(_ text: String) async {
+    private func fetch(_ text: String, seq: Int) async {
         searching = true
         defer { searching = false }
         do {
@@ -402,6 +410,10 @@ struct SearchView: View {
             // separately for the seed and fills in after.
             let payload = try await API.shared.search(text, similar: false)
             guard !Task.isCancelled else { return }
+            // (du/151) A newer query has already been issued: this
+            // response is stale. Drop it instead of overwriting the
+            // newer results with the old query's songs.
+            guard seq == searchSeq else { return }
             results = payload.results
             similar = []
             versions = payload.versions
@@ -413,7 +425,7 @@ struct SearchView: View {
                     if let items = try? await API.shared.similar(trackId: seedId) {
                         guard !Task.isCancelled else { return }
                         // Only fill in if this is still the latest search.
-                        if self.seed?.id == seedId {
+                        if self.seed?.id == seedId, seq == self.searchSeq {
                             similar = items
                         }
                     }

@@ -1409,7 +1409,13 @@ final class Player {
             catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
         }
         duration = catalogueDuration
-        position = 0
+        // (du/151) The incoming has been playing since the fade began,
+        // so its playhead is ~fade seconds in. Resetting position to 0
+        // made the bar say 0:00 while the song was already seconds in
+        // (the "starts mid-song" report). Take the real playhead.
+        let incomingTime = incoming.currentTime().seconds
+        position = incomingTime.isFinite && incomingTime > 0
+            ? min(incomingTime, catalogueDuration) : 0
         resetStallClock()
         advancingFor = nil
         prefetchedFor = nil
@@ -1962,8 +1968,22 @@ final class Player {
             // Keep everything up to and including the track playing now,
             // then the existing upcoming list untouched, then fresh
             // radio only to fill up to 30 upcoming.
+            // (du/151) ARTIST CAP: radio used to fill 27-30/30 with one
+            // seed artist. Cap each artist to 3 in the upcoming list
+            // (counting the kept upcoming too), so the queue actually
+            // diversifies instead of repeating one artist.
             let want = max(0, 30 - kept.count)
-            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + Array(upcoming.prefix(want))
+            var artistCounts: [String: Int] = [:]
+            for t in kept { artistCounts[t.artist.lowercased(), default: 0] += 1 }
+            var picked: [Track] = []
+            for t in upcoming {
+                if picked.count >= want { break }
+                let a = t.artist.lowercased()
+                if artistCounts[a, default: 0] >= 3 { continue }
+                artistCounts[a, default: 0] += 1
+                picked.append(t)
+            }
+            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + picked
             // The warm-up ran before this reseed, for a next track that
             // may no longer be next: re-warm for the actual next track.
             self.warmNextTrack()
@@ -2283,6 +2303,19 @@ final class Player {
     ///   by the end observer before its Task hop. Nil when the caller does
     ///   not know (a track with no audio id in loadCurrent).
     private func advanceAfterEnd(endedTrackId: String? = nil) {
+        // (du/151) SINGLE-OWNER ADVANCE. The end observer and
+        // finishCrossfade both advance the index; both firing for one
+        // track end skipped a song. Two guards, in order:
+        // (a) The track that ended is no longer current — a crossfade
+        //     or a manual skip already moved on — so this end event is
+        //     stale. Applies to every path, not just repeat-one.
+        if let ended = endedTrackId, ended != current?.id { return }
+        // (b) A crossfade is in progress: it owns this advance.
+        //     finishCrossfade commits it when the fade completes. If
+        //     the fade aborts (incoming never ready) the outgoing ends
+        //     naturally and this observer fires again, when
+        //     isCrossfading is false, so the safety net still works.
+        if isCrossfading { return }
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
         if let t = current {
@@ -2544,11 +2577,32 @@ final class Player {
             publishNowPlaying(reloadWidget: true)
             return
         }
-        lastError = nil
+        // (du/151) SHOW WHY: the old code cleared lastError here, so a
+        // skipped track vanished silently. Name the reason instead — the
+        // Now Playing view already shows lastError — so the user sees
+        // why this song was skipped instead of wondering where it went.
+        // Set AFTER next(): loadCurrent clears lastError, so setting it
+        // before next() would be wiped before the user ever sees it.
+        let failedTitle = current?.title ?? "This track"
+        let why: String
+        if let e = error {
+            let msg = e.localizedDescription.lowercased()
+            if msg.contains("sign in") || msg.contains("bot") || msg.contains("confirm you're not") {
+                why = "YouTube is blocking \(failedTitle) right now — skipped to the next song"
+            } else if msg.contains("unavailable") || msg.contains("removed") || msg.contains("private") {
+                why = "\(failedTitle) isn't available — skipped to the next song"
+            } else {
+                why = "Couldn't play \(failedTitle) — skipped to the next song"
+            }
+        } else {
+            why = "Couldn't play \(failedTitle) — skipped to the next song"
+        }
         let savedRepeat = repeatMode
         if savedRepeat == .one { repeatMode = .off }
         next()
         repeatMode = savedRepeat
+        lastError = why
+        publishNowPlaying(reloadWidget: true)
     }
 
     /// Hold the position and retry a song that died mid-play until
@@ -2814,7 +2868,18 @@ final class Player {
                                     // the next track buffered, and the
                                     // stream is low-quality (96k) when Data
                                     // saver is on, so it still saves data.
+                                    // (du/151) SINGLE WARM-UP: the track-start
+                                    // warm-up already put this track's proxy item
+                                    // on the idle player and let it buffer. Replacing
+                                    // it here with a direct-URL item discards those
+                                    // buffered bytes and downloads the track a
+                                    // second time (the double-buffer data bug).
+                                    // Only pre-buffer when nothing is buffered
+                                    // yet for this track; the direct URL is
+                                    // already stored in prefetchedURLs above for
+                                    // loadCurrent / beginCrossfade to use.
                                     if !self.isCrossfading,
+                                       self.prebufferedVid != nid,
                                        self.index + 1 < self.queue.count,
                                        self.queue[self.index + 1].videoId == nid {
                                         let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
@@ -3052,14 +3117,27 @@ final class Player {
     /// the new title.
     @available(iOS 26.0, *)
     private func applyAnimatedArtwork(to info: inout [String: Any]) {
+        // (du/151) Only set a key the system says it supports — the
+        // documented pattern is to query supportedAnimatedArtworkKeys.
+        // The system ignores an unsupported key, but gating here (the
+        // single choke point every publish goes through) keeps the
+        // now-playing info honest about what the device will use.
+        let supported: Set<String>
+        if #available(iOS 26.0, *) {
+            supported = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
+        } else {
+            supported = []
+        }
         if lastArtworkItem != nil,
-           let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork {
+           let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork,
+           supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
             info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = square
         } else {
             info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         }
         if lastArtworkItem != nil,
-           let tall = lastAnimatedTall as? MPMediaItemAnimatedArtwork {
+           let tall = lastAnimatedTall as? MPMediaItemAnimatedArtwork,
+           supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = tall
         } else {
             info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
@@ -3146,9 +3224,11 @@ final class Player {
                 guard token == self.motionToken, self.current?.id == track.id else { return }
                 async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
                 async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
-                var localSquare = await squareLocal
-                var localTall = await tallLocal
-                if localTall == nil { localTall = localSquare }
+                let localSquare = await squareLocal
+                let localTall = await tallLocal
+                // (du/151) No square -> tall fallback: the tall key is
+                // only set when a real tall video exists (see
+                // loadAnimatedArtwork).
                 guard token == self.motionToken, self.current?.id == track.id else { return }
                 if (localSquare != nil || localTall != nil), let preview {
                     self.animatedRetryGeneration += 1
@@ -3174,6 +3254,34 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    /// (du/151) Diagnostic: build the animated artwork from the tiny
+    /// known-good mp4s bundled in the app (diag-anim-square/tall.mp4),
+    /// with a solid-blue preview matching the video's first frame. The
+    /// file is already on disk, so the video handler returns it instantly
+    /// — the 30s timeout and the 3-minute server convert are both out of
+    /// the picture. If this animates, the server pipeline was the problem.
+    @available(iOS 26.0, *)
+    private func setDiagnosticAnimatedArtwork(for track: Track, token: Int) async {
+        guard let squareURL = Bundle.main.url(forResource: "diag-anim-square", withExtension: "mp4"),
+              let tallURL = Bundle.main.url(forResource: "diag-anim-tall", withExtension: "mp4") else {
+            AnimatedArtDiag.note("Diagnostic videos missing from the app bundle.")
+            clearStaleAnimatedArtwork()
+            return
+        }
+        // Solid blue matching the video's first frame (0x3366cc).
+        let preview = UIImage.solid(color: UIColor(red: 0x33 / 255, green: 0x66 / 255, blue: 0xCC / 255, alpha: 1), size: CGSize(width: 1080, height: 1080))
+        let tallPreview = UIImage.solid(color: UIColor(red: 0x33 / 255, green: 0x66 / 255, blue: 0xCC / 255, alpha: 1), size: CGSize(width: 1080, height: 1440))
+        guard token == self.motionToken, self.current?.id == track.id else { return }
+        let key = "diag|\(track.id)"
+        lastAnimatedSquare = AnimatedArtDiag.make(id: key, tall: false, preview: preview, url: squareURL, source: "diag")
+        lastAnimatedTall = AnimatedArtDiag.make(id: key + "|tall", tall: true, preview: tallPreview, url: tallURL, source: "diag")
+        // Keep the static cover in place too (the system falls back to it).
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        applyAnimatedArtwork(to: &info)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        AnimatedArtDiag.note("Diagnostic video set — tap the lock-screen artwork to open the full-screen presentation.")
     }
 
     private func loadAnimatedArtwork(for track: Track) {
@@ -3238,6 +3346,13 @@ final class Player {
         // Motion is on, so the keys are still set for it.
         if UIAccessibility.isReduceMotionEnabled {
             AnimatedArtDiag.note("Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on.")
+        }
+        // (du/151) DIAGNOSTIC: use the tiny known-good mp4s bundled in
+        // the app instead of the server video. Skips the server fetch
+        // entirely, so a failure here is the setup, not the pipeline.
+        if AnimatedArt.shared.diagnostic {
+            await self.setDiagnosticAnimatedArtwork(for: track, token: token)
+            return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             AnimatedArtDiag.note("Could not build the animated-art request.")
@@ -3328,12 +3443,13 @@ final class Player {
             async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: square.hls, token: token, trackId: track.id)
             async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
             let localSquare = await squareLocal
-            var localTall = await tallLocal
-            // No tall variant for this release: fall back to the square
-            // video for the tall key, so the lock screen still goes
-            // full-screen instead of staying a still card. The tall
-            // preview is already centre-cropped to 3:4.
-            if localTall == nil { localTall = localSquare }
+            let localTall = await tallLocal
+            // (du/151) NEVER reuse the square video for the tall (3:4)
+            // key: Apple requires the asset's aspect ratio to match the
+            // key, and a square video on the 3:4 key is ignored by the
+            // system. A release with no tall variant simply has no tall
+            // key; the square key alone is correct and still animates
+            // where the system uses it.
             if localSquare == nil, localTall == nil {
                 // (1.17ds) The video is not ready yet (first-hit
                 // transcode), not absent: fall back to the Fluid
@@ -3382,12 +3498,9 @@ final class Player {
             }
             lastAnimatedSquare = squareArtwork
             lastAnimatedTall = tallArtwork
-            if let squareArtwork {
-                animatedInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = squareArtwork
-            }
-            if let tallArtwork {
-                animatedInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = tallArtwork
-            }
+            // (du/151) Set the keys through applyAnimatedArtwork so the
+            // supported-keys gate applies here too.
+            applyAnimatedArtwork(to: &animatedInfo)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
             if localSquare != nil || localTall != nil {
                 AnimatedArtDiag.note("Animated art set for \(albumName.isEmpty ? track.title : albumName).")
