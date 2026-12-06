@@ -23,7 +23,8 @@ enum FluidStillVideo {
         // (1.17ds) Re-downloadable media must not ride in iCloud Backup.
         var backupValues = URLResourceValues()
         backupValues.isExcludedFromBackup = true
-        try? dir.setResourceValues(backupValues)
+        var mutableDir = dir
+        try? mutableDir.setResourceValues(backupValues)
         let dest = dir.appendingPathComponent(Self.filename(key))
         if FileManager.default.fileExists(atPath: dest.path),
            await AnimatedArtworkCache.playableVideo(dest) {

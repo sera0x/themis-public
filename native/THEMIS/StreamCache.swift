@@ -31,7 +31,8 @@ final class StreamCache: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var backupValues = URLResourceValues()
         backupValues.isExcludedFromBackup = true
-        try? directory.setResourceValues(backupValues)
+        var mutableDirectory = directory
+        try? mutableDirectory.setResourceValues(backupValues)
         loadIndex()
     }
 

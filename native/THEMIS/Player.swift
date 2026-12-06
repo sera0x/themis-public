@@ -3103,6 +3103,7 @@ final class Player {
     /// flickers. Killed by the motion token the moment the track
     /// changes. At most two attempts (~4 min); the Fluid still set by
     /// the caller stays on screen until the swap.
+    @available(iOS 26.0, *)
     private func retryAnimatedArtwork(for track: Track, key: String, payload: MotionPayload, preview: UIImage?, token: Int) {
         Task { [weak self] in
             guard let self else { return }
@@ -3308,7 +3309,6 @@ final class Player {
                 // for the rest of the track) and re-publish the full
                 // now-playing info so the scrubber never flickers.
                 AnimatedArtDiag.note("Animated cover found, but its video could not be downloaded yet — showing the Fluid still and retrying.")
-                guard let self else { return }
                 await self.setFluidStill(for: track, token: token)
                 self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
                 return
@@ -3536,7 +3536,8 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         // Backup: exclude the whole directory.
         var backupValues = URLResourceValues()
         backupValues.isExcludedFromBackup = true
-        try? directory.setResourceValues(backupValues)
+        var mutableDirectory = directory
+        try? mutableDirectory.setResourceValues(backupValues)
     }
 
     func video(for key: String, hls: URL) async -> URL? {
