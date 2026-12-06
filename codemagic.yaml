@@ -23,6 +23,8 @@ workflows:
     max_build_duration: 120
     environment:
       xcode: latest
+      groups:
+        - themis-test
     triggering:
       events:
         - push
