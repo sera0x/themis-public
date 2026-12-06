@@ -373,6 +373,16 @@ struct SearchView: View {
             searching = false
             return
         }
+        // (du/156) Clear the old results immediately when a new query is
+        // typed, before the debounce + fetch. Otherwise the previous
+        // query's songs stay on screen until the new ones arrive.
+        results = []
+        suggestions = []
+        similar = []
+        versions = []
+        artistTracks = []
+        artistMatch = false
+        seed = nil
         searchSeq += 1
         let seq = searchSeq
         task = Task {
@@ -396,6 +406,14 @@ struct SearchView: View {
         task?.cancel()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // (du/156) Same immediate clear as schedule(_:).
+        results = []
+        suggestions = []
+        similar = []
+        versions = []
+        artistTracks = []
+        artistMatch = false
+        seed = nil
         searchSeq += 1
         let seq = searchSeq
         task = Task { await fetch(trimmed, seq: seq) }
