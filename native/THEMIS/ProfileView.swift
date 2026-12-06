@@ -215,6 +215,7 @@ struct ProfileView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(PlainHit())
+                                    .trackMenu(entry.track)
                                 }
                             }
                         }
@@ -512,6 +513,7 @@ struct RecapView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PlainHit())
+                                .trackMenu(track)
                             }
                         }
                     } else if loading {

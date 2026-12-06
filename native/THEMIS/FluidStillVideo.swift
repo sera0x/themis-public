@@ -16,6 +16,7 @@ enum FluidStillVideo {
     /// on every track start would cost CPU each time, and the still
     /// for a track never changes.
     static func url(for still: UIImage, key: String) async -> URL? {
+        _ = Self.purgeBlackVideos
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("fluid-art", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -33,13 +34,25 @@ enum FluidStillVideo {
         return dest
     }
 
+    /// Every "fluid-*.mp4" written by 1.17dp is solid black (see
+    /// pixelBuffer). They pass playableVideo() and would be reused
+    /// forever, so delete them once. New files use the "fluid2-" prefix.
+    private static let purgeBlackVideos: Void = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("fluid-art", isDirectory: true)
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        for f in files where f.hasPrefix("fluid-") && f.hasSuffix(".mp4") {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+        }
+    }()
+
     private static func filename(_ key: String) -> String {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in key.utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x100000001b3
         }
-        return "fluid-" + String(hash, radix: 16) + ".mp4"
+        return "fluid2-" + String(hash, radix: 16) + ".mp4"
     }
 
     /// One still frame repeated for 3s at 10fps, H.264. The file is
@@ -119,9 +132,20 @@ enum FluidStillVideo {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
-        UIColor.black.setFill()
+        // BLACK-FRAME FIX (1.17dr): this used UIColor.setFill() and
+        // UIImage.draw(in:), which draw into UIKit's *current* graphics
+        // context. There is none on this background thread (the CGContext
+        // above was never pushed), so both calls drew nothing and every
+        // frame of every Fluid still video was solid black -- the lock
+        // screen went full-screen and showed black. `FluidArtwork.still`
+        // already returns an upright, orientation-baked image (made with
+        // UIGraphicsImageRenderer), so draw its cgImage straight into the
+        // CGContext: no flip, no orientation work needed here.
+        guard let cg = image.cgImage else { return nil }
+        ctx.setFillColor(UIColor.black.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
         return buffer
     }
 }

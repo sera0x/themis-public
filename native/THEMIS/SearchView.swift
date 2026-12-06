@@ -166,6 +166,7 @@ struct SearchView: View {
                                         .frame(width: 120, alignment: .leading)
                                     }
                                     .buttonStyle(PlainHit())
+                                    .trackMenu(track)
                                 }
                             }
                         }

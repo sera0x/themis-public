@@ -557,6 +557,7 @@ private struct ArtistRow: View {
             .accessibilityLabel("More options")
         }
         .padding(.horizontal, 18)
+        .trackMenu(track)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 Player.shared.addToQueue(track)

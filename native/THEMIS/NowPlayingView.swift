@@ -29,7 +29,6 @@ struct NowPlayingView: View {
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
     @State private var art = AnimatedArt.shared
-    @State private var connectivity = Connectivity.shared
     /// The track's real animated cover (nil when Apple has none).
     /// Hoisted here so the full-screen background and the small
     /// square share one fetch -- the square no longer fetches itself.
@@ -42,8 +41,7 @@ struct NowPlayingView: View {
     /// cover never get generated motion.
     private var bigAnimated: Bool {
         motionCover != nil && art.enabled
-            && !player.lowDataOn && !connectivity.isConstrained
-            && !player.isDataSaver
+            && !player.motionGate.blocked
             && !UIAccessibility.isReduceMotionEnabled
     }
 
@@ -56,9 +54,9 @@ struct NowPlayingView: View {
     private var motionBlocker: String? {
         guard motionCover != nil else { return nil }
         if !art.enabled { return "Moving covers is off — tap the camera badge on the art to turn it back on." }
-        if player.lowDataOn { return "Low Data Mode is on (THEMIS Settings → Playback) — motion stays off while it is on." }
-        if connectivity.isConstrained { return "iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on." }
-        if player.isDataSaver { return "Data saver is on (Settings → Audio quality) — motion stays off while it is on. Turn it off to see the animation." }
+        if let reason = player.motionGate.reason {
+            return reason + " — motion stays off while it is on." + (player.motionGate.dataSaver ? " Turn it off to see the animation." : "")
+        }
         if UIAccessibility.isReduceMotionEnabled { return "Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on." }
         return nil
     }
@@ -616,6 +614,7 @@ struct QueuePanel: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
                 .padding(.bottom, 10)
+                .trackMenu(now)
                 Divider()
                     .background(Theme.dim.opacity(0.3))
                     .padding(.horizontal, 20)
@@ -665,6 +664,7 @@ struct QueuePanel: View {
                     .onTapGesture { player.skip(to: track) }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                    .trackMenu(track)
                     // Swipe left to remove, the way Spotify does it — no red
                     // minus circles sitting on every row.
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {

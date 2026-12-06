@@ -209,6 +209,7 @@ struct TrackCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
+        .trackMenu(track)
         .onAppear { API.shared.warm(track) }
     }
 }
@@ -217,6 +218,67 @@ struct TrackCard: View {
 /// trailing ellipsis and a long press both open the same actions the web
 /// player offers, so a song never has to be opened full-screen to be queued,
 /// liked or downloaded.
+/// The long-press song menu, shared by every track row and card in
+/// the app (1.17dr). TrackRow had the only copy; Downloads,
+/// SmartPlaylist, PlaylistRow, ArtistRow, TrackCard, the
+/// recently-played cards, Profile history / top tracks and the
+/// queue all had none, so a track could only be queued, liked or
+/// downloaded from some screens. One menu everywhere: a native
+/// context menu, not a custom onLongPressGesture -- the system
+/// handles it, so it fires reliably even in a ScrollView and feels
+/// like every other app.
+struct TrackMenuModifier: ViewModifier {
+    let track: Track
+    @State private var downloads = DownloadStore.shared
+    @State private var library = LibraryState.shared
+    @State private var connectivity = Connectivity.shared
+    @StateObject private var share = ShareCenter.shared
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button {
+                Player.shared.playNext(track)
+                ToastCenter.shared.show("Playing next.")
+            } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button {
+                Player.shared.addToQueue(track)
+                ToastCenter.shared.show("Added to queue.")
+            } label: { Label("Add to queue", systemImage: "plus") }
+            Button {
+                Task { await library.toggleLike(track) }
+            } label: {
+                Label(library.isLiked(track) ? "Remove from Liked Songs" : "Like",
+                      systemImage: library.isLiked(track) ? "heart.fill" : "heart")
+            }
+            Button {
+                downloads.download(track)
+                ToastCenter.shared.show("Downloading…")
+            } label: { Label("Download", systemImage: "arrow.down") }
+                .disabled(connectivity.isOffline)
+            Button {
+                share.shareArtwork(track: track)
+            } label: { Label("Share artwork", systemImage: "photo") }
+            Button {
+                share.shareLyrics(track: track)
+            } label: { Label("Share lyrics", systemImage: "doc.text") }
+            Button {
+                ActionCenter.shared.openArtist(track.artist)
+            } label: { Label("Go to artist", systemImage: "person") }
+            Button {
+                ActionCenter.shared.present(track)
+            } label: { Label("More…", systemImage: "ellipsis") }
+        }
+    }
+}
+
+extension View {
+    /// Long-press a track anywhere to open its menu (the same menu
+    /// TrackRow has always shown).
+    func trackMenu(_ track: Track) -> some View {
+        modifier(TrackMenuModifier(track: track))
+    }
+}
+
 struct TrackRow: View {
     let track: Track
     var playing: Bool = false
@@ -342,44 +404,9 @@ struct TrackRow: View {
             }
             .tint(Theme.accent)
         }
-        // Long-press the row for the song menu (Play Next, queue, like,
-        // download, share). A native context menu, not a custom
-        // onLongPressGesture: the system handles it, so it fires
-        // reliably even in a ScrollView and feels like every other app.
-        // The '...' button still opens the full action sheet.
-        .contextMenu {
-            Button {
-                Player.shared.playNext(track)
-                ToastCenter.shared.show("Playing next.")
-            } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-            Button {
-                Player.shared.addToQueue(track)
-                ToastCenter.shared.show("Added to queue.")
-            } label: { Label("Add to queue", systemImage: "plus") }
-            Button {
-                Task { await library.toggleLike(track) }
-            } label: {
-                Label(library.isLiked(track) ? "Remove from Liked Songs" : "Like",
-                      systemImage: library.isLiked(track) ? "heart.fill" : "heart")
-            }
-            Button {
-                downloads.download(track)
-                ToastCenter.shared.show("Downloading…")
-            } label: { Label("Download", systemImage: "arrow.down") }
-                .disabled(connectivity.isOffline)
-            Button {
-                share.shareArtwork(track: track)
-            } label: { Label("Share artwork", systemImage: "photo") }
-            Button {
-                share.shareLyrics(track: track)
-            } label: { Label("Share lyrics", systemImage: "doc.text") }
-            Button {
-                ActionCenter.shared.openArtist(track.artist)
-            } label: { Label("Go to artist", systemImage: "person") }
-            Button {
-                ActionCenter.shared.present(track)
-            } label: { Label("More…", systemImage: "ellipsis") }
-        }
+        // Long-press the row for the song menu -- the shared
+        // .trackMenu (same menu on every track row/card in the app).
+        .trackMenu(track)
         // Swipe right to add to queue. swipeActions only fires inside
         // a List, and every screen here is a ScrollView, so the swipe
         // has to be a gesture: simultaneous with the ScrollView so

@@ -664,6 +664,7 @@ struct SmartPlaylistView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(PlainHit())
+                            .trackMenu(track)
                         }
                     }
                 }

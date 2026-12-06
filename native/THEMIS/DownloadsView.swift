@@ -8,6 +8,11 @@ extension Notification.Name {
     /// Posted when the Audio quality setting changes, so Player can
     /// re-run the motion load on the track already playing (1.17dp).
     static let themisDataSaverChanged = Notification.Name("themis.dataSaverChanged")
+    /// Posted when the app's own Low Data toggle flips, so Player can
+    /// re-run the motion load (1.17dr MotionGate -- before this the
+    /// toggle had no observer, so flipping it did nothing until the
+    /// next song).
+    static let themisLowDataChanged = Notification.Name("themis.lowDataChanged")
 }
 
 /// Reachability, so the app can stop retrying a dead connection and
@@ -99,6 +104,7 @@ struct DownloadsView: View {
                                     }
                                 }
                                 .buttonStyle(PlainHit())
+                                .trackMenu(track)
                             }
                             .onDelete { indexSet in
                                 for idx in indexSet { downloads.remove(tracks[idx].videoId ?? "") }

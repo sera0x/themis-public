@@ -25,6 +25,15 @@ enum AnimatedArtDiag {
     private static var tallSet = 0
     private static var tallPreview = 0
     private static var tallVideo = 0
+    /// How many of the sets above were the Fluid still video, not a
+    /// real animated cover (1.17dr): on dp, `set` rose for static
+    /// tracks too, so the counters alone could not say whether a real
+    /// cover was ever offered.
+    private static var squareFluidSet = 0
+    private static var tallFluidSet = 0
+    /// Live state of the three motion gates, set by MotionGate on
+    /// every load (1.17dr).
+    private static var gateSummary = "Gates: not checked yet"
 
     /// Why the last track did or did not get animated art. The set /
     /// preview / video counters above stay silent when a load never
@@ -40,8 +49,18 @@ enum AnimatedArtDiag {
     /// lock/unlock): the handlers run in async contexts, where the
     /// manual pair warns.
     @available(iOS 26.0, *)
-    static func make(id: String, tall: Bool, preview: UIImage, url: URL) -> MPMediaItemAnimatedArtwork {
-        lock.withLock { if tall { tallSet += 1 } else { squareSet += 1 } }
+    /// `source` is "real" for a true animated cover and "fluid" for
+    /// the Fluid still video (1.17dr).
+    static func make(id: String, tall: Bool, preview: UIImage, url: URL, source: String = "real") -> MPMediaItemAnimatedArtwork {
+        lock.withLock {
+            if tall {
+                tallSet += 1
+                if source == "fluid" { tallFluidSet += 1 }
+            } else {
+                squareSet += 1
+                if source == "fluid" { squareFluidSet += 1 }
+            }
+        }
         return MPMediaItemAnimatedArtwork(
             artworkID: id,
             previewImageRequestHandler: { _ in
@@ -62,6 +81,12 @@ enum AnimatedArtDiag {
         lock.withLock { lastStatus = text }
     }
 
+    /// Record the live state of the three motion gates for the
+    /// summary line (1.17dr MotionGate).
+    static func setGates(_ text: String) {
+        lock.withLock { gateSummary = text }
+    }
+
     /// One line for Settings -> Animated artwork, e.g.
     /// "Square set 3 · preview 2 · video 1 — Tall set 3 · preview 1 · video 0".
     /// A set count with a zero video count means the system took the
@@ -69,7 +94,7 @@ enum AnimatedArtDiag {
     /// animated artwork was ever offered for the tracks played.
     static var summary: String {
         lock.withLock {
-            "Square set \(squareSet) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) · preview \(tallPreview) · video \(tallVideo)\n\(lastStatus)"
+            "Square set \(squareSet) (fluid \(squareFluidSet)) · preview \(squarePreview) · video \(squareVideo) — Tall set \(tallSet) (fluid \(tallFluidSet)) · preview \(tallPreview) · video \(tallVideo)\n\(lastStatus)\n\(gateSummary)"
         }
     }
 }

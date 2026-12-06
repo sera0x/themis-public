@@ -38,56 +38,97 @@ enum OnDeviceResolver {
     private static let visionVersion = "1.02"
     private static let visionUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-    /// A watch-page session, fetched once and reused. Best effort: if the
-    /// watch page cannot be read, the player request still goes out without
-    /// visitor data / cookies.
-    private struct Session {
-        let visitorData: String?
-        let ysc: String?
-        let visitorInfo: String?
-    }
-    private static var session: Session?
-    private static var sessionTask: Task<Session?, Never>?
+    // 1.17dr: the resolve used to wait for a full YouTube watch page (a
+    // megabyte on 3G, 15 s timeout) BEFORE the small player request, then
+    // try the two clients one after the other. Now: no watch page on the
+    // fast path, both clients race, results are cached until their own
+    // expiry, and callers share one request per track (seven call sites
+    // in Player ask for the same videoId).
+    private static let state = NSLock()
+    private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
+    private static var inflight: [String: Task<Resolved?, Never>] = [:]
+    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData")
 
     static func resolve(videoId: String, quality: String) async -> Resolved? {
-        let wantItag = quality == "low" ? 139 : 140
-        if let r = await resolveWithClient(videoId: videoId, wantItag: wantItag, vr: true) {
-            return r
+        let key = videoId + "|" + quality
+        let task: Task<Resolved?, Never> = state.withLock {
+            if let hit = cache[key], hit.expires > Date() {
+                let value: Resolved? = hit.resolved
+                return Task<Resolved?, Never> { value }
+            }
+            if let running = inflight[key] { return running }
+            let started = Task<Resolved?, Never> { await resolveUncached(videoId: videoId, quality: quality) }
+            inflight[key] = started
+            return started
         }
-        return await resolveWithClient(videoId: videoId, wantItag: wantItag, vr: false)
+        let result = await task.value
+        state.withLock {
+            inflight[key] = nil
+            if let r = result { cache[key] = (r, expiry(of: r.url)) }
+        }
+        return result
     }
 
-    // MARK: - Session
-
-    private static func session() async -> Session? {
-        if let s = session { return s }
-        if let t = sessionTask { return await t.value }
-        let t = Task<Session?, Never> { await fetchSession() }
-        sessionTask = t
-        let s = await t.value
-        session = s
-        return s
+    /// googlevideo links carry their own `expire` (epoch seconds).
+    private static func expiry(of url: URL) -> Date {
+        if let e = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "expire" })?.value,
+           let t = TimeInterval(e) {
+            return Date(timeIntervalSince1970: t - 600)
+        }
+        return Date().addingTimeInterval(3600)
     }
 
-    private static func fetchSession() async -> Session? {
-        guard let url = URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ&bpctr=9999999999&has_verified=1") else { return nil }
+    private static func resolveUncached(videoId: String, quality: String) async -> Resolved? {
+        let wantItag = quality == "low" ? 139 : 140
+        let started = Date()
+        var result = await race(videoId: videoId, wantItag: wantItag)
+        if result == nil, visitorData == nil {
+            // Both clients failed and we have no visitor id yet: only now
+            // pay for the heavy watch page, once, and try again.
+            await fetchVisitorData()
+            if visitorData != nil { result = await race(videoId: videoId, wantItag: wantItag) }
+        }
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        if result != nil {
+            PlaybackDiag.bump("resolve-ok")
+            PlaybackDiag.note("resolved \(videoId) in \(ms) ms")
+        } else {
+            PlaybackDiag.bump("resolve-fail")
+            PlaybackDiag.note("resolve failed for \(videoId) after \(ms) ms")
+        }
+        return result
+    }
+
+    /// Both clients at once; the first good answer wins.
+    private static func race(videoId: String, wantItag: Int) async -> Resolved? {
+        await withTaskGroup(of: Resolved?.self) { group in
+            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
+            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
+            for await r in group {
+                if let r { group.cancelAll(); return r }
+            }
+            return nil
+        }
+    }
+
+    // MARK: - visitor data (fallback only)
+
+    private static func fetchVisitorData() async {
+        guard let url = URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ&bpctr=9999999999&has_verified=1") else { return }
         var request = URLRequest(url: url)
         request.setValue(safariUA, forHTTPHeaderField: "User-Agent")
         request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        // 3G needs longer than 8s for a full watch page; the session is
-        // cached after the first success, so this is only slow once.
-        request.timeoutInterval = 15
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
+        request.timeoutInterval = 20
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return }
         let body = String(data: data, encoding: .utf8) ?? ""
-        let visitorData = extract(body, after: "\"visitorData\":\"", until: "\"")
-        var ysc: String?
-        var visitorInfo: String?
-        if let http = response as? HTTPURLResponse {
-            let cookies = (http.allHeaderFields["Set-Cookie"] as? String) ?? ""
-            ysc = extract(cookies, after: "YSC=", until: ";")
-            visitorInfo = extract(cookies, after: "VISITOR_INFO1_LIVE=", until: ";")
-        }
-        return Session(visitorData: visitorData, ysc: ysc, visitorInfo: visitorInfo)
+        if let vd = extract(body, after: "\"visitorData\":\"", until: "\"") { remember(vd) }
+    }
+
+    private static func remember(_ vd: String) {
+        guard !vd.isEmpty else { return }
+        state.withLock { visitorData = vd }
+        UserDefaults.standard.set(vd, forKey: "odr.visitorData")
     }
 
     private static func extract(_ text: String, after marker: String, until terminator: Character) -> String? {
@@ -100,8 +141,8 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
-    private static func resolveWithClient(videoId: String, wantItag: Int, vr: Bool) async -> Resolved? {
-        let s = await session()
+    private static func attempt(videoId: String, wantItag: Int, vr: Bool) async -> Resolved? {
+        let tag = vr ? "VR" : "VISION"
         let client: [String: Any]
         let userAgent: String
         let clientName: String
@@ -127,8 +168,9 @@ enum OnDeviceResolver {
             clientName = "101"
             clientVersion = visionVersion
         }
+        let vd = state.withLock { visitorData }
         var clientDict = client
-        if let vd = s?.visitorData { clientDict["visitorData"] = vd }
+        if let vd { clientDict["visitorData"] = vd }
         let body: [String: Any] = [
             "videoId": videoId,
             "context": ["client": clientDict],
@@ -147,24 +189,44 @@ enum OnDeviceResolver {
         request.setValue(clientVersion, forHTTPHeaderField: "X-Youtube-Client-Version")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        if let vd = s?.visitorData { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
-        var cookieParts = ["PREF=hl=en&tz=UTC", "SOCS=CAI"]
-        if let y = s?.ysc { cookieParts.append("YSC=\(y)") }
-        if let v = s?.visitorInfo { cookieParts.append("VISITOR_INFO1_LIVE=\(v)") }
-        request.setValue(cookieParts.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        if let vd { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+        request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
         request.httpBody = data
-        // The request that returns the stream URL. On 3G it routinely
-        // takes longer than 8s; failing fast here is what threw the
-        // phone back to the slow server proxy (20 min to start playing).
-        request.timeoutInterval = 30
-        guard let (payload, _) = try? await URLSession.shared.data(for: request),
-              let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
+        request.timeoutInterval = 20
+
+        let payload: Data
+        let response: URLResponse
+        do {
+            (payload, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            if (error as? URLError)?.code != .cancelled {
+                PlaybackDiag.noteResolve(tag, "request failed: \((error as NSError).code) \(error.localizedDescription)")
+            }
+            return nil
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            PlaybackDiag.noteResolve(tag, "HTTP \(http.statusCode)")
+            return nil
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else {
+            PlaybackDiag.noteResolve(tag, "unreadable answer")
+            return nil
+        }
+        // Keep the visitor id YouTube hands back: later requests reuse it
+        // (and it survives a relaunch) with no watch-page fetch.
+        if let ctx = json["responseContext"] as? [String: Any],
+           let fresh = ctx["visitorData"] as? String, fresh != vd { remember(fresh) }
         if let playability = json["playabilityStatus"] as? [String: Any],
            let status = playability["status"] as? String, status != "OK" {
+            let reason = (playability["reason"] as? String) ?? ""
+            PlaybackDiag.noteResolve(tag, "\(status) \(reason)")
             return nil
         }
         guard let streaming = json["streamingData"] as? [String: Any],
-              let formats = streaming["adaptiveFormats"] as? [[String: Any]] else { return nil }
+              let formats = streaming["adaptiveFormats"] as? [[String: Any]] else {
+            PlaybackDiag.noteResolve(tag, "no streamingData")
+            return nil
+        }
         // AAC only: AVPlayer cannot play Opus-in-WebM.
         let audio = formats.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") }
         let pick = audio.first { ($0["itag"] as? Int) == wantItag }
@@ -172,9 +234,15 @@ enum OnDeviceResolver {
             ?? audio.first { ($0["itag"] as? Int) == 139 }
             ?? audio.first { ($0["itag"] as? Int) == 141 }
             ?? audio.first
-        guard let chosen = pick,
-              let link = chosen["url"] as? String,
-              let streamURL = URL(string: link) else { return nil }
+        guard let chosen = pick else {
+            PlaybackDiag.noteResolve(tag, "no AAC format")
+            return nil
+        }
+        guard let link = chosen["url"] as? String, let streamURL = URL(string: link) else {
+            PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
+            return nil
+        }
+        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0)")
         // The CDN checks these against the client that asked for the URL.
         let headers = [
             "User-Agent": userAgent,

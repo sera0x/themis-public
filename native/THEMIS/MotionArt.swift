@@ -187,10 +187,22 @@ struct NowPlayingArtwork: View {
     var size: CGFloat
     @Binding var color: Color?
     var cover: MotionCover?
+    @State private var connectivity = Connectivity.shared
     /// Motion plays in the square (== NowPlayingView.bigAnimated:
     /// a real cover, animation on, Low Data off, Reduce Motion off).
     var motionActive: Bool = false
     @State private var art = AnimatedArt.shared
+
+    /// The in-app motion source: HLS first on Wi-Fi, server mp4 only
+    /// on cellular (1.17dr). Nil when there is no playable source on
+    /// this connection (cellular with no mp4).
+    private func motionSource(for cover: MotionCover) -> (URL, URL?)? {
+        if connectivity.isExpensive {
+            guard let mp4 = cover.mp4 else { return nil }
+            return (mp4, nil)
+        }
+        return (cover.hls, cover.mp4)
+    }
 
     var body: some View {
         ZStack {
@@ -199,8 +211,12 @@ struct NowPlayingArtwork: View {
             // (1.17dn) Motion in the square: the video fills the
             // square over the static cover. Same source the
             // full-screen background used (hls, mp4 fallback).
-            if motionActive, let cover {
-                MotionVideo(url: cover.hls, fallback: cover.mp4)
+            // (1.17dr) Never play raw HLS on cellular: on a metered
+            // connection the server mp4 is the only source (HLS is
+            // Wi-Fi only). Without an mp4 there is no motion, and
+            // the static cover underneath shows instead.
+            if motionActive, let cover, let motion = motionSource(for: cover) {
+                MotionVideo(url: motion.0, fallback: motion.1)
                     .frame(width: size, height: size)
             }
 

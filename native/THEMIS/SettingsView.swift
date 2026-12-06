@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
     @State private var animatedArt = AnimatedArt.shared
+    @State private var phoneFirst = PlaybackRoute.phoneFirst
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
@@ -44,6 +45,7 @@ struct SettingsView: View {
                     details
                     appearanceSection
                     motionSection
+                    playbackRouteSection
                     playbackSection
                     musicSection
                     offlineSection
@@ -217,6 +219,41 @@ struct SettingsView: View {
             Text("Glass is the default on iPhone. Classic matches the web player.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.dim)
+        }
+    }
+
+    /// Where audio comes from first, and the on-device proof of how the last
+    /// plays started (1.17dr).
+    private var playbackRouteSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Playback route")
+            Text(PlaybackDiag.summary)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(Theme.dim)
+            Button {
+                PlaybackRoute.phoneFirst.toggle()
+                phoneFirst = PlaybackRoute.phoneFirst
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Resolve on this phone first")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Plays straight from YouTube; the server is the fallback")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    if phoneFirst {
+                        WebIcon(name: .checkmark, size: 14)
+                            .foregroundStyle(Theme.text)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
         }
     }
 

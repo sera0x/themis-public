@@ -47,7 +47,10 @@ final class Player {
     }
     var lowDataOn: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.lowData") }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.lowData") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "themis.lowData")
+            NotificationCenter.default.post(name: .themisLowDataChanged, object: nil)
+        }
     }
 
     /// FlowMix: when a queue runs out, the next songs are picked to
@@ -150,6 +153,55 @@ final class Player {
     /// system switch takes effect without an app restart.
     var systemLowData: Bool { Connectivity.shared.isConstrained }
 
+    /// The three switches that can block animated art, as one
+    /// combined state (1.17dr). Before this, the gates were checked
+    /// in three separate places (loadAnimatedArtwork, bigAnimated,
+    /// motionBlocker) and re-run from two separate observers -- and
+    /// the app's own lowDataOn toggle had no observer at all, so
+    /// flipping it mid-track did nothing until the next song. One
+    /// object, one reason, one refresh.
+    struct MotionGate {
+        let systemLowData: Bool
+        let appLowData: Bool
+        let dataSaver: Bool
+
+        var blocked: Bool { systemLowData || appLowData || dataSaver }
+
+        /// Short clause naming the blocking switch, e.g. "Data saver
+        /// is on (Settings → Audio quality)". Checked in the same
+        /// order the old guards ran (app Low Data, system Low Data,
+        /// Data saver).
+        var reason: String? {
+            if appLowData { return "Low Data Mode is on (THEMIS Settings → Playback)" }
+            if systemLowData { return "iOS Low Data Mode is on (Settings → Mobile Data)" }
+            if dataSaver { return "Data saver is on (Settings → Audio quality)" }
+            return nil
+        }
+
+        /// One line for the diag, so Settings shows the live state
+        /// of every gate instead of a bare zero count.
+        var summary: String {
+            "Gates: iOS Low Data \(systemLowData ? "on" : "off") · THEMIS Low Data \(appLowData ? "on" : "off") · Data saver \(dataSaver ? "on" : "off")"
+        }
+    }
+
+    /// The three motion gates as one object (1.17dr).
+    var motionGate: MotionGate {
+        MotionGate(systemLowData: systemLowData, appLowData: lowDataOn, dataSaver: isDataSaver)
+    }
+
+    /// One refresh for every gate change (1.17dr MotionGate): any of
+    /// the three switches flipping re-runs the motion load for the
+    /// track playing now. loadAnimatedArtwork re-checks the gates
+    /// itself, so one call covers both directions (a gate turning on
+    /// diverts to the Fluid still, one turning off loads the real
+    /// motion).
+    private func refreshMotionForGateChange() {
+        motionToken += 1
+        guard let current else { return }
+        loadAnimatedArtwork(for: current)
+    }
+
     /// The item now playing, for the visualizer tap to check it is
     /// still current before installing.
     var currentItem: AVPlayerItem? { player.currentItem }
@@ -193,6 +245,7 @@ final class Player {
     private var backgroundSaveObserver: NSObjectProtocol?
     private var constrainedObserver: NSObjectProtocol?
     private var dataSaverObserver: NSObjectProtocol?
+    private var lowDataObserver: NSObjectProtocol?
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -411,45 +464,34 @@ final class Player {
         widgetCommandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkWidgetCommands() }
         }
-        // System Low Data Mode flipped while the app is alive: stop the
-        // animated art at once (no restart needed). Bumping motionToken
-        // cancels any in-flight loadAnimatedArtwork, and
-        // clearing the keys drops the animation the lock screen is
-        // showing; the static cover (lastArtwork) stays in place.
+        // Any motion gate flipping while the app is alive (1.17dr
+        // MotionGate): one refresh re-runs the motion load for the
+        // track playing now. loadAnimatedArtwork re-checks the gates
+        // itself, so one call covers both directions (a gate turning
+        // on diverts to the Fluid still, one turning off loads the
+        // real motion). The system switch posts
+        // .themisLowDataModeChanged, the app toggle posts
+        // .themisLowDataChanged, Data saver posts
+        // .themisDataSaverChanged.
         constrainedObserver = NotificationCenter.default.addObserver(
             forName: .themisLowDataModeChanged, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.systemLowData {
-                    self.motionToken += 1
-                    AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off while it is on.")
-                    if #available(iOS 26.0, *) { self.clearStaleAnimatedArtwork() }
-                } else if !self.lowDataOn, let current = self.current {
-                    // (1.17do) Low Data just turned off: re-run the
-                    // motion load for the track playing now. The old
-                    // code only ever loaded on track change, so
-                    // flipping the switch did nothing until the next
-                    // song. The notification fires on any change of
-                    // isConstrained, both directions.
-                    self.loadAnimatedArtwork(for: current)
-                }
-            }
+            Task { @MainActor in self?.refreshMotionForGateChange() }
         }
-        // Data saver flipped while the app is alive: re-run the motion
-        // load for the track playing now (1.17dp). Turning it off did
-        // nothing until the next song; turning it on left the animation
-        // playing. loadAnimatedArtwork re-checks the gates itself, so
-        // one call covers both directions (off -> real motion, on ->
-        // Fluid still).
+        // Data saver and the app's own Low Data toggle flipping
+        // while the app is alive: the same single refresh as the
+        // system switch above (1.17dr MotionGate). The app toggle had
+        // no observer at all before this -- flipping it did nothing
+        // until the next song.
         dataSaverObserver = NotificationCenter.default.addObserver(
             forName: .themisDataSaverChanged, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let current = self.current else { return }
-                self.motionToken += 1
-                self.loadAnimatedArtwork(for: current)
-            }
+            Task { @MainActor in self?.refreshMotionForGateChange() }
+        }
+        lowDataObserver = NotificationCenter.default.addObserver(
+            forName: .themisLowDataChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshMotionForGateChange() }
         }
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
@@ -1366,7 +1408,7 @@ final class Player {
         saveLastPlayed()
         warmPreviousTrack()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
-            API.shared.prepare(videoId: nid, download: true)
+            ServerWarm.prepare(videoId: nid, download: true)
             // Warm up the next track's direct URL now, not only at
             // dur-30: if the user skips before then, the next song
             // starts at once instead of paying a cold resolve gap.
@@ -1398,7 +1440,7 @@ final class Player {
         }
         // Warm the server file now, so the proxy is hot when Previous
         // is tapped instead of cold-resolving then.
-        API.shared.prepare(videoId: pid, download: true)
+        ServerWarm.prepare(videoId: pid, download: true)
         // Resolve the direct URL in the background (a URL only, no
         // audio bytes), so a tap can start from it at once.
         Task {
@@ -1558,6 +1600,10 @@ final class Player {
                 // so a retry (or Previous) can start from the direct URL
                 // at once. A late resolve never overrides a proxy that is
                 // already playing (the guard below).
+                if PlaybackRoute.phoneFirst {
+                    startPhoneFirst(videoId: videoId, track: track, quality: quality,
+                                    autoplay: autoplay, proxy: serverURL)
+                } else {
                 if let proxy = serverURL {
                     setCurrentItem(url: proxy, track: track, autoplay: autoplay)
                 }
@@ -1574,6 +1620,7 @@ final class Player {
                             self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                         }
                     }
+                }
                 }
                 // STUCK-TRACK WATCHDOG (1.17de): if this track has not
                 // started playing 20s after loadCurrent, the item is
@@ -1615,28 +1662,41 @@ final class Player {
         // lock screen with no animation for this track.
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
-        loadAnimatedArtwork(for: track)
-        // The lyrics for this track, fetched in the background so Share
-        // lyrics opens at once instead of loading on tap.
-        ShareCenter.shared.prefetchLyrics(track: track)
-        // The next track is a cold yt-dlp resolve on a single core. Asking the
-        // server to fetch it now means the queue reaches a finished file
-        // instead of starting that work when the current song ends.
-        // Warm a few tracks ahead: a cold track is a resolve plus a download,
-        // and one track of lead time was not enough when the queue skipped.
-        for ahead in 1...3 where index + ahead < queue.count {
-            if let nextId = queue[index + ahead].videoId,
+        // PLAY FIRST. Everything below used to start in the same instant
+        // as the song itself, on a one-core server that is also resolving
+        // this track: three prepare() downloads, two warm-ups, a radio
+        // top-up, lyrics and the animated-art download all competed with
+        // the first byte. They now wait until this song is really playing
+        // (or 45 s pass), then run -- and only ONE track ahead is
+        // prepared, because a second cold download is a second yt-dlp.
+        let startedId = track.id
+        let startedVideoId = track.videoId
+        let startedIndex = index
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var waited = 0.0
+            while waited < 45 {
+                if self.current?.id != startedId { return }
+                if !autoplay { if waited >= 3 { break } }
+                else if self.player.timeControlStatus == .playing, self.position > 1.0 { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                waited += 0.5
+            }
+            guard self.current?.id == startedId else { return }
+            if autoplay, self.player.timeControlStatus != .playing { return }
+            self.loadAnimatedArtwork(for: track)
+            ShareCenter.shared.prefetchLyrics(track: track)
+            if startedIndex + 1 < self.queue.count,
+               let nextId = self.queue[startedIndex + 1].videoId,
                !DownloadStore.shared.isDownloaded(nextId) {
-                API.shared.prepare(videoId: nextId, download: true)
+                ServerWarm.prepare(videoId: nextId, download: true)
+            }
+            self.warmNextTrack()
+            self.warmPreviousTrack()
+            if self.index + 1 >= self.queue.count, let seed = startedVideoId {
+                self.topUpRadio(seed: seed)
             }
         }
-        warmNextTrack()
-        // The previous track gets the same warm-up as the next one,
-        // so tapping Previous never waits on a cold resolve either.
-        warmPreviousTrack()
-        // A single-track play only tops the queue up with radio after the
-        // song starts; warm that next file now, not when this one ends.
-        if index + 1 >= queue.count, let seed = track.videoId { topUpRadio(seed: seed) }
         if !autoplay {
             // Load it paused: don't play, and don't buffer it --
             // loadNext() does the buffering when the track starts.
@@ -1666,6 +1726,76 @@ final class Player {
            let videoId = track.videoId {
             radioSeedId = track.id
             reseedRadio(from: videoId)
+        }
+    }
+
+    /// PHONE FIRST (1.17dr, SimpMusic's method). Resolve the stream URL on
+    /// this phone and play it; the server proxy is only the fallback.
+    /// - the proxy is NOT started alongside (that is what had the VPS
+    ///   resolving every track from YouTube, which YouTube then blocks),
+    ///   except as a safety net when the phone has produced nothing in 10 s;
+    /// - a direct item that fails or never starts within 14 s drops to the
+    ///   proxy, and the reason (HTTP status) is written to Settings >
+    ///   Playback route, so the next phone report can be read exactly.
+    private func startPhoneFirst(videoId: String, track: Track, quality: String,
+                                 autoplay: Bool, proxy: URL?) {
+        PlaybackDiag.bump("phone-first-start")
+        final class Flag { var installed = false }
+        let flag = Flag()
+        if let proxy {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard let self, self.current?.id == track.id, !flag.installed, !self.userStopped else { return }
+                flag.installed = true
+                PlaybackDiag.note("phone slow (10 s): proxy started as safety net")
+                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+            guard self.current?.id == track.id else { return }
+            if let direct {
+                if flag.installed, self.player.timeControlStatus == .playing {
+                    // The proxy already plays: keep it, remember the direct URL.
+                    self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+                    return
+                }
+                flag.installed = true
+                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                self.watchDirect(track: track, autoplay: autoplay, proxy: proxy)
+            } else if let proxy, !flag.installed {
+                flag.installed = true
+                PlaybackDiag.bump("resolve-failed-use-proxy")
+                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            }
+        }
+    }
+
+    /// Watches a direct (phone-resolved) item. Playing within 14 s: counted
+    /// as a success. Failed or silent: record why, then use the proxy.
+    private func watchDirect(track: Track, autoplay: Bool, proxy: URL?) {
+        guard autoplay else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(14)
+            while Date() < deadline {
+                if self.current?.id != track.id { return }
+                if self.player.timeControlStatus == .playing, self.position > 0.5 {
+                    PlaybackDiag.bump("direct-ok")
+                    PlaybackDiag.note("direct URL is playing")
+                    return
+                }
+                if let item = self.player.currentItem, item.status == .failed { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            guard self.current?.id == track.id, !self.userStopped,
+                  self.player.timeControlStatus != .playing else { return }
+            let item = self.player.currentItem
+            let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
+            PlaybackDiag.bump("direct-fail")
+            PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
+            if let proxy { self.setCurrentItem(url: proxy, track: track, autoplay: autoplay) }
         }
     }
 
@@ -1976,7 +2106,7 @@ final class Player {
         // 4-6s), so start that download now, in parallel with the player
         // opening the cached URL.
         if let vid = queue[index].videoId {
-            API.shared.prepare(videoId: vid, download: true)
+            ServerWarm.prepare(videoId: vid, download: true)
         }
         // Paused unless the caller explicitly asked to play (widget
         // resume): the cached URL still makes play instant when the
@@ -2608,7 +2738,7 @@ final class Player {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         if let nid = self.queue[self.index + 1].videoId {
-                            API.shared.prepare(videoId: nid, download: true)
+                            ServerWarm.prepare(videoId: nid, download: true)
                             // Resolve the direct URL now, in the background,
                             // so the next track starts at once instead of
                             // paying an on-device resolve gap.
@@ -2889,26 +3019,41 @@ final class Player {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    /// Download a server-converted motion mp4, retrying once after a
-    /// delay: the server converts on first hit (ffmpeg, up to minutes)
-    /// and the phone's 60s request timeout kills the first download
-    /// before the file exists. The converted file is cached on the
-    /// server, so the retry is a plain download. Token-guarded: a
-    /// track change abandons the retry.
+    /// Polls for the finished server mp4 (1.17dr): /motion-art.mp4
+    /// answers 202 {"status":"converting"} immediately and converts in
+    /// a background job (the motion-nice patch), so one request is not
+    /// enough -- a first play can outrun a niced convert. The download
+    /// call returns nil quickly on a 202 (only a 200 is a video), so
+    /// each poll is cheap; try every 15s for up to ~2 minutes. The
+    /// whole loop is token-guarded, so a track change abandons it.
+    /// (Was: one retry after 15s -- a convert taking longer than
+    /// ~30s total left the track with no motion until the next play.)
     private func downloadMotionMP4(for key: String, mp4: URL, token: Int, trackId: String) async -> URL? {
-        if let url = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4) { return url }
-        try? await Task.sleep(nanoseconds: 15_000_000_000)
-        guard token == motionToken, current?.id == trackId else { return nil }
-        return await AnimatedArtworkCache.shared.download(for: key, mp4: mp4)
+        for attempt in 0..<8 {
+            if let url = await AnimatedArtworkCache.shared.download(for: key, mp4: mp4) { return url }
+            guard token == motionToken, current?.id == trackId else { return nil }
+            if attempt < 7 {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+        return nil
     }
 
     /// One shape's local video file: the server mp4 first, the phone's
     /// own HLS export as the fallback. Shared by the square and tall
     /// keys so they can be fetched concurrently (see below).
+    /// (1.17dr) Never the HLS export on cellular: downloading and
+    /// re-encoding a raw Apple HLS stream on a metered connection is
+    /// exactly the data use the gates exist to stop. On cellular the
+    /// server mp4 is the only source; without one the track shows its
+    /// static cover. The export is kept as the Wi-Fi fallback: it is
+    /// the only path when the server has no mp4, and its output now
+    /// logs why it is rejected instead of failing silently.
     private func localMotionVideo(for key: String, mp4: URL?, hls: URL?, token: Int, trackId: String) async -> URL? {
         if let mp4, let url = await self.downloadMotionMP4(for: key, mp4: mp4, token: token, trackId: trackId) {
             return url
         }
+        guard !Connectivity.shared.isExpensive else { return nil }
         if let hls {
             return await AnimatedArtworkCache.shared.video(for: key, hls: hls)
         }
@@ -2949,33 +3094,20 @@ final class Player {
         // (1.17do) Data saver blocks motion too: the in-app HLS
         // re-streams ~1 MB (p90 ~13 MB) per animated track, and Data
         // saver is the user's "save my data" switch.
-        guard !lowDataOn else {
-            // (1.17dp) Low Data blocks MOTION (the video), not the
-            // static Fluid still: the still is rendered from the cover
-            // already on the phone, so it costs no data and no motion.
-            // Divert to the still instead of returning with nothing.
-            AnimatedArtDiag.note("Low data mode is on (THEMIS Settings → Playback) — motion stays off; showing the Fluid still instead.")
-            Task { [weak self] in
-                guard let self else { return }
-                await self.setFluidStill(for: track, token: token)
-            }
-            return
-        }
-        guard !systemLowData else {
-            // (1.17dp) Same divert as lowDataOn above: the gate stops
-            // the video, the Fluid still still shows.
-            AnimatedArtDiag.note("iOS Low Data Mode is on (Settings → Mobile Data) — motion stays off; showing the Fluid still instead.")
-            Task { [weak self] in
-                guard let self else { return }
-                await self.setFluidStill(for: track, token: token)
-            }
-            return
-        }
-        guard !isDataSaver else {
-            // (1.17dp) Same divert: Data saver stops the video, the
-            // Fluid still still shows -- the lock screen keeps its
-            // full-screen art while saving data.
-            AnimatedArtDiag.note("Data saver is on (Settings → Audio quality) — motion stays off; showing the Fluid still instead.")
+        // (1.17dr) One combined gate (MotionGate): any of the three
+        // switches blocks MOTION (the video), not the static Fluid
+        // still -- the still is rendered from the cover already on
+        // the phone, so it costs no data and no motion (the 1.17dm /
+        // 1.17do rule, unchanged). Divert to the still instead of
+        // returning with nothing; setFluidStill clears the stale
+        // animation keys on every path, so the previous track's
+        // animation never stays on the lockscreen. The diag records
+        // the live state of every gate, so Settings names the exact
+        // reason instead of showing zeros.
+        let gate = motionGate
+        AnimatedArtDiag.setGates(gate.summary)
+        if gate.blocked, let reason = gate.reason {
+            AnimatedArtDiag.note("\(reason) — motion stays off; showing the Fluid still instead.")
             Task { [weak self] in
                 guard let self else { return }
                 await self.setFluidStill(for: track, token: token)
@@ -3182,10 +3314,10 @@ final class Player {
             let tallURL = await tallVideo
             guard token == motionToken, current?.id == track.id else { return }
             lastAnimatedSquare = squareURL.map {
-                AnimatedArtDiag.make(id: "fluid-\(track.id)", tall: false, preview: still, url: $0)
+                AnimatedArtDiag.make(id: "fluid-\(track.id)", tall: false, preview: still, url: $0, source: "fluid")
             }
             lastAnimatedTall = tallURL.map {
-                AnimatedArtDiag.make(id: "fluid-\(track.id)|tall", tall: true, preview: tallStill, url: $0)
+                AnimatedArtDiag.make(id: "fluid-\(track.id)|tall", tall: true, preview: tallStill, url: $0, source: "fluid")
             }
             if lastAnimatedTall != nil {
                 AnimatedArtDiag.note("Fluid still full-screen on the lock screen (no animated cover).")
@@ -3418,6 +3550,23 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         return false
     }
 
+    /// Why playableVideo() rejected an exported mp4, in plain
+    /// words (1.17dr). The export used to fail silently: nil came
+    /// back, the app showed the static cover, and nothing said which
+    /// check failed -- the file was missing, empty, or not an H.264
+    /// mp4. The diag line is the only place this surfaces.
+    private static func unplayableReason(_ url: URL) -> String {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return "file missing" }
+        guard (try? url.checkResourceIsReachable()) == true else { return "file unreachable" }
+        let ext = url.pathExtension.lowercased()
+        guard ext == "mp4" || ext == "m4v" || ext == "mov" else { return "not a video file (.\(ext))" }
+        guard let size = try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber, size.intValue > 0 else {
+            return "empty file (0 bytes)"
+        }
+        return "failed playableVideo() (no H.264 video track or bad moov)"
+    }
+
     private static func export(hls: URL, to destination: URL) async -> URL? {
         let asset = AVURLAsset(url: hls)
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
@@ -3444,7 +3593,14 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         }
         // An export that is not a playable H.264 mp4 must not be cached:
         // handing it to the lock screen shows the still, forever.
+        // (1.17dr) Log why it was rejected -- before this the failure
+        // was silent, so a bad export looked identical to "no motion".
         guard await playableVideo(destination) else {
+            let reason = Self.unplayableReason(destination)
+            print("[AnimatedArtworkCache] export rejected (\(reason)) -- deleted, will re-export next time.")
+            Task { @MainActor in
+                AnimatedArtDiag.note("HLS export rejected (\(reason)) -- deleted, will re-export next time.")
+            }
             try? FileManager.default.removeItem(at: destination)
             return nil
         }
