@@ -1302,7 +1302,12 @@ final class Player {
         // The dur-30 warm-up already put this track's item on the idle
         // player and let it buffer. Use it when it matches; only build
         // a fresh item when the queue moved on (user skipped).
-        let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil
+        // (du/152, Claude) A prebuffered item with status == .failed is
+        // not usable: fading into it swaps in an item that never loaded,
+        // and a failed-at-load item posts no FailedToPlayToEndTime, so
+        // neither observer fires and the UI freezes. Treat it as no
+        // prebuffer.
+        let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil && incoming.currentItem?.status != .failed
         if !usePrebuffered {
             if let direct {
                 let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
@@ -1346,6 +1351,15 @@ final class Player {
                 isCrossfading = false
                 outgoing.volume = Float(startVolume)
                 incoming.pause()
+                // (du/152, Claude) If the outgoing item already reached
+                // its end while we waited, the end event was swallowed
+                // by the advanceAfterEnd guard above — advance now
+                // instead of sitting on the finished track.
+                let outDur = outgoing.currentItem?.duration.seconds ?? 0
+                let outPos = outgoing.currentTime().seconds
+                if outDur.isFinite, outDur > 5, outPos >= outDur - 1.5 {
+                    self.advanceAfterEnd(endedTrackId: self.current?.id)
+                }
                 return
             }
             incoming.play()
@@ -2311,11 +2325,24 @@ final class Player {
         //     stale. Applies to every path, not just repeat-one.
         if let ended = endedTrackId, ended != current?.id { return }
         // (b) A crossfade is in progress: it owns this advance.
-        //     finishCrossfade commits it when the fade completes. If
-        //     the fade aborts (incoming never ready) the outgoing ends
-        //     naturally and this observer fires again, when
-        //     isCrossfading is false, so the safety net still works.
-        if isCrossfading { return }
+        //     finishCrossfade commits it when the fade completes.
+        //     (du/152, Claude) But the guard used to SWALLOW a real end:
+        //     if the outgoing hits its end while beginCrossfade is still
+        //     waiting up to 4s for the incoming item, DidPlayToEndTime
+        //     fires, returns here, then the fade aborts (incoming never
+        //     ready) and nothing re-fires advanceAfterEnd — the track
+        //     sits at 2:13/2:13 forever. Only ignore the end if the
+        //     incoming track is genuinely playing (the fade is
+        //     succeeding). Otherwise cancel the fade, clear the flag,
+        //     restore the volume, and fall through to the normal advance.
+        if isCrossfading {
+            let incomingLive = idlePlayer.rate > 0 && idlePlayer.currentItem?.status == .readyToPlay
+            if incomingLive { return }
+            crossfadeTask?.cancel()
+            isCrossfading = false
+            idlePlayer.pause()
+            player.volume = Float(manualVolume ?? loudnessFactor)
+        }
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
         if let t = current {
@@ -2496,6 +2523,17 @@ final class Player {
     /// which holds the position and retries in place until the
     /// audio is back.
     private func handleFailure(_ error: Error?) {
+        // (du/152, Claude) Stop sending track-end failures to the
+        // mid-song path. A failure within 1.5s of the item's OWN
+        // duration is a finished track, not a stall: advance instead
+        // of retryMidSongStall (which would hold the position and
+        // retry a track that already ended). Uses the item's duration,
+        // not the catalogue's, so it can't cut a song short.
+        let _dur = player.currentItem?.duration.seconds ?? 0
+        if _dur.isFinite, _dur > 5, position >= _dur - 1.5 {
+            advanceAfterEnd(endedTrackId: current?.id)
+            return
+        }
         // MID-SONG STALL (1.17dh): the track was playing and died
         // partway through. Hold the position and retry it — do not
         // spend the single in-place retry and fail fast to next(),
@@ -2521,6 +2559,20 @@ final class Player {
         isLoading = false
         let failedId = current?.id
         guard let failedId else { return }
+        // (du/152, Claude) Don't retry deterministic failures. A
+        // bot-check / 403 / 429 resolve failure will fail the same way
+        // for the whole wave — retrying it 3x (0.5/1.0/1.5s sleeps +
+        // unbounded resolves) is seconds of dead air on a finished
+        // track. Force the retry count past the cap so it falls straight
+        // through to the fail-fast skip below (next track). The
+        // on-device resolver was already tried during loadCurrent
+        // (startPhoneFirst / background resolve); retrying it here
+        // would not change the outcome for a deterministic block.
+        let _msg = (error?.localizedDescription ?? "").lowercased()
+        let _isBlock = _msg.contains("sign in") || _msg.contains("bot") || _msg.contains("confirm you're not") || _msg.contains("403") || _msg.contains("429")
+        if _isBlock {
+            retryCount = 99
+        }
         // (1.17dj) A track that starts then dies a few seconds in is
         // NOT unplayable -- it is a stream that broke. The old code
         // retried once, then advanced (next()), so two tracks that
@@ -2531,7 +2583,7 @@ final class Player {
         // only advance once both paths have failed. A genuinely dead
         // track still advances (bounded), and the consecutiveFailures
         // circuit breaker still stops the queue after ~4 dead tracks.
-        if retryCount < 3 {
+        if retryCount < 1 {
             retryCount += 1
             lastError = nil
             // Resume where it stopped, not from the start.
@@ -2541,10 +2593,11 @@ final class Player {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(500 * attempt) * 1_000_000)
                 guard let self, self.current?.id == failedId else { return }
-                // Even attempts take the direct URL: the proxy may
-                // have died with a stale session token, and the
-                // direct resolve needs no server token at all.
-                if attempt % 2 == 0, let videoId = self.current?.videoId,
+                // (du/152, Claude) Try the on-device resolver FIRST:
+                // it is the only working path in a bot wave. The old
+                // code tried it only on even attempts, so the first
+                // retry hit the dead server proxy.
+                if let videoId = self.current?.videoId,
                    let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high") {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
@@ -2572,7 +2625,14 @@ final class Player {
         isPlaying = false
         isLoading = false
         consecutiveFailures += 1
-        if consecutiveFailures >= 4 {
+        // (du/152, Claude) Don't halt the queue at 4 consecutive skips
+        // unless offline. In a bot wave, four skips in a row is normal
+        // (every track fails the same way) and halting is just another
+        // stall with a message. Keep skipping to find a playable track;
+        // the queue is finite and extendQueue stops it. (The tick
+        // already resets consecutiveFailures the moment a track really
+        // plays, position > 5.)
+        if consecutiveFailures >= 4, Connectivity.shared.isOffline {
             lastError = "Connection is slow — tap play to try again"
             publishNowPlaying(reloadWidget: true)
             return
@@ -2736,6 +2796,26 @@ final class Player {
                 // The track is really playing: clear the failure streak, so
                 // one genuinely broken song can still be skipped later.
                 if self.position > 5 { self.consecutiveFailures = 0 }
+                // (du/152, Claude) SAFETY NET: if the item's OWN duration
+                // is finite, the playhead is within 0.3s of it, and the
+                // player hasn't advanced for ~1.5s, the end event was
+                // swallowed somewhere — advance now. Uses the item's
+                // duration, not the catalogue's, so it can't cut a song
+                // short. Only fires when DidPlayToEndTime hasn't already
+                // advanced (advancingFor guard).
+                do {
+                    let _itemDur = self.player.currentItem?.duration.seconds ?? 0
+                    if _itemDur.isFinite, _itemDur > 5,
+                       self.position >= _itemDur - 0.3,
+                       self.isPlaying,
+                       self.advancingFor != self.current?.id {
+                        let _now = Date()
+                        if self.lastAdvanceAt.timeIntervalSince(_now) < -1.5 {
+                            self.lastAdvanceAt = _now
+                            self.advanceAfterEnd(endedTrackId: self.current?.id)
+                        }
+                    }
+                }
                 // A new track that plays silent while its time still counts
                 // is a volume left at 0 by an interrupted fade (crossfade or
                 // sleep timer). If the user did not mute it and no fade is
