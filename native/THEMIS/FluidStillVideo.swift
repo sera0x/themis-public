@@ -20,6 +20,10 @@ enum FluidStillVideo {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("fluid-art", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // (1.17ds) Re-downloadable media must not ride in iCloud Backup.
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try? dir.setResourceValues(backupValues)
         let dest = dir.appendingPathComponent(Self.filename(key))
         if FileManager.default.fileExists(atPath: dest.path),
            await AnimatedArtworkCache.playableVideo(dest) {

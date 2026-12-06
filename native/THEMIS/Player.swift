@@ -400,6 +400,10 @@ final class Player {
     private(set) var isPlaying = false
     private(set) var isLoading = false
     private(set) var lastError: String?
+    /// Set when a track cannot play at all (no direct URL and no proxy):
+    /// the full player shows a "sign in with YouTube" prompt. Cleared
+    /// the moment a new item is installed.
+    var youTubeSignInSuggested = false
     var position: Double = 0
     var duration: Double = 0
     /// Catalogue length (track.durationMs). The file/stream can be longer than the song
@@ -1480,8 +1484,14 @@ final class Player {
             Task { @MainActor in self.advancePastUnplayable() }
             return
         }
-        // A downloaded track plays from disk: no CDN, no resolve, no network.
-        let localFile = DownloadStore.shared.localURL(videoId)
+        // A downloaded track plays from disk: no CDN, no resolve, no
+        // network. (1.17ds) The stream cache counts too: a song
+        // streamed recently plays from its cached file. Lookup is by
+        // track first (a download/stream cached under an older video id
+        // still counts when the catalogue swapped the id), then by
+        // video id.
+        let localFile = DownloadStore.shared.localURL(for: track)
+            ?? StreamCache.shared.localURL(for: track)
         let serverURL = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
         guard localFile != nil || serverURL != nil else {
             // No playable URL can be built for this track at all: move on
@@ -1552,6 +1562,13 @@ final class Player {
         // resolve on the phone first (SimpMusic-style: the link belongs to
         // the phone, so Google accepts it) and fall back to the server
         // proxy when the on-device resolve fails.
+        // (1.17ds) Stream cache: fetch the proxy file in the
+        // background while this track plays, so the next play is local.
+        // Fire and forget -- playback never waits on it, and a failed
+        // fetch just means the next play streams again.
+        if localFile == nil, let serverURL {
+            Task { await StreamCache.shared.store(track: track, sourceURL: serverURL) }
+        }
         if let localFile {
             setCurrentItem(url: localFile, track: track, autoplay: autoplay)
         } else {
@@ -1768,6 +1785,12 @@ final class Player {
                 flag.installed = true
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            } else if proxy == nil, !YouTubeAuth.shared.isSignedIn {
+                // Nothing can play at all (no direct URL, no proxy):
+                // suggest the YouTube sign-in. Only when signed out --
+                // a signed-in account that still fails gets the proxy
+                // path, not a prompt.
+                self.youTubeSignInSuggested = true
             }
         }
     }
@@ -1933,6 +1956,8 @@ final class Player {
     /// Called synchronously for a downloaded file, and from the resolve Task
     /// for a remote URL (on-device direct link, else the server proxy).
     private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil) {
+        // A track is playing now: the sign-in suggestion is spent.
+        youTubeSignInSuggested = false
         let item: AVPlayerItem
         if let headers {
             // The URL was resolved on the phone by the ANDROID_VR client.
@@ -2812,7 +2837,12 @@ final class Player {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        // (1.17ds) The retry republish must use the LIVE player time,
+        // not the cached position var (which the tick updates ~every
+        // 2 s): a pause or scrub while a transcode finished would
+        // otherwise jump the scrubber back.
+        let liveElapsed = player.currentTime().seconds
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = (liveElapsed.isFinite && liveElapsed >= 0) ? liveElapsed : position
         // Lock screen rate must follow the real player, not the isPlaying
         // flag, or it says Playing while stalled / silent. Same
         // confirmed-playing condition as the in-app progress bar.
@@ -3060,6 +3090,56 @@ final class Player {
         return nil
     }
 
+    /// Generation suffix for the animated-art retry (1.17ds): each
+    /// retry gets a fresh artworkID so the system re-invokes the
+    /// handler instead of replaying a cached failure for the old ID.
+    private var animatedRetryGeneration = 0
+
+    /// (1.17ds) Background retry for a motion video that was not ready
+    /// when the track started (first-hit server transcode). Re-tries
+    /// the download; when it lands, swaps the real video in with a
+    /// FRESH artworkID and re-publishes the FULL now-playing info
+    /// through publishNowPlaying, so title/artist/scrubber state never
+    /// flickers. Killed by the motion token the moment the track
+    /// changes. At most two attempts (~4 min); the Fluid still set by
+    /// the caller stays on screen until the swap.
+    private func retryAnimatedArtwork(for track: Track, key: String, payload: MotionPayload, preview: UIImage?, token: Int) {
+        Task { [weak self] in
+            guard let self else { return }
+            for _ in 0..<2 {
+                guard token == self.motionToken, self.current?.id == track.id else { return }
+                async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
+                async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
+                var localSquare = await squareLocal
+                var localTall = await tallLocal
+                if localTall == nil { localTall = localSquare }
+                guard token == self.motionToken, self.current?.id == track.id else { return }
+                if (localSquare != nil || localTall != nil), let preview {
+                    self.animatedRetryGeneration += 1
+                    let gen = self.animatedRetryGeneration
+                    var finalTallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
+                    if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
+                       let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
+                        finalTallPreview = tallPoster
+                    }
+                    guard token == self.motionToken, self.current?.id == track.id else { return }
+                    let squareArtwork = localSquare.map {
+                        AnimatedArtDiag.make(id: key + "|r\(gen)", tall: false, preview: preview, url: $0)
+                    }
+                    let tallArtwork = localTall.map {
+                        AnimatedArtDiag.make(id: key + "|tall|r\(gen)", tall: true, preview: finalTallPreview, url: $0)
+                    }
+                    self.lastAnimatedSquare = squareArtwork
+                    self.lastAnimatedTall = tallArtwork
+                    self.publishNowPlaying()
+                    AnimatedArtDiag.note("Animated art swapped in after the transcode finished.")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
@@ -3219,7 +3299,18 @@ final class Player {
             // preview is already centre-cropped to 3:4.
             if localTall == nil { localTall = localSquare }
             if localSquare == nil, localTall == nil {
-                AnimatedArtDiag.note("Animated cover found, but its video could not be downloaded.")
+                // (1.17ds) The video is not ready yet (first-hit
+                // transcode), not absent: fall back to the Fluid
+                // full-screen still so the lock screen never shrinks
+                // to the small card, and keep retrying the real video
+                // in the background. When it lands, swap it in with a
+                // FRESH artworkID (the system caches a failure per ID
+                // for the rest of the track) and re-publish the full
+                // now-playing info so the scrubber never flickers.
+                AnimatedArtDiag.note("Animated cover found, but its video could not be downloaded yet — showing the Fluid still and retrying.")
+                guard let self else { return }
+                await self.setFluidStill(for: track, token: token)
+                self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
                 return
             }
             guard token == self.motionToken, self.current?.id == track.id,
@@ -3441,6 +3532,11 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("motion", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // (1.17ds) Re-downloadable media must not ride in iCloud
+        // Backup: exclude the whole directory.
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try? directory.setResourceValues(backupValues)
     }
 
     func video(for key: String, hls: URL) async -> URL? {

@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.17"
-    CURRENT_PROJECT_VERSION: "39"
+    CURRENT_PROJECT_VERSION: "40"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEVELOPMENT_TEAM: ""
 
@@ -60,4 +60,18 @@ targets:
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         GENERATE_INFOPLIST_FILE: NO
+        SWIFT_EMIT_LOC_STRINGS: NO
+
+  THEMISUITests:
+    type: ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: THEMISUITests
+    dependencies:
+      - target: THEMIS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.themis.player.uitests
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: NO

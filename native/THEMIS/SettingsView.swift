@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var player = Player.shared
     @State private var animatedArt = AnimatedArt.shared
     @State private var phoneFirst = PlaybackRoute.phoneFirst
+    @State private var youTubeAuth = YouTubeAuth.shared
+    @State private var showYouTubeLogin = false
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
@@ -46,6 +48,7 @@ struct SettingsView: View {
                     appearanceSection
                     motionSection
                     playbackRouteSection
+                    youTubeSignInSection
                     playbackSection
                     musicSection
                     offlineSection
@@ -257,6 +260,57 @@ struct SettingsView: View {
         }
     }
 
+    /// Per-user YouTube login (1.17ds): the phone resolves for itself,
+    /// and a signed-in account is far less likely to hit YouTube's
+    /// bot-checks than an anonymous request. Optional, never forced;
+    /// the server proxy stays the fallback either way.
+    private var youTubeSignInSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("YouTube")
+            if youTubeAuth.isSignedIn {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Signed in to YouTube")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Signed in " + (youTubeAuth.signedInDateText ?? ""))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Sign out") { youTubeAuth.signOut() }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+            } else {
+                Button { showYouTubeLogin = true } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sign in with YouTube")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Text("Fewer bot-checks, music plays more reliably")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Spacer(minLength: 8)
+                        WebIcon(name: .chevron_forward, size: 14)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 58)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .sheet(isPresented: $showYouTubeLogin) {
+                    YouTubeLoginView()
+                }
+            }
+        }
+    }
+
     /// Apple's animated covers, the same artwork the web player paints over
     /// the still. Also removable from the player itself with one tap.
     private var motionSection: some View {
@@ -315,9 +369,9 @@ struct SettingsView: View {
                           subtitle: "Smaller artwork, no background downloads",
                           isOn: Binding(get: { player.lowDataOn }, set: { player.lowDataOn = $0 }))
                 divider
-                toggleRow(icon: .musical_notes, title: "Audio visualizer",
-                          subtitle: "The player background pulses with the bass, mids and highs",
-                          isOn: Binding(get: { player.visualizerOn }, set: { player.visualizerOn = $0 }))
+                toggleRow(icon: .musical_notes, title: "Animated art",
+                          subtitle: "Album covers that move, in the player and on the lock screen",
+                          isOn: Binding(get: { animatedArt.enabled }, set: { animatedArt.enabled = $0 }))
                 divider
                 toggleRow(icon: .image_outline, title: "Follow artwork colours",
                           subtitle: "The accent colour comes from the song's cover",

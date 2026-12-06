@@ -42,6 +42,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     struct Item: Identifiable, Equatable {
         var id: String { videoId }
         let videoId: String
+        /// The catalogue track this download belongs to (1.17ds): a
+        /// song's video id can change after download (dead video
+        /// swapped for an alternate), and the track id is what lets
+        /// playback find the file under the new id.
+        var trackId: String? = nil
         var title: String
         var artist: String
         var bytes: Int64
@@ -67,6 +72,8 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         let bytes: Int64
         /// Optional so an index written before this existed still decodes.
         var durationMs: Int?
+        /// Optional so an index written before this existed still decodes.
+        var track_id: String?
     }
 
     /// Created in init, not lazy: @Observable cannot track a lazy
@@ -160,6 +167,15 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// (1.17ds) Find a downloaded file for a track, by the track
+    /// itself first (a download cached under an older video id still
+    /// counts when the catalogue swapped the id), then by video id.
+    func localURL(for track: Track) -> URL? {
+        if let hit = items.values.first(where: { $0.trackId == track.id }),
+           let url = localURL(hit.videoId) { return url }
+        return localURL(track.videoId)
+    }
+
     func isDownloaded(_ videoId: String?) -> Bool {
         localURL(videoId) != nil
     }
@@ -225,7 +241,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             request.setValue("bytes=0-", forHTTPHeaderField: "Range")
             task = session.downloadTask(with: request)
         }
-        items[videoId] = Item(videoId: videoId, title: track.title, artist: track.artist,
+        items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title, artist: track.artist,
                               bytes: 0, durationMs: track.durationMs, state: .downloading(0))
         save()
         // The delegate callbacks carry only the task, so the video id
@@ -400,7 +416,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         for row in stored {
             let url = directory.appendingPathComponent(Self.filename(row.video_id))
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            items[row.video_id] = Item(videoId: row.video_id, title: row.title,
+            items[row.video_id] = Item(videoId: row.video_id, trackId: row.track_id, title: row.title,
                                        artist: row.artist, bytes: row.bytes,
                                        durationMs: row.durationMs, state: .done)
         }
@@ -413,7 +429,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         guard let data = try? Data(contentsOf: pendingURL),
               let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return }
         for row in stored where items[row.video_id] == nil {
-            items[row.video_id] = Item(videoId: row.video_id, title: row.title,
+            items[row.video_id] = Item(videoId: row.video_id, trackId: row.track_id, title: row.title,
                                        artist: row.artist, bytes: row.bytes,
                                        durationMs: row.durationMs, state: .downloading(0))
         }
@@ -422,7 +438,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     private func save() {
         let rows = downloaded.map {
             Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
-                   durationMs: $0.durationMs)
+                   durationMs: $0.durationMs, track_id: $0.trackId)
         }
         guard let data = try? JSONEncoder().encode(rows) else { return }
         try? data.write(to: indexURL, options: .atomic)
@@ -430,7 +446,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             if case .downloading = $0.state { return true }; return false
         }.map {
             Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
-                   durationMs: $0.durationMs)
+                   durationMs: $0.durationMs, track_id: $0.trackId)
         }
         guard let pendingData = try? JSONEncoder().encode(pending) else { return }
         try? pendingData.write(to: pendingURL, options: .atomic)

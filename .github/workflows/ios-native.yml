@@ -81,6 +81,38 @@ jobs:
           path: out/*.ipa
           if-no-files-found: error
 
+      # 1.17ds: screenshot pass + playback test. Runs AFTER the IPA is
+      # packaged and uploaded, with continue-on-error, so a flaky
+      # simulator test can never block the build. Screenshots are
+      # pulled out of the .xcresult and uploaded as their own artifact.
+      - name: UI tests (screenshots + playback)
+        continue-on-error: true
+        env:
+          THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
+          THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd native
+          xcodebuild -list -project THEMIS.xcodeproj || true
+          xcodebuild test \
+            -project THEMIS.xcodeproj \
+            -scheme THEMIS \
+            -configuration Release \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -only-testing THEMISUITests \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
+          mkdir -p "$GITHUB_WORKSPACE/screenshots"
+          if [ -d "$RUNNER_TEMP/TestResults.xcresult" ]; then
+            python3 scripts/extract_screenshots.py "$RUNNER_TEMP/TestResults.xcresult" "$GITHUB_WORKSPACE/screenshots" || true
+          fi
+          ls -la "$GITHUB_WORKSPACE/screenshots" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: themis-screenshots
+          path: screenshots/*.png
+          if-no-files-found: warn
+
       - name: Attach IPA to the tag's release
         if: startsWith(github.ref, 'refs/tags/native-v')
         env:

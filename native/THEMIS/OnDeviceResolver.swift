@@ -190,7 +190,26 @@ enum OnDeviceResolver {
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let vd { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
-        request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
+        // (1.17ds) Per-user YouTube login: when signed in, send the
+        // account's cookies + SAPISIDHASH instead of the anonymous
+        // static cookie, so YouTube treats the request as the user's
+        // own instead of a datacenter bot. Anonymous when signed out.
+        let auth = await MainActor.run {
+            (YouTubeAuth.shared.cookieHeader,
+             YouTubeAuth.shared.authorizationHeader,
+             YouTubeAuth.shared.isSignedIn)
+        }
+        if let cookie = auth.0 {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        } else {
+            request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
+        }
+        if let authorization = auth.1 {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        if auth.2 {
+            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+        }
         request.httpBody = data
         request.timeoutInterval = 20
 
@@ -242,7 +261,7 @@ enum OnDeviceResolver {
             PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
             return nil
         }
-        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0)")
+        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0)" + (auth.2 ? " auth" : ""))
         // The CDN checks these against the client that asked for the URL.
         let headers = [
             "User-Agent": userAgent,

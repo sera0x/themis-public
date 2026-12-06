@@ -320,12 +320,10 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        // (1.17dp) barGlass: the shared liquidGlass read as bright
-        // frosted grey over the black page (10:13 screenshot). Same
-        // glass, dimmer white body -- the tab bar matches (see below).
-        // The text shadows above still cover a white card scrolling
-        // behind.
-        .barGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        // (1.17ds) Back to real Liquid Glass: the user asked for the
+        // bars to actually read as glass, not the dimmed 1.17dp
+        // treatment. Same glass as the full player.
+        .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
@@ -384,7 +382,7 @@ struct CustomTabBar: View {
     var body: some View {
         row
             .padding(4)
-            .barGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), wash: false))
             .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
     }

@@ -29,6 +29,8 @@ struct NowPlayingView: View {
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
     @State private var art = AnimatedArt.shared
+    @State private var youTubeAuth = YouTubeAuth.shared
+    @State private var showYouTubeSettings = false
     /// The track's real animated cover (nil when Apple has none).
     /// Hoisted here so the full-screen background and the small
     /// square share one fetch -- the square no longer fetches itself.
@@ -480,6 +482,23 @@ struct NowPlayingView: View {
                     .foregroundStyle(Color.white.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .center)
             }
+            // (1.17ds) The track could not play at all: offer the
+            // YouTube sign-in. Only when signed out, and only while
+            // the suggestion stands (it clears the moment a track plays).
+            if player.youTubeSignInSuggested && !youTubeAuth.isSignedIn {
+                Button { showYouTubeSettings = true } label: {
+                    Text("Music not playing? Sign in with YouTube for a better experience")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $showYouTubeSettings) {
+                    SettingsView()
+                }
+            }
         }
     }
 
@@ -504,6 +523,7 @@ struct NowPlayingView: View {
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
+            .accessibilityLabel("Previous")
             Spacer()
             Button { player.toggle() } label: {
                 ZStack {
@@ -516,6 +536,9 @@ struct NowPlayingView: View {
                 .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
             }
             .buttonStyle(PressScale(scale: 0.9))
+            // The label follows the state, so the UI test can prove
+            // playback started: tapping flips it Play -> Pause.
+            .accessibilityLabel((player.isPlaying || player.isLoading) ? "Pause" : "Play")
             Spacer()
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 30)
@@ -524,6 +547,7 @@ struct NowPlayingView: View {
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(PressScale(scale: 0.9))
+            .accessibilityLabel("Next")
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
@@ -608,7 +632,6 @@ struct QueuePanel: View {
                             .lineLimit(1)
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
-                    Spacer()
                     EqBars(color: Theme.accent)
                 }
                 .padding(.horizontal, 20)
@@ -619,14 +642,14 @@ struct QueuePanel: View {
                     .background(Theme.dim.opacity(0.3))
                     .padding(.horizontal, 20)
             }
-            HStack {
+            HStack(spacing: 6) {
                 Text("UP NEXT")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .tracking(1.7)
                     .foregroundStyle(Theme.text)
                 Text("\(rest.count)")
                     .font(.system(size: 10.5, design: .monospaced))
-                    .tracking(0.8)
+                    .tracking(0)
                     .foregroundStyle(Theme.dim)
                 Spacer()
                 Button("CLOSE") { onClose() }
@@ -698,7 +721,7 @@ struct QueuePanel: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .frame(height: 260)
+            .frame(height: 220)
         }
         // (1.17dn) Finite width cap, the same guarantee that fixed
         // the main player in 1.17dk: a long queue title (lineLimit(1)
