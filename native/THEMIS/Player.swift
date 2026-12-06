@@ -1880,24 +1880,26 @@ final class Player {
                     // beginCrossfade reuses the buffered proxy item.
                 }
             }
-            if !lowDataOn, !isDataSaver, !systemLowData {
-                // WARM-UP AT TRACK START (1.17de): put the next track's
-                // item on the idle player NOW, from the proxy URL,
-                // instead of waiting for the on-device resolve (which on
-                // 3G often never landed before the song ended). The proxy
-                // URL is ready at once, so beginCrossfade finds a
-                // pre-buffered item (prebufferedVid == vid) and starts it
-                // with no 4s wait. Installing the item starts the
-                // download, so this stays gated on Low Data / data saver
-                // like the audio buffering it is.
-                if prebufferedVid != nid, !isCrossfading,
-                   let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
-                    idlePlayer.volume = 0
-                    let warmItem = AVPlayerItem(url: proxyURL)
-                    idlePlayer.replaceCurrentItem(with: warmItem)
-                    AudioTap.attach(to: warmItem, on: idlePlayer)
-                    prebufferedVid = nid
-                }
+            // WARM-UP AT TRACK START (1.17de): put the next track's
+            // item on the idle player NOW, from the proxy URL, instead of
+            // waiting for the on-device resolve (which on 3G often never
+            // landed before the song ended). The proxy URL is ready at
+            // once, so beginCrossfade finds a pre-buffered item
+            // (prebufferedVid == vid) and starts it with no 4s wait.
+            // (dt/150 fix) NOT gated on Data saver: crossfade needs the
+            // next track buffered to work at all, and Spotify is instant
+            // with Data saver on for the same reason. Data saver still
+            // saves data — the stream is the low-quality (96k) one when
+            // it is on — but the next track is always ready. Only the
+            // immediate next track is buffered, and it is about to play
+            // anyway, so the data is not wasted.
+            if prebufferedVid != nid, !isCrossfading,
+               let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
+                idlePlayer.volume = 0
+                let warmItem = AVPlayerItem(url: proxyURL)
+                idlePlayer.replaceCurrentItem(with: warmItem)
+                AudioTap.attach(to: warmItem, on: idlePlayer)
+                prebufferedVid = nid
             }
         }
     }
@@ -2781,12 +2783,13 @@ final class Player {
                 // Web prefetches the next file at dur-30 and tops the queue
                 // up before it runs out, so the next song is already on the
                 // server instead of starting a cold resolve at the last second.
-                // (dt/150) The dur-30 warm-up's URL resolve runs even
-                // with Data saver ON — a URL costs no data. Only the audio
-                // pre-buffer (idlePlayer item) stays gated on Low Data /
-                // data saver. Without this, a Data-saver-on session never
-                // resolved the next track early and the crossfade fell
-                // back to a cold proxy (~30s gap).
+                // (dt/150) The dur-30 warm-up runs even with Data
+                // saver ON — the URL resolve costs no data, and the audio
+                // pre-buffer is NOT gated either: crossfade needs the next
+                // track buffered, and the stream is low-quality (96k) when
+                // Data saver is on, so it still saves data. Without this,
+                // a Data-saver-on session never had the next track ready
+                // and the crossfade fell back to a cold proxy (~30s gap).
                 if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
@@ -2805,11 +2808,13 @@ final class Player {
                                     // going mute for 2-3s. The player loads
                                     // the item once it is set, even paused.
                                     // Only when the idle player is actually
-                                    // idle (not mid-crossfade), the queue
-                                    // has not moved on, and Low Data /
-                                    // data saver are off (it downloads audio).
+                                    // idle (not mid-crossfade) and the queue
+                                    // has not moved on. (dt/150 fix) NOT
+                                    // gated on Data saver: crossfade needs
+                                    // the next track buffered, and the
+                                    // stream is low-quality (96k) when Data
+                                    // saver is on, so it still saves data.
                                     if !self.isCrossfading,
-                                       !self.lowDataOn, !self.isDataSaver, !self.systemLowData,
                                        self.index + 1 < self.queue.count,
                                        self.queue[self.index + 1].videoId == nid {
                                         let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
