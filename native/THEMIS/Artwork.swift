@@ -49,7 +49,7 @@ final class ImageStore: @unchecked Sendable {
     /// Trim near-black borders (the letterbox bars baked into YouTube
     /// thumbnails) and center-crop to square. A cover that is already
     /// square with no black border comes back unchanged.
-    nonisolated static func squareTrimmed(_ image: UIImage) -> UIImage {
+    nonisolated static func barTrimmed(_ image: UIImage) -> UIImage {
         guard let cg = image.cgImage else { return image }
         let w = cg.width, h = cg.height
         guard w > 0, h > 0 else { return image }
@@ -97,11 +97,13 @@ final class ImageStore: @unchecked Sendable {
         while right > left && !colHasContent(right) { right -= 1 }
         // Nothing but black: leave it alone rather than cropping to nothing.
         guard bottom > top, right > left else { return image }
+        // (du/155) Trim the bars only — do NOT force a square. The old
+        // code took min(w,h) and cut a centered square, so a wide cover
+        // lost its edges (the "still art is cropped" report). Keep the
+        // natural aspect; the player letterboxes with scaledToFit.
         let cw = right - left + 1, ch = bottom - top + 1
-        let side = min(cw, ch)
-        let cx = left + (cw - side) / 2, cy = top + (ch - side) / 2
-        guard side != w || side != h || cx != 0 || cy != 0,
-              let cropped = cg.cropping(to: CGRect(x: cx, y: cy, width: side, height: side)) else {
+        guard cw != w || ch != h || left != 0 || top != 0,
+              let cropped = cg.cropping(to: CGRect(x: left, y: top, width: cw, height: ch)) else {
             return image
         }
         return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
@@ -113,18 +115,31 @@ final class ImageStore: @unchecked Sendable {
         let file = directory.appendingPathComponent(Self.key(url))
         if let data = try? Data(contentsOf: file), let raw = UIImage(data: data) {
             // An old disk copy may be the raw letterboxed thumbnail: repair
-            // it once and re-save the clean square.
-            let image = Self.squareTrimmed(raw)
+            // it once and re-save the bar-trimmed copy.
+            let image = Self.barTrimmed(raw)
             memory.setObject(image, forKey: url as NSURL)
             if image !== raw, let fixed = image.jpegData(compressionQuality: 0.92) {
                 try? fixed.write(to: file, options: .atomic)
             }
             return image
         }
-        guard let (data, response) = try? await session.data(from: url),
+        // (du/155) maxresdefault.jpg 404s for some videos (Limerence);
+        // hqdefault.jpg usually exists for the same video. Retry once
+        // with hqdefault before giving up, so the art isn't a grey square.
+        var fetchURL = url
+        var fetched: (Data, URLResponse)? = try? await session.data(from: fetchURL)
+        if fetched == nil || !((fetched!.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true) {
+            let abs = url.absoluteString
+            if abs.contains("/maxresdefault.jpg"),
+               let hq = URL(string: abs.replacingOccurrences(of: "/maxresdefault.jpg", with: "/hqdefault.jpg")) {
+                fetchURL = hq
+                fetched = try? await session.data(from: fetchURL)
+            }
+        }
+        guard let (data, response) = fetched,
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let raw = UIImage(data: data) else { return nil }
-        let image = Self.squareTrimmed(raw)
+        let image = Self.barTrimmed(raw)
         memory.setObject(image, forKey: url as NSURL)
         if let fixed = image.jpegData(compressionQuality: 0.92) {
             try? fixed.write(to: file, options: .atomic)
@@ -135,7 +150,10 @@ final class ImageStore: @unchecked Sendable {
     }
 
     private static func key(_ url: URL) -> String {
-        let raw = url.absoluteString
+        // (du/155) v2: pre-v2 entries were saved square-cropped by
+        // squareTrimmed, and the cropped edges are unrecoverable from the
+        // file. Bump the version so they re-download full-frame once.
+        let raw = "v2:" + url.absoluteString
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in raw.utf8 {
             hash ^= UInt64(byte)
