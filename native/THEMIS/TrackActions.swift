@@ -60,10 +60,16 @@ final class LibraryState {
     }
 
     /// Optimistic, then reconciled with what the server stored.
+    /// (dt/150) SET, not toggle: POST /likes toggles server-side, so a
+    /// retry flipped the heart back and the app never reverted honestly.
+    /// /likes/batch takes like: bool, so a retry is idempotent. On a
+    /// failed POST (after one retry) the heart reverts to the true state
+    /// and says so — a wrong heart is worse than a slow one.
     func toggleLike(_ track: Track) async {
         defer { Player.shared.syncLikeCommand() }
         guard let videoId = track.videoId else { return }
         let wasLiked = liked.contains(videoId)
+        let wantLiked = !wasLiked
         if wasLiked { liked.remove(videoId) } else { liked.insert(videoId) }
         // The heart filling is not feedback on its own: say so, like
         // every other action does ("Added to queue", "Link copied").
@@ -71,13 +77,18 @@ final class LibraryState {
         // The Home Screen Like action becomes Remove, and vice versa.
         Task { @MainActor in ShortcutCenter.update() }
         do {
-            let nowLiked = try await API.shared.toggleLike(track)
-            if nowLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+            try await API.shared.setLiked([track], liked: wantLiked)
         } catch {
-            // Do NOT revert the optimistic flip: on a slow server the POST
-            // often fails, and reverting makes the heart fill then un-fill,
-            // which reads as "Like does not work". The next library refresh
-            // reconciles the true state from the server.
+            // One retry: a slow server often fails the first POST.
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            do {
+                try await API.shared.setLiked([track], liked: wantLiked)
+            } catch {
+                // Honest revert: the server never stored it, so the
+                // heart goes back to the true state instead of lying.
+                if wasLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+                ToastCenter.shared.show("Couldn't save that like — try again")
+            }
         }
     }
 }
@@ -178,7 +189,32 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Download removed.")
                         }
                     } else {
-                        row(.download_outline, "Download",
+                        // (dt/150) Reverb slider (Taurus): drag for room
+                    // sound. Live mid-song — the tap reads the shared
+                    // settings every buffer. Dragging it turns Reverb on.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            WebIcon(name: .sparkles_outline, size: 20)
+                                .foregroundStyle(Theme.text)
+                            Text("Reverb")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Theme.text)
+                            Spacer(minLength: 8)
+                            Text("\(Int((AudioEffects.shared.settings.reverb ? AudioEffects.shared.settings.reverbMix : 0) * 100))%")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Slider(value: Binding(
+                            get: { AudioEffects.shared.settings.reverb ? AudioEffects.shared.settings.reverbMix : 0 },
+                            set: { v in
+                                AudioEffects.shared.settings.reverb = v > 0.02
+                                AudioEffects.shared.settings.reverbMix = v
+                            }), in: 0...1)
+                            .tint(.white)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    row(.download_outline, "Download",
                             connectivity.isOffline ? "needs internet" : "keep offline",
                             disabled: connectivity.isOffline) {
                             // This sheet is a custom overlay, not a system

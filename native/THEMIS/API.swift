@@ -537,6 +537,19 @@ final class API: @unchecked Sendable {
         ])
     }
 
+    /// "Because of this" for one track, fetched separately after the
+    /// search list is drawn. (dt/150) The inline similar expansion is
+    /// what made cold searches take ~3s; fetching it here keeps the
+    /// main search at ~0.66s.
+    func similar(trackId: String, k: Int = 12) async throws -> [Track] {
+        struct SimilarPayload: Codable { let items: [Track] }
+        let payload: SimilarPayload = try await get("similar", query: [
+            URLQueryItem(name: "track_id", value: trackId),
+            URLQueryItem(name: "k", value: String(k)),
+        ])
+        return payload.items
+    }
+
     func library() async throws -> LibraryPayload {
         try await get("library")
     }

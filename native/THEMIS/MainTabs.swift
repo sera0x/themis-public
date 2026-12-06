@@ -320,10 +320,10 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        // (1.17ds) Back to real Liquid Glass: the user asked for the
-        // bars to actually read as glass, not the dimmed 1.17dp
-        // treatment. Same glass as the full player.
-        .liquidGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        // (dt/150) Dimmed bar glass: the ds clear glass left the mini
+        // player's text washed out over content. barGlass is a dark
+        // translucent fill under clear glass — readable, still glass.
+        .barGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // Any tap on the bar opens the full player, not just the artwork.
         // The prev/play/next buttons above still win their own taps.
@@ -382,7 +382,8 @@ struct CustomTabBar: View {
     var body: some View {
         row
             .padding(4)
-            .liquidGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            // (dt/150) Same dimmed bar glass as the mini player.
+            .barGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), wash: false))
             .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
     }

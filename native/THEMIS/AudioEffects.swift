@@ -39,7 +39,9 @@ struct AudioEffectSettings {
         guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey) else { return AudioEffectSettings() }
         var s = AudioEffectSettings()
         s.sing = d["sing"] as? Bool ?? false
+        s.singAmount = d["singAmount"] as? Float ?? 0.75
         s.reverb = d["reverb"] as? Bool ?? false
+        s.reverbMix = d["reverbMix"] as? Float ?? 0.25
         s.crossfeed = d["crossfeed"] as? Bool ?? false
         return s
     }
@@ -47,7 +49,9 @@ struct AudioEffectSettings {
     func save() {
         UserDefaults.standard.set([
             "sing": sing,
+            "singAmount": singAmount,
             "reverb": reverb,
+            "reverbMix": reverbMix,
             "crossfeed": crossfeed,
         ], forKey: Self.defaultsKey)
     }
@@ -126,6 +130,12 @@ final class AudioEffects {
         }
 
         func process(_ ablPtr: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+            // (dt/150) Live settings: refresh the snapshot from the shared
+            // settings every buffer, so the vocal/reverb sliders move the
+            // sound mid-song instead of waiting for the next track. A
+            // struct copy, no allocation, safe on the real-time thread
+            // (the didSet only fires on write).
+            settings = AudioEffects.shared.settings
             guard channels >= 1, frames > 0 else { return }
             let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
             guard abl.count >= 1 else { return }

@@ -10,7 +10,6 @@ struct SettingsView: View {
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
     @State private var animatedArt = AnimatedArt.shared
-    @State private var phoneFirst = PlaybackRoute.phoneFirst
     @State private var youTubeAuth = YouTubeAuth.shared
     @State private var showYouTubeLogin = false
     @State private var saving = false
@@ -47,7 +46,6 @@ struct SettingsView: View {
                     details
                     appearanceSection
                     motionSection
-                    playbackRouteSection
                     youTubeSignInSection
                     playbackSection
                     musicSection
@@ -225,40 +223,10 @@ struct SettingsView: View {
         }
     }
 
-    /// Where audio comes from first, and the on-device proof of how the last
-    /// plays started (1.17dr).
-    private var playbackRouteSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Playback route")
-            Text(PlaybackDiag.summary)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Theme.dim)
-            Button {
-                PlaybackRoute.phoneFirst.toggle()
-                phoneFirst = PlaybackRoute.phoneFirst
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Resolve on this phone first")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.text)
-                        Text("Plays straight from YouTube; the server is the fallback")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    Spacer(minLength: 8)
-                    if phoneFirst {
-                        WebIcon(name: .checkmark, size: 14)
-                            .foregroundStyle(Theme.text)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 58)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainHit())
-        }
-    }
+    // (dt/150) Playback Route section removed at the user's request:
+    // "after we are done, remove that. No need showing users that."
+    // The PlaybackRoute logic (phone-first default ON) and the diag
+    // counters keep working; only the Settings UI is gone.
 
     /// Per-user YouTube login (1.17ds): the phone resolves for itself,
     /// and a signed-in account is far less likely to hit YouTube's

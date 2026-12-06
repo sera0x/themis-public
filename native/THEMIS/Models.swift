@@ -186,11 +186,15 @@ struct SearchPayload: Codable {
     /// artist card is hidden when this is false, so a title match ("Afro
     /// Soul") can no longer promote that song's artist to the card.
     let artistMatch: Bool
+    /// Other versions of the seed song (remixes, instrumentals, live).
+    /// (dt/150) The server's "More releases" grouping.
+    let versions: [Track]
 
     enum CodingKeys: String, CodingKey {
         case results, similar, seed
         case artistTracks = "artist_tracks"
         case artistMatch = "artist_match"
+        case versions
     }
 
     init(from decoder: Decoder) throws {
@@ -198,6 +202,7 @@ struct SearchPayload: Codable {
         results = (try c.decodeIfPresent([Track].self, forKey: .results)) ?? []
         similar = (try c.decodeIfPresent([Track].self, forKey: .similar)) ?? []
         seed = try c.decodeIfPresent(Track.self, forKey: .seed)
+        versions = (try c.decodeIfPresent([Track].self, forKey: .versions)) ?? []
         artistTracks = (try c.decodeIfPresent([Track].self, forKey: .artistTracks)) ?? []
         artistMatch = (try c.decodeIfPresent(Bool.self, forKey: .artistMatch)) ?? false
     }

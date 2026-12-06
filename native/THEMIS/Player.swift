@@ -1335,6 +1335,19 @@ final class Player {
                 }
             }
             if Task.isCancelled { return }
+            // (dt/150) Do NOT fade to silence on an unready incoming item.
+            // If the next track still cannot keep up after the wait, abort
+            // the fade: restore the outgoing volume and let the track end
+            // naturally. advanceAfterEnd then loads the next track from
+            // its prefetched/proxy URL. Fading anyway is what produced
+            // the "faint sound fading down, then ~30s of silence".
+            if !usePrebuffered,
+               !(incoming.currentItem?.status == .readyToPlay && incoming.currentItem?.isPlaybackLikelyToKeepUp == true) {
+                isCrossfading = false
+                outgoing.volume = Float(startVolume)
+                incoming.pause()
+                return
+            }
             incoming.play()
             let steps = 20
             for i in 1...steps {
@@ -1848,6 +1861,25 @@ final class Player {
                let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
                 prefetchedURLs[nid] = (proxy, [:])
             }
+            // (dt/150) The direct-URL resolve is a URL only — no audio
+            // bytes — so it runs even with Data saver ON. Without it the
+            // next track had no direct URL by track end whenever Data
+            // saver was on, and the crossfade fell back to a cold proxy
+            // that took ~30s to start. Only the audio pre-buffer below
+            // stays gated on Low Data / data saver.
+            Task {
+                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                    self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                    // (1.17do) Do NOT swap the idle item to the
+                    // direct URL: the proxy item is already
+                    // buffering, and replacing it discards those
+                    // bytes and downloads the track a second time
+                    // from Google. The direct URL stays in
+                    // prefetchedURLs for loadCurrent /
+                    // beginCrossfade to use if the proxy item fails;
+                    // beginCrossfade reuses the buffered proxy item.
+                }
+            }
             if !lowDataOn, !isDataSaver, !systemLowData {
                 // WARM-UP AT TRACK START (1.17de): put the next track's
                 // item on the idle player NOW, from the proxy URL,
@@ -1855,12 +1887,9 @@ final class Player {
                 // 3G often never landed before the song ended). The proxy
                 // URL is ready at once, so beginCrossfade finds a
                 // pre-buffered item (prebufferedVid == vid) and starts it
-                // with no 4s wait. The resolve below still runs in the
-                // background and stores the direct URL for later use;
-                // the buffered proxy item stays in place. Installing
-                // the item starts the download, so
-                // this stays gated on Low Data / data saver like the
-                // audio buffering it is.
+                // with no 4s wait. Installing the item starts the
+                // download, so this stays gated on Low Data / data saver
+                // like the audio buffering it is.
                 if prebufferedVid != nid, !isCrossfading,
                    let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
                     idlePlayer.volume = 0
@@ -1868,19 +1897,6 @@ final class Player {
                     idlePlayer.replaceCurrentItem(with: warmItem)
                     AudioTap.attach(to: warmItem, on: idlePlayer)
                     prebufferedVid = nid
-                }
-                Task {
-                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
-                        self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                        // (1.17do) Do NOT swap the idle item to the
-                        // direct URL: the proxy item is already
-                        // buffering, and replacing it discards those
-                        // bytes and downloads the track a second time
-                        // from Google. The direct URL stays in
-                        // prefetchedURLs for loadCurrent /
-                        // beginCrossfade to use if the proxy item fails;
-                        // beginCrossfade reuses the buffered proxy item.
-                    }
                 }
             }
         }
@@ -2373,7 +2389,13 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
             guard let self, token == self.loudnessToken, let factor else { return }
-            self.loudnessFactor = Float(max(0.25, min(1.0, factor)))
+            // (dt/150) The old cap [0.25, 1.0] could only turn tracks
+            // DOWN, never UP — so the server's +9 dB boost for quiet
+            // tracks never reached the speaker and THEMIS stayed
+            // quieter than Spotify. Allow the boost: the server already
+            // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
+            // full range without adding clipping risk.
+            self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
             if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
         }
     }
@@ -2759,7 +2781,13 @@ final class Player {
                 // Web prefetches the next file at dur-30 and tops the queue
                 // up before it runs out, so the next song is already on the
                 // server instead of starting a cold resolve at the last second.
-                if !self.lowDataOn, !self.isDataSaver, !self.systemLowData, self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                // (dt/150) The dur-30 warm-up's URL resolve runs even
+                // with Data saver ON — a URL costs no data. Only the audio
+                // pre-buffer (idlePlayer item) stays gated on Low Data /
+                // data saver. Without this, a Data-saver-on session never
+                // resolved the next track early and the crossfade fell
+                // back to a cold proxy (~30s gap).
+                if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         if let nid = self.queue[self.index + 1].videoId {
@@ -2777,9 +2805,11 @@ final class Player {
                                     // going mute for 2-3s. The player loads
                                     // the item once it is set, even paused.
                                     // Only when the idle player is actually
-                                    // idle (not mid-crossfade) and the queue
-                                    // has not moved on.
+                                    // idle (not mid-crossfade), the queue
+                                    // has not moved on, and Low Data /
+                                    // data saver are off (it downloads audio).
                                     if !self.isCrossfading,
+                                       !self.lowDataOn, !self.isDataSaver, !self.systemLowData,
                                        self.index + 1 < self.queue.count,
                                        self.queue[self.index + 1].videoId == nid {
                                         let asset = AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])

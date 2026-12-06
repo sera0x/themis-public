@@ -37,6 +37,8 @@ struct OnboardingView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var youTubeAuth = YouTubeAuth.shared
+    @State private var showYouTubeLogin = false
 
     /// The user's own rule: at least 2, at most 5 (they said 2–3; the
     /// picker requires 2 and allows up to 5).
@@ -118,6 +120,53 @@ struct OnboardingView: View {
                     .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.39))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 10)
+            }
+
+            // (dt/150) Optional YouTube sign-in: brings your
+            // playlists and Liked Songs in, and music plays more
+            // reliably (fewer bot-checks). Skipping is fine — the
+            // artist picks above are enough to start.
+            if youTubeAuth.isSignedIn {
+                HStack(spacing: 12) {
+                    WebIcon(name: .checkmark_circle, size: 20)
+                        .foregroundStyle(Theme.text)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Signed in to YouTube")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Your playlists and Liked Songs will be imported")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 12)
+            } else {
+                Button { showYouTubeLogin = true } label: {
+                    HStack(spacing: 12) {
+                        WebIcon(name: .musical_notes, size: 20)
+                            .foregroundStyle(Theme.text)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sign in with YouTube (optional)")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Text("Import your playlists and Liked Songs")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Spacer(minLength: 8)
+                        WebIcon(name: .chevron_forward, size: 14)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .padding(.horizontal, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .padding(.bottom, 12)
+                .sheet(isPresented: $showYouTubeLogin) {
+                    YouTubeLoginView()
+                }
             }
 
             Button(action: { Task { await finish() } }) {

@@ -7,6 +7,7 @@ struct SearchView: View {
     @State private var suggestions: [Suggestion] = []
     @State private var suggestTask: Task<Void, Never>?
     @State private var similar: [Track] = []
+    @State private var versions: [Track] = []
     @State private var artistTracks: [Track] = []
     @State private var artistMatch = false
     @State private var recentTracks: [Track] = []
@@ -26,7 +27,10 @@ struct SearchView: View {
         NavigationStack(path: $nav.searchPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if !nav.query.isEmpty, !suggestionRows.isEmpty {
+                    // (dt/150) Suggestions collapse once results arrive
+                    // for the current query — the page is results, not
+                    // suggestions + results.
+                    if !nav.query.isEmpty, !suggestionRows.isEmpty, results.isEmpty {
                         suggestionList
                     }
                     if searching && results.isEmpty {
@@ -57,6 +61,9 @@ struct SearchView: View {
                                 .padding(.horizontal, 16)
                         }
                         section("Songs", tracks: results)
+                        if !versions.isEmpty {
+                            section("More releases", tracks: versions)
+                        }
                         if !artistTracks.isEmpty, let artistName {
                             section("More from \(artistName)", tracks: artistTracks)
                         }
@@ -355,6 +362,7 @@ struct SearchView: View {
             results = []
             suggestions = []
             similar = []
+            versions = []
             artistTracks = []
             artistMatch = false
             seed = nil
@@ -389,13 +397,28 @@ struct SearchView: View {
         searching = true
         defer { searching = false }
         do {
-            let payload = try await API.shared.search(text)
+            // (dt/150) Two-step: the main search passes similar=0 so
+            // results arrive fast (~0.66s); "Because of this" is fetched
+            // separately for the seed and fills in after.
+            let payload = try await API.shared.search(text, similar: false)
             guard !Task.isCancelled else { return }
             results = payload.results
-            similar = payload.similar
+            similar = []
+            versions = payload.versions
             artistTracks = payload.artistTracks
             artistMatch = payload.artistMatch
             seed = payload.seed
+            if let seedId = payload.seed?.id {
+                Task {
+                    if let items = try? await API.shared.similar(trackId: seedId) {
+                        guard !Task.isCancelled else { return }
+                        // Only fill in if this is still the latest search.
+                        if self.seed?.id == seedId {
+                            similar = items
+                        }
+                    }
+                }
+            }
             if !recent.contains(text) {
                 recent = [text] + recent.prefix(7)
                 UserDefaults.standard.set(recent, forKey: "themis.recentSearches")
