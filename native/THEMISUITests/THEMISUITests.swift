@@ -62,23 +62,36 @@ final class THEMISUITests: XCTestCase {
     private func signInIfNeeded() {
         let user = ProcessInfo.processInfo.environment["THEMIS_TEST_USER"] ?? ""
         let pass = ProcessInfo.processInfo.environment["THEMIS_TEST_PASSWORD"] ?? ""
+        print("[THEMIS-TEST] sign-in env present: \(!user.isEmpty)")
         guard !user.isEmpty, !pass.isEmpty else { return }
         // The login is an email-code form by default; the test account is
         // a username/password account, so switch to that form first.
-        if app.buttons["Use username & password"].exists {
-            app.buttons["Use username & password"].tap()
-        }
+        let switchButton = app.buttons["Use username & password"]
+        print("[THEMIS-TEST] use-password button exists: \(switchButton.exists)")
+        if switchButton.exists { switchButton.tap() }
         let password = app.secureTextFields.firstMatch
-        guard password.waitForExistence(timeout: 10) else { return }
+        guard password.waitForExistence(timeout: 10) else {
+            print("[THEMIS-TEST] password field never appeared")
+            return
+        }
         let username = app.textFields.firstMatch
-        guard username.waitForExistence(timeout: 10) else { return }
+        guard username.waitForExistence(timeout: 10) else {
+            print("[THEMIS-TEST] username field never appeared")
+            return
+        }
         username.tap()
         username.typeText(user)
         password.tap()
         password.typeText(pass)
-        // The password field submits on Go (submitLabel .go).
-        password.typeText("\n")
-        _ = app.buttons["Search"].waitForExistence(timeout: 30)
+        // Submit with the form's primary "Sign in" button: the LAST button
+        // with that label (the mode tab is the first).
+        let signInButtons = app.buttons.matching(identifier: "Sign in")
+        print("[THEMIS-TEST] sign-in buttons: \(signInButtons.count)")
+        if signInButtons.count > 0 {
+            signInButtons.element(boundBy: signInButtons.count - 1).tap()
+        }
+        let searchAppeared = app.buttons["Search"].waitForExistence(timeout: 30)
+        print("[THEMIS-TEST] Search appeared after sign-in: \(searchAppeared)")
     }
 
     // MARK: - Onboarding (pick artists, continue)

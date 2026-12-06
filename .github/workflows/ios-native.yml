@@ -88,8 +88,10 @@ jobs:
       - name: UI tests (screenshots + playback)
         continue-on-error: true
         env:
-          THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
-          THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
+          # Plain env vars do NOT reach the XCTest runner (Xcode 16.3+):
+          # only TEST_RUNNER_-prefixed vars are passed, prefix stripped.
+          TEST_RUNNER_THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
+          TEST_RUNNER_THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
         run: |
           set -euo pipefail
           cd native
