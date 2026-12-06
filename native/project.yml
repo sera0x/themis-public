@@ -63,7 +63,7 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: NO
 
   THEMISUITests:
-    type: ui-test-bundle
+    type: bundle.ui-testing
     platform: iOS
     deploymentTarget: "17.0"
     sources:
