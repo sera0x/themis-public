@@ -74,4 +74,5 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.themis.player.uitests
         TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
         SWIFT_EMIT_LOC_STRINGS: NO
