@@ -63,23 +63,21 @@ final class THEMISUITests: XCTestCase {
         let user = ProcessInfo.processInfo.environment["THEMIS_TEST_USER"] ?? ""
         let pass = ProcessInfo.processInfo.environment["THEMIS_TEST_PASSWORD"] ?? ""
         guard !user.isEmpty, !pass.isEmpty else { return }
-        guard app.textFields.count > 0 else { return }
-        let email = app.textFields.firstMatch
-        guard email.waitForExistence(timeout: 10) else { return }
-        email.tap()
-        email.typeText(user)
-        if app.secureTextFields.count > 0 {
-            let password = app.secureTextFields.firstMatch
-            password.tap()
-            password.typeText(pass)
+        // The login is an email-code form by default; the test account is
+        // a username/password account, so switch to that form first.
+        if app.buttons["Use username & password"].exists {
+            app.buttons["Use username & password"].tap()
         }
-        for label in ["Sign in", "Continue", "Log in", "Login"] {
-            let button = app.buttons[label]
-            if button.exists {
-                button.tap()
-                break
-            }
-        }
+        let password = app.secureTextFields.firstMatch
+        guard password.waitForExistence(timeout: 10) else { return }
+        let username = app.textFields.firstMatch
+        guard username.waitForExistence(timeout: 10) else { return }
+        username.tap()
+        username.typeText(user)
+        password.tap()
+        password.typeText(pass)
+        // The password field submits on Go (submitLabel .go).
+        password.typeText("\n")
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
     }
 
