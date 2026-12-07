@@ -1806,6 +1806,18 @@ final class Player {
         // while the audio loads. The fetch is token-guarded, so a
         // track change abandons it.
         loadAnimatedArtwork(for: track)
+        // Lyrics speed: the lyrics fetch used to start only after the
+        // song was playing (the PLAY FIRST task below), so the server's
+        // cold provider chain (LRCLIB -> YTM -> lyrics.ovh -> Genius)
+        // ran while the user was already staring at "Loading...".
+        // Start it the moment the track loads, in parallel with the
+        // audio resolve: the fetch warms the server's 24h lyrics cache
+        // during the ~11s resolve, so opening the lyrics panel later
+        // is a cache hit and instant. check() also records whether the
+        // track has lyrics, so the three-dot menu knows without a
+        // second fetch.
+        Task { await LyricsAvailability.shared.check(track: track) }
+        ShareCenter.shared.prefetchLyrics(track: track)
         // PLAY FIRST. Everything below used to start in the same instant
         // as the song itself, on a one-core server that is also resolving
         // this track: three prepare() downloads, two warm-ups, a radio
@@ -1832,7 +1844,6 @@ final class Player {
             // the motion fetch is already running by the time this task
             // fires. Calling it again here would bump motionToken and
             // restart the fetch from scratch.
-            ShareCenter.shared.prefetchLyrics(track: track)
             if startedIndex + 1 < self.queue.count,
                let nextId = self.queue[startedIndex + 1].videoId,
                !DownloadStore.shared.isDownloaded(nextId) {
