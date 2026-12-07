@@ -79,6 +79,20 @@ final class LyricsAvailability {
         cache[videoId] = hasLyrics ? .hasLyrics : .noLyrics
     }
 
+    /// The full lyrics payload per track, cached for the session so
+    /// reopening the lyrics panel is instant instead of re-fetching.
+    /// Keyed by video id + translate language + meanings flag, because
+    /// the payload differs by those.
+    private var payloadCache: [String: LyricsPayload] = [:]
+
+    func payload(for videoId: String, translate: String?, meanings: Bool) -> LyricsPayload? {
+        payloadCache["\(videoId)|\(translate ?? "")|\(meanings)"]
+    }
+
+    func store(payload: LyricsPayload, videoId: String, translate: String?, meanings: Bool) {
+        payloadCache["\(videoId)|\(translate ?? "")|\(meanings)"] = payload
+    }
+
     /// Ask the server once per track (cached after). A failed fetch
     /// stays unknown -- the rows show disabled, never a wrong answer.
     func check(track: Track) async {

@@ -1032,25 +1032,39 @@ struct LyricsPanel: View {
         // swallowed the failure and left meaning-less lines with no
         // feedback, so tapping a line did nothing and read as broken.
         // Two attempts, then the panel says so and offers a retry.
-        var payload: LyricsPayload? = nil
-        for attempt in 0..<2 {
-            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
-            guard token == loadToken else { return }
-            do {
-                payload = try await API.shared.lyrics(
-                    videoId: vid, title: track.title, artist: track.artist,
-                    durationMs: track.durationMs ?? 0,
-                    translate: lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil,
-                    meanings: lyricsSettings.meaningsOn)
-                break
-            } catch {
-                continue
+        // Reopening the panel re-fetched every time, so the user
+        // waited again on every open. Check the session payload cache
+        // first: the early fetch in loadCurrent (and any earlier open)
+        // already warmed it, so a reopen is instant with no network.
+        // A miss falls through to the fetch loop below, which stores
+        // its result for the next open.
+        let translate = lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil
+        let meanings = lyricsSettings.meaningsOn
+        var payload: LyricsPayload? = LyricsAvailability.shared.payload(
+            for: vid, translate: translate, meanings: meanings)
+        if payload == nil {
+            for attempt in 0..<2 {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+                guard token == loadToken else { return }
+                do {
+                    payload = try await API.shared.lyrics(
+                        videoId: vid, title: track.title, artist: track.artist,
+                        durationMs: track.durationMs ?? 0,
+                        translate: translate,
+                        meanings: meanings)
+                    break
+                } catch {
+                    continue
+                }
             }
         }
         // A newer load started while this one was in flight: its
         // result wins, this one is stale -- see loadToken above.
         guard token == loadToken else { return }
         if let payload {
+            // Cache the payload so reopening the panel is instant.
+            LyricsAvailability.shared.store(
+                payload: payload, videoId: vid, translate: translate, meanings: meanings)
             // Publish whether this track has lyrics, so the three-dot
             // menu knows without fetching again. Only on a successful
             // fetch -- a failed fetch must not record "no lyrics".
