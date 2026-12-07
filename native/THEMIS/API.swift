@@ -598,6 +598,19 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
+    /// Similar artist NAMES only (no catalogue tracks). The phone uses
+    /// these names to search YouTube for songs by similar artists, so the
+    /// queue can leave the catalogue behind while staying in the seed
+    /// artist's world.
+    func similarArtists(artist: String, limit: Int = 4) async throws -> [String] {
+        struct Payload: Decodable { let artists: [String] }
+        let payload: Payload = try await get("artists/similar", query: [
+            URLQueryItem(name: "artist", value: artist),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        return payload.artists
+    }
+
     /// Endless artist radio: the artist's own songs (unplayed first),
     /// similar artists and same-feel fingerprint tracks, in flow order.
     /// `exclude` is the ids already in the queue, so the radio never

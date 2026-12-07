@@ -2074,6 +2074,35 @@ final class Player {
                 // now, instead of keeping the stale queue in place.
                 fresh = radio
             }
+            // YouTube (phone-side): fresh songs the catalogue does not
+            // have. The catalogue is NOT banned from recommendations --
+            // a good catalogue match still belongs in the queue -- but
+            // it must not be the ONLY source. Same artist first, then
+            // similar artists from the server, searched on YouTube.
+            // Runs alongside the Flow fetch above (the Task is already
+            // backgrounded), so it costs no extra wait on playback.
+            // Results are interleaved with the Flow below, so the queue
+            // alternates between a fresh YouTube song and a catalogue
+            // match instead of running one source dry first.
+            if let artist = self.current?.artist, !artist.isEmpty {
+                var yt: [Track] = await OnDeviceResolver.search(query: artist, limit: 6)
+                if let similar = try? await API.shared.similarArtists(artist: artist, limit: 3) {
+                    for sim in similar {
+                        yt += await OnDeviceResolver.search(query: sim, limit: 3)
+                    }
+                }
+                if !yt.isEmpty {
+                    var mixed: [Track] = []
+                    var fi = 0, yi = 0
+                    // Interleave: one YouTube, one Flow, and so on, so
+                    // neither source crowds the other out of the queue.
+                    while fi < fresh.count || yi < yt.count {
+                        if yi < yt.count { mixed.append(yt[yi]); yi += 1 }
+                        if fi < fresh.count { mixed.append(fresh[fi]); fi += 1 }
+                    }
+                    fresh = mixed
+                }
+            }
             guard !fresh.isEmpty else { return }
             let currentId = self.current?.id
             // (1.17dn) The existing upcoming queue is kept EXACTLY
@@ -3608,11 +3637,17 @@ final class Player {
         // full quality), so a VEVO result outranks any other upload.
         guard current?.id == track.id else { return false }
         let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
-        let yt = await OnDeviceResolver.search(query: query, limit: 8)
+        let yt = await OnDeviceResolver.search(query: query, limit: 10)
         let vevo = yt.filter { $0.artist.localizedCaseInsensitiveContains("vevo") }
         let rest = yt.filter { !$0.artist.localizedCaseInsensitiveContains("vevo") }
-        let ytIds = (vevo + rest).compactMap { $0.videoId }.filter { $0 != track.videoId }
-        return await tryUploadIds(ytIds.prefix(3), for: track)
+        // If the primary video itself is a VEVO upload and it failed,
+        // other VEVO copies will likely fail the same way (same channel,
+        // same restrictions) -- try non-VEVO first. Otherwise VEVO
+        // first, as before: the official video is the most reliable copy.
+        let primaryIsVevo = yt.first(where: { $0.videoId == track.videoId })?.artist.localizedCaseInsensitiveContains("vevo") == true
+        let ordered = primaryIsVevo ? (rest + vevo) : (vevo + rest)
+        let ytIds = ordered.compactMap { $0.videoId }.filter { $0 != track.videoId }
+        return await tryUploadIds(ytIds.prefix(5), for: track)
     }
 
     /// Try a list of upload ids in order; play the first one that

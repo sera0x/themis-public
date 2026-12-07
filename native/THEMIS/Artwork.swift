@@ -174,7 +174,7 @@ struct Artwork: View {
 
     var body: some View {
         ZStack {
-            Theme.surfaceHi
+            Color.clear
             if let image {
                 Image(uiImage: image)
                     .resizable()
