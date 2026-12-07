@@ -3372,7 +3372,24 @@ final class Player {
         let token = artworkToken
         Task { [weak self] in
             var image: UIImage?
-            for url in [track.artURL(size: lowDataOn ? 320 : 1280),
+            // A VEVO upload playing must not carry VEVO art. If a
+            // non-VEVO copy's thumbnail was remembered for this track
+            // (the alternate that won was VEVO, or the primary is
+            // VEVO), use that first. For a YouTube result whose channel
+            // is VEVO, find a non-VEVO upload of the same song and use
+            // its thumbnail instead.
+            var firstURLs: [URL?] = []
+            if let alt = self?.nonVevoArtwork[track.id] {
+                firstURLs.append(URL(string: alt))
+            } else if track.id.hasPrefix("yt:"),
+                      track.artist.localizedCaseInsensitiveContains("vevo") {
+                let yt = await OnDeviceResolver.search(query: track.title, limit: 8)
+                if let alt = yt.first(where: { !$0.artist.localizedCaseInsensitiveContains("vevo") }),
+                   let thumb = alt.thumbnailHD ?? alt.thumbnail {
+                    firstURLs.append(URL(string: thumb))
+                }
+            }
+            for url in firstURLs + [track.artURL(size: lowDataOn ? 320 : 1280),
                         track.thumbnailHD.flatMap(URL.init(string:)),
                         track.thumbnail.flatMap(URL.init(string:))] {
                 if let u = url, let found = await ImageStore.shared.image(for: u) { image = found; break }
@@ -3609,6 +3626,16 @@ final class Player {
     private var winningUploads: [String: String] {
         get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads") as? [String: String]) ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads") }
+
+    /// Non-VEVO thumbnail URL per track (UserDefaults, persists like
+    /// winningUploads). When a VEVO upload plays, its thumbnail carries
+    /// the VEVO logo, so the artwork must come from another upload of
+    /// the same song instead. Set when a VEVO upload wins (or the
+    /// primary itself is VEVO) and a non-VEVO copy was found in the
+    /// same YouTube search; loadArtwork tries it first.
+    private var nonVevoArtwork: [String: String] {
+        get { (UserDefaults.standard.dictionary(forKey: "themis.nonVevoArtwork") as? [String: String]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.nonVevoArtwork") }
     }
 
     private func alternateUploads(for track: Track) async -> [String] {
@@ -3647,7 +3674,23 @@ final class Player {
         let primaryIsVevo = yt.first(where: { $0.videoId == track.videoId })?.artist.localizedCaseInsensitiveContains("vevo") == true
         let ordered = primaryIsVevo ? (rest + vevo) : (vevo + rest)
         let ytIds = ordered.compactMap { $0.videoId }.filter { $0 != track.videoId }
-        return await tryUploadIds(ytIds.prefix(5), for: track)
+        let won = await tryUploadIds(ytIds.prefix(5), for: track)
+        // A VEVO upload playing must not carry VEVO art: its thumbnail
+        // has the VEVO logo. When the primary itself is VEVO, or the
+        // upload that won is VEVO, remember a non-VEVO copy's thumbnail
+        // for this track so the artwork comes from another upload.
+        if won || primaryIsVevo {
+            let winner = winningUploads[track.id]
+            let vevoIds = Set(vevo.compactMap { $0.videoId })
+            if primaryIsVevo || (winner != nil && vevoIds.contains(winner!)) {
+                if let alt = rest.first, let thumb = alt.thumbnailHD ?? alt.thumbnail {
+                    var map = nonVevoArtwork
+                    map[track.id] = thumb
+                    nonVevoArtwork = map
+                }
+            }
+        }
+        return won
     }
 
     /// Try a list of upload ids in order; play the first one that
