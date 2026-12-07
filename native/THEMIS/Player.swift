@@ -2649,12 +2649,20 @@ final class Player {
                     // server never tagged) shows 0:00 until the item
                     // itself reports its length. Fill it in from the
                     // loaded item, once, so the progress bar and the mini
-                    // player are right even offline. Only when unknown:
-                    // the catalogue value stays the authority otherwise,
-                    // because a stream file can be longer than the song.
-                    if self.duration <= 1 {
-                        let d = item.duration.seconds
-                        if d.isFinite, d > 1 {
+                    // player are right even offline. But the catalogue
+                    // can ALSO be longer than the song: trusting it then
+                    // gives the track extra duration just to meet the
+                    // catalogue timing. The track ends at whichever is
+                    // shorter -- the audio's real end, or the catalogue
+                    // length for a stream that runs long (Blem). So clamp
+                    // DOWN to the item when it is shorter, and keep the
+                    // catalogue cap when the item is longer.
+                    let d = item.duration.seconds
+                    if d.isFinite, d > 1 {
+                        if self.duration <= 1 {
+                            self.duration = d
+                            self.catalogueDuration = d
+                        } else if d < self.catalogueDuration {
                             self.duration = d
                             self.catalogueDuration = d
                         }
