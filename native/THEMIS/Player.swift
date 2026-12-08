@@ -3634,6 +3634,7 @@ final class Player {
     private var winningUploads: [String: String] {
         get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads") as? [String: String]) ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads") }
+    }
 
     /// Non-VEVO thumbnail URL per track (UserDefaults, persists like
     /// winningUploads). When a VEVO upload plays, its thumbnail carries
