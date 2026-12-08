@@ -361,6 +361,23 @@ struct SettingsView: View {
                 toggleRow(icon: .checkmark, title: "Normalise volume",
                           subtitle: "Match loudness across tracks",
                           isOn: Binding(get: { player.normaliseOn }, set: { player.normaliseOn = $0 }))
+                // (56a) Loudness level: how loud the levelling aims.
+                // Quiet -5 dB / lift +3, Normal 0 dB / lift +3,
+                // Loud +5 dB / lift +9. Gain lives in the audio tap.
+                HStack {
+                    Text("Loudness level")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.text)
+                    Spacer()
+                    Picker("", selection: Binding(get: { AudioEffects.shared.settings.loudnessLevel }, set: { AudioEffects.shared.settings.loudnessLevel = $0 })) {
+                        Text("Quiet").tag("quiet")
+                        Text("Normal").tag("normal")
+                        Text("Loud").tag("loud")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+                .padding(.vertical, 6)
                 divider
                 toggleRow(icon: .download_outline, title: "Low data mode",
                           subtitle: "Smaller artwork, no background downloads",

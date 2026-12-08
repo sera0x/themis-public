@@ -41,9 +41,13 @@ final class Player {
         }
         set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
     }
+    // (56a) The loudness kill switch. It reads and writes the same
+    // value the tap reads (AudioEffectSettings.loudness), so the
+    // Settings toggle and the tap agree. The old `themis.normalise` key
+    // is migrated on first load of the settings.
     var normaliseOn: Bool {
-        get { UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.normalise") }
+        get { AudioEffects.shared.settings.loudness }
+        set { AudioEffects.shared.settings.loudness = newValue }
     }
     var lowDataOn: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.lowData") }
@@ -299,7 +303,6 @@ final class Player {
         lastAdvanceAt = Date()
         stalledSince = nil
     }
-    private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
     /// True only when the listener pressed pause. A phone call, a video in
@@ -398,7 +401,93 @@ final class Player {
         resolveClientByVideoId[videoId] = resolved.client
         if let db = resolved.loudnessDb {
             resolvedLoudnessDb[videoId] = db
+            persistLoudnessDb(db, videoId: videoId)
         }
+    }
+
+    // MARK: - Loudness (56a)
+
+    /// The gain box the current item's tap is reading, and the one the
+    /// next (prebuffered / crossfading) item's tap reads. finishCrossfade
+    /// adopts the next box as the current one.
+    private var currentLoudness: LoudnessGain?
+    private var nextLoudness: LoudnessGain?
+
+    /// A persisted YouTube loudness figure per video id, so a track that
+    /// plays without a fresh resolve (cached URL, local file) is still
+    /// levelled. Capped at 5,000 entries; a full map restarts clean.
+    private var persistedLoudnessDb: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: "themis.loudnessDb") as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.loudnessDb") }
+    }
+
+    /// A persisted server loudness factor per video id (the raw factor,
+    /// not an adjusted gain, so a preset change still recomputes
+    /// correctly). Same cap as the loudness figure.
+    private var persistedLoudnessFactor: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: "themis.loudnessFactor") as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.loudnessFactor") }
+    }
+
+    private func persistLoudnessDb(_ db: Double, videoId: String) {
+        var map = persistedLoudnessDb
+        if map.count >= 5000 { map.removeAll() }
+        map[videoId] = db
+        persistedLoudnessDb = map
+    }
+
+    private func persistLoudnessFactor(_ factor: Double, videoId: String) {
+        var map = persistedLoudnessFactor
+        if map.count >= 5000 { map.removeAll() }
+        map[videoId] = factor
+        persistedLoudnessFactor = map
+    }
+
+    /// The built-in speaker never turns loud songs down (56a speaker
+    /// rule): only quiet songs get lifted on it. Headphones and
+    /// Bluetooth get the full levelling.
+    private var isBuiltInSpeaker: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            $0.portType == .builtInSpeaker
+        }
+    }
+
+    /// Adjust a raw gain (dB) for the loudness preset, the lift cap, and
+    /// the speaker rule. Shared by the YouTube and server paths so they
+    /// agree. Presets (Opentune): Quiet offset -5 / lift +3, Normal
+    /// offset 0 / lift +3, Loud offset +5 / lift +9; floor -15 dB.
+    private func adjustGainDb(_ raw: Double) -> Float {
+        let level = AudioEffects.shared.settings.loudnessLevel
+        let offset: Double
+        let maxLift: Double
+        switch level {
+        case "quiet": offset = -5; maxLift = 3
+        case "loud": offset = 5; maxLift = 9
+        default: offset = 0; maxLift = 3
+        }
+        var gain = raw + offset
+        gain = max(-15, min(gain, maxLift))
+        if isBuiltInSpeaker, gain < 0 { gain = 0 }
+        return Float(gain)
+    }
+
+    /// The loudness gain box for a track (56a). YouTube's loudnessDb is
+    /// the track's loudness MINUS the -14 LUFS target (verified 2026-12-08
+    /// against the player response: absolute -13.01, target -14,
+    /// loudnessDb +0.99), so the gain that normalises it is -loudnessDb.
+    /// Falls back to a persisted YouTube figure, then a persisted server
+    /// factor, then 0 dB while the server factor is fetched by
+    /// applyLoudness, which updates the box when it lands.
+    private func loudnessGain(for track: Track) -> LoudnessGain {
+        let box = LoudnessGain()
+        guard normaliseOn else { return box }
+        let videoId = winningUploads[track.id] ?? track.videoId ?? ""
+        if let db = resolvedLoudnessDb[videoId] ?? persistedLoudnessDb[videoId] {
+            box.targetDb = adjustGainDb(-db)
+        } else if let factor = persistedLoudnessFactor[videoId] {
+            box.targetDb = adjustGainDb(20 * log10(max(factor, 0.01)))
+        }
+        return box
     }
     /// The videoId whose AVPlayerItem is already sitting on the idle
     /// player, buffering, from the dur-30 warm-up. beginCrossfade uses
@@ -477,7 +566,6 @@ final class Player {
     /// Catalogue length (track.durationMs). The file/stream can be longer than the song
     /// (different upload, trailing silence) — the clock, scrubber and end-of-track must never run past this.
     private var catalogueDuration: Double = 0
-    private var loudnessFactor: Float = 1
     private var fadeTask: Task<Void, Never>?
     var isShuffled = false
     enum RepeatMode { case off, all, one }
@@ -1022,7 +1110,7 @@ final class Player {
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
         activateSession()
-        player.volume = loudnessFactor
+        player.volume = manualVolume ?? 1
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1061,7 +1149,7 @@ final class Player {
         // away, and a stale lastAdvanceAt would fire a false mid-song
         // retry on the first tick back.
         resetStallClock()
-        player.volume = loudnessFactor
+        player.volume = manualVolume ?? 1
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1361,7 +1449,7 @@ final class Player {
         crossfadeTask = nil
         isCrossfading = false
         idlePlayer.pause()
-        player.volume = Float(manualVolume ?? loudnessFactor)
+        player.volume = Float(manualVolume ?? 1)
     }
 
     private func beginCrossfade() {
@@ -1389,7 +1477,7 @@ final class Player {
         let songLen = (outLen.isFinite && outLen > 0) ? outLen
             : (catalogueDuration > 5 ? catalogueDuration : duration)
         let fade = songLen > 0 ? min(crossfadeSeconds, songLen / 3) : crossfadeSeconds
-        let startVolume = manualVolume ?? loudnessFactor
+        let startVolume = manualVolume ?? 1
         incoming.volume = 0
         // The dur-30 warm-up already put this track's item on the idle
         // player and let it buffer. Use it when it matches; only build
@@ -1401,6 +1489,11 @@ final class Player {
         // prebuffer.
         let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil && incoming.currentItem?.status != .failed
         if !usePrebuffered {
+            // (56a) The incoming track's loudness box. (The prebuffered
+            // path reuses warmNextTrack's box, already in nextLoudness.)
+            let incomingBox = loudnessGain(for: nextTrack)
+            nextLoudness = incomingBox
+            applyLoudness(for: nextTrack, box: incomingBox)
             if let direct, direct.url.host?.contains("googlevideo.com") == true {
                 // (56a) Same song-cache loader as setCurrentItem: the
                 // first 2 MB chunk is the probe and is cached.
@@ -1411,16 +1504,16 @@ final class Player {
                 asset.resourceLoader.setDelegate(SongCache.shared, queue: SongCache.shared.queue)
                 let freshItem = AVPlayerItem(asset: asset)
                 incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming)
+                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
             } else if let direct {
                 let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
                 let freshItem = AVPlayerItem(asset: asset)
                 incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming)
+                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
             } else if let proxy {
                 let freshItem = AVPlayerItem(url: proxy)
                 incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming)
+                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
             }
             prebufferedVid = nil
         }
@@ -1522,6 +1615,10 @@ final class Player {
         }
         isCrossfading = false
         prebufferedVid = nil
+        // (56a) The incoming track's loudness box becomes the current
+        // one: its tap is already reading it.
+        currentLoudness = nextLoudness
+        nextLoudness = nil
         if let finished = current {
             API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
             reportCompletion(source: "natural_end")
@@ -1563,7 +1660,6 @@ final class Player {
         prefetchedFor = nil
         isPlaying = true
         isLoading = false
-        applyLoudness(for: nextTrack)
         loadArtwork(for: nextTrack)
         // Animated art is loaded once, in setCurrentItem, tied to the
         // item actually playing. Calling it here too bumped motionToken
@@ -1723,7 +1819,6 @@ final class Player {
             duration = keepDuration
             catalogueDuration = keepCatalogueDuration
         }
-        loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
         // The item needs a URL. A downloaded file plays at once. Otherwise
@@ -1848,7 +1943,6 @@ final class Player {
                 }
             }
         }
-        applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
         // never holding the previous song's sleeve under the new title.
@@ -2113,7 +2207,13 @@ final class Player {
                 idlePlayer.volume = 0
                 let warmItem = AVPlayerItem(url: proxyURL)
                 idlePlayer.replaceCurrentItem(with: warmItem)
-                AudioTap.attach(to: warmItem, on: idlePlayer)
+                // (56a) The next track's loudness box, so the
+                // prebuffered item's tap starts at the right level and
+                // finishCrossfade can adopt it.
+                let nextBox = loudnessGain(for: queue[index + 1])
+                nextLoudness = nextBox
+                AudioTap.attach(to: warmItem, on: idlePlayer, loudness: nextBox)
+                applyLoudness(for: queue[index + 1], box: nextBox)
                 prebufferedVid = nid
             }
         }
@@ -2308,7 +2408,13 @@ final class Player {
         // audioMix, so the old two installers overwrote each other and
         // the effects tap never ran. Installed ALWAYS, even with no
         // effect on -- the visualizer needs it on every track.
-        AudioTap.attach(to: item, on: player)
+        // (56a) Loudness: one gain box per track. The tap reads it (and
+        // ramps toward its target), so the gain lives in the tap, not in
+        // player.volume -- volume fights the crossfade.
+        let loudness = loudnessGain(for: track)
+        currentLoudness = loudness
+        AudioTap.attach(to: item, on: player, loudness: loudness)
+        applyLoudness(for: track, box: loudness)
         player.defaultRate = Float(playbackRate)
         player.volume = 1
         player.replaceCurrentItem(with: item)
@@ -2487,8 +2593,7 @@ final class Player {
 
     func setVolume(_ value: Double) {
         manualVolume = Float(max(0, min(1, value)))
-        loudnessFactor = manualVolume ?? 1
-        player.volume = loudnessFactor
+        player.volume = manualVolume ?? 1
     }
 
     var volume: Double { Double(player.volume) }
@@ -2634,7 +2739,7 @@ final class Player {
             crossfadeTask?.cancel()
             isCrossfading = false
             idlePlayer.pause()
-            player.volume = Float(manualVolume ?? loudnessFactor)
+            player.volume = Float(manualVolume ?? 1)
         }
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
@@ -2732,11 +2837,17 @@ final class Player {
     /// gain that brings it to the same level as everything else. It attenuates
     /// only (never above unity), so nothing clips; a track that has not been
     /// measured yet simply plays at its own level.
-    private func applyLoudness(for track: Track) {
+    /// Fetch the server loudness factor for a track and put it in the
+    /// track's gain box (56a). The gain now lives in the tap, NOT in
+    /// player.volume (volume fights the crossfade). The server factor is
+    /// only the fallback: when a YouTube figure already set this track's
+    /// gain, there is nothing to fetch. The box is explicit, so a late
+    /// factor can only ever land on the track it was fetched for.
+    private func applyLoudness(for track: Track, box: LoudnessGain) {
         guard normaliseOn else { return }
-        loudnessToken += 1
-        let token = loudnessToken
         guard let videoId = track.videoId else { return }
+        let playingVid = winningUploads[track.id] ?? videoId
+        if resolvedLoudnessDb[playingVid] != nil || persistedLoudnessDb[playingVid] != nil { return }
         Task { [weak self] in
             var factor: Double?
             for _ in 0..<3 {
@@ -2744,15 +2855,12 @@ final class Player {
                 if factor != nil { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
-            guard let self, token == self.loudnessToken, let factor else { return }
-            // (dt/150) The old cap [0.25, 1.0] could only turn tracks
-            // DOWN, never UP — so the server's +9 dB boost for quiet
-            // tracks never reached the speaker and THEMIS stayed
-            // quieter than Spotify. Allow the boost: the server already
-            // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
-            // full range without adding clipping risk.
-            self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
-            if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
+            guard let self, let factor else { return }
+            self.persistLoudnessFactor(factor, videoId: videoId)
+            // The factor is a linear gain toward -14 LUFS (the server
+            // caps it at +9 dB, factor ~2.82); convert to dB and adjust
+            // for the preset and the speaker rule, like the YouTube path.
+            box.targetDb = self.adjustGainDb(20 * log10(max(factor, 0.01)))
         }
     }
 
@@ -3183,7 +3291,7 @@ final class Player {
                 // running, put the volume back instead of playing mute.
                 if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
                    self.player.volume == 0 {
-                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                    self.player.volume = Float(self.manualVolume ?? 1)
                 }
                 // Stall detector: a first-play stream that cannot keep
                 // up goes silent while the clock runs. If the player is
@@ -3327,7 +3435,11 @@ final class Player {
                                         self.idlePlayer.volume = 0
                                         let warmItem = AVPlayerItem(asset: asset)
                                         self.idlePlayer.replaceCurrentItem(with: warmItem)
-                                        AudioTap.attach(to: warmItem, on: self.idlePlayer)
+                                        // (56a) The next track's loudness box.
+                                        let nextBox = self.loudnessGain(for: self.queue[self.index + 1])
+                                        self.nextLoudness = nextBox
+                                        AudioTap.attach(to: warmItem, on: self.idlePlayer, loudness: nextBox)
+                                        self.applyLoudness(for: self.queue[self.index + 1], box: nextBox)
                                         self.prebufferedVid = nid
                                     }
                                 }

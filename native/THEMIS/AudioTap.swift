@@ -34,7 +34,7 @@ enum AudioTap {
     /// plays (or will play) on `player`. Pass the concrete AVPlayer
     /// instance, not Player's computed `player` / `idlePlayer`: the
     /// active/idle roles swap at crossfade time, the object does not.
-    static func attach(to item: AVPlayerItem, on player: AVPlayer) {
+    static func attach(to item: AVPlayerItem, on player: AVPlayer, loudness: LoudnessGain? = nil) {
         let itemAtAttach = player.currentItem
         Task { @MainActor in
             var assetTrack: AVAssetTrack?
@@ -54,7 +54,7 @@ enum AudioTap {
             // warm-up items sit on the idle player and need the tap
             // BEFORE they become active via crossfade.
             guard player.currentItem === item || player.currentItem === itemAtAttach else { return }
-            install(on: item, track: assetTrack)
+            install(on: item, track: assetTrack, loudness: loudness)
             AudioVisualizer.shared.startTimer()
         }
     }
@@ -65,10 +65,10 @@ enum AudioTap {
     /// and braces. Bounded: the oldest taps belong to long-dead items.
     private static var liveTaps: [MTAudioProcessingTap] = []
 
-    private static func install(on item: AVPlayerItem, track: AVAssetTrack) {
+    private static func install(on item: AVPlayerItem, track: AVAssetTrack, loudness: LoudnessGain? = nil) {
         // Snapshot the settings at tap creation: a change takes effect
         // on the next track, not the current one.
-        let state = AudioEffects.TapState(settings: AudioEffects.shared.settings)
+        let state = AudioEffects.TapState(settings: AudioEffects.shared.settings, loudness: loudness)
         let clientInfo = UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque())
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
