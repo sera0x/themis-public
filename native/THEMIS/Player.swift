@@ -4133,12 +4133,9 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         let name = Self.filename(key)
         let destination = directory.appendingPathComponent(name)
 
-        lock.lock()
-        if let running = inFlight[key] {
-            lock.unlock()
+        if let running = lock.withLock({ inFlight[key] }) {
             return await running.value
         }
-        lock.unlock()
         // A previous failed / partial export used to be cached forever.
         // Validate size AND playability before reusing it; a tiny file
         // is a bad export, and so is an error page / HEVC file that
@@ -4150,22 +4147,20 @@ final class AnimatedArtworkCache: @unchecked Sendable {
            await Self.playableVideo(destination) {
             return destination
         }
-        lock.lock()
-        if let running = inFlight[key] {
-            lock.unlock()
-            return await running.value
+        // Check-and-insert stays one atomic section, so two callers for
+        // the same key still share one export task.
+        let task: Task<URL?, Never> = lock.withLock {
+            if let running = inFlight[key] { return running }
+            try? FileManager.default.removeItem(at: destination)
+            let t = Task<URL?, Never> { [destination] in
+                await Self.export(hls: hls, to: destination)
+            }
+            inFlight[key] = t
+            return t
         }
-        try? FileManager.default.removeItem(at: destination)
-        let task = Task<URL?, Never> { [destination] in
-            await Self.export(hls: hls, to: destination)
-        }
-        inFlight[key] = task
-        lock.unlock()
 
         let result = await task.value
-        lock.lock()
-        inFlight[key] = nil
-        lock.unlock()
+        lock.withLock { inFlight[key] = nil }
         return result
     }
 
