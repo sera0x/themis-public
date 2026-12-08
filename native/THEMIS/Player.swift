@@ -1364,7 +1364,14 @@ final class Player {
         isCrossfading = true
         let outgoing = player
         let incoming = idlePlayer
-        let fade = crossfadeSeconds
+        // (56a) The blend is the smaller of the fade setting and one
+        // third of the outgoing song's AUDIO duration (the trigger fires
+        // on the audio's own end, so the cap must too) -- a short song
+        // is never mostly fade.
+        let outLen = outgoing.currentItem?.duration.seconds ?? 0
+        let songLen = (outLen.isFinite && outLen > 0) ? outLen
+            : (catalogueDuration > 5 ? catalogueDuration : duration)
+        let fade = songLen > 0 ? min(crossfadeSeconds, songLen / 3) : crossfadeSeconds
         let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
         // The dur-30 warm-up already put this track's item on the idle
@@ -1414,8 +1421,8 @@ final class Player {
             // naturally. advanceAfterEnd then loads the next track from
             // its prefetched/proxy URL. Fading anyway is what produced
             // the "faint sound fading down, then ~30s of silence".
-            if !usePrebuffered,
-               !(incoming.currentItem?.status == .readyToPlay && incoming.currentItem?.isPlaybackLikelyToKeepUp == true) {
+            // (56a) The same abort runs mid-fade (see the ramp below).
+            func abortFade() {
                 isCrossfading = false
                 outgoing.volume = Float(startVolume)
                 incoming.pause()
@@ -1428,16 +1435,40 @@ final class Player {
                 if outDur.isFinite, outDur > 5, outPos >= outDur - 1.5 {
                     self.advanceAfterEnd(endedTrackId: self.current?.id)
                 }
+            }
+            if !usePrebuffered,
+               !(incoming.currentItem?.status == .readyToPlay && incoming.currentItem?.isPlaybackLikelyToKeepUp == true) {
+                abortFade()
                 return
             }
             incoming.play()
             let steps = 20
+            var stalled: TimeInterval = 0
             for i in 1...steps {
+                // (56a) The blend clock PAUSES while the incoming
+                // buffers: a stall must not eat the fade and leave the
+                // outgoing fading down under a silent incoming. After
+                // 4s of continuous stall, abort like the start case.
+                while incoming.currentItem?.isPlaybackLikelyToKeepUp == false
+                      || incoming.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    if Task.isCancelled { return }
+                    stalled += 0.1
+                    if stalled > 4 {
+                        abortFade()
+                        return
+                    }
+                }
+                stalled = 0
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
                 if Task.isCancelled { break }
                 let k = Double(i) / Double(steps)
-                outgoing.volume = startVolume * Float(1 - k)
-                incoming.volume = startVolume * Float(k)
+                // (56a) Equal-power: outgoing cos, incoming sin, so the
+                // summed power stays constant through the blend. The old
+                // linear ramp dipped the middle by up to 3 dB.
+                let angle = k * Double.pi / 2
+                outgoing.volume = startVolume * Float(cos(angle))
+                incoming.volume = startVolume * Float(sin(angle))
             }
             if Task.isCancelled { return }
             self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
