@@ -487,6 +487,15 @@ final class Player {
 
     private init() {
         MainThreadWatchdog.start()
+        // (90 Pc Nugget) One-time clear of remembered winning uploads: a
+        // wrong-length upload could win once (primary dead during a wave)
+        // and then stick forever, so the app kept playing a 3:21 copy for
+        // a 16:44 song. Duration-gated alternates (below) stop it winning
+        // again; clearing once drops any wrong entry already remembered.
+        if !UserDefaults.standard.bool(forKey: "themis.winningUploadsClearedV1") {
+            UserDefaults.standard.removeObject(forKey: "themis.winningUploads")
+            UserDefaults.standard.set(true, forKey: "themis.winningUploadsClearedV1")
+        }
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
@@ -3673,7 +3682,22 @@ final class Player {
         // full quality), so a VEVO result outranks any other upload.
         guard current?.id == track.id else { return false }
         let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
-        let yt = await OnDeviceResolver.search(query: query, limit: 10)
+        let ytRaw = await OnDeviceResolver.search(query: query, limit: 10)
+        // Duration gate: an alternate must be close to the track's known
+        // length, or a wrong-length upload wins and sticks (90 Pc Nugget:
+        // a 3:21 copy won for a 16:44 song). Unknown length never stands
+        // in for a known one.
+        let yt: [Track]
+        if let known = track.durationMs {
+            let tol = max(7000, known / 20)
+            let matched = ytRaw.filter { cand in
+                guard let ms = cand.durationMs else { return false }
+                return abs(ms - known) <= tol
+            }
+            yt = matched
+        } else {
+            yt = ytRaw
+        }
         let vevo = yt.filter { $0.artist.localizedCaseInsensitiveContains("vevo") }
         let rest = yt.filter { !$0.artist.localizedCaseInsensitiveContains("vevo") }
         // If the primary video itself is a VEVO upload and it failed,
