@@ -30,6 +30,25 @@ enum OnDeviceResolver {
     struct Resolved {
         let url: URL
         let headers: [String: String]
+        /// Which client minted the URL ("VR" or "VISION"): the client a
+        /// playback 403 is blamed on (56a failover).
+        let client: String
+        /// YouTube's per-track loudness figure, when the player response
+        /// carried one (56a loudness). Nil when absent.
+        let loudnessDb: Double?
+    }
+
+    /// What one player-endpoint attempt came back with. A refusal
+    /// (403/404/410 or a permanent playability verdict) stands the
+    /// client down; anything uninterpretable blames nobody.
+    enum AttemptOutcome {
+        case ok(Resolved)
+        case refused(String)
+        case unreachable(String)
+        var resolved: Resolved? {
+            if case .ok(let r) = self { return r }
+            return nil
+        }
     }
 
     private static let vrVersion = "1.65.10"
@@ -48,6 +67,24 @@ enum OnDeviceResolver {
     private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
     private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData")
+
+    // (56a) Failover state machine (Opentune's, adapted). A client that
+    // is refused (403/404/410) for a video is stood down for that video
+    // for 10 min; three refusals on different tracks without a success
+    // stand it down app-wide for 10 min. The client that last served a
+    // track is preferred next. A permanent verdict (age gate, region,
+    // private, takedown, paid) is remembered per video for 10 min so
+    // upper layers stop re-walking a dead end. In-memory only: a
+    // restart clears it, which is the safe direction.
+    private static var stoodDownVideo: [String: [String: Date]] = [:]
+    private static var stoodDownApp: [String: Date] = [:]
+    private static var refusalStreak: [String: Int] = [:]
+    private static var permanentVerdicts: [String: Date] = [:]
+    private static let standDownInterval: TimeInterval = 600
+    private static var preferredClient: String? {
+        get { UserDefaults.standard.string(forKey: "odr.preferredClient") }
+        set { UserDefaults.standard.set(newValue, forKey: "odr.preferredClient") }
+    }
 
     static func resolve(videoId: String, quality: String) async -> Resolved? {
         let key = videoId + "|" + quality
@@ -188,6 +225,12 @@ enum OnDeviceResolver {
     }
 
     private static func resolveUncached(videoId: String, quality: String) async -> Resolved? {
+        // A permanent verdict (age gate, region, private...) means the
+        // player endpoint already said no for this video: do not re-walk.
+        if permanentVerdictActive(videoId: videoId) {
+            PlaybackDiag.note("permanent verdict for \(videoId), not re-walking")
+            return nil
+        }
         let wantItag = quality == "low" ? 139 : 140
         let started = Date()
         var result = await race(videoId: videoId, wantItag: wantItag)
@@ -208,15 +251,120 @@ enum OnDeviceResolver {
         return result
     }
 
-    /// Both clients at once; the first good answer wins.
+    /// Both clients at once (minus any stood down for this video); the
+    /// first good answer wins and becomes the preferred client next
+    /// time. A refusal is recorded inside attempt(), so a client that
+    /// 403s is stood down even when the other client wins the race.
     private static func race(videoId: String, wantItag: Int) async -> Resolved? {
-        await withTaskGroup(of: Resolved?.self) { group in
-            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
-            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
+        let tryVR = !isStoodDown(client: "VR", videoId: videoId)
+        let tryVision = !isStoodDown(client: "VISION", videoId: videoId)
+        if !tryVR, !tryVision {
+            PlaybackDiag.noteResolve("race", "both clients stood down for \(videoId)")
+            return nil
+        }
+        return await withTaskGroup(of: Resolved?.self) { group in
+            if tryVR { group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true).resolved } }
+            if tryVision { group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false).resolved } }
             for await r in group {
-                if let r { group.cancelAll(); return r }
+                if let r {
+                    group.cancelAll()
+                    recordPreferred(client: r.client)
+                    return r
+                }
             }
             return nil
+        }
+    }
+
+    // MARK: - Failover state machine (56a)
+
+    enum ProbeVerdict { case ok, refused, unreachable }
+
+    /// Validate one probe / first-chunk response the way Opentune does:
+    /// 2xx or 416, an audio content type, and at least 16 KB of body
+    /// actually arriving. 403/404/410 is a refusal (stand the minting
+    /// client down); anything else uninterpretable blames nobody.
+    static func probeVerdict(status: Int, contentType: String?, bodyCount: Int) -> ProbeVerdict {
+        if [403, 404, 410].contains(status) { return .refused }
+        guard status == 416 || (200...299).contains(status) else { return .unreachable }
+        guard (contentType ?? "").lowercased().hasPrefix("audio/") else { return .unreachable }
+        guard bodyCount >= 16 * 1024 else { return .unreachable }
+        return .ok
+    }
+
+    /// Test-fetch a resolved URL before it reaches the player (Opentune's
+    /// probe): a 2 MB range matching the real playback chunk size, with
+    /// the minting client's headers. The song cache loader uses the same
+    /// validation as its first chunk, so the probe and the cache share
+    /// one fetch instead of downloading the first 2 MB twice.
+    static func probe(url: URL, headers: [String: String]) async -> ProbeVerdict {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("bytes=0-2097151", forHTTPHeaderField: "Range")
+        for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
+        request.timeoutInterval = 6
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return .unreachable }
+        return probeVerdict(status: http.statusCode,
+                            contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                            bodyCount: data.count)
+    }
+
+    /// A playback 403/404/410 for a URL this client minted (reported by
+    /// the player's watchdog): evict the cached URL, stand the client
+    /// down for the video, and clear the preferred client so the next
+    /// resolve does not lead with it.
+    static func reportPlaybackRefused(videoId: String, client: String, httpCode: Int) {
+        guard [403, 404, 410].contains(httpCode) else { return }
+        state.withLock {
+            cache.removeValue(forKey: videoId + "|high")
+            cache.removeValue(forKey: videoId + "|low")
+        }
+        recordRefusal(client: client, videoId: videoId)
+        if preferredClient == client { preferredClient = nil }
+    }
+
+    private static func isStoodDown(client: String, videoId: String) -> Bool {
+        state.withLock {
+            let now = Date()
+            if let until = stoodDownApp[client], until > now { return true }
+            if let until = stoodDownVideo[client]?[videoId], until > now { return true }
+            return false
+        }
+    }
+
+    private static func recordRefusal(client: String, videoId: String) {
+        state.withLock {
+            let until = Date().addingTimeInterval(standDownInterval)
+            stoodDownVideo[client, default: [:]][videoId] = until
+            let streak = (refusalStreak[client] ?? 0) + 1
+            refusalStreak[client] = streak
+            if streak >= 3 {
+                stoodDownApp[client] = until
+                refusalStreak[client] = 0
+                PlaybackDiag.noteResolve(client, "stood down app-wide 10 min (3 refusals)")
+            }
+        }
+    }
+
+    private static func recordSuccess(client: String) {
+        state.withLock { refusalStreak[client] = 0 }
+    }
+
+    private static func recordPreferred(client: String) {
+        preferredClient = client
+    }
+
+    private static func permanentVerdictActive(videoId: String) -> Bool {
+        state.withLock {
+            guard let until = permanentVerdicts[videoId] else { return false }
+            return until > Date()
+        }
+    }
+
+    private static func recordPermanentVerdict(videoId: String) {
+        state.withLock {
+            permanentVerdicts[videoId] = Date().addingTimeInterval(standDownInterval)
         }
     }
 
@@ -249,7 +397,7 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
-    private static func attempt(videoId: String, wantItag: Int, vr: Bool) async -> Resolved? {
+    private static func attempt(videoId: String, wantItag: Int, vr: Bool) async -> AttemptOutcome {
         let tag = vr ? "VR" : "VISION"
         let client: [String: Any]
         let userAgent: String
@@ -329,15 +477,19 @@ enum OnDeviceResolver {
             if (error as? URLError)?.code != .cancelled {
                 PlaybackDiag.noteResolve(tag, "request failed: \((error as NSError).code) \(error.localizedDescription)")
             }
-            return nil
+            return .unreachable("request failed")
         }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             PlaybackDiag.noteResolve(tag, "HTTP \(http.statusCode)")
-            return nil
+            if [403, 404, 410].contains(http.statusCode) {
+                recordRefusal(client: tag, videoId: videoId)
+                return .refused("HTTP \(http.statusCode)")
+            }
+            return .unreachable("HTTP \(http.statusCode)")
         }
         guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else {
             PlaybackDiag.noteResolve(tag, "unreadable answer")
-            return nil
+            return .unreachable("unreadable answer")
         }
         // Keep the visitor id YouTube hands back: later requests reuse it
         // (and it survives a relaunch) with no watch-page fetch.
@@ -347,12 +499,26 @@ enum OnDeviceResolver {
            let status = playability["status"] as? String, status != "OK" {
             let reason = (playability["reason"] as? String) ?? ""
             PlaybackDiag.noteResolve(tag, "\(status) \(reason)")
-            return nil
+            // Permanent verdicts (age gate, region block, private /
+            // takedown, paid): re-walking the same video will not change
+            // the answer, so remember it for 10 min and stand the client
+            // down for this video.
+            let lower = reason.lowercased()
+            let permanent = status == "LOGIN_REQUIRED" || status == "UNPLAYABLE"
+                || lower.contains("unavailable") || lower.contains("private")
+                || lower.contains("no longer") || lower.contains("removed")
+                || lower.contains("not available in your country")
+            if permanent {
+                recordPermanentVerdict(videoId: videoId)
+                recordRefusal(client: tag, videoId: videoId)
+                return .refused("\(status) \(reason)")
+            }
+            return .unreachable("\(status) \(reason)")
         }
         guard let streaming = json["streamingData"] as? [String: Any],
               let formats = streaming["adaptiveFormats"] as? [[String: Any]] else {
             PlaybackDiag.noteResolve(tag, "no streamingData")
-            return nil
+            return .unreachable("no streamingData")
         }
         // AAC only: AVPlayer cannot play Opus-in-WebM.
         let audio = formats.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") }
@@ -363,19 +529,31 @@ enum OnDeviceResolver {
             ?? audio.first
         guard let chosen = pick else {
             PlaybackDiag.noteResolve(tag, "no AAC format")
-            return nil
+            return .unreachable("no AAC format")
         }
         guard let link = chosen["url"] as? String, let streamURL = URL(string: link) else {
             PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
-            return nil
+            return .unreachable("ciphered (no plain url)")
         }
         PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0)" + (auth.2 ? " auth" : ""))
+        // (56a) Loudness: YouTube ships a per-track loudness figure.
+        // Read it from the chosen format, falling back to
+        // playerConfig.audioConfig. It is the gain source for the
+        // loudness tap (no server measurement needed, and it works for
+        // phone-first tracks the server never cached).
+        var loudnessDb: Double? = chosen["loudnessDb"] as? Double
+        if loudnessDb == nil,
+           let pc = json["playerConfig"] as? [String: Any],
+           let ac = pc["audioConfig"] as? [String: Any] {
+            loudnessDb = ac["loudnessDb"] as? Double
+        }
         // The CDN checks these against the client that asked for the URL.
         let headers = [
             "User-Agent": userAgent,
             "Origin": "https://www.youtube.com",
             "Referer": "https://www.youtube.com/",
         ]
-        return Resolved(url: streamURL, headers: headers)
+        recordSuccess(client: tag)
+        return .ok(Resolved(url: streamURL, headers: headers, client: tag, loudnessDb: loudnessDb))
     }
 }

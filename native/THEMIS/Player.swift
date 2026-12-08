@@ -383,6 +383,23 @@ final class Player {
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
     /// track starts at once instead of paying an on-device resolve gap.
     private var prefetchedURLs: [String: (url: URL, headers: [String: String])] = [:]
+    /// (56a) Which resolver client minted the URL now playing for a
+    /// video, and the YouTube loudness figure that came with it. Keyed
+    /// by the video id whose URL it is (an alternate's id, not the
+    /// track's primary, when an alternate won). The loudness tap and
+    /// the playback-403 reporter read these; the loudness figure is
+    /// also persisted per video id (see resolvedLoudnessDb).
+    private var resolveClientByVideoId: [String: String] = [:]
+    private var resolvedLoudnessDb: [String: Double] = [:]
+
+    /// Remember what a resolve returned, so the loudness tap and the
+    /// playback-403 reporter can find it later by video id.
+    private func rememberResolved(_ resolved: OnDeviceResolver.Resolved, videoId: String) {
+        resolveClientByVideoId[videoId] = resolved.client
+        if let db = resolved.loudnessDb {
+            resolvedLoudnessDb[videoId] = db
+        }
+    }
     /// The videoId whose AVPlayerItem is already sitting on the idle
     /// player, buffering, from the dur-30 warm-up. beginCrossfade uses
     /// it when it matches the next track instead of building a fresh
@@ -1553,6 +1570,7 @@ final class Player {
                 Task {
                     if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                        self.rememberResolved(resolved, videoId: nid)
                     }
                 }
             }
@@ -1584,6 +1602,7 @@ final class Player {
             if let resolved = await OnDeviceResolver.resolve(videoId: pid, quality: self.isDataSaver ? "low" : "high") {
                 guard self.index > 0, self.queue[self.index - 1].videoId == pid else { return }
                 self.prefetchedURLs[pid] = (resolved.url, resolved.headers)
+                self.rememberResolved(resolved, videoId: pid)
             }
         }
     }
@@ -1958,6 +1977,7 @@ final class Player {
             let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
             guard self.current?.id == track.id else { return }
             if let direct {
+                self.rememberResolved(direct, videoId: videoId)
                 if flag.installed, self.player.timeControlStatus == .playing {
                     // The proxy already plays: keep it, remember the direct URL.
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
@@ -2003,6 +2023,16 @@ final class Player {
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
             PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
+            // (56a) A playback 403 for a direct URL evicts it and stands
+            // the minting client down, so the next resolve does not lead
+            // with the client that just failed. The video id is the one
+            // actually playing (a winning alternate's id, not the
+            // primary's, when an alternate won).
+            if [403, 404, 410].contains(code),
+               let vid = self.winningUploads[track.id] ?? track.videoId,
+               let client = self.resolveClientByVideoId[vid] {
+                OnDeviceResolver.reportPlaybackRefused(videoId: vid, client: client, httpCode: code)
+            }
             if let proxy { self.setCurrentItem(url: proxy, track: track, autoplay: autoplay) }
         }
     }
@@ -2042,6 +2072,7 @@ final class Player {
             Task {
                 if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+                    self.rememberResolved(resolved, videoId: nid)
                     // (1.17do) Do NOT swap the idle item to the
                     // direct URL: the proxy item is already
                     // buffering, and replacing it discards those
@@ -3856,6 +3887,7 @@ final class Player {
             guard current?.id == track.id else { return false }
             if i > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
             guard let direct = await OnDeviceResolver.resolve(videoId: altId, quality: isDataSaver ? "low" : "high") else { continue }
+            self.rememberResolved(direct, videoId: altId)
             guard current?.id == track.id else { return false }
             var wins = winningUploads
             wins[track.id] = altId
