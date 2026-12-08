@@ -500,14 +500,30 @@ struct LibraryView: View {
     }
 
     private func load() async {
-        loading = payload == nil
+        // Show the last library at once (same as Home); the network
+        // refreshes it in the background. The Playlists skeleton only
+        // shows when there is nothing cached to show. A failed refresh
+        // must not replace cached playlists with an error note, so the
+        // error is only set when there is nothing to show.
+        if payload == nil,
+           let data = UserDefaults.standard.data(forKey: "themis.cachedLibrary"),
+           let cached = try? JSONDecoder().decode(LibraryPayload.self, from: data) {
+            payload = cached
+            loading = false
+        } else {
+            loading = payload == nil
+        }
         error = nil
         do {
-            payload = try await API.shared.library()
+            let fresh = try await API.shared.library()
+            payload = fresh
+            if let data = try? JSONEncoder().encode(fresh) {
+                UserDefaults.standard.set(data, forKey: "themis.cachedLibrary")
+            }
         } catch APIError.unauthorized {
             session.signOut()
         } catch {
-            self.error = error.localizedDescription
+            if payload == nil { self.error = error.localizedDescription }
         }
         loading = false
     }

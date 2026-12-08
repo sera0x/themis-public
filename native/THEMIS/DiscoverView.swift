@@ -171,14 +171,39 @@ struct DiscoverView: View {
     }
 
     private func load() async {
+        // Show the last Discover at once (same as Home); the network
+        // refreshes it in the background. The feed skeleton only shows
+        // when there is nothing cached to show. Genres are small and
+        // refresh in the background; their row appears when they land
+        // (it never had a skeleton).
+        if feed.isEmpty, dailyMix.isEmpty,
+           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverFeed"),
+           let cached = try? JSONDecoder().decode([Track].self, from: data),
+           !cached.isEmpty {
+            feed = cached
+        }
+        if dailyMix.isEmpty,
+           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverMix"),
+           let cached = try? JSONDecoder().decode([Track].self, from: data),
+           !cached.isEmpty {
+            dailyMix = cached
+        }
         loading = feed.isEmpty && dailyMix.isEmpty
         error = nil
         do {
             async let f = API.shared.feed(userId: session.userId, section: "discover")
             async let m = API.shared.feed(userId: session.userId, section: "daily-mix")
             async let g = API.shared.genres()
-            feed = try await f
-            dailyMix = try await m
+            let freshFeed = try await f
+            let freshMix = try await m
+            feed = freshFeed
+            dailyMix = freshMix
+            if let data = try? JSONEncoder().encode(freshFeed) {
+                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverFeed")
+            }
+            if let data = try? JSONEncoder().encode(freshMix) {
+                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverMix")
+            }
             genres = try await g
         } catch {
             if feed.isEmpty { self.error = error.localizedDescription }
