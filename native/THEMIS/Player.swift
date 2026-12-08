@@ -1401,7 +1401,18 @@ final class Player {
         // prebuffer.
         let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil && incoming.currentItem?.status != .failed
         if !usePrebuffered {
-            if let direct {
+            if let direct, direct.url.host?.contains("googlevideo.com") == true {
+                // (56a) Same song-cache loader as setCurrentItem: the
+                // first 2 MB chunk is the probe and is cached.
+                let loaderURL = SongCache.shared.prepare(
+                    videoId: vid, url: direct.url, headers: direct.headers,
+                    client: resolveClientByVideoId[vid] ?? "")
+                let asset = AVURLAsset(url: loaderURL)
+                asset.resourceLoader.setDelegate(SongCache.shared, queue: SongCache.shared.queue)
+                let freshItem = AVPlayerItem(asset: asset)
+                incoming.replaceCurrentItem(with: freshItem)
+                AudioTap.attach(to: freshItem, on: incoming)
+            } else if let direct {
                 let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
                 let freshItem = AVPlayerItem(asset: asset)
                 incoming.replaceCurrentItem(with: freshItem)
@@ -1750,7 +1761,7 @@ final class Player {
                Self.urlHasFreshExpiry(cachedURL) {
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
-                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay)
+                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay, cacheVideoId: videoId)
                 if let fallback = serverURL {
                     Task { @MainActor in
                         let deadline = Date().addingTimeInterval(6)
@@ -1772,7 +1783,7 @@ final class Player {
                 // A URL resolved ahead of time (dur-30 prefetch) starts at
                 // once -- no on-device resolve gap between tracks.
                 prefetchedURLs.removeValue(forKey: videoId)
-                setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
+                setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers, cacheVideoId: videoId)
             } else {
                 // PROXY-FIRST (1.17de): the server proxy URL is ready at
                 // once (first byte ~2s even cold) while the on-device
@@ -1800,7 +1811,8 @@ final class Player {
                         // path to re-resolve from scratch.
                         if (self.player.currentItem == nil || self.player.currentItem?.status == .failed),
                            self.player.timeControlStatus != .playing, !self.userStopped {
-                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                            self.rememberResolved(direct, videoId: videoId)
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
                         }
                     }
                 }
@@ -1828,7 +1840,7 @@ final class Player {
                               self.position <= 0.5 else { return }
                         if let direct = self.prefetchedURLs[videoId] {
                             self.prefetchedURLs.removeValue(forKey: videoId)
-                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
                         } else {
                             self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
                         }
@@ -1984,7 +1996,7 @@ final class Player {
                     return
                 }
                 flag.installed = true
-                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
+                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
                 self.watchDirect(track: track, autoplay: autoplay, proxy: proxy)
             } else if let proxy, !flag.installed {
                 flag.installed = true
@@ -2257,11 +2269,25 @@ final class Player {
     /// Sets the AVPlayerItem for the current track and starts it when asked.
     /// Called synchronously for a downloaded file, and from the resolve Task
     /// for a remote URL (on-device direct link, else the server proxy).
-    private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil) {
+    private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil, cacheVideoId: String? = nil) {
         // A track is playing now: the sign-in suggestion is spent.
         youTubeSignInSuggested = false
         let item: AVPlayerItem
-        if let headers {
+        if let cacheVideoId, url.host?.contains("googlevideo.com") == true {
+            // (56a) A direct googlevideo URL plays through the song cache
+            // loader, not raw: the first 2 MB chunk is the probe and is
+            // also written to the cache, so the probe is never fetched
+            // twice and replays/seeks read from disk. The minting
+            // headers travel with the ticket, not the asset (a
+            // custom-scheme asset takes no HTTP headers). Proxy URLs and
+            // local files keep the old path.
+            let loaderURL = SongCache.shared.prepare(
+                videoId: cacheVideoId, url: url, headers: headers ?? [:],
+                client: resolveClientByVideoId[cacheVideoId] ?? "")
+            let asset = AVURLAsset(url: loaderURL)
+            asset.resourceLoader.setDelegate(SongCache.shared, queue: SongCache.shared.queue)
+            item = AVPlayerItem(asset: asset)
+        } else if let headers {
             // The URL was resolved on the phone by the ANDROID_VR client.
             // googlevideo checks the User-Agent / Origin / Referer against
             // that client; a bare URL makes AVPlayer send Apple's default
@@ -2901,7 +2927,8 @@ final class Player {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
                     if let track = self.current {
-                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
+                        self.rememberResolved(direct, videoId: videoId)
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: videoId)
                     }
                 } else {
                     self.loadCurrent(autoplay: true)
@@ -3060,7 +3087,8 @@ final class Player {
                         guard !self.userStopped, self.current?.id == trackId,
                               self.midSongRetryCount == attempt, self.midSongRetrying else { return }
                         self.resetStallClock()
-                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
+                        self.rememberResolved(direct, videoId: videoId)
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: videoId)
                     } else {
                         // No direct URL: fall back to a fresh proxy
                         // item instead of leaving the song held.
@@ -3895,7 +3923,7 @@ final class Player {
             resetStallClock()
             retryCount = 0
             consecutiveFailures = 0
-            setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
+            setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: altId)
             return true
         }
         return false
