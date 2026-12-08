@@ -1818,6 +1818,9 @@ final class Player {
         // second fetch.
         Task { await LyricsAvailability.shared.check(track: track) }
         ShareCenter.shared.prefetchLyrics(track: track)
+        // (56a) VEVO art: check every track once in the background, so a
+        // VEVO primary that plays first try still gets a non-VEVO sleeve.
+        ensureNonVevoArtwork(for: track)
         // PLAY FIRST. Everything below used to start in the same instant
         // as the song itself, on a one-core server that is also resolving
         // this track: three prepare() downloads, two warm-ups, a radio
@@ -2045,6 +2048,32 @@ final class Player {
     /// Fetch fresh radio/flow from the track that just started and make
     /// it the upcoming queue. The track playing now and anything already
     /// played are kept out.
+    /// The title with version words and bracketed noise stripped, so
+    /// "On Fye (slowed + reverb)" and "On Fye" compare equal. Used to
+    /// keep a slowed / remixed copy of the playing song out of the queue
+    /// mix. The comparison in the mix uses containment (the result title
+    /// may carry the artist in front), guarded to titles of 4+ chars so
+    /// a one-word title cannot match everything.
+    static func baseTitle(_ title: String) -> String {
+        var t = title.lowercased()
+        while let open = t.firstIndex(where: { $0 == "(" || $0 == "[" }) {
+            let closeChar: Character = t[open] == "(" ? ")" : "]"
+            if let close = t[open...].firstIndex(of: closeChar) {
+                t.removeSubrange(open...close)
+            } else {
+                t.removeSubrange(open...)
+                break
+            }
+        }
+        for w in ["slowed + reverb", "slowed", "reverb", "sped up", "sped-up",
+                  "nightcore", "8d", "remix", "live", "cover", "acoustic",
+                  "instrumental", "official video", "official audio",
+                  "official music video", "lyrics"] {
+            t = t.replacingOccurrences(of: w, with: " ")
+        }
+        return t.filter { $0.isLetter || $0.isNumber }
+    }
+
     private func reseedRadio(from videoId: String) {
         guard claimExtending() else { return }
         Task { [weak self] in
@@ -2089,6 +2118,18 @@ final class Player {
                 if let similar = try? await API.shared.similarArtists(artist: artist, limit: 3) {
                     for sim in similar {
                         yt += await OnDeviceResolver.search(query: sim, limit: 3)
+                    }
+                }
+                // (56a) A YouTube result that is a version of the song
+                // playing NOW (slowed, reverb, remix, live...) is not a
+                // new song -- it is the same song at the wrong speed.
+                // "On Fye" came back from the mix as a 4:15 slowed copy
+                // and queued as if it were another track. Drop any result
+                // whose base title contains the current track's base title.
+                if let now = self.current {
+                    let base = Self.baseTitle(now.title)
+                    if base.count >= 4 {
+                        yt.removeAll { Self.baseTitle($0.title).contains(base) }
                     }
                 }
                 if !yt.isEmpty {
@@ -3647,6 +3688,53 @@ final class Player {
         set { UserDefaults.standard.set(newValue, forKey: "themis.nonVevoArtwork") }
     }
 
+    /// Track ids whose VEVO artwork has already been checked once (56a),
+    /// so the background search in ensureNonVevoArtwork runs at most once
+    /// per track instead of on every load. Stored as a UserDefaults array.
+    private var vevoArtChecked: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "themis.vevoArtChecked") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "themis.vevoArtChecked") }
+    }
+
+    /// (56a) VEVO art, checked for EVERY track, not only after a playback
+    /// failure. Thicken's VEVO primary played first try, so the old swap
+    /// (which only ran inside tryAlternateUploads) never ran and the VEVO
+    /// sleeve stayed. This runs in the background when a track loads: a
+    /// YouTube search finds whether the playing video is VEVO, and if so
+    /// remembers a non-VEVO copy's thumbnail. loadArtwork then uses it.
+    /// Checked once per track (vevoArtChecked); when a thumbnail is
+    /// stored while the track is still playing, the artwork is reloaded
+    /// so the sleeve swaps in without waiting for the next play.
+    private func ensureNonVevoArtwork(for track: Track) {
+        if nonVevoArtwork[track.id] != nil { return }
+        var checked = vevoArtChecked
+        if checked.contains(track.id) { return }
+        checked.insert(track.id)
+        vevoArtChecked = checked
+        Task {
+            let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
+            let yt = await OnDeviceResolver.search(query: query, limit: 8)
+            guard self.current?.id == track.id else { return }
+            let primaryIsVevo: Bool
+            if let vid = track.videoId {
+                primaryIsVevo = yt.first(where: { $0.videoId == vid })?.artist.localizedCaseInsensitiveContains("vevo") == true
+            } else {
+                primaryIsVevo = false
+            }
+            let isYtVevo = track.id.hasPrefix("yt:") && track.artist.localizedCaseInsensitiveContains("vevo")
+            guard primaryIsVevo || isYtVevo else { return }
+            guard let alt = yt.first(where: { !$0.artist.localizedCaseInsensitiveContains("vevo") }),
+                  let thumb = alt.thumbnailHD ?? alt.thumbnail else { return }
+            var map = self.nonVevoArtwork
+            map[track.id] = thumb
+            self.nonVevoArtwork = map
+            // Still playing this track: swap the sleeve in now.
+            if self.current?.id == track.id {
+                self.loadArtwork(for: track)
+            }
+        }
+    }
+
     private func alternateUploads(for track: Track) async -> [String] {
         guard let url = URL(string: "\(API.base)/tracks/\(track.id)/uploads") else { return [] }
         guard let (data, response) = try? await URLSession.shared.data(from: url),
@@ -3681,7 +3769,35 @@ final class Player {
         // same restrictions) -- try non-VEVO first. Otherwise VEVO
         // first, as before: the official video is the most reliable copy.
         let primaryIsVevo = yt.first(where: { $0.videoId == track.videoId })?.artist.localizedCaseInsensitiveContains("vevo") == true
-        let ordered = primaryIsVevo ? (rest + vevo) : (vevo + rest)
+        // (56a) DURATION MATCH: an alternate must be the same song, not
+        // a slowed / looped / extended copy. "On Fye" is 2:07; the search
+        // returns slowed copies at ~4:15, and the first upload that
+        // resolved used to win whatever its length. Prefer uploads whose
+        // YouTube length is within 10s of the known song length; a
+        // mismatched-length copy is only tried when nothing matching
+        // resolves. Within each group, interleave VEVO and non-VEVO
+        // instead of running one class dry first (Thicken waited while
+        // five non-VEVO copies were tried before any VEVO copy).
+        func matchesDuration(_ t: Track) -> Bool {
+            guard let known = track.durationMs, known > 5000,
+                  let len = t.durationMs else { return true }
+            return abs(len - known) <= 10_000
+        }
+        func interleave(_ a: [Track], _ b: [Track]) -> [Track] {
+            var out: [Track] = []
+            var i = 0
+            while i < max(a.count, b.count) {
+                if i < a.count { out.append(a[i]) }
+                if i < b.count { out.append(b[i]) }
+                i += 1
+            }
+            return out
+        }
+        let firstClass = primaryIsVevo ? rest : vevo
+        let secondClass = primaryIsVevo ? vevo : rest
+        let matched = interleave(firstClass.filter(matchesDuration), secondClass.filter(matchesDuration))
+        let mismatched = interleave(firstClass.filter { !matchesDuration($0) }, secondClass.filter { !matchesDuration($0) })
+        let ordered = matched + mismatched
         let ytIds = ordered.compactMap { $0.videoId }.filter { $0 != track.videoId }
         let won = await tryUploadIds(ytIds.prefix(5), for: track)
         // A VEVO upload playing must not carry VEVO art: its thumbnail
