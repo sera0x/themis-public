@@ -440,7 +440,7 @@ enum OnDeviceResolver {
             "contentCheckOk": true,
         ]
         guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
-              let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+              let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable("could not build player request") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

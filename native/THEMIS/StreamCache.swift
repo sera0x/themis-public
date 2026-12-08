@@ -78,7 +78,7 @@ final class StreamCache: @unchecked Sendable {
             return false
         }
         guard !already else { return }
-        defer { lock.withLock { inFlight.remove(videoId) } }
+        defer { lock.withLock { _ = inFlight.remove(videoId) } }
         var request = URLRequest(url: sourceURL)
         request.setValue("bytes=0-", forHTTPHeaderField: "Range")
         guard let (data, response) = try? await URLSession.shared.data(for: request),

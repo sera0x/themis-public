@@ -441,8 +441,8 @@ final class Player {
         if let item = player.currentItem,
            let track = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }),
            let assetTrack = track.assetTrack,
-           let desc = assetTrack.formatDescriptions.first as? CMAudioFormatDescription,
-           let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(desc) {
+           let firstDesc = assetTrack.formatDescriptions.first,
+           let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(firstDesc as! CMAudioFormatDescription) {
             let asbd = asbdPtr.pointee
             s.claimedSampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : nil
             s.claimedChannels = asbd.mChannelsPerFrame > 0 ? Int(asbd.mChannelsPerFrame) : nil
@@ -1666,7 +1666,10 @@ final class Player {
             // its prefetched/proxy URL. Fading anyway is what produced
             // the "faint sound fading down, then ~30s of silence".
             // (56a) The same abort runs mid-fade (see the ramp below).
-            func abortFade() {
+            // A local function inside a Task closure does not inherit
+            // the Task's @MainActor isolation (Xcode 27.2 / Swift 6.2),
+            // so this must be marked @MainActor to touch Player state.
+            @MainActor func abortFade() {
                 isCrossfading = false
                 outgoing.volume = Float(startVolume)
                 incoming.pause()
