@@ -41,13 +41,9 @@ final class Player {
         }
         set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
     }
-    // (56a) The loudness kill switch. It reads and writes the same
-    // value the tap reads (AudioEffectSettings.loudness), so the
-    // Settings toggle and the tap agree. The old `themis.normalise` key
-    // is migrated on first load of the settings.
     var normaliseOn: Bool {
-        get { AudioEffects.shared.settings.loudness }
-        set { AudioEffects.shared.settings.loudness = newValue }
+        get { UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.normalise") }
     }
     var lowDataOn: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.lowData") }
@@ -303,6 +299,7 @@ final class Player {
         lastAdvanceAt = Date()
         stalledSince = nil
     }
+    private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
     /// True only when the listener pressed pause. A phone call, a video in
@@ -386,232 +383,6 @@ final class Player {
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
     /// track starts at once instead of paying an on-device resolve gap.
     private var prefetchedURLs: [String: (url: URL, headers: [String: String])] = [:]
-    /// (56a) Which resolver client minted the URL now playing for a
-    /// video, and the YouTube loudness figure that came with it. Keyed
-    /// by the video id whose URL it is (an alternate's id, not the
-    /// track's primary, when an alternate won). The loudness tap and
-    /// the playback-403 reporter read these; the loudness figure is
-    /// also persisted per video id (see resolvedLoudnessDb).
-    private var resolveClientByVideoId: [String: String] = [:]
-    private var resolvedLoudnessDb: [String: Double] = [:]
-
-    /// Remember what a resolve returned, so the loudness tap and the
-    /// playback-403 reporter can find it later by video id.
-    private func rememberResolved(_ resolved: OnDeviceResolver.Resolved, videoId: String) {
-        resolveClientByVideoId[videoId] = resolved.client
-        resolveItagByVideoId[videoId] = resolved.itag
-        if let db = resolved.loudnessDb {
-            resolvedLoudnessDb[videoId] = db
-            persistLoudnessDb(db, videoId: videoId)
-        }
-    }
-
-    // MARK: - Loudness (56a)
-
-    /// The gain box the current item's tap is reading, and the one the
-    /// next (prebuffered / crossfading) item's tap reads. finishCrossfade
-    /// adopts the next box as the current one.
-    private var currentLoudness: LoudnessGain?
-    private var nextLoudness: LoudnessGain?
-
-    // MARK: - Stats for nerds (56a)
-
-    /// The UI-facing signal-path snapshot. Reset on every track change.
-    let signalStats = SignalStats()
-
-    /// The itag that minted the URL now playing per video id (139/140/141),
-    /// for the claimed bitrate.
-    private var resolveItagByVideoId: [String: Int] = [:]
-
-    /// Play-start clock: set when an item is installed, read when the item
-    /// first reaches confirmed playing. `playStartRecorded` also guards
-    /// the failure count (one verdict per item).
-    private var playStartAt: Date?
-    private var playStartRecorded = false
-    private var signalStatsLastSample = Date.distantPast
-
-    /// Sample the signal-path stats (56a): claimed format from the
-    /// item's audio track, measured format from the tap + hardware,
-    /// bitrate from the loader / access log, and the bit-exact verdict.
-    /// Called on item change, every 5s while playing, and when the stats
-    /// sheet opens.
-    func sampleSignalStats() {
-        let s = signalStats
-        // Claimed: the file's own format description.
-        if let item = player.currentItem,
-           let track = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }),
-           let assetTrack = track.assetTrack,
-           let firstDesc = assetTrack.formatDescriptions.first,
-           let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(firstDesc as! CMAudioFormatDescription) {
-            let asbd = asbdPtr.pointee
-            s.claimedSampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : nil
-            s.claimedChannels = asbd.mChannelsPerFrame > 0 ? Int(asbd.mChannelsPerFrame) : nil
-            s.claimedBitDepth = asbd.mBitsPerChannel > 0 ? Int(asbd.mBitsPerChannel) : nil
-            s.claimedCodec = codecName(for: asbd.mFormatID)
-        }
-        // Claimed bitrate from the itag (139 = 48k, 140 = 128k, 141 = 256k).
-        let vid = current.flatMap { winningUploads[$0.id] ?? $0.videoId }
-        if let itag = vid.flatMap({ resolveItagByVideoId[$0] }) {
-            s.claimedBitrateKbps = [139: 48, 140: 128, 141: 256][itag].map(Double.init)
-        }
-        // Measured: the tap's render format + the hardware.
-        s.measuredSampleRate = SignalStatsProbe.shared.renderSampleRate
-        s.measuredChannels = SignalStatsProbe.shared.renderChannels
-        let session = AVAudioSession.sharedInstance()
-        s.hardwareSampleRate = session.sampleRate > 0 ? session.sampleRate : nil
-        if let out = session.currentRoute.outputs.first {
-            s.outputName = out.portName
-            s.outputPort = portLabel(for: out.portType)
-        }
-        // Measured bitrate: the loader's file average when it knows the
-        // total (total bytes / duration), else its rolling throughput,
-        // else the AVPlayer access log's observed bitrate.
-        var measured: Double?
-        if let vid, let total = SongCache.totalLength(videoId: vid), duration > 0 {
-            measured = Double(total) * 8 / duration / 1000
-        } else if let vid, let t = SongCache.throughputKbps(videoId: vid) {
-            measured = t
-        } else if let rate = player.currentItem?.accessLog()?.events.last?.observedBitrate {
-            measured = Double(rate) / 1000
-        }
-        s.measuredBitrateKbps = measured
-        if let claimed = s.claimedBitrateKbps, let m = measured, m < claimed {
-            s.downFromKbps = claimed
-        } else {
-            s.downFromKbps = nil
-        }
-        // DSP.
-        s.loudnessGainDb = currentLoudness?.targetDb ?? 0
-        s.crossfeedOn = AudioEffects.shared.settings.crossfeed
-        // Verdict.
-        s.verdict = verdictText(s)
-        // Play-start metric.
-        let ps = PlaybackDiag.playStartStats
-        let total = ps.ok + ps.fail
-        s.playStartSuccess = total > 0 ? String(format: "%d/%d (%.0f%%)", ps.ok, total, Double(ps.ok) / Double(total) * 100) : "—"
-        s.playStartAvgMs = ps.avgMs
-    }
-
-    private func codecName(for formatID: UInt32) -> String {
-        switch formatID {
-        case 0x61616320, 0x6D703461: return "AAC" // 'aac ' / 'mp4a'
-        case 0x616C6163: return "ALAC" // 'alac'
-        case 0x6C70636D: return "PCM" // 'lpcm'
-        case 0x4F707573: return "Opus" // 'Opus'
-        default:
-            let bytes = [UInt8((formatID >> 24) & 0xFF), UInt8((formatID >> 16) & 0xFF), UInt8((formatID >> 8) & 0xFF), UInt8(formatID & 0xFF)]
-            return String(bytes: bytes, encoding: .ascii) ?? "Unknown"
-        }
-    }
-
-    private func portLabel(for port: AVAudioSession.Port) -> String {
-        switch port {
-        case .builtInSpeaker: return "Speaker"
-        case .builtInReceiver: return "Receiver"
-        case .headphones: return "Headphones"
-        case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return "Bluetooth"
-        case .usbAudio: return "USB"
-        default: return port.rawValue
-        }
-    }
-
-    private func verdictText(_ s: SignalStats) -> String {
-        var alterations: [String] = []
-        if let src = s.claimedSampleRate, let render = s.measuredSampleRate, src != render {
-            alterations.append("Resampled \(SignalStats.formatRate(src)) → \(SignalStats.formatRate(render))")
-        }
-        if let render = s.measuredSampleRate, let hw = s.hardwareSampleRate, render != hw {
-            alterations.append("Resampled \(SignalStats.formatRate(render)) → \(SignalStats.formatRate(hw)) at output")
-        }
-        if s.loudnessGainDb != 0 {
-            alterations.append(String(format: "Loudness %+.1f dB", s.loudnessGainDb))
-        }
-        if s.crossfeedOn { alterations.append("Crossfeed on") }
-        if alterations.isEmpty {
-            if s.claimedSampleRate != nil, s.measuredSampleRate != nil, s.hardwareSampleRate != nil {
-                return "Bit-exact"
-            }
-            return "Waiting for measurements…"
-        }
-        return alterations.joined(separator: " · ")
-    }
-
-    /// A persisted YouTube loudness figure per video id, so a track that
-    /// plays without a fresh resolve (cached URL, local file) is still
-    /// levelled. Capped at 5,000 entries; a full map restarts clean.
-    private var persistedLoudnessDb: [String: Double] {
-        get { UserDefaults.standard.dictionary(forKey: "themis.loudnessDb") as? [String: Double] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.loudnessDb") }
-    }
-
-    /// A persisted server loudness factor per video id (the raw factor,
-    /// not an adjusted gain, so a preset change still recomputes
-    /// correctly). Same cap as the loudness figure.
-    private var persistedLoudnessFactor: [String: Double] {
-        get { UserDefaults.standard.dictionary(forKey: "themis.loudnessFactor") as? [String: Double] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.loudnessFactor") }
-    }
-
-    private func persistLoudnessDb(_ db: Double, videoId: String) {
-        var map = persistedLoudnessDb
-        if map.count >= 5000 { map.removeAll() }
-        map[videoId] = db
-        persistedLoudnessDb = map
-    }
-
-    private func persistLoudnessFactor(_ factor: Double, videoId: String) {
-        var map = persistedLoudnessFactor
-        if map.count >= 5000 { map.removeAll() }
-        map[videoId] = factor
-        persistedLoudnessFactor = map
-    }
-
-    /// The built-in speaker never turns loud songs down (56a speaker
-    /// rule): only quiet songs get lifted on it. Headphones and
-    /// Bluetooth get the full levelling.
-    private var isBuiltInSpeaker: Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
-            $0.portType == .builtInSpeaker
-        }
-    }
-
-    /// Adjust a raw gain (dB) for the loudness preset, the lift cap, and
-    /// the speaker rule. Shared by the YouTube and server paths so they
-    /// agree. Presets (Opentune): Quiet offset -5 / lift +3, Normal
-    /// offset 0 / lift +3, Loud offset +5 / lift +9; floor -15 dB.
-    private func adjustGainDb(_ raw: Double) -> Float {
-        let level = AudioEffects.shared.settings.loudnessLevel
-        let offset: Double
-        let maxLift: Double
-        switch level {
-        case "quiet": offset = -5; maxLift = 3
-        case "loud": offset = 5; maxLift = 9
-        default: offset = 0; maxLift = 3
-        }
-        var gain = raw + offset
-        gain = max(-15, min(gain, maxLift))
-        if isBuiltInSpeaker, gain < 0 { gain = 0 }
-        return Float(gain)
-    }
-
-    /// The loudness gain box for a track (56a). YouTube's loudnessDb is
-    /// the track's loudness MINUS the -14 LUFS target (verified 2026-12-08
-    /// against the player response: absolute -13.01, target -14,
-    /// loudnessDb +0.99), so the gain that normalises it is -loudnessDb.
-    /// Falls back to a persisted YouTube figure, then a persisted server
-    /// factor, then 0 dB while the server factor is fetched by
-    /// applyLoudness, which updates the box when it lands.
-    private func loudnessGain(for track: Track) -> LoudnessGain {
-        let box = LoudnessGain()
-        guard normaliseOn else { return box }
-        let videoId = winningUploads[track.id] ?? track.videoId ?? ""
-        if let db = resolvedLoudnessDb[videoId] ?? persistedLoudnessDb[videoId] {
-            box.targetDb = adjustGainDb(-db)
-        } else if let factor = persistedLoudnessFactor[videoId] {
-            box.targetDb = adjustGainDb(20 * log10(max(factor, 0.01)))
-        }
-        return box
-    }
     /// The videoId whose AVPlayerItem is already sitting on the idle
     /// player, buffering, from the dur-30 warm-up. beginCrossfade uses
     /// it when it matches the next track instead of building a fresh
@@ -689,6 +460,7 @@ final class Player {
     /// Catalogue length (track.durationMs). The file/stream can be longer than the song
     /// (different upload, trailing silence) — the clock, scrubber and end-of-track must never run past this.
     private var catalogueDuration: Double = 0
+    private var loudnessFactor: Float = 1
     private var fadeTask: Task<Void, Never>?
     var isShuffled = false
     enum RepeatMode { case off, all, one }
@@ -1233,7 +1005,7 @@ final class Player {
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
         activateSession()
-        player.volume = manualVolume ?? 1
+        player.volume = loudnessFactor
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1272,7 +1044,7 @@ final class Player {
         // away, and a stale lastAdvanceAt would fire a false mid-song
         // retry on the first tick back.
         resetStallClock()
-        player.volume = manualVolume ?? 1
+        player.volume = loudnessFactor
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1572,7 +1344,7 @@ final class Player {
         crossfadeTask = nil
         isCrossfading = false
         idlePlayer.pause()
-        player.volume = Float(manualVolume ?? 1)
+        player.volume = Float(manualVolume ?? loudnessFactor)
     }
 
     private func beginCrossfade() {
@@ -1592,15 +1364,8 @@ final class Player {
         isCrossfading = true
         let outgoing = player
         let incoming = idlePlayer
-        // (56a) The blend is the smaller of the fade setting and one
-        // third of the outgoing song's AUDIO duration (the trigger fires
-        // on the audio's own end, so the cap must too) -- a short song
-        // is never mostly fade.
-        let outLen = outgoing.currentItem?.duration.seconds ?? 0
-        let songLen = (outLen.isFinite && outLen > 0) ? outLen
-            : (catalogueDuration > 5 ? catalogueDuration : duration)
-        let fade = songLen > 0 ? min(crossfadeSeconds, songLen / 3) : crossfadeSeconds
-        let startVolume = manualVolume ?? 1
+        let fade = crossfadeSeconds
+        let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
         // The dur-30 warm-up already put this track's item on the idle
         // player and let it buffer. Use it when it matches; only build
@@ -1612,31 +1377,15 @@ final class Player {
         // prebuffer.
         let usePrebuffered = prebufferedVid == vid && incoming.currentItem != nil && incoming.currentItem?.status != .failed
         if !usePrebuffered {
-            // (56a) The incoming track's loudness box. (The prebuffered
-            // path reuses warmNextTrack's box, already in nextLoudness.)
-            let incomingBox = loudnessGain(for: nextTrack)
-            nextLoudness = incomingBox
-            applyLoudness(for: nextTrack, box: incomingBox)
-            if let direct, direct.url.host?.contains("googlevideo.com") == true {
-                // (56a) Same song-cache loader as setCurrentItem: the
-                // first 2 MB chunk is the probe and is cached.
-                let loaderURL = SongCache.shared.prepare(
-                    videoId: vid, url: direct.url, headers: direct.headers,
-                    client: resolveClientByVideoId[vid] ?? "")
-                let asset = AVURLAsset(url: loaderURL)
-                asset.resourceLoader.setDelegate(SongCache.shared, queue: SongCache.shared.queue)
-                let freshItem = AVPlayerItem(asset: asset)
-                incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
-            } else if let direct {
+            if let direct {
                 let asset = AVURLAsset(url: direct.url, options: ["AVURLAssetHTTPHeaderFieldsKey": direct.headers])
                 let freshItem = AVPlayerItem(asset: asset)
                 incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
+                AudioTap.attach(to: freshItem, on: incoming)
             } else if let proxy {
                 let freshItem = AVPlayerItem(url: proxy)
                 incoming.replaceCurrentItem(with: freshItem)
-                AudioTap.attach(to: freshItem, on: incoming, loudness: incomingBox)
+                AudioTap.attach(to: freshItem, on: incoming)
             }
             prebufferedVid = nil
         }
@@ -1665,11 +1414,8 @@ final class Player {
             // naturally. advanceAfterEnd then loads the next track from
             // its prefetched/proxy URL. Fading anyway is what produced
             // the "faint sound fading down, then ~30s of silence".
-            // (56a) The same abort runs mid-fade (see the ramp below).
-            // A local function inside a Task closure does not inherit
-            // the Task's @MainActor isolation (Xcode 27.2 / Swift 6.2),
-            // so this must be marked @MainActor to touch Player state.
-            @MainActor func abortFade() {
+            if !usePrebuffered,
+               !(incoming.currentItem?.status == .readyToPlay && incoming.currentItem?.isPlaybackLikelyToKeepUp == true) {
                 isCrossfading = false
                 outgoing.volume = Float(startVolume)
                 incoming.pause()
@@ -1682,40 +1428,16 @@ final class Player {
                 if outDur.isFinite, outDur > 5, outPos >= outDur - 1.5 {
                     self.advanceAfterEnd(endedTrackId: self.current?.id)
                 }
-            }
-            if !usePrebuffered,
-               !(incoming.currentItem?.status == .readyToPlay && incoming.currentItem?.isPlaybackLikelyToKeepUp == true) {
-                abortFade()
                 return
             }
             incoming.play()
             let steps = 20
-            var stalled: TimeInterval = 0
             for i in 1...steps {
-                // (56a) The blend clock PAUSES while the incoming
-                // buffers: a stall must not eat the fade and leave the
-                // outgoing fading down under a silent incoming. After
-                // 4s of continuous stall, abort like the start case.
-                while incoming.currentItem?.isPlaybackLikelyToKeepUp == false
-                      || incoming.timeControlStatus == .waitingToPlayAtSpecifiedRate {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    if Task.isCancelled { return }
-                    stalled += 0.1
-                    if stalled > 4 {
-                        abortFade()
-                        return
-                    }
-                }
-                stalled = 0
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
                 if Task.isCancelled { break }
                 let k = Double(i) / Double(steps)
-                // (56a) Equal-power: outgoing cos, incoming sin, so the
-                // summed power stays constant through the blend. The old
-                // linear ramp dipped the middle by up to 3 dB.
-                let angle = k * Double.pi / 2
-                outgoing.volume = startVolume * Float(cos(angle))
-                incoming.volume = startVolume * Float(sin(angle))
+                outgoing.volume = startVolume * Float(1 - k)
+                incoming.volume = startVolume * Float(k)
             }
             if Task.isCancelled { return }
             self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
@@ -1741,16 +1463,6 @@ final class Player {
         }
         isCrossfading = false
         prebufferedVid = nil
-        // (56a) The incoming track's loudness box becomes the current
-        // one: its tap is already reading it.
-        currentLoudness = nextLoudness
-        nextLoudness = nil
-        // (56a) The incoming item just started: reset the play-start
-        // clock and the stats for the new track.
-        playStartAt = Date()
-        playStartRecorded = false
-        signalStats.reset()
-        sampleSignalStats()
         if let finished = current {
             API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
             reportCompletion(source: "natural_end")
@@ -1792,6 +1504,7 @@ final class Player {
         prefetchedFor = nil
         isPlaying = true
         isLoading = false
+        applyLoudness(for: nextTrack)
         loadArtwork(for: nextTrack)
         // Animated art is loaded once, in setCurrentItem, tied to the
         // item actually playing. Calling it here too bumped motionToken
@@ -1809,7 +1522,6 @@ final class Player {
                 Task {
                     if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                        self.rememberResolved(resolved, videoId: nid)
                     }
                 }
             }
@@ -1841,7 +1553,6 @@ final class Player {
             if let resolved = await OnDeviceResolver.resolve(videoId: pid, quality: self.isDataSaver ? "low" : "high") {
                 guard self.index > 0, self.queue[self.index - 1].videoId == pid else { return }
                 self.prefetchedURLs[pid] = (resolved.url, resolved.headers)
-                self.rememberResolved(resolved, videoId: pid)
             }
         }
     }
@@ -1951,6 +1662,7 @@ final class Player {
             duration = keepDuration
             catalogueDuration = keepCatalogueDuration
         }
+        loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
         // The item needs a URL. A downloaded file plays at once. Otherwise
@@ -1988,7 +1700,7 @@ final class Player {
                Self.urlHasFreshExpiry(cachedURL) {
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
-                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay, cacheVideoId: videoId)
+                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay)
                 if let fallback = serverURL {
                     Task { @MainActor in
                         let deadline = Date().addingTimeInterval(6)
@@ -2010,7 +1722,7 @@ final class Player {
                 // A URL resolved ahead of time (dur-30 prefetch) starts at
                 // once -- no on-device resolve gap between tracks.
                 prefetchedURLs.removeValue(forKey: videoId)
-                setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers, cacheVideoId: videoId)
+                setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
             } else {
                 // PROXY-FIRST (1.17de): the server proxy URL is ready at
                 // once (first byte ~2s even cold) while the on-device
@@ -2038,8 +1750,7 @@ final class Player {
                         // path to re-resolve from scratch.
                         if (self.player.currentItem == nil || self.player.currentItem?.status == .failed),
                            self.player.timeControlStatus != .playing, !self.userStopped {
-                            self.rememberResolved(direct, videoId: videoId)
-                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                         }
                     }
                 }
@@ -2067,7 +1778,7 @@ final class Player {
                               self.position <= 0.5 else { return }
                         if let direct = self.prefetchedURLs[videoId] {
                             self.prefetchedURLs.removeValue(forKey: videoId)
-                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
+                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                         } else {
                             self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
                         }
@@ -2075,6 +1786,7 @@ final class Player {
                 }
             }
         }
+        applyLoudness(for: track)
         installTimeObserver()
         // The lock screen is filled in before the first byte arrives, so it is
         // never holding the previous song's sleeve under the new title.
@@ -2106,9 +1818,6 @@ final class Player {
         // second fetch.
         Task { await LyricsAvailability.shared.check(track: track) }
         ShareCenter.shared.prefetchLyrics(track: track)
-        // (56a) VEVO art: check every track once in the background, so a
-        // VEVO primary that plays first try still gets a non-VEVO sleeve.
-        ensureNonVevoArtwork(for: track)
         // PLAY FIRST. Everything below used to start in the same instant
         // as the song itself, on a one-core server that is also resolving
         // this track: three prepare() downloads, two warm-ups, a radio
@@ -2208,90 +1917,31 @@ final class Player {
                 flag.installed = true
                 PlaybackDiag.note("phone slow (10 s): proxy started as safety net")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
             }
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            var direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
-            if direct == nil {
-                // (58) One on-device retry before the server proxy: a
-                // transient bot-check or a not-yet-ready session can fail
-                // the first resolve. A permanent verdict returns nil at
-                // once, so this does not re-walk a refused video.
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard self.current?.id == track.id, !self.userStopped else { return }
-                direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
-            }
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
             guard self.current?.id == track.id else { return }
             if let direct {
-                self.rememberResolved(direct, videoId: videoId)
                 if flag.installed, self.player.timeControlStatus == .playing {
                     // The proxy already plays: keep it, remember the direct URL.
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                     return
                 }
                 flag.installed = true
-                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers, cacheVideoId: videoId)
+                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                 self.watchDirect(track: track, autoplay: autoplay, proxy: proxy)
             } else if let proxy, !flag.installed {
                 flag.installed = true
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
             } else if proxy == nil, !YouTubeAuth.shared.isSignedIn {
                 // Nothing can play at all (no direct URL, no proxy):
                 // suggest the YouTube sign-in. Only when signed out --
                 // a signed-in account that still fails gets the proxy
                 // path, not a prompt.
                 self.youTubeSignInSuggested = true
-            }
-        }
-    }
-
-    /// (58) Watch a proxy item the way watchDirect watches a direct one.
-    /// The proxy is the last resort: if it never starts, re-install it once
-    /// (a fresh item clears a stuck loader), then record the outcome so the
-    /// Share diagnostics show it. No further fallback exists after proxy.
-    /// The watched item is captured so a later direct install (which
-    /// replaces the proxy) ends this watch instead of fighting it.
-    private func watchProxy(track: Track, autoplay: Bool, proxy: URL) {
-        guard autoplay else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let watched = self.player.currentItem
-            guard watched != nil else { return }
-            let deadline = Date().addingTimeInterval(14)
-            while Date() < deadline {
-                if self.current?.id != track.id || self.player.currentItem !== watched { return }
-                if self.player.timeControlStatus == .playing, self.position > 0.5 {
-                    PlaybackDiag.bump("proxy-ok")
-                    PlaybackDiag.note("proxy URL is playing")
-                    return
-                }
-                if let item = self.player.currentItem, item.status == .failed { break }
-                try? await Task.sleep(nanoseconds: 400_000_000)
-            }
-            guard self.current?.id == track.id, self.player.currentItem === watched,
-                  !self.userStopped, self.player.timeControlStatus != .playing else { return }
-            PlaybackDiag.bump("proxy-stall")
-            PlaybackDiag.note("proxy URL did not play; re-installing once")
-            self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-            let retryDeadline = Date().addingTimeInterval(10)
-            while Date() < retryDeadline {
-                if self.current?.id != track.id { return }
-                if self.player.timeControlStatus == .playing, self.position > 0.5 {
-                    PlaybackDiag.bump("proxy-ok")
-                    PlaybackDiag.note("proxy URL is playing after reinstall")
-                    return
-                }
-                if let item = self.player.currentItem, item.status == .failed { break }
-                try? await Task.sleep(nanoseconds: 400_000_000)
-            }
-            if self.current?.id == track.id, !self.userStopped,
-               self.player.timeControlStatus != .playing {
-                PlaybackDiag.bump("proxy-fail")
-                PlaybackDiag.note("proxy URL did not play after reinstall")
             }
         }
     }
@@ -2319,20 +1969,7 @@ final class Player {
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
             PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
-            // (56a) A playback 403 for a direct URL evicts it and stands
-            // the minting client down, so the next resolve does not lead
-            // with the client that just failed. The video id is the one
-            // actually playing (a winning alternate's id, not the
-            // primary's, when an alternate won).
-            if [403, 404, 410].contains(code),
-               let vid = self.winningUploads[track.id] ?? track.videoId,
-               let client = self.resolveClientByVideoId[vid] {
-                OnDeviceResolver.reportPlaybackRefused(videoId: vid, client: client, httpCode: code)
-            }
-            if let proxy {
-                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
-            }
+            if let proxy { self.setCurrentItem(url: proxy, track: track, autoplay: autoplay) }
         }
     }
 
@@ -2371,7 +2008,6 @@ final class Player {
             Task {
                 if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                    self.rememberResolved(resolved, videoId: nid)
                     // (1.17do) Do NOT swap the idle item to the
                     // direct URL: the proxy item is already
                     // buffering, and replacing it discards those
@@ -2400,13 +2036,7 @@ final class Player {
                 idlePlayer.volume = 0
                 let warmItem = AVPlayerItem(url: proxyURL)
                 idlePlayer.replaceCurrentItem(with: warmItem)
-                // (56a) The next track's loudness box, so the
-                // prebuffered item's tap starts at the right level and
-                // finishCrossfade can adopt it.
-                let nextBox = loudnessGain(for: queue[index + 1])
-                nextLoudness = nextBox
-                AudioTap.attach(to: warmItem, on: idlePlayer, loudness: nextBox)
-                applyLoudness(for: queue[index + 1], box: nextBox)
+                AudioTap.attach(to: warmItem, on: idlePlayer)
                 prebufferedVid = nid
             }
         }
@@ -2415,32 +2045,6 @@ final class Player {
     /// Fetch fresh radio/flow from the track that just started and make
     /// it the upcoming queue. The track playing now and anything already
     /// played are kept out.
-    /// The title with version words and bracketed noise stripped, so
-    /// "On Fye (slowed + reverb)" and "On Fye" compare equal. Used to
-    /// keep a slowed / remixed copy of the playing song out of the queue
-    /// mix. The comparison in the mix uses containment (the result title
-    /// may carry the artist in front), guarded to titles of 4+ chars so
-    /// a one-word title cannot match everything.
-    static func baseTitle(_ title: String) -> String {
-        var t = title.lowercased()
-        while let open = t.firstIndex(where: { $0 == "(" || $0 == "[" }) {
-            let closeChar: Character = t[open] == "(" ? ")" : "]"
-            if let close = t[open...].firstIndex(of: closeChar) {
-                t.removeSubrange(open...close)
-            } else {
-                t.removeSubrange(open...)
-                break
-            }
-        }
-        for w in ["slowed + reverb", "slowed", "reverb", "sped up", "sped-up",
-                  "nightcore", "8d", "remix", "live", "cover", "acoustic",
-                  "instrumental", "official video", "official audio",
-                  "official music video", "lyrics"] {
-            t = t.replacingOccurrences(of: w, with: " ")
-        }
-        return t.filter { $0.isLetter || $0.isNumber }
-    }
-
     private func reseedRadio(from videoId: String) {
         guard claimExtending() else { return }
         Task { [weak self] in
@@ -2485,18 +2089,6 @@ final class Player {
                 if let similar = try? await API.shared.similarArtists(artist: artist, limit: 3) {
                     for sim in similar {
                         yt += await OnDeviceResolver.search(query: sim, limit: 3)
-                    }
-                }
-                // (56a) A YouTube result that is a version of the song
-                // playing NOW (slowed, reverb, remix, live...) is not a
-                // new song -- it is the same song at the wrong speed.
-                // "On Fye" came back from the mix as a 4:15 slowed copy
-                // and queued as if it were another track. Drop any result
-                // whose base title contains the current track's base title.
-                if let now = self.current {
-                    let base = Self.baseTitle(now.title)
-                    if base.count >= 4 {
-                        yt.removeAll { Self.baseTitle($0.title).contains(base) }
                     }
                 }
                 if !yt.isEmpty {
@@ -2562,25 +2154,11 @@ final class Player {
     /// Sets the AVPlayerItem for the current track and starts it when asked.
     /// Called synchronously for a downloaded file, and from the resolve Task
     /// for a remote URL (on-device direct link, else the server proxy).
-    private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil, cacheVideoId: String? = nil) {
+    private func setCurrentItem(url: URL, track: Track, autoplay: Bool, headers: [String: String]? = nil) {
         // A track is playing now: the sign-in suggestion is spent.
         youTubeSignInSuggested = false
         let item: AVPlayerItem
-        if let cacheVideoId, url.host?.contains("googlevideo.com") == true {
-            // (56a) A direct googlevideo URL plays through the song cache
-            // loader, not raw: the first 2 MB chunk is the probe and is
-            // also written to the cache, so the probe is never fetched
-            // twice and replays/seeks read from disk. The minting
-            // headers travel with the ticket, not the asset (a
-            // custom-scheme asset takes no HTTP headers). Proxy URLs and
-            // local files keep the old path.
-            let loaderURL = SongCache.shared.prepare(
-                videoId: cacheVideoId, url: url, headers: headers ?? [:],
-                client: resolveClientByVideoId[cacheVideoId] ?? "")
-            let asset = AVURLAsset(url: loaderURL)
-            asset.resourceLoader.setDelegate(SongCache.shared, queue: SongCache.shared.queue)
-            item = AVPlayerItem(asset: asset)
-        } else if let headers {
+        if let headers {
             // The URL was resolved on the phone by the ANDROID_VR client.
             // googlevideo checks the User-Agent / Origin / Referer against
             // that client; a bare URL makes AVPlayer send Apple's default
@@ -2601,21 +2179,10 @@ final class Player {
         // audioMix, so the old two installers overwrote each other and
         // the effects tap never ran. Installed ALWAYS, even with no
         // effect on -- the visualizer needs it on every track.
-        // (56a) Loudness: one gain box per track. The tap reads it (and
-        // ramps toward its target), so the gain lives in the tap, not in
-        // player.volume -- volume fights the crossfade.
-        let loudness = loudnessGain(for: track)
-        currentLoudness = loudness
-        AudioTap.attach(to: item, on: player, loudness: loudness)
-        applyLoudness(for: track, box: loudness)
+        AudioTap.attach(to: item, on: player)
         player.defaultRate = Float(playbackRate)
         player.volume = 1
         player.replaceCurrentItem(with: item)
-        // (56a) New track: reset the play-start clock and the stats.
-        playStartAt = Date()
-        playStartRecorded = false
-        signalStats.reset()
-        sampleSignalStats()
         // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
         // previous() set it and only advanceAfterEnd's repeat-one branch
         // cleared it (while also returning without replaying), so once
@@ -2791,7 +2358,8 @@ final class Player {
 
     func setVolume(_ value: Double) {
         manualVolume = Float(max(0, min(1, value)))
-        player.volume = manualVolume ?? 1
+        loudnessFactor = manualVolume ?? 1
+        player.volume = loudnessFactor
     }
 
     var volume: Double { Double(player.volume) }
@@ -2937,7 +2505,7 @@ final class Player {
             crossfadeTask?.cancel()
             isCrossfading = false
             idlePlayer.pause()
-            player.volume = Float(manualVolume ?? 1)
+            player.volume = Float(manualVolume ?? loudnessFactor)
         }
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
@@ -3035,17 +2603,11 @@ final class Player {
     /// gain that brings it to the same level as everything else. It attenuates
     /// only (never above unity), so nothing clips; a track that has not been
     /// measured yet simply plays at its own level.
-    /// Fetch the server loudness factor for a track and put it in the
-    /// track's gain box (56a). The gain now lives in the tap, NOT in
-    /// player.volume (volume fights the crossfade). The server factor is
-    /// only the fallback: when a YouTube figure already set this track's
-    /// gain, there is nothing to fetch. The box is explicit, so a late
-    /// factor can only ever land on the track it was fetched for.
-    private func applyLoudness(for track: Track, box: LoudnessGain) {
+    private func applyLoudness(for track: Track) {
         guard normaliseOn else { return }
+        loudnessToken += 1
+        let token = loudnessToken
         guard let videoId = track.videoId else { return }
-        let playingVid = winningUploads[track.id] ?? videoId
-        if resolvedLoudnessDb[playingVid] != nil || persistedLoudnessDb[playingVid] != nil { return }
         Task { [weak self] in
             var factor: Double?
             for _ in 0..<3 {
@@ -3053,12 +2615,15 @@ final class Player {
                 if factor != nil { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
-            guard let self, let factor else { return }
-            self.persistLoudnessFactor(factor, videoId: videoId)
-            // The factor is a linear gain toward -14 LUFS (the server
-            // caps it at +9 dB, factor ~2.82); convert to dB and adjust
-            // for the preset and the speaker rule, like the YouTube path.
-            box.targetDb = self.adjustGainDb(20 * log10(max(factor, 0.01)))
+            guard let self, token == self.loudnessToken, let factor else { return }
+            // (dt/150) The old cap [0.25, 1.0] could only turn tracks
+            // DOWN, never UP — so the server's +9 dB boost for quiet
+            // tracks never reached the speaker and THEMIS stayed
+            // quieter than Spotify. Allow the boost: the server already
+            // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
+            // full range without adding clipping risk.
+            self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
+            if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
         }
     }
 
@@ -3139,13 +2704,6 @@ final class Player {
     /// which holds the position and retries in place until the
     /// audio is back.
     private func handleFailure(_ error: Error?) {
-        // (56a) Play-start metric: an item that failed before it ever
-        // played (position still ~0) counts as a failed play start,
-        // once per item.
-        if !playStartRecorded, position < 1 {
-            playStartRecorded = true
-            PlaybackDiag.recordPlayStartFail()
-        }
         // (du/152, Claude) Stop sending track-end failures to the
         // mid-song path. A failure within 1.5s of the item's OWN
         // duration is a finished track, not a stall: advance instead
@@ -3240,8 +2798,7 @@ final class Player {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
                     if let track = self.current {
-                        self.rememberResolved(direct, videoId: videoId)
-                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: videoId)
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
                     }
                 } else {
                     self.loadCurrent(autoplay: true)
@@ -3400,8 +2957,7 @@ final class Player {
                         guard !self.userStopped, self.current?.id == trackId,
                               self.midSongRetryCount == attempt, self.midSongRetrying else { return }
                         self.resetStallClock()
-                        self.rememberResolved(direct, videoId: videoId)
-                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: videoId)
+                        self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
                     } else {
                         // No direct URL: fall back to a fresh proxy
                         // item instead of leaving the song held.
@@ -3451,19 +3007,6 @@ final class Player {
                     let cap = self.duration > 0 ? self.duration : seconds
                     self.position = max(0, min(seconds, cap))
                 }
-                // (56a) Play-start metric + stats sampling: the first
-                // confirmed-playing moment for this item is the time to
-                // first audio. Stats re-sample every 5s while playing.
-                if self.isConfirmedPlaying, !self.playStartRecorded,
-                   let started = self.playStartAt {
-                    self.playStartRecorded = true
-                    PlaybackDiag.recordPlayStart(ms: Date().timeIntervalSince(started) * 1000)
-                }
-                if self.isConfirmedPlaying,
-                   Date().timeIntervalSince(self.signalStatsLastSample) >= 5 {
-                    self.signalStatsLastSample = Date()
-                    self.sampleSignalStats()
-                }
                 // A retry that worked: the song is really playing
                 // again past the stall point, so this track's stall
                 // history resets and the detector stops watching it
@@ -3509,7 +3052,7 @@ final class Player {
                 // running, put the volume back instead of playing mute.
                 if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
                    self.player.volume == 0 {
-                    self.player.volume = Float(self.manualVolume ?? 1)
+                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
                 }
                 // Stall detector: a first-play stream that cannot keep
                 // up goes silent while the clock runs. If the player is
@@ -3653,11 +3196,7 @@ final class Player {
                                         self.idlePlayer.volume = 0
                                         let warmItem = AVPlayerItem(asset: asset)
                                         self.idlePlayer.replaceCurrentItem(with: warmItem)
-                                        // (56a) The next track's loudness box.
-                                        let nextBox = self.loudnessGain(for: self.queue[self.index + 1])
-                                        self.nextLoudness = nextBox
-                                        AudioTap.attach(to: warmItem, on: self.idlePlayer, loudness: nextBox)
-                                        self.applyLoudness(for: self.queue[self.index + 1], box: nextBox)
+                                        AudioTap.attach(to: warmItem, on: self.idlePlayer)
                                         self.prebufferedVid = nid
                                     }
                                 }
@@ -4108,53 +3647,6 @@ final class Player {
         set { UserDefaults.standard.set(newValue, forKey: "themis.nonVevoArtwork") }
     }
 
-    /// Track ids whose VEVO artwork has already been checked once (56a),
-    /// so the background search in ensureNonVevoArtwork runs at most once
-    /// per track instead of on every load. Stored as a UserDefaults array.
-    private var vevoArtChecked: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: "themis.vevoArtChecked") ?? []) }
-        set { UserDefaults.standard.set(Array(newValue), forKey: "themis.vevoArtChecked") }
-    }
-
-    /// (56a) VEVO art, checked for EVERY track, not only after a playback
-    /// failure. Thicken's VEVO primary played first try, so the old swap
-    /// (which only ran inside tryAlternateUploads) never ran and the VEVO
-    /// sleeve stayed. This runs in the background when a track loads: a
-    /// YouTube search finds whether the playing video is VEVO, and if so
-    /// remembers a non-VEVO copy's thumbnail. loadArtwork then uses it.
-    /// Checked once per track (vevoArtChecked); when a thumbnail is
-    /// stored while the track is still playing, the artwork is reloaded
-    /// so the sleeve swaps in without waiting for the next play.
-    private func ensureNonVevoArtwork(for track: Track) {
-        if nonVevoArtwork[track.id] != nil { return }
-        var checked = vevoArtChecked
-        if checked.contains(track.id) { return }
-        checked.insert(track.id)
-        vevoArtChecked = checked
-        Task {
-            let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
-            let yt = await OnDeviceResolver.search(query: query, limit: 8)
-            guard self.current?.id == track.id else { return }
-            let primaryIsVevo: Bool
-            if let vid = track.videoId {
-                primaryIsVevo = yt.first(where: { $0.videoId == vid })?.artist.localizedCaseInsensitiveContains("vevo") == true
-            } else {
-                primaryIsVevo = false
-            }
-            let isYtVevo = track.id.hasPrefix("yt:") && track.artist.localizedCaseInsensitiveContains("vevo")
-            guard primaryIsVevo || isYtVevo else { return }
-            guard let alt = yt.first(where: { !$0.artist.localizedCaseInsensitiveContains("vevo") }),
-                  let thumb = alt.thumbnailHD ?? alt.thumbnail else { return }
-            var map = self.nonVevoArtwork
-            map[track.id] = thumb
-            self.nonVevoArtwork = map
-            // Still playing this track: swap the sleeve in now.
-            if self.current?.id == track.id {
-                self.loadArtwork(for: track)
-            }
-        }
-    }
-
     private func alternateUploads(for track: Track) async -> [String] {
         guard let url = URL(string: "\(API.base)/tracks/\(track.id)/uploads") else { return [] }
         guard let (data, response) = try? await URLSession.shared.data(from: url),
@@ -4189,35 +3681,7 @@ final class Player {
         // same restrictions) -- try non-VEVO first. Otherwise VEVO
         // first, as before: the official video is the most reliable copy.
         let primaryIsVevo = yt.first(where: { $0.videoId == track.videoId })?.artist.localizedCaseInsensitiveContains("vevo") == true
-        // (56a) DURATION MATCH: an alternate must be the same song, not
-        // a slowed / looped / extended copy. "On Fye" is 2:07; the search
-        // returns slowed copies at ~4:15, and the first upload that
-        // resolved used to win whatever its length. Prefer uploads whose
-        // YouTube length is within 10s of the known song length; a
-        // mismatched-length copy is only tried when nothing matching
-        // resolves. Within each group, interleave VEVO and non-VEVO
-        // instead of running one class dry first (Thicken waited while
-        // five non-VEVO copies were tried before any VEVO copy).
-        func matchesDuration(_ t: Track) -> Bool {
-            guard let known = track.durationMs, known > 5000,
-                  let len = t.durationMs else { return true }
-            return abs(len - known) <= 10_000
-        }
-        func interleave(_ a: [Track], _ b: [Track]) -> [Track] {
-            var out: [Track] = []
-            var i = 0
-            while i < max(a.count, b.count) {
-                if i < a.count { out.append(a[i]) }
-                if i < b.count { out.append(b[i]) }
-                i += 1
-            }
-            return out
-        }
-        let firstClass = primaryIsVevo ? rest : vevo
-        let secondClass = primaryIsVevo ? vevo : rest
-        let matched = interleave(firstClass.filter(matchesDuration), secondClass.filter(matchesDuration))
-        let mismatched = interleave(firstClass.filter { !matchesDuration($0) }, secondClass.filter { !matchesDuration($0) })
-        let ordered = matched + mismatched
+        let ordered = primaryIsVevo ? (rest + vevo) : (vevo + rest)
         let ytIds = ordered.compactMap { $0.videoId }.filter { $0 != track.videoId }
         let won = await tryUploadIds(ytIds.prefix(5), for: track)
         // A VEVO upload playing must not carry VEVO art: its thumbnail
@@ -4245,7 +3709,6 @@ final class Player {
             guard current?.id == track.id else { return false }
             if i > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
             guard let direct = await OnDeviceResolver.resolve(videoId: altId, quality: isDataSaver ? "low" : "high") else { continue }
-            self.rememberResolved(direct, videoId: altId)
             guard current?.id == track.id else { return false }
             var wins = winningUploads
             wins[track.id] = altId
@@ -4253,7 +3716,7 @@ final class Player {
             resetStallClock()
             retryCount = 0
             consecutiveFailures = 0
-            setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers, cacheVideoId: altId)
+            setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
             return true
         }
         return false
@@ -4670,9 +4133,12 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         let name = Self.filename(key)
         let destination = directory.appendingPathComponent(name)
 
-        if let running = lock.withLock({ inFlight[key] }) {
+        lock.lock()
+        if let running = inFlight[key] {
+            lock.unlock()
             return await running.value
         }
+        lock.unlock()
         // A previous failed / partial export used to be cached forever.
         // Validate size AND playability before reusing it; a tiny file
         // is a bad export, and so is an error page / HEVC file that
@@ -4684,20 +4150,22 @@ final class AnimatedArtworkCache: @unchecked Sendable {
            await Self.playableVideo(destination) {
             return destination
         }
-        // Check-and-insert stays one atomic section, so two callers for
-        // the same key still share one export task.
-        let task: Task<URL?, Never> = lock.withLock {
-            if let running = inFlight[key] { return running }
-            try? FileManager.default.removeItem(at: destination)
-            let t = Task<URL?, Never> { [destination] in
-                await Self.export(hls: hls, to: destination)
-            }
-            inFlight[key] = t
-            return t
+        lock.lock()
+        if let running = inFlight[key] {
+            lock.unlock()
+            return await running.value
         }
+        try? FileManager.default.removeItem(at: destination)
+        let task = Task<URL?, Never> { [destination] in
+            await Self.export(hls: hls, to: destination)
+        }
+        inFlight[key] = task
+        lock.unlock()
 
         let result = await task.value
-        lock.withLock { inFlight[key] = nil }
+        lock.lock()
+        inFlight[key] = nil
+        lock.unlock()
         return result
     }
 

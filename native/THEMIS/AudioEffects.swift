@@ -25,50 +25,23 @@ import CoreMedia
 struct AudioEffectSettings {
     var crossfeed: Bool = false
     var crossfeedAmount: Float = 0.3
-    /// (56a) Loudness: the kill switch. The Player's `normaliseOn`
-    /// reads and writes this same value, so the Settings toggle and the
-    /// tap agree. First load migrates the old `themis.normalise` key.
-    var loudness: Bool = true
-    /// (56a) Loudness preset: "quiet" | "normal" | "loud".
-    var loudnessLevel: String = "normal"
 
     static let defaultsKey = "themis.audioEffects"
 
     static func load() -> AudioEffectSettings {
+        guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey) else { return AudioEffectSettings() }
         var s = AudioEffectSettings()
-        guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey) else {
-            s.loudness = UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true
-            return s
-        }
         s.crossfeed = d["crossfeed"] as? Bool ?? false
-        if let loudness = d["loudness"] as? Bool {
-            s.loudness = loudness
-        } else {
-            s.loudness = UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true
-        }
-        s.loudnessLevel = d["loudnessLevel"] as? String ?? "normal"
         return s
     }
 
     func save() {
         UserDefaults.standard.set([
             "crossfeed": crossfeed,
-            "loudness": loudness,
-            "loudnessLevel": loudnessLevel,
         ], forKey: Self.defaultsKey)
     }
 
-    var anyOn: Bool { crossfeed || loudness }
-}
-
-/// The loudness target for one item's tap (56a). The player creates one
-/// per track and the tap ramps its current gain toward the box's target,
-/// so a late server factor never clicks. The box is written from the
-/// main actor and read on the real-time audio thread; a 32-bit float
-/// read/write is single-copy atomic on ARM64, which is the same
-/// arrangement Core Audio parameters use.
-final class LoudnessGain {
-    var targetDb: Float = 0
+    var anyOn: Bool { crossfeed }
 }
 
 final class AudioEffects {
@@ -92,17 +65,9 @@ final class AudioEffects {
         var xfeed: [[Float]] = []
         var xfeedPos: [Int] = []
         var xfeedLen: Int = 0
-        // (56a) Loudness: the target for this item, and the current gain
-        // ramping toward it. Starts at the target so the track begins at
-        // the right level; later target changes (a late server factor, a
-        // mid-song toggle) ramp in instead of clicking.
-        var loudness: LoudnessGain?
-        var gainDb: Float = 0
 
-        init(settings: AudioEffectSettings, loudness: LoudnessGain? = nil) {
+        init(settings: AudioEffectSettings) {
             self.settings = settings
-            self.loudness = loudness
-            self.gainDb = loudness?.targetDb ?? 0
         }
 
         func prepare(sampleRate: Double, channels: Int) {
@@ -121,18 +86,6 @@ final class AudioEffects {
             // (the didSet only fires on write).
             settings = AudioEffects.shared.settings
             guard channels >= 1, frames > 0 else { return }
-            // (56a) Loudness: the gain lives in the tap, NOT in
-            // player.volume (volume fights the crossfade). Ramp toward
-            // the target a little each buffer, so a late server factor
-            // or a mid-song toggle never clicks. When loudness is off
-            // the target is 0 dB, and a gain of exactly 1.0 leaves the
-            // samples bit-identical.
-            let targetDb: Float = settings.loudness ? (loudness?.targetDb ?? 0) : 0
-            if gainDb != targetDb {
-                let step: Float = 0.05
-                gainDb += max(-step, min(step, targetDb - gainDb))
-            }
-            let gain = pow(10, gainDb / 20)
             let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
             guard abl.count >= 1 else { return }
             let buf = abl[0]
@@ -157,10 +110,6 @@ final class AudioEffects {
                     xfeedPos[1] = (xfeedPos[1] + 1) % xfeedLen
                     l = l * (1 - a) + dr * a
                     r = r * (1 - a) + dl * a
-                }
-                if gain != 1 {
-                    l *= gain
-                    r *= gain
                 }
                 if isInterleaved {
                     p[f * 2] = l; p[f * 2 + 1] = r

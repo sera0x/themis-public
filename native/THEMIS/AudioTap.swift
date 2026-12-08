@@ -34,7 +34,7 @@ enum AudioTap {
     /// plays (or will play) on `player`. Pass the concrete AVPlayer
     /// instance, not Player's computed `player` / `idlePlayer`: the
     /// active/idle roles swap at crossfade time, the object does not.
-    static func attach(to item: AVPlayerItem, on player: AVPlayer, loudness: LoudnessGain? = nil) {
+    static func attach(to item: AVPlayerItem, on player: AVPlayer) {
         let itemAtAttach = player.currentItem
         Task { @MainActor in
             var assetTrack: AVAssetTrack?
@@ -54,7 +54,7 @@ enum AudioTap {
             // warm-up items sit on the idle player and need the tap
             // BEFORE they become active via crossfade.
             guard player.currentItem === item || player.currentItem === itemAtAttach else { return }
-            install(on: item, track: assetTrack, loudness: loudness)
+            install(on: item, track: assetTrack)
             AudioVisualizer.shared.startTimer()
         }
     }
@@ -65,10 +65,10 @@ enum AudioTap {
     /// and braces. Bounded: the oldest taps belong to long-dead items.
     private static var liveTaps: [MTAudioProcessingTap] = []
 
-    private static func install(on item: AVPlayerItem, track: AVAssetTrack, loudness: LoudnessGain? = nil) {
+    private static func install(on item: AVPlayerItem, track: AVAssetTrack) {
         // Snapshot the settings at tap creation: a change takes effect
         // on the next track, not the current one.
-        let state = AudioEffects.TapState(settings: AudioEffects.shared.settings, loudness: loudness)
+        let state = AudioEffects.TapState(settings: AudioEffects.shared.settings)
         let clientInfo = UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque())
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
@@ -113,10 +113,6 @@ enum AudioTap {
         let fmt = format.pointee
         state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
         AudioVisualizer.shared.prepareTap(sampleRate: fmt.mSampleRate)
-        // (56a) Stats for nerds: the render format is the decoder's
-        // output rate -- the middle of the signal path.
-        SignalStatsProbe.shared.renderSampleRate = fmt.mSampleRate
-        SignalStatsProbe.shared.renderChannels = Int(fmt.mChannelsPerFrame)
     }
 
     private static let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { _ in }

@@ -160,7 +160,7 @@ struct HomeView: View {
         // Show the last shelves at once (the web keeps its last home in
         // memory); the network refreshes them in the background.
         if shelves.isEmpty,
-           let data = UserDefaults.standard.data(forKey: "themis.cachedShelves.\(session.userId)"),
+           let data = UserDefaults.standard.data(forKey: "themis.cachedShelves"),
            let cached = try? JSONDecoder().decode([Shelf].self, from: data),
            !cached.isEmpty {
             shelves = cached
@@ -186,7 +186,7 @@ struct HomeView: View {
             moreOffset = 0
             hasMore = true
             if let data = try? JSONEncoder().encode(loaded) {
-                UserDefaults.standard.set(data, forKey: "themis.cachedShelves.\(session.userId)")
+                UserDefaults.standard.set(data, forKey: "themis.cachedShelves")
             }
         } catch APIError.unauthorized {
             session.signOut()

@@ -179,7 +179,7 @@ struct GlassTopBar: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .barGlass(Capsule())
+        .liquidGlass(Capsule())
         .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
         .contentShape(Capsule())
         .onTapGesture {
@@ -191,12 +191,7 @@ struct GlassTopBar: View {
     private var avatar: some View {
         ZStack {
             Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
-            // The server returns a relative path ("/avatar/<user>.jpg"),
-            // so a bare URL(string:) never loads -- the top-right avatar
-            // stayed the initial forever while the profile page (which
-            // uses mediaURL) showed the photo. Resolve it the same way.
-            if let picture = session.me?.picture, !picture.isEmpty,
-               let url = API.mediaURL(picture) {
+            if let picture = session.me?.picture, let url = URL(string: picture), !picture.isEmpty {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {

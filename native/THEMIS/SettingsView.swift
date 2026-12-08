@@ -15,7 +15,6 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
-    @State private var showDiagnostics = false
     @State private var showEqualiser = false
     @State private var showSpotifyHistory = false
     @State private var showAddAccount = false
@@ -362,23 +361,6 @@ struct SettingsView: View {
                 toggleRow(icon: .checkmark, title: "Normalise volume",
                           subtitle: "Match loudness across tracks",
                           isOn: Binding(get: { player.normaliseOn }, set: { player.normaliseOn = $0 }))
-                // (56a) Loudness level: how loud the levelling aims.
-                // Quiet -5 dB / lift +3, Normal 0 dB / lift +3,
-                // Loud +5 dB / lift +9. Gain lives in the audio tap.
-                HStack {
-                    Text("Loudness level")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.text)
-                    Spacer()
-                    Picker("", selection: Binding(get: { AudioEffects.shared.settings.loudnessLevel }, set: { AudioEffects.shared.settings.loudnessLevel = $0 })) {
-                        Text("Quiet").tag("quiet")
-                        Text("Normal").tag("normal")
-                        Text("Loud").tag("loud")
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
-                }
-                .padding(.vertical, 6)
                 divider
                 toggleRow(icon: .download_outline, title: "Low data mode",
                           subtitle: "Smaller artwork, no background downloads",
@@ -449,30 +431,6 @@ struct SettingsView: View {
                 sleepRow("End of this track", selected: player.sleepAtTrackEnd) {
                     player.sleepAtEndOfTrack()
                 }
-                divider
-                // (58) Discreet support row: share the playback counters
-                // and recent resolve/play notes as text. Not a stats page.
-                Button {
-                    showDiagnostics = true
-                } label: {
-                    HStack(spacing: 12) {
-                        WebIcon(name: .share_outline, size: 15)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 26)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Share diagnostics")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Theme.text)
-                            Text("Send playback info to support")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.dim)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainHit())
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             if let remaining = player.sleepRemaining {
@@ -482,7 +440,6 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showEqualiser) { EqualiserView() }
-        .sheet(isPresented: $showDiagnostics) { ActivitySheet(items: [PlaybackDiag.summary]) }
     }
 
     private var crossfadeRow: some View {

@@ -175,9 +175,12 @@ struct LibraryView: View {
                             ForEach(shared) { playlist in
                                 Button { opened = playlist } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            Artwork(url: URL(string: playlist.cover ?? ""))
+                                        AsyncImage(url: URL(string: playlist.cover ?? "")) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                            }
                                         }
                                         .frame(width: 140, height: 140)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -223,9 +226,12 @@ struct LibraryView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     GeometryReader { geo in
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            Artwork(url: album.cover)
+                                        AsyncImage(url: album.cover) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                            }
                                         }
                                         .frame(width: geo.size.width, height: geo.size.width)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -391,9 +397,12 @@ struct LibraryView: View {
                     Button { smartOpened = smart } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             GeometryReader { geo in
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
-                                    Artwork(url: URL(string: smart.cover ?? ""))
+                                AsyncImage(url: URL(string: smart.cover ?? "")) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
+                                    }
                                 }
                                 .frame(width: geo.size.width, height: geo.size.width)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -491,30 +500,14 @@ struct LibraryView: View {
     }
 
     private func load() async {
-        // Show the last library at once (same as Home); the network
-        // refreshes it in the background. The Playlists skeleton only
-        // shows when there is nothing cached to show. A failed refresh
-        // must not replace cached playlists with an error note, so the
-        // error is only set when there is nothing to show.
-        if payload == nil,
-           let data = UserDefaults.standard.data(forKey: "themis.cachedLibrary.\(session.userId)"),
-           let cached = try? JSONDecoder().decode(LibraryPayload.self, from: data) {
-            payload = cached
-            loading = false
-        } else {
-            loading = payload == nil
-        }
+        loading = payload == nil
         error = nil
         do {
-            let fresh = try await API.shared.library()
-            payload = fresh
-            if let data = try? JSONEncoder().encode(fresh) {
-                UserDefaults.standard.set(data, forKey: "themis.cachedLibrary.\(session.userId)")
-            }
+            payload = try await API.shared.library()
         } catch APIError.unauthorized {
             session.signOut()
         } catch {
-            if payload == nil { self.error = error.localizedDescription }
+            self.error = error.localizedDescription
         }
         loading = false
     }
@@ -629,18 +622,7 @@ struct SmartPlaylistView: View {
     @State private var player = Player.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
-    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
-
-    /// The list as shown: the full smart list, or the songs matching
-    /// the search. Same field as PlaylistView (57).
-    private var filteredTracks: [Track] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return tracks }
-        return tracks.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
-        }
-    }
 
     var body: some View {
         NavigationStack {
@@ -649,42 +631,17 @@ struct SmartPlaylistView: View {
                     if loading {
                         SkeletonTracks(count: 6)
                     } else {
-                        HStack(spacing: 8) {
-                            WebIcon(name: .search, size: 15)
-                                .foregroundStyle(Theme.dim)
-                            TextField("Search \(smart.name)", text: $query)
-                                .font(.system(size: 15))
-                                .foregroundStyle(Theme.text)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            if !query.isEmpty {
-                                Button { query = "" } label: {
-                                    WebIcon(name: .close, size: 14)
-                                        .foregroundStyle(Theme.dim)
-                                }
-                                .accessibilityLabel("Clear search")
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 38)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 6)
-                        if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("No songs match \(query)")
-                                .font(.system(size: 15))
-                                .foregroundStyle(Theme.dim)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.top, 24)
-                        }
-                        ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                             Button {
-                                player.play(filteredTracks, startAt: index)
+                                player.play(tracks, startAt: index)
                             } label: {
                                 HStack(spacing: 12) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                        Artwork(url: track.artURL(size: 160))
+                                    AsyncImage(url: track.artURL(size: 160)) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                        }
                                     }
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))

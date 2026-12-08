@@ -51,17 +51,6 @@ struct ProfileView: View {
                                         .frame(width: 64, height: 64)
                                         .background(Circle().fill(Color.black.opacity(0.4)))
                                 }
-                                // Camera badge: the circle is a PhotosPicker,
-                                // but nothing said so -- it looked like a dead
-                                // initial, so the picture never got set.
-                                Circle()
-                                    .fill(Theme.text)
-                                    .frame(width: 20, height: 20)
-                                    .overlay(
-                                        WebIcon(name: .image_outline, size: 11)
-                                            .foregroundStyle(Theme.bg)
-                                    )
-                                    .offset(x: 22, y: 22)
                             }
                         }
                         .buttonStyle(PlainHit())
@@ -496,9 +485,12 @@ struct RecapView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(Theme.dim)
                                             .frame(width: 24)
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                            Artwork(url: track.artURL(size: 160))
+                                        AsyncImage(url: track.artURL(size: 160)) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                            }
                                         }
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
