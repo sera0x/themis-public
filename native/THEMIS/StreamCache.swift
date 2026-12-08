@@ -45,18 +45,18 @@ final class StreamCache: @unchecked Sendable {
     /// swapped the id), then by video id. Touching the access time
     /// keeps a replayed song from being evicted.
     func localURL(for track: Track) -> URL? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let videoId = index.first(where: { $0.value.trackId == track.id })?.key,
-           let url = fileIfExists(videoId) {
-            touch(videoId: videoId)
-            return url
+        lock.withLock {
+            if let videoId = index.first(where: { $0.value.trackId == track.id })?.key,
+               let url = fileIfExists(videoId) {
+                touch(videoId: videoId)
+                return url
+            }
+            if let videoId = track.videoId, let url = fileIfExists(videoId) {
+                touch(videoId: videoId)
+                return url
+            }
+            return nil
         }
-        if let videoId = track.videoId, let url = fileIfExists(videoId) {
-            touch(videoId: videoId)
-            return url
-        }
-        return nil
     }
 
     private func fileIfExists(_ videoId: String) -> URL? {
@@ -70,18 +70,15 @@ final class StreamCache: @unchecked Sendable {
     /// cached or already fetching.
     func store(track: Track, sourceURL: URL) async {
         guard let videoId = track.videoId, !videoId.isEmpty else { return }
-        lock.lock()
-        if fileIfExists(videoId) != nil || inFlight.contains(videoId) {
-            lock.unlock()
-            return
+        let already: Bool = lock.withLock {
+            if fileIfExists(videoId) != nil || inFlight.contains(videoId) {
+                return true
+            }
+            inFlight.insert(videoId)
+            return false
         }
-        inFlight.insert(videoId)
-        lock.unlock()
-        defer {
-            lock.lock()
-            inFlight.remove(videoId)
-            lock.unlock()
-        }
+        guard !already else { return }
+        defer { lock.withLock { inFlight.remove(videoId) } }
         var request = URLRequest(url: sourceURL)
         request.setValue("bytes=0-", forHTTPHeaderField: "Range")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -90,11 +87,11 @@ final class StreamCache: @unchecked Sendable {
               !data.isEmpty else { return }
         let dest = directory.appendingPathComponent(Self.filename(videoId))
         try? data.write(to: dest, options: .atomic)
-        lock.lock()
-        index[videoId] = IndexRow(trackId: track.id, lastAccess: Date())
-        saveIndex()
-        evictIfNeeded()
-        lock.unlock()
+        lock.withLock {
+            index[videoId] = IndexRow(trackId: track.id, lastAccess: Date())
+            saveIndex()
+            evictIfNeeded()
+        }
     }
 
     /// Called with the lock held.
