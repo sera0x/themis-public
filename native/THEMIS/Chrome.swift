@@ -179,7 +179,7 @@ struct GlassTopBar: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .liquidGlass(Capsule())
+        .barGlass(Capsule())
         .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
         .contentShape(Capsule())
         .onTapGesture {

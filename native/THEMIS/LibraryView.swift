@@ -175,12 +175,9 @@ struct LibraryView: View {
                             ForEach(shared) { playlist in
                                 Button { opened = playlist } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        AsyncImage(url: URL(string: playlist.cover ?? "")) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            }
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                            Artwork(url: URL(string: playlist.cover ?? ""))
                                         }
                                         .frame(width: 140, height: 140)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -226,12 +223,9 @@ struct LibraryView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     GeometryReader { geo in
-                                        AsyncImage(url: album.cover) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            }
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
+                                            Artwork(url: album.cover)
                                         }
                                         .frame(width: geo.size.width, height: geo.size.width)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -397,12 +391,9 @@ struct LibraryView: View {
                     Button { smartOpened = smart } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             GeometryReader { geo in
-                                AsyncImage(url: URL(string: smart.cover ?? "")) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill()
-                                    } else {
-                                        RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
-                                    }
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
+                                    Artwork(url: URL(string: smart.cover ?? ""))
                                 }
                                 .frame(width: geo.size.width, height: geo.size.width)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -506,7 +497,7 @@ struct LibraryView: View {
         // must not replace cached playlists with an error note, so the
         // error is only set when there is nothing to show.
         if payload == nil,
-           let data = UserDefaults.standard.data(forKey: "themis.cachedLibrary"),
+           let data = UserDefaults.standard.data(forKey: "themis.cachedLibrary.\(session.userId)"),
            let cached = try? JSONDecoder().decode(LibraryPayload.self, from: data) {
             payload = cached
             loading = false
@@ -518,7 +509,7 @@ struct LibraryView: View {
             let fresh = try await API.shared.library()
             payload = fresh
             if let data = try? JSONEncoder().encode(fresh) {
-                UserDefaults.standard.set(data, forKey: "themis.cachedLibrary")
+                UserDefaults.standard.set(data, forKey: "themis.cachedLibrary.\(session.userId)")
             }
         } catch APIError.unauthorized {
             session.signOut()
@@ -691,12 +682,9 @@ struct SmartPlaylistView: View {
                                 player.play(filteredTracks, startAt: index)
                             } label: {
                                 HStack(spacing: 12) {
-                                    AsyncImage(url: track.artURL(size: 160)) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                        }
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                        Artwork(url: track.artURL(size: 160))
                                     }
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))

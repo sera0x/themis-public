@@ -2208,11 +2208,21 @@ final class Player {
                 flag.installed = true
                 PlaybackDiag.note("phone slow (10 s): proxy started as safety net")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
             }
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+            var direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+            if direct == nil {
+                // (58) One on-device retry before the server proxy: a
+                // transient bot-check or a not-yet-ready session can fail
+                // the first resolve. A permanent verdict returns nil at
+                // once, so this does not re-walk a refused video.
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard self.current?.id == track.id, !self.userStopped else { return }
+                direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+            }
             guard self.current?.id == track.id else { return }
             if let direct {
                 self.rememberResolved(direct, videoId: videoId)
@@ -2228,12 +2238,60 @@ final class Player {
                 flag.installed = true
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
             } else if proxy == nil, !YouTubeAuth.shared.isSignedIn {
                 // Nothing can play at all (no direct URL, no proxy):
                 // suggest the YouTube sign-in. Only when signed out --
                 // a signed-in account that still fails gets the proxy
                 // path, not a prompt.
                 self.youTubeSignInSuggested = true
+            }
+        }
+    }
+
+    /// (58) Watch a proxy item the way watchDirect watches a direct one.
+    /// The proxy is the last resort: if it never starts, re-install it once
+    /// (a fresh item clears a stuck loader), then record the outcome so the
+    /// Share diagnostics show it. No further fallback exists after proxy.
+    /// The watched item is captured so a later direct install (which
+    /// replaces the proxy) ends this watch instead of fighting it.
+    private func watchProxy(track: Track, autoplay: Bool, proxy: URL) {
+        guard autoplay else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let watched = self.player.currentItem
+            guard watched != nil else { return }
+            let deadline = Date().addingTimeInterval(14)
+            while Date() < deadline {
+                if self.current?.id != track.id || self.player.currentItem !== watched { return }
+                if self.player.timeControlStatus == .playing, self.position > 0.5 {
+                    PlaybackDiag.bump("proxy-ok")
+                    PlaybackDiag.note("proxy URL is playing")
+                    return
+                }
+                if let item = self.player.currentItem, item.status == .failed { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            guard self.current?.id == track.id, self.player.currentItem === watched,
+                  !self.userStopped, self.player.timeControlStatus != .playing else { return }
+            PlaybackDiag.bump("proxy-stall")
+            PlaybackDiag.note("proxy URL did not play; re-installing once")
+            self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            let retryDeadline = Date().addingTimeInterval(10)
+            while Date() < retryDeadline {
+                if self.current?.id != track.id { return }
+                if self.player.timeControlStatus == .playing, self.position > 0.5 {
+                    PlaybackDiag.bump("proxy-ok")
+                    PlaybackDiag.note("proxy URL is playing after reinstall")
+                    return
+                }
+                if let item = self.player.currentItem, item.status == .failed { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            if self.current?.id == track.id, !self.userStopped,
+               self.player.timeControlStatus != .playing {
+                PlaybackDiag.bump("proxy-fail")
+                PlaybackDiag.note("proxy URL did not play after reinstall")
             }
         }
     }
@@ -2271,7 +2329,10 @@ final class Player {
                let client = self.resolveClientByVideoId[vid] {
                 OnDeviceResolver.reportPlaybackRefused(videoId: vid, client: client, httpCode: code)
             }
-            if let proxy { self.setCurrentItem(url: proxy, track: track, autoplay: autoplay) }
+            if let proxy {
+                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+                self.watchProxy(track: track, autoplay: autoplay, proxy: proxy)
+            }
         }
     }
 

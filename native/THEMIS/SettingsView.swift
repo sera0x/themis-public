@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var notice: String?
     @State private var showImport = false
+    @State private var showDiagnostics = false
     @State private var showEqualiser = false
     @State private var showSpotifyHistory = false
     @State private var showAddAccount = false
@@ -448,6 +449,30 @@ struct SettingsView: View {
                 sleepRow("End of this track", selected: player.sleepAtTrackEnd) {
                     player.sleepAtEndOfTrack()
                 }
+                divider
+                // (58) Discreet support row: share the playback counters
+                // and recent resolve/play notes as text. Not a stats page.
+                Button {
+                    showDiagnostics = true
+                } label: {
+                    HStack(spacing: 12) {
+                        WebIcon(name: .share_outline, size: 15)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Share diagnostics")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                            Text("Send playback info to support")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             if let remaining = player.sleepRemaining {
@@ -457,6 +482,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showEqualiser) { EqualiserView() }
+        .sheet(isPresented: $showDiagnostics) { ActivitySheet(items: [PlaybackDiag.summary]) }
     }
 
     private var crossfadeRow: some View {

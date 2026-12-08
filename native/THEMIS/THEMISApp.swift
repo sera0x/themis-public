@@ -134,7 +134,7 @@ struct RootView: View {
                 // A new account (onboarded == false) picks 2–5 seed artists
                 // first, so Home opens with music, not an empty screen.
                 // Existing accounts never see the picker again.
-                if let me = session.me, !me.onboarded, !OnboardingStore.done {
+                if let me = session.me, !me.onboarded, !OnboardingStore.done(for: session.userId) {
                     OnboardingView()
                 } else {
                     MainTabs()
@@ -161,5 +161,11 @@ struct RootView: View {
             }
         }
         .task { await session.restore() }
+        .task {
+            // (58) Warm the resolver session ~2 s after launch, so the
+            // first resolve doesn't pay for the visitor-data fetch.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await OnDeviceResolver.warmUp()
+        }
     }
 }

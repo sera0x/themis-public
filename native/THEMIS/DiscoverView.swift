@@ -177,13 +177,13 @@ struct DiscoverView: View {
         // refresh in the background; their row appears when they land
         // (it never had a skeleton).
         if feed.isEmpty, dailyMix.isEmpty,
-           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverFeed"),
+           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverFeed.\(session.userId)"),
            let cached = try? JSONDecoder().decode([Track].self, from: data),
            !cached.isEmpty {
             feed = cached
         }
         if dailyMix.isEmpty,
-           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverMix"),
+           let data = UserDefaults.standard.data(forKey: "themis.cachedDiscoverMix.\(session.userId)"),
            let cached = try? JSONDecoder().decode([Track].self, from: data),
            !cached.isEmpty {
             dailyMix = cached
@@ -199,10 +199,10 @@ struct DiscoverView: View {
             feed = freshFeed
             dailyMix = freshMix
             if let data = try? JSONEncoder().encode(freshFeed) {
-                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverFeed")
+                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverFeed.\(session.userId)")
             }
             if let data = try? JSONEncoder().encode(freshMix) {
-                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverMix")
+                UserDefaults.standard.set(data, forKey: "themis.cachedDiscoverMix.\(session.userId)")
             }
             genres = try await g
         } catch {
@@ -227,12 +227,9 @@ struct DiscoverRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                AsyncImage(url: track.artURL(size: 160)) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                    }
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                    Artwork(url: track.artURL(size: 160))
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 8))

@@ -35,6 +35,7 @@ enum PlaybackDiag {
     private static let d = UserDefaults.standard
     private static let counters = ["phone-first-start", "resolve-ok", "resolve-fail",
                                    "direct-ok", "direct-fail", "resolve-failed-use-proxy",
+                                   "proxy-ok", "proxy-stall", "proxy-fail",
                                    "play-start-ok", "play-start-fail", "play-start-count"]
 
     static func bump(_ k: String) { d.set(d.integer(forKey: "pb.\(k)") + 1, forKey: "pb.\(k)") }
@@ -79,6 +80,7 @@ enum PlaybackDiag {
         return """
         phone starts \(n("phone-first-start")) | resolved \(n("resolve-ok")) failed \(n("resolve-fail")) | \
         direct played \(n("direct-ok")) failed \(n("direct-fail")) | proxy after failed resolve \(n("resolve-failed-use-proxy"))
+        proxy played \(n("proxy-ok")) stalled \(n("proxy-stall")) failed \(n("proxy-fail"))
         play starts \(ps.ok) ok / \(ps.fail) fail (\(rate)) | first audio \(avg) avg
         VR: \(d.string(forKey: "pb.resolve.VR") ?? "-")
         VISION: \(d.string(forKey: "pb.resolve.VISION") ?? "-")

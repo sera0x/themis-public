@@ -4,18 +4,30 @@ import SwiftUI
 /// that this device already finished onboarding, so the picker never
 /// reappears even if /me has not refreshed yet. The server copy of the
 /// same truth is the account's `onboarded` flag (POST /auth/onboarding).
+/// (58) Per-account: keyed by the signed-in account, so a second account
+/// gets the picker instead of inheriting the first account's done flag.
 enum OnboardingStore {
     private static let artistsKey = "themis.onboarding.artists"
     private static let doneKey = "themis.onboarding.done"
 
-    static var done: Bool {
-        get { UserDefaults.standard.bool(forKey: doneKey) }
-        set { UserDefaults.standard.set(newValue, forKey: doneKey) }
+    private static func key(_ base: String, account: String) -> String {
+        "\(base).\(account)"
     }
 
-    static var savedArtists: [String] {
-        get { UserDefaults.standard.stringArray(forKey: artistsKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: artistsKey) }
+    static func done(for account: String) -> Bool {
+        UserDefaults.standard.bool(forKey: key(doneKey, account: account))
+    }
+
+    static func setDone(_ value: Bool, for account: String) {
+        UserDefaults.standard.set(value, forKey: key(doneKey, account: account))
+    }
+
+    static func savedArtists(for account: String) -> [String] {
+        UserDefaults.standard.stringArray(forKey: key(artistsKey, account: account)) ?? []
+    }
+
+    static func setSavedArtists(_ names: [String], for account: String) {
+        UserDefaults.standard.set(names, forKey: key(artistsKey, account: account))
     }
 }
 
@@ -345,7 +357,7 @@ struct OnboardingView: View {
     private func loadArtists() async {
         // Pre-fill from picks already saved on this device or on the
         // account, like the web grid pre-filling from me.artists.
-        let saved = OnboardingStore.savedArtists + (session.me?.artists ?? [])
+        let saved = OnboardingStore.savedArtists(for: session.userId) + (session.me?.artists ?? [])
         for name in saved {
             let key = name.lowercased()
             if !selected.contains(key), selected.count < Self.maxPicks {
@@ -380,10 +392,10 @@ struct OnboardingView: View {
         let names = pickedNames
         // Persist locally first, then tell the server — the server flips
         // onboarded and follows each artist (POST /auth/onboarding).
-        OnboardingStore.savedArtists = names
+        OnboardingStore.setSavedArtists(names, for: session.userId)
         do {
             try await API.shared.submitOnboarding(artists: names)
-            OnboardingStore.done = true
+            OnboardingStore.setDone(true, for: session.userId)
         } catch {
             notice = error.localizedDescription
             saving = false

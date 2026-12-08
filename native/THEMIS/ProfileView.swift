@@ -496,12 +496,9 @@ struct RecapView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(Theme.dim)
                                             .frame(width: 24)
-                                        AsyncImage(url: track.artURL(size: 160)) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                            }
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
+                                            Artwork(url: track.artURL(size: 160))
                                         }
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))

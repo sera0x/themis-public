@@ -89,6 +89,14 @@ enum OnDeviceResolver {
         set { UserDefaults.standard.set(newValue, forKey: "odr.preferredClient") }
     }
 
+    /// (58) Warm the session shortly after launch: fetch the visitor data
+    /// now, so the first resolve doesn't pay for the watch-page fetch.
+    static func warmUp() async {
+        if visitorData == nil {
+            await fetchVisitorData()
+        }
+    }
+
     static func resolve(videoId: String, quality: String) async -> Resolved? {
         let key = videoId + "|" + quality
         let task: Task<Resolved?, Never> = state.withLock {
@@ -259,6 +267,17 @@ enum OnDeviceResolver {
     /// time. A refusal is recorded inside attempt(), so a client that
     /// 403s is stood down even when the other client wins the race.
     private static func race(videoId: String, wantItag: Int) async -> Resolved? {
+        // (58) Lead with the last-working client: try it alone first. A
+        // good answer returns at once instead of racing both clients, so
+        // a repeat track resolves in one request instead of two. If it
+        // fails, fall through to racing both (a refusal stands it down
+        // inside attempt(), so the race below will not retry it).
+        if let pref = preferredClient, !isStoodDown(client: pref, videoId: videoId) {
+            if let r = await attempt(videoId: videoId, wantItag: wantItag, vr: pref == "VR").resolved {
+                recordPreferred(client: r.client)
+                return r
+            }
+        }
         let tryVR = !isStoodDown(client: "VR", videoId: videoId)
         let tryVision = !isStoodDown(client: "VISION", videoId: videoId)
         if !tryVR, !tryVision {
