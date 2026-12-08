@@ -340,6 +340,15 @@ final class API: @unchecked Sendable {
         return Set(payload.items.compactMap { $0.videoId })
     }
 
+    /// The full liked tracks (title, artist, videoId). The heart is
+    /// per SONG, not per upload: a duplicate row of a liked song must
+    /// show liked too, so the caller needs the titles and artists,
+    /// not just the video ids.
+    func likedTracks() async throws -> [Track] {
+        let payload: LikesPayload = try await get("likes")
+        return payload.items
+    }
+
     /// The heart: adds when absent, removes when present. Returns the new state.
     func toggleLike(_ track: Track) async throws -> Bool {
         // The server answers {"liked": true|false, "count": …}.

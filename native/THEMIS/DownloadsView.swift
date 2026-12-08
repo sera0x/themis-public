@@ -52,6 +52,7 @@ final class Connectivity {
 struct DownloadsView: View {
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
+    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
     private var tracks: [Track] {
@@ -59,6 +60,14 @@ struct DownloadsView: View {
             Track(id: item.videoId, videoId: item.videoId, title: item.title,
                   artist: item.artist, album: nil, durationMs: item.durationMs,
                   thumbnail: nil, thumbnailHD: nil, reason: nil)
+        }
+    }
+
+    private var filteredTracks: [Track] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
     }
 
@@ -84,9 +93,9 @@ struct DownloadsView: View {
                         Section(header: Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s") on this iPhone")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.dim)) {
-                            ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                            ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { offset, track in
                                 Button {
-                                    player.play(tracks, startAt: offset)
+                                    player.play(filteredTracks, startAt: offset)
                                     dismiss()
                                 } label: {
                                     HStack(spacing: 12) {
@@ -118,6 +127,7 @@ struct DownloadsView: View {
             .screenBackground()
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search downloads")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button { dismiss() } label: {

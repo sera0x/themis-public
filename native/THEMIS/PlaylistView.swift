@@ -12,6 +12,7 @@ struct PlaylistView: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var tracks: [Track] = []
+    @State private var query = ""
     @State private var name: String = ""
     @State private var loading = true
     @State private var error: String?
@@ -33,6 +34,17 @@ struct PlaylistView: View {
 
     private var allTracksLiked: Bool {
         !tracks.isEmpty && tracks.allSatisfy { library.isLiked($0) }
+    }
+
+    /// The list as shown: the full playlist, or the songs matching the
+    /// search. Search exists only on Liked Songs (and Downloads), so
+    /// the field is only drawn there.
+    private var filteredTracks: [Track] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+        }
     }
 
     /// One artist only: every track names the same artist. A playlist
@@ -58,12 +70,42 @@ struct PlaylistView: View {
                     } else if let error {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                        if isLiked {
+                            HStack(spacing: 8) {
+                                WebIcon(name: .search, size: 15)
+                                    .foregroundStyle(Theme.dim)
+                                TextField("Search Liked Songs", text: $query)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(Theme.text)
+                                    .autocorrectionDisabled()
+                                    .textInputAutocapitalization(.never)
+                                if !query.isEmpty {
+                                    Button { query = "" } label: {
+                                        WebIcon(name: .close, size: 14)
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                    .accessibilityLabel("Clear search")
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .padding(.top, 4)
+                            .padding(.bottom, 10)
+                        }
+                        if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("No songs match \(query)")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 24)
+                        }
+                        ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { offset, track in
                             PlaylistRow(index: offset + 1,
                                         track: track,
                                         playing: player.current?.id == track.id,
                                         showArt: !isSingleArtist) {
-                                player.play(tracks, startAt: offset)
+                                player.play(filteredTracks, startAt: offset)
                             }
                         }
                     }

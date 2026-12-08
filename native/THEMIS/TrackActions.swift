@@ -9,21 +9,35 @@ final class LibraryState {
     static let shared = LibraryState()
 
     private(set) var liked: Set<String> = []
+    /// Normalised title+artist keys of the liked songs. Likes are per
+    /// SONG, not per upload: the catalogue holds the same song on
+    /// several rows (different uploads), and a row the user never
+    /// tapped must still show liked when another row of that song is.
+    private(set) var likedSongs: Set<String> = []
     private(set) var playlists: [PlaylistSummary] = []
     private var loadedLikes = false
 
+    /// One song identity: title + artist, lowercased, letters and
+    /// numbers only. Same rule the queue uses to dedupe a song, so a
+    /// liked song and its duplicate rows share one key.
+    static func songKey(title: String, artist: String) -> String {
+        let raw = "\(title) \(artist)".lowercased()
+        return raw.filter { $0.isLetter || $0.isNumber }
+    }
+
     func isLiked(_ track: Track) -> Bool {
-        guard let videoId = track.videoId else { return false }
-        return liked.contains(videoId)
+        if let videoId = track.videoId, liked.contains(videoId) { return true }
+        return likedSongs.contains(Self.songKey(title: track.title, artist: track.artist))
     }
 
     func refresh() async {
         // Liked ids and the library do not depend on each other: run them
         // together, like the web loads its library in parallel.
-        async let ids = API.shared.likedVideoIds()
+        async let likedTracks = API.shared.likedTracks()
         async let payload = API.shared.library()
-        if let ids = try? await ids {
-            liked = ids
+        if let tracks = try? await likedTracks {
+            liked = Set(tracks.compactMap { $0.videoId })
+            likedSongs = Set(tracks.map { Self.songKey(title: $0.title, artist: $0.artist) })
             loadedLikes = true
         }
         if let payload = try? await payload {
@@ -39,8 +53,7 @@ final class LibraryState {
 
     /// True when every song in the list is already in Liked Songs.
     func allLiked(_ tracks: [Track]) -> Bool {
-        let ids = tracks.compactMap(\.videoId)
-        return !ids.isEmpty && ids.allSatisfy { liked.contains($0) }
+        !tracks.isEmpty && tracks.allSatisfy { isLiked($0) }
     }
 
     /// Like (or unlike) a whole album / playlist at once. Optimistic,
@@ -48,8 +61,14 @@ final class LibraryState {
     func setLikedAll(_ tracks: [Track], to liked: Bool) async {
         let ids = tracks.compactMap(\.videoId)
         guard !ids.isEmpty else { return }
-        if liked { ids.forEach { self.liked.insert($0) } }
-        else { ids.forEach { self.liked.remove($0) } }
+        let keys = tracks.map { Self.songKey(title: $0.title, artist: $0.artist) }
+        if liked {
+            ids.forEach { self.liked.insert($0) }
+            keys.forEach { self.likedSongs.insert($0) }
+        } else {
+            ids.forEach { self.liked.remove($0) }
+            keys.forEach { self.likedSongs.remove($0) }
+        }
         ToastCenter.shared.show(liked ? "Added \(ids.count) songs to Liked Songs" : "Removed \(ids.count) songs from Liked Songs")
         do {
             try await API.shared.setLiked(tracks, liked: liked)
@@ -68,9 +87,16 @@ final class LibraryState {
     func toggleLike(_ track: Track) async {
         defer { Player.shared.syncLikeCommand() }
         guard let videoId = track.videoId else { return }
-        let wasLiked = liked.contains(videoId)
+        let wasLiked = isLiked(track)
         let wantLiked = !wasLiked
-        if wasLiked { liked.remove(videoId) } else { liked.insert(videoId) }
+        let key = Self.songKey(title: track.title, artist: track.artist)
+        if wasLiked {
+            liked.remove(videoId)
+            likedSongs.remove(key)
+        } else {
+            liked.insert(videoId)
+            likedSongs.insert(key)
+        }
         // The heart filling is not feedback on its own: say so, like
         // every other action does ("Added to queue", "Link copied").
         ToastCenter.shared.show(wasLiked ? "Removed from Liked Songs" : "Added to Liked Songs")
@@ -86,7 +112,13 @@ final class LibraryState {
             } catch {
                 // Honest revert: the server never stored it, so the
                 // heart goes back to the true state instead of lying.
-                if wasLiked { liked.insert(videoId) } else { liked.remove(videoId) }
+                if wasLiked {
+                    liked.insert(videoId)
+                    likedSongs.insert(key)
+                } else {
+                    liked.remove(videoId)
+                    likedSongs.remove(key)
+                }
                 ToastCenter.shared.show("Couldn't save that like — try again")
             }
         }
