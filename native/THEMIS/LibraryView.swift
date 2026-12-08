@@ -638,7 +638,18 @@ struct SmartPlaylistView: View {
     @State private var player = Player.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
+    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
+
+    /// The list as shown: the full smart list, or the songs matching
+    /// the search. Same field as PlaylistView (57).
+    private var filteredTracks: [Track] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -647,9 +658,37 @@ struct SmartPlaylistView: View {
                     if loading {
                         SkeletonTracks(count: 6)
                     } else {
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        HStack(spacing: 8) {
+                            WebIcon(name: .search, size: 15)
+                                .foregroundStyle(Theme.dim)
+                            TextField("Search \(smart.name)", text: $query)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.text)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    WebIcon(name: .close, size: 14)
+                                        .foregroundStyle(Theme.dim)
+                                }
+                                .accessibilityLabel("Clear search")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 6)
+                        if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("No songs match \(query)")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.dim)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 24)
+                        }
+                        ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { index, track in
                             Button {
-                                player.play(tracks, startAt: index)
+                                player.play(filteredTracks, startAt: index)
                             } label: {
                                 HStack(spacing: 12) {
                                     AsyncImage(url: track.artURL(size: 160)) { phase in

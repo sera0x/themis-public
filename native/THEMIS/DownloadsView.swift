@@ -116,7 +116,11 @@ struct DownloadsView: View {
                                 .trackMenu(track)
                             }
                             .onDelete { indexSet in
-                                for idx in indexSet { downloads.remove(tracks[idx].videoId ?? "") }
+                                // The list shows filteredTracks (search),
+                                // so the index set is into the FILTERED
+                                // list -- indexing tracks deleted the
+                                // wrong download while searching.
+                                for idx in indexSet { downloads.remove(filteredTracks[idx].videoId ?? "") }
                             }
                         }
                     }

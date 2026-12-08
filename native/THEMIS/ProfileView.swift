@@ -51,6 +51,17 @@ struct ProfileView: View {
                                         .frame(width: 64, height: 64)
                                         .background(Circle().fill(Color.black.opacity(0.4)))
                                 }
+                                // Camera badge: the circle is a PhotosPicker,
+                                // but nothing said so -- it looked like a dead
+                                // initial, so the picture never got set.
+                                Circle()
+                                    .fill(Theme.text)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        WebIcon(name: .image_outline, size: 11)
+                                            .foregroundStyle(Theme.bg)
+                                    )
+                                    .offset(x: 22, y: 22)
                             }
                         }
                         .buttonStyle(PlainHit())

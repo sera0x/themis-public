@@ -95,11 +95,16 @@ workflows:
           export TEST_RUNNER_THEMIS_TEST_GOOGLE_USER="$THEMIS_TEST_GOOGLE_USER"
           export TEST_RUNNER_THEMIS_TEST_GOOGLE_PASSWORD="$THEMIS_TEST_GOOGLE_PASSWORD"
           xcodebuild -list -project THEMIS.xcodeproj || true
+          # The runner's Xcode (27.2) has no iPhone 16 simulator, so the
+          # hardcoded destination ran zero tests in build 56. Pick the
+          # first available iPhone simulator at build time instead.
+          SIM_NAME=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=json.load(sys.stdin)["devices"]; names=[d["name"] for v in devs.values() for d in v if d.get("isAvailable") and "iPhone" in d["name"]]; print(names[0] if names else "iPhone 17")')
+          echo "UI tests on simulator: $SIM_NAME"
           xcodebuild test \
             -project THEMIS.xcodeproj \
             -scheme THEMIS \
             -configuration Release \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -destination "platform=iOS Simulator,name=$SIM_NAME,OS=latest" \
             -only-testing THEMISUITests \
             -resultBundlePath "$CM_BUILD_DIR/TestResults.xcresult" || true
           mkdir -p "$CM_BUILD_DIR/screenshots"

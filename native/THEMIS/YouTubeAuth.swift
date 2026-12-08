@@ -62,12 +62,18 @@ final class YouTubeAuth {
         let date: Date
     }
 
+    // No kSecAttrAccessGroup on these queries, on purpose: the group
+    // was derived from the signing cert's Team ID with a Chengdu
+    // fallback, so under the Applejr cert the save silently failed (no
+    // entitlement for that group) and every fresh install started
+    // logged out. The app's own default group survives a reinstall
+    // with the same cert, and nothing else (widget included) needs
+    // these cookies.
     private func load() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
             kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -87,7 +93,6 @@ final class YouTubeAuth {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
             kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
         ]
         let attrs: [String: Any] = [
             kSecValueData as String: data,
@@ -107,7 +112,6 @@ final class YouTubeAuth {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
             kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
         ]
         SecItemDelete(query as CFDictionary)
         // Drop the WebView's YouTube/Google cookies too, so a later

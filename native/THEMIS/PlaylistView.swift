@@ -37,14 +37,23 @@ struct PlaylistView: View {
     }
 
     /// The list as shown: the full playlist, or the songs matching the
-    /// search. Search exists only on Liked Songs (and Downloads), so
-    /// the field is only drawn there.
+    /// search. Search is on every playlist now (57): the mixes and
+    /// artist playlists are long lists too, and the field only filters
+    /// what is already loaded -- it never hits the network.
     private var filteredTracks: [Track] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return tracks }
         return tracks.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
+    }
+
+    /// The search placeholder: "Search Liked Songs" for Liked, the
+    /// playlist's own name everywhere else.
+    private var searchPrompt: String {
+        if isLiked { return "Search Liked Songs" }
+        let n = name.isEmpty ? fallbackName : name
+        return n.isEmpty ? "Search" : "Search \(n)"
     }
 
     /// One artist only: every track names the same artist. A playlist
@@ -70,29 +79,27 @@ struct PlaylistView: View {
                     } else if let error {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
-                        if isLiked {
-                            HStack(spacing: 8) {
-                                WebIcon(name: .search, size: 15)
-                                    .foregroundStyle(Theme.dim)
-                                TextField("Search Liked Songs", text: $query)
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(Theme.text)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                if !query.isEmpty {
-                                    Button { query = "" } label: {
-                                        WebIcon(name: .close, size: 14)
-                                            .foregroundStyle(Theme.dim)
-                                    }
-                                    .accessibilityLabel("Clear search")
+                        HStack(spacing: 8) {
+                            WebIcon(name: .search, size: 15)
+                                .foregroundStyle(Theme.dim)
+                            TextField(searchPrompt, text: $query)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.text)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    WebIcon(name: .close, size: 14)
+                                        .foregroundStyle(Theme.dim)
                                 }
+                                .accessibilityLabel("Clear search")
                             }
-                            .padding(.horizontal, 12)
-                            .frame(height: 38)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                            .padding(.top, 4)
-                            .padding(.bottom, 10)
                         }
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.top, 4)
+                        .padding(.bottom, 10)
                         if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("No songs match \(query)")
                                 .font(.system(size: 15))

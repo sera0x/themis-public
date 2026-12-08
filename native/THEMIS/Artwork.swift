@@ -60,42 +60,52 @@ final class ImageStore: @unchecked Sendable {
               let raw = ctx.data else { return image }
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = raw.bindMemory(to: UInt8.self, capacity: w * h * 4)
-        // A pixel is "content" when it is neither near-black nor
-        // near-white. Sample across each row/column: a letterbox bar or
-        // a white frame is one flat colour across its whole span, so
-        // trimming both colours removes black bars and white frames.
-        // Real artwork has non-border pixels in every row/column, so
-        // it is never trimmed away.
+        // A row/column is a BAR when it is one flat colour across its
+        // whole span: a letterbox/pillarbox bar baked into a YouTube
+        // thumbnail, or a white frame. The old check only recognised
+        // near-black / near-white, so a solid navy or dark-green
+        // pillarbox (square album art centred in a 16:9 thumbnail)
+        // survived and showed as a border on the genre cards. Flatness
+        // is the test now: all 16 samples within a few levels of each
+        // other. Real artwork has non-flat pixels in every row/column,
+        // so it is never trimmed away. The trim is capped at 35% per
+        // side so a mostly-flat cover cannot be cropped to nothing.
         let samples = 16
-        func isContent(_ o: Int) -> Bool {
-            let r = bytes[o], g = bytes[o + 1], b = bytes[o + 2]
-            let nearBlack = r <= 24 && g <= 24 && b <= 24
-            let nearWhite = r >= 231 && g >= 231 && b >= 231
-            return !nearBlack && !nearWhite
-        }
-        func rowHasContent(_ y: Int) -> Bool {
-            for i in 0..<samples {
+        func rowIsFlat(_ y: Int) -> Bool {
+            let o0 = (y * w) * 4
+            let r0 = Int(bytes[o0]), g0 = Int(bytes[o0 + 1]), b0 = Int(bytes[o0 + 2])
+            for i in 1..<samples {
                 let x = min(w - 1, i * w / samples)
-                if isContent((y * w + x) * 4) { return true }
+                let o = (y * w + x) * 4
+                if abs(Int(bytes[o]) - r0) > 12 || abs(Int(bytes[o + 1]) - g0) > 12 || abs(Int(bytes[o + 2]) - b0) > 12 { return false }
             }
-            return false
+            return true
         }
-        func colHasContent(_ x: Int) -> Bool {
-            for i in 0..<samples {
+        func colIsFlat(_ x: Int) -> Bool {
+            let o0 = x * 4
+            let r0 = Int(bytes[o0]), g0 = Int(bytes[o0 + 1]), b0 = Int(bytes[o0 + 2])
+            for i in 1..<samples {
                 let y = min(h - 1, i * h / samples)
-                if isContent((y * w + x) * 4) { return true }
+                let o = (y * w + x) * 4
+                if abs(Int(bytes[o]) - r0) > 12 || abs(Int(bytes[o + 1]) - g0) > 12 || abs(Int(bytes[o + 2]) - b0) > 12 { return false }
             }
-            return false
+            return true
         }
         var top = 0
-        while top < h && !rowHasContent(top) { top += 1 }
+        while top < h && rowIsFlat(top) { top += 1 }
         var bottom = h - 1
-        while bottom > top && !rowHasContent(bottom) { bottom -= 1 }
+        while bottom > top && rowIsFlat(bottom) { bottom -= 1 }
         var left = 0
-        while left < w && !colHasContent(left) { left += 1 }
+        while left < w && colIsFlat(left) { left += 1 }
         var right = w - 1
-        while right > left && !colHasContent(right) { right -= 1 }
-        // Nothing but black: leave it alone rather than cropping to nothing.
+        while right > left && colIsFlat(right) { right -= 1 }
+        // Cap the trim at 35% per side, and never trim to nothing.
+        let maxTrimX = w * 35 / 100
+        let maxTrimY = h * 35 / 100
+        left = min(left, maxTrimX)
+        right = max(right, w - 1 - maxTrimX)
+        top = min(top, maxTrimY)
+        bottom = max(bottom, h - 1 - maxTrimY)
         guard bottom > top, right > left else { return image }
         // (du/155) Trim the bars only — do NOT force a square. The old
         // code took min(w,h) and cut a centered square, so a wide cover

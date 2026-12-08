@@ -191,7 +191,12 @@ struct GlassTopBar: View {
     private var avatar: some View {
         ZStack {
             Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
-            if let picture = session.me?.picture, let url = URL(string: picture), !picture.isEmpty {
+            // The server returns a relative path ("/avatar/<user>.jpg"),
+            // so a bare URL(string:) never loads -- the top-right avatar
+            // stayed the initial forever while the profile page (which
+            // uses mediaURL) showed the photo. Resolve it the same way.
+            if let picture = session.me?.picture, !picture.isEmpty,
+               let url = API.mediaURL(picture) {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
