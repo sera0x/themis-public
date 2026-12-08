@@ -113,6 +113,10 @@ enum AudioTap {
         let fmt = format.pointee
         state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
         AudioVisualizer.shared.prepareTap(sampleRate: fmt.mSampleRate)
+        // (56a) Stats for nerds: the render format is the decoder's
+        // output rate -- the middle of the signal path.
+        SignalStatsProbe.shared.renderSampleRate = fmt.mSampleRate
+        SignalStatsProbe.shared.renderChannels = Int(fmt.mChannelsPerFrame)
     }
 
     private static let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { _ in }

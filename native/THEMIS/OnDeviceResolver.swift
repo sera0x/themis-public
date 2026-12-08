@@ -36,6 +36,9 @@ enum OnDeviceResolver {
         /// YouTube's per-track loudness figure, when the player response
         /// carried one (56a loudness). Nil when absent.
         let loudnessDb: Double?
+        /// The chosen audio itag (139 = 48k, 140 = 128k, 141 = 256k):
+        /// the claimed bitrate for stats for nerds (56a).
+        let itag: Int
     }
 
     /// What one player-endpoint attempt came back with. A refusal
@@ -554,6 +557,6 @@ enum OnDeviceResolver {
             "Referer": "https://www.youtube.com/",
         ]
         recordSuccess(client: tag)
-        return .ok(Resolved(url: streamURL, headers: headers, client: tag, loudnessDb: loudnessDb))
+        return .ok(Resolved(url: streamURL, headers: headers, client: tag, loudnessDb: loudnessDb, itag: chosen["itag"] as? Int ?? 0))
     }
 }

@@ -50,6 +50,7 @@ final class SongCache: NSObject, AVAssetResourceLoaderDelegate {
         var downloaded: [Range<Int64>] = []
         var fetching: Set<Int64> = []
         var pending: [AVAssetResourceLoadingRequest] = []
+        var firstFetchAt: Date?
         init(videoId: String, fileURL: URL) {
             self.videoId = videoId
             self.fileURL = fileURL
@@ -71,6 +72,26 @@ final class SongCache: NSObject, AVAssetResourceLoaderDelegate {
 
     private func metaURL(for videoId: String) -> URL {
         cacheDir.appendingPathComponent(videoId + ".meta")
+    }
+
+    /// Rolling loader throughput for a video (kbps), from the first
+    /// chunk fetch to now. Nil when nothing has been downloaded yet.
+    /// Called from the main actor only (it takes the loader queue).
+    static func throughputKbps(videoId: String) -> Double? {
+        shared.queue.sync {
+            guard let entry = shared.entries[videoId],
+                  let start = entry.firstFetchAt else { return nil }
+            let bytes = entry.downloaded.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
+            let elapsed = Date().timeIntervalSince(start)
+            guard bytes > 0, elapsed > 0 else { return nil }
+            return Double(bytes) * 8 / elapsed / 1000
+        }
+    }
+
+    /// Total length the loader learned for a video (from Content-Range),
+    /// if any. Called from the main actor only.
+    static func totalLength(videoId: String) -> Int64? {
+        shared.queue.sync { shared.entries[videoId]?.totalLength }
     }
 
     /// Hand the player a `themis://` asset URL for a resolved direct URL.
@@ -203,6 +224,7 @@ final class SongCache: NSObject, AVAssetResourceLoaderDelegate {
         let chunkStart = (offset / chunkSize) * chunkSize
         guard !entry.fetching.contains(chunkStart) else { return }
         if let total = entry.totalLength, chunkStart >= total { return }
+        if entry.firstFetchAt == nil { entry.firstFetchAt = Date() }
         entry.fetching.insert(chunkStart)
         Task { [weak self] in
             guard let self else { return }

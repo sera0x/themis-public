@@ -159,6 +159,7 @@ struct TrackActionSheet: View {
     @StateObject private var share = ShareCenter.shared
     @State private var showPlaylists = false
     @State private var showLanguages = false
+    @State private var showStats = false
     @State private var playlistName = ""
     @State private var creating = false
     @State private var notice: String?
@@ -238,6 +239,9 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
                     }
+                    row(.document_text_outline, "Stats for nerds", "codec · rate · signal path") {
+                        showStats = true
+                    }
                     row(.image_outline, "Share artwork", "save or send the card") {
                         share.shareArtwork(track: track)
                     }
@@ -298,6 +302,7 @@ struct TrackActionSheet: View {
         // the screen; the header truncates inside it.
         .frame(maxWidth: UIScreen.main.bounds.width - 16)
         .background(Theme.bg)
+        .sheet(isPresented: $showStats) { SignalStatsView() }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)

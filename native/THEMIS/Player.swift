@@ -399,6 +399,7 @@ final class Player {
     /// playback-403 reporter can find it later by video id.
     private func rememberResolved(_ resolved: OnDeviceResolver.Resolved, videoId: String) {
         resolveClientByVideoId[videoId] = resolved.client
+        resolveItagByVideoId[videoId] = resolved.itag
         if let db = resolved.loudnessDb {
             resolvedLoudnessDb[videoId] = db
             persistLoudnessDb(db, videoId: videoId)
@@ -412,6 +413,128 @@ final class Player {
     /// adopts the next box as the current one.
     private var currentLoudness: LoudnessGain?
     private var nextLoudness: LoudnessGain?
+
+    // MARK: - Stats for nerds (56a)
+
+    /// The UI-facing signal-path snapshot. Reset on every track change.
+    let signalStats = SignalStats()
+
+    /// The itag that minted the URL now playing per video id (139/140/141),
+    /// for the claimed bitrate.
+    private var resolveItagByVideoId: [String: Int] = [:]
+
+    /// Play-start clock: set when an item is installed, read when the item
+    /// first reaches confirmed playing. `playStartRecorded` also guards
+    /// the failure count (one verdict per item).
+    private var playStartAt: Date?
+    private var playStartRecorded = false
+    private var signalStatsLastSample = Date.distantPast
+
+    /// Sample the signal-path stats (56a): claimed format from the
+    /// item's audio track, measured format from the tap + hardware,
+    /// bitrate from the loader / access log, and the bit-exact verdict.
+    /// Called on item change, every 5s while playing, and when the stats
+    /// sheet opens.
+    func sampleSignalStats() {
+        let s = signalStats
+        // Claimed: the file's own format description.
+        if let item = player.currentItem,
+           let track = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }),
+           let assetTrack = track.assetTrack,
+           let desc = assetTrack.formatDescriptions.first as? CMAudioFormatDescription,
+           let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(desc) {
+            let asbd = asbdPtr.pointee
+            s.claimedSampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : nil
+            s.claimedChannels = asbd.mChannelsPerFrame > 0 ? Int(asbd.mChannelsPerFrame) : nil
+            s.claimedBitDepth = asbd.mBitsPerChannel > 0 ? Int(asbd.mBitsPerChannel) : nil
+            s.claimedCodec = codecName(for: asbd.mFormatID)
+        }
+        // Claimed bitrate from the itag (139 = 48k, 140 = 128k, 141 = 256k).
+        let vid = current.flatMap { winningUploads[$0.id] ?? $0.videoId }
+        if let itag = vid.flatMap({ resolveItagByVideoId[$0] }) {
+            s.claimedBitrateKbps = [139: 48, 140: 128, 141: 256][itag].map(Double.init)
+        }
+        // Measured: the tap's render format + the hardware.
+        s.measuredSampleRate = SignalStatsProbe.shared.renderSampleRate
+        s.measuredChannels = SignalStatsProbe.shared.renderChannels
+        let session = AVAudioSession.sharedInstance()
+        s.hardwareSampleRate = session.sampleRate > 0 ? session.sampleRate : nil
+        if let out = session.currentRoute.outputs.first {
+            s.outputName = out.portName
+            s.outputPort = portLabel(for: out.portType)
+        }
+        // Measured bitrate: the loader's file average when it knows the
+        // total (total bytes / duration), else its rolling throughput,
+        // else the AVPlayer access log's observed bitrate.
+        var measured: Double?
+        if let vid, let total = SongCache.totalLength(videoId: vid), duration > 0 {
+            measured = Double(total) * 8 / duration / 1000
+        } else if let vid, let t = SongCache.throughputKbps(videoId: vid) {
+            measured = t
+        } else if let rate = player.currentItem?.accessLog()?.events.last?.observedBitrate {
+            measured = Double(rate) / 1000
+        }
+        s.measuredBitrateKbps = measured
+        if let claimed = s.claimedBitrateKbps, let m = measured, m < claimed {
+            s.downFromKbps = claimed
+        } else {
+            s.downFromKbps = nil
+        }
+        // DSP.
+        s.loudnessGainDb = currentLoudness?.targetDb ?? 0
+        s.crossfeedOn = AudioEffects.shared.settings.crossfeed
+        // Verdict.
+        s.verdict = verdictText(s)
+        // Play-start metric.
+        let ps = PlaybackDiag.playStartStats
+        let total = ps.ok + ps.fail
+        s.playStartSuccess = total > 0 ? String(format: "%d/%d (%.0f%%)", ps.ok, total, Double(ps.ok) / Double(total) * 100) : "—"
+        s.playStartAvgMs = ps.avgMs
+    }
+
+    private func codecName(for formatID: UInt32) -> String {
+        switch formatID {
+        case 0x61616320, 0x6D703461: return "AAC" // 'aac ' / 'mp4a'
+        case 0x616C6163: return "ALAC" // 'alac'
+        case 0x6C70636D: return "PCM" // 'lpcm'
+        case 0x4F707573: return "Opus" // 'Opus'
+        default:
+            let bytes = [UInt8((formatID >> 24) & 0xFF), UInt8((formatID >> 16) & 0xFF), UInt8((formatID >> 8) & 0xFF), UInt8(formatID & 0xFF)]
+            return String(bytes: bytes, encoding: .ascii) ?? "Unknown"
+        }
+    }
+
+    private func portLabel(for port: AVAudioSession.Port) -> String {
+        switch port {
+        case .builtInSpeaker: return "Speaker"
+        case .builtInReceiver: return "Receiver"
+        case .headphones: return "Headphones"
+        case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return "Bluetooth"
+        case .usbAudio: return "USB"
+        default: return port.rawValue
+        }
+    }
+
+    private func verdictText(_ s: SignalStats) -> String {
+        var alterations: [String] = []
+        if let src = s.claimedSampleRate, let render = s.measuredSampleRate, src != render {
+            alterations.append("Resampled \(SignalStats.formatRate(src)) → \(SignalStats.formatRate(render))")
+        }
+        if let render = s.measuredSampleRate, let hw = s.hardwareSampleRate, render != hw {
+            alterations.append("Resampled \(SignalStats.formatRate(render)) → \(SignalStats.formatRate(hw)) at output")
+        }
+        if s.loudnessGainDb != 0 {
+            alterations.append(String(format: "Loudness %+.1f dB", s.loudnessGainDb))
+        }
+        if s.crossfeedOn { alterations.append("Crossfeed on") }
+        if alterations.isEmpty {
+            if s.claimedSampleRate != nil, s.measuredSampleRate != nil, s.hardwareSampleRate != nil {
+                return "Bit-exact"
+            }
+            return "Waiting for measurements…"
+        }
+        return alterations.joined(separator: " · ")
+    }
 
     /// A persisted YouTube loudness figure per video id, so a track that
     /// plays without a fresh resolve (cached URL, local file) is still
@@ -1619,6 +1742,12 @@ final class Player {
         // one: its tap is already reading it.
         currentLoudness = nextLoudness
         nextLoudness = nil
+        // (56a) The incoming item just started: reset the play-start
+        // clock and the stats for the new track.
+        playStartAt = Date()
+        playStartRecorded = false
+        signalStats.reset()
+        sampleSignalStats()
         if let finished = current {
             API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
             reportCompletion(source: "natural_end")
@@ -2418,6 +2547,11 @@ final class Player {
         player.defaultRate = Float(playbackRate)
         player.volume = 1
         player.replaceCurrentItem(with: item)
+        // (56a) New track: reset the play-start clock and the stats.
+        playStartAt = Date()
+        playStartRecorded = false
+        signalStats.reset()
+        sampleSignalStats()
         // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
         // previous() set it and only advanceAfterEnd's repeat-one branch
         // cleared it (while also returning without replaying), so once
@@ -2941,6 +3075,13 @@ final class Player {
     /// which holds the position and retries in place until the
     /// audio is back.
     private func handleFailure(_ error: Error?) {
+        // (56a) Play-start metric: an item that failed before it ever
+        // played (position still ~0) counts as a failed play start,
+        // once per item.
+        if !playStartRecorded, position < 1 {
+            playStartRecorded = true
+            PlaybackDiag.recordPlayStartFail()
+        }
         // (du/152, Claude) Stop sending track-end failures to the
         // mid-song path. A failure within 1.5s of the item's OWN
         // duration is a finished track, not a stall: advance instead
@@ -3245,6 +3386,19 @@ final class Player {
                 if seconds.isFinite, self.isConfirmedPlaying {
                     let cap = self.duration > 0 ? self.duration : seconds
                     self.position = max(0, min(seconds, cap))
+                }
+                // (56a) Play-start metric + stats sampling: the first
+                // confirmed-playing moment for this item is the time to
+                // first audio. Stats re-sample every 5s while playing.
+                if self.isConfirmedPlaying, !self.playStartRecorded,
+                   let started = self.playStartAt {
+                    self.playStartRecorded = true
+                    PlaybackDiag.recordPlayStart(ms: Date().timeIntervalSince(started) * 1000)
+                }
+                if self.isConfirmedPlaying,
+                   Date().timeIntervalSince(self.signalStatsLastSample) >= 5 {
+                    self.signalStatsLastSample = Date()
+                    self.sampleSignalStats()
                 }
                 // A retry that worked: the song is really playing
                 // again past the stall point, so this track's stall
