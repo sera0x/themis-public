@@ -3687,7 +3687,7 @@ final class Player {
         // length, or a wrong-length upload wins and sticks (90 Pc Nugget:
         // a 3:21 copy won for a 16:44 song). Unknown length never stands
         // in for a known one.
-        let yt: [Track]
+        var yt: [Track]
         if let known = track.durationMs {
             let tol = max(7000, known / 20)
             let matched = ytRaw.filter { cand in
@@ -3712,7 +3712,7 @@ final class Player {
                 return !t.contains("live")
             }
         }
-        let yt = ytNoLive
+        yt = ytNoLive
         let vevo = yt.filter { $0.artist.localizedCaseInsensitiveContains("vevo") }
         let rest = yt.filter { !$0.artist.localizedCaseInsensitiveContains("vevo") }
         // If the primary video itself is a VEVO upload and it failed,
