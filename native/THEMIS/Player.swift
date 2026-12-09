@@ -3698,6 +3698,21 @@ final class Player {
         } else {
             yt = ytRaw
         }
+        // Live exclusion: a studio track must not fall back to a live
+        // recording (Moody Orange: the live version won because it is
+        // 1s off the studio length). Drop live-marked candidates unless
+        // the track itself is a live track.
+        let trackIsLive = track.title.localizedCaseInsensitiveContains("live")
+        let ytNoLive: [Track]
+        if trackIsLive {
+            ytNoLive = yt
+        } else {
+            ytNoLive = yt.filter { cand in
+                let t = cand.title.lowercased()
+                return !t.contains("live")
+            }
+        }
+        let yt = ytNoLive
         let vevo = yt.filter { $0.artist.localizedCaseInsensitiveContains("vevo") }
         let rest = yt.filter { !$0.artist.localizedCaseInsensitiveContains("vevo") }
         // If the primary video itself is a VEVO upload and it failed,

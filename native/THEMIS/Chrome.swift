@@ -179,7 +179,7 @@ struct GlassTopBar: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .liquidGlass(Capsule())
+        .barGlass(Capsule())
         .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
         .contentShape(Capsule())
         .onTapGesture {
@@ -191,7 +191,7 @@ struct GlassTopBar: View {
     private var avatar: some View {
         ZStack {
             Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
-            if let picture = session.me?.picture, let url = URL(string: picture), !picture.isEmpty {
+            if let picture = session.me?.picture, let url = API.mediaURL(picture), !picture.isEmpty {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
