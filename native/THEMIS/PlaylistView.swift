@@ -230,6 +230,26 @@ struct PlaylistView: View {
                 .opacity(tracks.isEmpty || connectivity.isOffline ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
 
+                // A link to this playlist on the web player, handed to the
+                // system share sheet. Not on Liked Songs: that is private.
+                if !isLiked {
+                    Button {
+                        ShareCenter.shared.sharePlaylist(
+                            id: playlistId,
+                            name: name.isEmpty ? fallbackName : name)
+                    } label: {
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi)
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Share this playlist")
+                }
+
                 // Liking a playlist likes every song in it, so they all
                 // land in Liked Songs. Not shown on Liked Songs itself.
                 if !isLiked {

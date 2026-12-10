@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import UIKit
 
 /// One place for what the floating top bar shows, so the tabs and the bar
 /// never disagree about the current tab or the search text.
@@ -111,7 +112,15 @@ struct GlassTopBar: View {
                 Spacer(minLength: 0)
             }
 
-            if nav.tab == .search && searchFocused {
+            // Cancel has to exist while the SEARCH is in use, not only while
+            // the field holds focus. Scrolling the results drops the keyboard
+            // (SearchView's interactive dismissal), focus goes false, and the
+            // old `if searchFocused` deleted this button the moment the
+            // finger was on its way to it -- the touch then fell through to
+            // the page underneath, which is exactly "Cancel doesn't tap".
+            // It now stays while there is a query to cancel, and it owns a
+            // full 44pt target instead of the bare 15pt glyph it used to be.
+            if nav.tab == .search && (searchFocused || !nav.query.isEmpty) {
                 Button {
                     nav.query = ""
                     searchFocused = false
@@ -120,6 +129,9 @@ struct GlassTopBar: View {
                     Text("Cancel")
                         .font(.system(size: 15))
                         .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Cancel search")
@@ -189,27 +201,50 @@ struct GlassTopBar: View {
     }
 
     private var avatar: some View {
-        ZStack {
-            Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
-            if let picture = session.me?.picture, let url = API.mediaURL(picture), !picture.isEmpty {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    initial
-                }
-            } else {
-                initial
-            }
-        }
-        .frame(width: 34, height: 34)
-        .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 1))
+        AvatarCircle(picture: session.me?.picture,
+                     initial: String((session.me?.displayName ?? "?").prefix(1)).uppercased())
     }
 
     private var initial: some View {
         Text(String((session.me?.displayName ?? "?").prefix(1)).uppercased())
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(Theme.text)
+    }
+}
+
+/// The profile picture, cached on the device. AsyncImage is why the avatar
+/// came and went: it has no cache, so every rebuild of the top bar started a
+/// fresh download and painted the initial inside the circle until the bytes
+/// landed -- a slow or failed request left the initial there, and a hidden,
+/// re-shown or tab-switched bar started the dance again. ImageStore is the
+/// app's own memory+disk cache, and a failed refresh now leaves the last good
+/// picture in place instead of blanking it.
+private struct AvatarCircle: View {
+    let picture: String?
+    let initial: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color(red: 0x23 / 255, green: 0x23 / 255, blue: 0x26 / 255))
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Text(initial)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.text)
+            }
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 1))
+        .task(id: picture) {
+            guard let picture, !picture.isEmpty, let url = API.mediaURL(picture) else { return }
+            if let cached = ImageStore.shared.cachedImage(for: url) { image = cached }
+            if let loaded = await ImageStore.shared.image(for: url) { image = loaded }
+        }
     }
 }
 

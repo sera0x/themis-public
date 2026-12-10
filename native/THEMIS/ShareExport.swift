@@ -4,6 +4,30 @@ import CoreImage
 import Photos
 import MessageUI
 
+/// The links a share carries. The web player opens ?track=<track id> and
+/// ?playlist=<playlist id> (app.js `sharedItemDeepLink`), and the taste link
+/// comes from the server. One place, so the domain lives in API.base alone.
+enum ShareLinks {
+    /// A song's own page on the web player. The id it needs is the server's
+    /// track id (a UUID); a live YouTube hit the server never stored has no
+    /// such id, so that case keeps the YouTube Music search it always had.
+    static func track(_ track: Track) -> URL? {
+        let id = track.id
+        if id.count == 36, id.filter({ $0 == "-" }).count == 4,
+           let url = URL(string: "\(API.base.absoluteString)/?track=\(id)") {
+            return url
+        }
+        let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return URL(string: "https://music.youtube.com/search?q=\(q)")
+    }
+
+    static func playlist(id: String) -> URL? {
+        guard !id.isEmpty,
+              let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return URL(string: "\(API.base.absoluteString)/?playlist=\(encoded)")
+    }
+}
+
 /// Share / export — the two designs the user picked from Claude's seven
 /// concepts (2026-11-30): Concept 3 "Ink Edition" for lyrics and Concept 7
 /// "Spine" for artwork. One language: a warm paper poster, a condensed
@@ -253,19 +277,28 @@ final class ShareCenter: ObservableObject {
         return vc
     }
 
-    /// Copy a link to the song (its YouTube page) to the clipboard.
-    /// A track with no video id used to do nothing at all (the guard
-    /// returned silently), so Copy felt broken half the time. Fall back
-    /// to a YouTube Music search for the song, and always confirm.
+    /// Copy a link to the song on THEMIS (the web player, opened at that
+    /// track). The YouTube page is not a THEMIS share: it hands the
+    /// receiver off to another app. A track with no shareable id falls
+    /// back to the YouTube Music search it always used, and always
+    /// confirms.
     func copyLink() {
-        guard let track = preview?.track else { return }
-        if let videoId = track.videoId {
-            UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
-        } else {
-            let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
-        }
+        guard let track = preview?.track, let link = ShareLinks.track(track) else { return }
+        UIPasteboard.general.string = link.absoluteString
         notice = "Link copied."
+    }
+
+    /// Share a playlist: the name as text plus its THEMIS link, through the
+    /// system sheet. Same shape as the track share, no new service.
+    func sharePlaylist(id: String, name: String) {
+        guard let vc = topViewController(), let link = ShareLinks.playlist(id: id) else { return }
+        let sheet = UIActivityViewController(
+            activityItems: [name, link],
+            applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = vc.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+        vc.present(sheet, animated: true)
     }
 
     /// The document controller must be held strongly while it is on
@@ -279,7 +312,11 @@ final class ShareCenter: ObservableObject {
     func shareToWhatsApp() {
         guard let image = preview?.image else { return }
         guard let vc = topViewController() else { return }
-        let sheet = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        // The card, plus the THEMIS link to the song: the receiver gets
+        // both the artwork and a link that opens the track.
+        var shareItems: [Any] = [image]
+        if let track = preview?.track, let link = ShareLinks.track(track) { shareItems.append(link) }
+        let sheet = UIActivityViewController(activityItems: shareItems, applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = vc.view
         sheet.popoverPresentationController?.sourceRect = CGRect(
             x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)

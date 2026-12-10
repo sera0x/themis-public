@@ -4,11 +4,11 @@
   "webDir": "www",
   "bundledWebRuntime": false,
   "server": {
-    "url": "https://162-35-186-116.sslip.io",
-    "hostname": "162-35-186-116.sslip.io",
+    "url": "https://themis.dkit.name.ng",
+    "hostname": "themis.dkit.name.ng",
     "androidScheme": "https",
     "iosScheme": "https",
-    "allowNavigation": ["162-35-186-116.sslip.io", "*.sslip.io", "*.googleusercontent.com", "*.googlevideo.com"]
+    "allowNavigation": ["themis.dkit.name.ng", "162-35-186-116.sslip.io", "*.sslip.io", "*.dkit.name.ng", "*.googleusercontent.com", "*.googlevideo.com"]
   },
   "android": {
     "allowMixedContent": false,

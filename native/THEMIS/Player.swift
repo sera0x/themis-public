@@ -3350,7 +3350,7 @@ final class Player {
         // video id to ask the server for.
         let art: String?
         if let vid = track.videoId, !vid.isEmpty {
-            art = "https://162-35-186-116.sslip.io/artwork?video_id=\(vid)&size=320"
+            art = "\(API.base.absoluteString)/artwork?video_id=\(vid)&size=320"
         } else {
             art = track.artURL(size: 320)?.absoluteString
         }
@@ -3362,7 +3362,7 @@ final class Player {
         // the app, where networking works.
         let embeddedArt = lastArtwork
         Task.detached(priority: .background) {
-            guard let url = URL(string: "https://162-35-186-116.sslip.io/nowplaying") else { return }
+            guard let url = URL(string: "\(API.base.absoluteString)/nowplaying") else { return }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

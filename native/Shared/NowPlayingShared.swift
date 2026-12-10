@@ -8,7 +8,7 @@ import UIKit
 /// The THEMIS server, shared by the app and the widget. The widget
 /// target cannot see API.swift, so the base URL lives here.
 enum ThemisServer {
-    static let baseURL = URL(string: "https://162-35-186-116.sslip.io")!
+    static let baseURL = URL(string: "https://themis.dkit.name.ng")!
 }
 
 /// The shared keychain channel between the app and the widget.

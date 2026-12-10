@@ -55,6 +55,7 @@ final class YouTubeAuth {
 
     private init() { load() }
 
+
     // MARK: - Keychain
 
     private struct Stored: Codable {
@@ -62,54 +63,70 @@ final class YouTubeAuth {
         let date: Date
     }
 
-    private func load() {
-        let query: [String: Any] = [
+    /// The access group can change when the app is re-signed -- the free cert
+    /// is reissued every 7 days, and an unsigned IPA gets resigned by whatever
+    /// tool installed it. An item pinned to the OLD group then fails to read
+    /// and to write with errSecMissingEntitlement, which is how a signed-in
+    /// YouTube account "went away" between launches while the app still said
+    /// connected. Every access tries the shared group first, then the app's
+    /// own default group, so the sign-in survives a re-sign.
+    private static func baseQuery(group: String?) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
         ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
-        cookies = stored.cookies
-        signedInDate = stored.date
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        return query
+    }
+
+    private static var groups: [String?] { [ThemisKeychain.accessGroup, nil] }
+
+    private func load() {
+        for group in Self.groups {
+            var query = Self.baseQuery(group: group)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                  let data = result as? Data,
+                  let stored = try? JSONDecoder().decode(Stored.self, from: data) else { continue }
+            cookies = stored.cookies
+            signedInDate = stored.date
+            return
+        }
     }
 
     func save(cookies: [String: String]) {
         self.cookies = cookies
         self.signedInDate = Date()
         guard let data = try? JSONEncoder().encode(Stored(cookies: cookies, date: signedInDate ?? Date())) else { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
-        ]
         let attrs: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        if SecItemUpdate(query as CFDictionary, attrs as CFDictionary) != errSecSuccess {
-            var add = query
-            add.merge(attrs) { _, new in new }
-            SecItemAdd(add as CFDictionary, nil)
+        for group in Self.groups {
+            let query = Self.baseQuery(group: group)
+            var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+            if status == errSecItemNotFound {
+                var add = query
+                add.merge(attrs) { _, new in new }
+                status = SecItemAdd(add as CFDictionary, nil)
+                // Raced with another write into this group: update it instead.
+                if status == errSecDuplicateItem {
+                    status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+                }
+            }
+            if status == errSecSuccess { return }
         }
     }
 
     func signOut() {
         cookies = [:]
         signedInDate = nil
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.account,
-            kSecAttrAccessGroup as String: ThemisKeychain.accessGroup,
-        ]
-        SecItemDelete(query as CFDictionary)
+        for group in Self.groups {
+            SecItemDelete(Self.baseQuery(group: group) as CFDictionary)
+        }
         // Drop the WebView's YouTube/Google cookies too, so a later
         // sign-in starts clean.
         let store = WKWebsiteDataStore.default()

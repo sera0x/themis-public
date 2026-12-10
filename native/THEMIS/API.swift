@@ -37,7 +37,10 @@ struct EmailVerifyResult: Decodable {
 final class API: @unchecked Sendable {
     static let shared = API()
 
-    static let base = URL(string: "https://162-35-186-116.sslip.io")!
+    /// The dkit domain, not the bare IP: the Google sign-in web flow and the
+    /// OAuth callback go through this host, and it is the same server (port
+    /// 8000 through the Cloudflare tunnel) as the sslip link.
+    static let base = URL(string: "https://themis.dkit.name.ng")!
 
     private let session: URLSession
 
