@@ -678,16 +678,20 @@ extension ShareCenter {
             cg.rotate(by: .pi / 2)
             (displayCaption as NSString).draw(at: CGPoint(x: -capW, y: 0), withAttributes: capAttrs)
             cg.restoreGState()
-            // Wordmark, vertical, bottom-left OVER the art -- the one
-            // run on this card that sits on the artwork, not on the flat
-            // spine. Hardcoded white on a light cover (Moody Orange's
-            // cream art) was unreadable, so sample the art behind the
-            // run and take whichever of black / white contrasts with
-            // it. The rotated run occupies x 37...65, y (S-54-wmW)...(S-54).
+            // (build 62) Wordmark, HORIZONTAL, bottom-left OVER the
+            // art -- the one run on this card that sits on the artwork,
+            // not on the flat spine. It used to run vertical up the left
+            // edge ("Themis text still vertical"). Hardcoded white on a
+            // light cover (Moody Orange's cream art) was unreadable, so
+            // sample the art behind the run and take whichever of black
+            // / white contrasts with it. The run occupies
+            // x 33...(33+wmW), y (S-54-wmH)...(S-54).
             let wm = "THEMIS" as NSString
             let wmFont = UIFont.systemFont(ofSize: 24, weight: .bold)
-            let wmW = wm.size(withAttributes: [.font: wmFont, .kern: 24 * 0.5]).width
-            let wmRegion = CGRect(x: 33, y: S - 54 - wmW - 8, width: 36, height: wmW + 16)
+            let wmSize = wm.size(withAttributes: [.font: wmFont, .kern: 24 * 0.5])
+            let wmW = wmSize.width
+            let wmH = wmSize.height
+            let wmRegion = CGRect(x: 33 - 8, y: S - 54 - wmH - 8, width: wmW + 16, height: wmH + 16)
             // No art: the dark placeholder underneath, so white reads.
             let wmLum = art.map { Self.sampledLuminance(of: $0, artRect: artRect,
                                                         drawRect: artDrawRect, region: wmRegion) } ?? 0.1
@@ -699,20 +703,15 @@ extension ShareCenter {
             ]
             // (1.17dn) Scrim behind the run, in the tone opposite
             // the sampled colour, so the run reads even if the
-            // sampled patch was the wrong part of the art. The run
-            // occupies x 37...65, y (S-54-wmW)...(S-54).
+            // sampled patch was the wrong part of the art.
             let wmScrim = wmColor == .white
                 ? UIColor.black.withAlphaComponent(0.5)
                 : UIColor.white.withAlphaComponent(0.55)
             cg.saveGState()
             cg.setFillColor(wmScrim.cgColor)
-            cg.fill(CGRect(x: 33, y: S - 54 - wmW - 10, width: 36, height: wmW + 20))
+            cg.fill(CGRect(x: 33 - 8, y: S - 54 - wmH - 8, width: wmW + 16, height: wmH + 16))
             cg.restoreGState()
-            cg.saveGState()
-            cg.translateBy(x: 65, y: S - 54)
-            cg.rotate(by: .pi / 2)
-            wm.draw(at: CGPoint(x: -wmW, y: 0), withAttributes: wmAttrs)
-            cg.restoreGState()
+            wm.draw(at: CGPoint(x: 33, y: S - 54 - wmH), withAttributes: wmAttrs)
         }
     }
 

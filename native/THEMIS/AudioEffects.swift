@@ -79,12 +79,14 @@ final class AudioEffects {
         }
 
         func process(_ ablPtr: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
-            // (du/151) Live settings: refresh the snapshot from the shared
-            // settings every buffer, so the crossfeed toggle moves the
-            // sound mid-song instead of waiting for the next track. A
-            // struct copy, no allocation, safe on the real-time thread
-            // (the didSet only fires on write).
-            settings = AudioEffects.shared.settings
+            // (build 62, E snapshot test) Use ONLY the creation-time
+            // snapshot in `settings`. Re-reading AudioEffects.shared
+            // .settings every buffer crosses threads on the real-time
+            // audio thread, and its writer (didSet) does a
+            // UserDefaults.set (lock/disk). When the writer wins the
+            // render thread blocks and currentTime freezes at 0:00.
+            // The crossfeed toggle therefore takes effect on the NEXT
+            // track, not mid-song (as AudioTap.swift documents).
             guard channels >= 1, frames > 0 else { return }
             let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
             guard abl.count >= 1 else { return }

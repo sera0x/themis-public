@@ -496,6 +496,15 @@ final class Player {
             UserDefaults.standard.removeObject(forKey: "themis.winningUploads")
             UserDefaults.standard.set(true, forKey: "themis.winningUploadsClearedV1")
         }
+        // (build 62) V2 clear: wrong-length winners could re-win AFTER
+        // the V1 clear (the server duplicates path had no duration gate,
+        // so a 3:21 copy re-won for the 16:44 Nugget). The server gate
+        // stops it winning again; clearing once drops any wrong entry
+        // already remembered.
+        if !UserDefaults.standard.bool(forKey: "themis.winningUploadsClearedV2") {
+            UserDefaults.standard.removeObject(forKey: "themis.winningUploads")
+            UserDefaults.standard.set(true, forKey: "themis.winningUploadsClearedV2")
+        }
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
