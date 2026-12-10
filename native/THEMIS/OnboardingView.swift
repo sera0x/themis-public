@@ -39,6 +39,10 @@ struct OnboardingView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var youTubeAuth = YouTubeAuth.shared
     @State private var showYouTubeLogin = false
+    /// (FIX 8) The sign-in popup shown when the listener starts without
+    /// YouTube, and whether onboarding continues once the web sheet goes.
+    @State private var showYouTubePrompt = false
+    @State private var finishAfterYouTubeLogin = false
 
     /// The user's own rule: at least 2, at most 5 (they said 2–3; the
     /// picker requires 2 and allows up to 5).
@@ -164,12 +168,9 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(PlainHit())
                 .padding(.bottom, 12)
-                .sheet(isPresented: $showYouTubeLogin) {
-                    YouTubeLoginView()
-                }
             }
 
-            Button(action: { Task { await finish() } }) {
+            Button(action: startListening) {
                 ZStack {
                     Capsule()
                         .fill(Theme.accent)
@@ -192,6 +193,39 @@ struct OnboardingView: View {
         .screenBackground()
         .task { await loadArtists() }
         .onChange(of: query) { _, newValue in runSearch(query: newValue) }
+        // (FIX 8) The same sign-in popup the player shows, here when the
+        // picks are done: signing in makes music play more reliably, and
+        // "Not now" still starts the app. It appears even when the
+        // inline step above was skipped.
+        .alert("Sign in with YouTube?", isPresented: $showYouTubePrompt) {
+            Button("Sign in with YouTube") {
+                finishAfterYouTubeLogin = true
+                // The alert has to finish dismissing before the sheet
+                // can present on the same frame.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    showYouTubeLogin = true
+                }
+            }
+            Button("Not now", role: .cancel) { Task { await finish() } }
+        } message: {
+            Text("Signed-in YouTube plays more songs reliably — fewer tracks fail to start.")
+        }
+        .sheet(isPresented: $showYouTubeLogin, onDismiss: {
+            guard finishAfterYouTubeLogin else { return }
+            finishAfterYouTubeLogin = false
+            Task { await finish() }
+        }) { YouTubeLoginView() }
+    }
+
+    /// "Start listening": signed out of YouTube, the popup comes first
+    /// (FIX 8); signed in, onboarding just finishes.
+    private func startListening() {
+        guard !youTubeAuth.isSignedIn else {
+            Task { await finish() }
+            return
+        }
+        showYouTubePrompt = true
     }
 
     // MARK: - Search

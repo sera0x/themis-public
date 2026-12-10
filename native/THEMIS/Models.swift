@@ -86,6 +86,16 @@ struct Track: Identifiable, Codable, Hashable {
         return list
     }
 
+    /// (FIX 7) A copy with the length replaced. The row a track is
+    /// played from can be a cached copy (saved queue, Home shelves,
+    /// Library payload) whose duration the server has since corrected;
+    /// the player adopts the server value and rewrites its queue row.
+    func replacingDuration(_ ms: Int?) -> Track {
+        Track(id: id, videoId: videoId, title: title, artist: artist,
+              album: album, durationMs: ms, thumbnail: thumbnail,
+              thumbnailHD: thumbnailHD, reason: reason)
+    }
+
     var isPlayable: Bool { !(videoId ?? "").isEmpty }
 }
 
@@ -262,16 +272,25 @@ struct PlaylistSummary: Identifiable, Codable, Hashable {
 /// sent plain strings. Accept both, so a follow can never break the library.
 struct FollowSummary: Codable, Hashable {
     let name: String
-    init(name: String) { self.name = name }
+    /// (FIX 9) The artist's picture: the server sends the artwork of the
+    /// artist's most popular catalogue track, "" when it has none. The
+    /// Library Artists tab shows the letter circle in that case.
+    let image: String
+    init(name: String, image: String = "") {
+        self.name = name
+        self.image = image
+    }
     init(from decoder: Decoder) throws {
         if let c = try? decoder.singleValueContainer(), let s = try? c.decode(String.self) {
             name = s
+            image = ""
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        image = (try c.decodeIfPresent(String.self, forKey: .image)) ?? ""
     }
-    enum CodingKeys: String, CodingKey { case name }
+    enum CodingKeys: String, CodingKey { case name, image }
 }
 
 struct LibraryPayload: Codable {

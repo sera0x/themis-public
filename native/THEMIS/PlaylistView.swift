@@ -157,7 +157,12 @@ struct PlaylistView: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 HStack(spacing: 7) {
-                    Text("\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
+                    // (FIX 2 update) While the list is still loading there
+                    // is no count to show: "0 songs" read as an empty
+                    // Liked Songs instead of a page that was still coming.
+                    Text(loading && tracks.isEmpty
+                         ? "Loading songs…"
+                         : "\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                     if collabCode != nil {

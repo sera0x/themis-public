@@ -30,7 +30,11 @@ struct NowPlayingView: View {
     @State private var actions = ActionCenter.shared
     @State private var art = AnimatedArt.shared
     @State private var youTubeAuth = YouTubeAuth.shared
-    @State private var showYouTubeSettings = false
+    @State private var showYouTubeLogin = false
+    @State private var showYouTubePrompt = false
+    /// The failure episode already prompted: the alert appears once per
+    /// failure, not on every retry (FIX 8).
+    @State private var promptedEpisode = 0
     /// The track's real animated cover (nil when Apple has none).
     /// Hoisted here so the full-screen background and the small
     /// square share one fetch -- the square no longer fetches itself.
@@ -55,7 +59,6 @@ struct NowPlayingView: View {
     /// the user to dig into Settings -> Animated artwork.
     private var motionBlocker: String? {
         guard motionCover != nil else { return nil }
-        if !art.enabled { return "Moving covers is off — tap the camera badge on the art to turn it back on." }
         if let reason = player.motionGate.reason {
             return reason + " — motion stays off while it is on." + (player.motionGate.dataSaver ? " Turn it off to see the animation." : "")
         }
@@ -267,7 +270,12 @@ struct NowPlayingView: View {
         .onAppear {
             if player.presentLyrics { showLyrics = true; player.presentLyrics = false }
             if player.presentQueue { showQueue = true; player.presentQueue = false }
+            maybeShowYouTubePrompt()
         }
+        // (FIX 8) A track failed while the listener was signed out of
+        // YouTube: the sign-in is a modal here, not the old 12pt link
+        // under the times that was easy to miss.
+        .onChange(of: player.youTubePromptEpisode) { _, _ in maybeShowYouTubePrompt() }
         .task { await library.refresh() }
         .task(id: track?.id) {
             // Fetch the cover even when animation is off: the toggle
@@ -283,6 +291,22 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
+        .alert("Sign in with YouTube?", isPresented: $showYouTubePrompt) {
+            Button("Sign in with YouTube") { showYouTubeLogin = true }
+            Button("Not now", role: .cancel) { }
+        } message: {
+            Text("Signed-in YouTube plays more songs reliably — fewer tracks fail to start.")
+        }
+        .sheet(isPresented: $showYouTubeLogin) { YouTubeLoginView() }
+    }
+
+    /// (FIX 8) Surface the sign-in once for the failure episode that
+    /// raised it; "Not now" is the whole dismissal, no storage needed.
+    private func maybeShowYouTubePrompt() {
+        guard player.youTubePromptEpisode > promptedEpisode,
+              !youTubeAuth.isSignedIn else { return }
+        promptedEpisode = player.youTubePromptEpisode
+        showYouTubePrompt = true
     }
 
     /// Playback speed as explicit full-width Buttons in a sheet, not a
@@ -490,23 +514,6 @@ struct NowPlayingView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Color.white.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .center)
-            }
-            // (1.17ds) The track could not play at all: offer the
-            // YouTube sign-in. Only when signed out, and only while
-            // the suggestion stands (it clears the moment a track plays).
-            if player.youTubeSignInSuggested && !youTubeAuth.isSignedIn {
-                Button { showYouTubeSettings = true } label: {
-                    Text("Music not playing? Sign in with YouTube for a better experience")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.9))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .sheet(isPresented: $showYouTubeSettings) {
-                    SettingsView()
-                }
             }
         }
     }

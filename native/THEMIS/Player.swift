@@ -233,6 +233,38 @@ final class Player {
         if let learned = learnedDuration(for: vid) { return Int(learned * 1000) }
         return nil
     }
+
+    /// (FIX 7) Adopt the server's length for a track that started from a
+    /// cached row. One GET per track start (no cache is cleared, so
+    /// Library stays fast); the queue row is rewritten so the corrected
+    /// value is also what saveLastPlayed keeps on disk.
+    private func refreshDurationFromServer(for track: Track) {
+        let trackId = track.id
+        Task { @MainActor [weak self] in
+            guard let fresh = try? await API.shared.track(id: trackId),
+                  let ms = fresh.durationMs, ms > 5000 else { return }
+            guard let self, self.current?.id == trackId,
+                  self.current?.durationMs != ms else { return }
+            if self.queue.indices.contains(self.index), self.queue[self.index].id == trackId {
+                self.queue[self.index] = self.queue[self.index].replacingDuration(ms)
+            }
+            // A length "learned" from the wrong upload would otherwise
+            // keep winning over the server's value on the next play.
+            if let vid = track.videoId, self.learnedDuration(for: vid) != nil {
+                var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
+                dict.removeValue(forKey: vid)
+                UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
+            }
+            let seconds = Double(ms) / 1000
+            // Move the clock only while the playhead is still inside the
+            // corrected length: a server value shorter than what already
+            // played is wrong for this audio, and clamping to it would
+            // end the song early.
+            guard self.position <= seconds else { return }
+            self.catalogueDuration = seconds
+            self.duration = seconds
+        }
+    }
     var muted: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.muted") }
         set { UserDefaults.standard.set(newValue, forKey: "themis.muted") }
@@ -455,6 +487,10 @@ final class Player {
     /// the full player shows a "sign in with YouTube" prompt. Cleared
     /// the moment a new item is installed.
     var youTubeSignInSuggested = false
+    /// Bumped when a failure raises the suggestion, so the full player
+    /// shows the prompt once per failure episode instead of on every
+    /// retry (FIX 8).
+    var youTubePromptEpisode = 0
     var position: Double = 0
     var duration: Double = 0
     /// Catalogue length (track.durationMs). The file/stream can be longer than the song
@@ -1510,6 +1546,9 @@ final class Player {
             catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
         }
         duration = catalogueDuration
+        // (FIX 7) Same rule as loadCurrent: the prefetched row may hold a
+        // length the server has corrected.
+        refreshDurationFromServer(for: nextTrack)
         // (du/151) The incoming has been playing since the fade began,
         // so its playhead is ~fade seconds in. Resetting position to 0
         // made the bar say 0:00 while the song was already seconds in
@@ -1680,6 +1719,13 @@ final class Player {
             duration = keepDuration
             catalogueDuration = keepCatalogueDuration
         }
+        // (FIX 7) The row this play came from may be a cached copy (the
+        // saved queue, the Home shelves, a Library payload) carrying a
+        // length the server has since corrected: "90 Pc Nugget" still
+        // read 3:21 and capped the song there while the audio was 16:44.
+        // Re-read just this track's metadata and let the server win --
+        // cached rows are not refetched wholesale, so Library stays fast.
+        refreshDurationFromServer(for: track)
         loudnessFactor = 1
         fadeTask?.cancel(); fadeTask = nil
         player.volume = 1
@@ -1954,12 +2000,12 @@ final class Player {
                 flag.installed = true
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-            } else if proxy == nil, !YouTubeAuth.shared.isSignedIn {
+            } else if proxy == nil {
                 // Nothing can play at all (no direct URL, no proxy):
                 // suggest the YouTube sign-in. Only when signed out --
                 // a signed-in account that still fails gets the proxy
                 // path, not a prompt.
-                self.youTubeSignInSuggested = true
+                self.suggestYouTubeSignIn()
             }
         }
     }
@@ -1987,8 +2033,25 @@ final class Player {
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
             PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
-            if let proxy { self.setCurrentItem(url: proxy, track: track, autoplay: autoplay) }
+            if let proxy {
+                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+            } else {
+                // (FIX 8) The direct URL failed and there is nothing to
+                // fall back to: the track could not play.
+                self.suggestYouTubeSignIn()
+            }
         }
+    }
+
+    /// (FIX 8) A track could not play and the listener is signed out of
+    /// YouTube: raise the sign-in prompt. One episode per failure --
+    /// retrying the same dead track does not prompt again, and a track
+    /// that plays clears the flag in setCurrentItem, so the next failure
+    /// is a new episode.
+    private func suggestYouTubeSignIn() {
+        guard !YouTubeAuth.shared.isSignedIn, !youTubeSignInSuggested else { return }
+        youTubeSignInSuggested = true
+        youTubePromptEpisode += 1
     }
 
     /// Warm the next track on the idle player at track start
@@ -2847,6 +2910,9 @@ final class Player {
     /// The old fail-fast skip, extracted from handleFailure so the
     /// alternate-upload attempt can run first (Day 1 build 2).
     private func failFastSkip(failedId: String, error: Error?) {
+        // (FIX 8) A skip past a track that could not play is a failure
+        // the listener can act on: offer the YouTube sign-in.
+        suggestYouTubeSignIn()
         // (1.17de) Move on to the next track instead of sitting silent
         // on this one -- a dead track never starts on its own, and the
         // old "stop on the same song" left the user staring at a silent
@@ -2931,6 +2997,9 @@ final class Player {
         // the same stall would queue attempt after attempt.
         guard !midSongBackoffPending else { return }
         if midSongRetryCount >= midSongMaxRetries {
+            // (FIX 8) The stream is dead and out of retries: offer the
+            // YouTube sign-in while the listener is signed out.
+            suggestYouTubeSignIn()
             midSongRetrying = false
             isPlaying = false
             isLoading = false

@@ -352,6 +352,13 @@ final class API: @unchecked Sendable {
         return payload.items
     }
 
+    /// One track's current metadata (FIX 7). The player re-reads it when
+    /// a track starts, so a length the server has corrected beats the
+    /// copy cached on the device instead of being capped by it.
+    func track(id: String) async throws -> Track {
+        try await get("tracks/\(id)")
+    }
+
     /// The heart: adds when absent, removes when present. Returns the new state.
     func toggleLike(_ track: Track) async throws -> Bool {
         // The server answers {"liked": true|false, "count": …}.

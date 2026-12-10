@@ -464,14 +464,7 @@ struct LibraryView: View {
                         ArtistView(name: follow.name)
                     } label: {
                         HStack(spacing: 12) {
-                            Circle()
-                                .fill(Theme.surfaceHi)
-                                .frame(width: 42, height: 42)
-                                .overlay(
-                                    Text(String(follow.name.prefix(1)).uppercased())
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(Theme.text)
-                                )
+                            FollowAvatar(name: follow.name, image: follow.image)
                             Text(follow.name)
                                 .font(.system(size: 15))
                                 .foregroundStyle(Theme.text)
@@ -510,6 +503,40 @@ struct LibraryView: View {
             self.error = error.localizedDescription
         }
         loading = false
+    }
+}
+
+/// (FIX 9) The Artists row picture: the artist's thumbnail when the
+/// server sent one, else the letter circle the tab always had.
+private struct FollowAvatar: View {
+    let name: String
+    let image: String
+
+    var body: some View {
+        if let url = URL(string: image), !image.isEmpty {
+            AsyncImage(url: url) { phase in
+                if let picture = phase.image {
+                    picture.resizable().scaledToFill()
+                } else {
+                    letter
+                }
+            }
+            .frame(width: 42, height: 42)
+            .clipShape(Circle())
+        } else {
+            letter
+        }
+    }
+
+    private var letter: some View {
+        Circle()
+            .fill(Theme.surfaceHi)
+            .frame(width: 42, height: 42)
+            .overlay(
+                Text(String(name.prefix(1)).uppercased())
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            )
     }
 }
 
