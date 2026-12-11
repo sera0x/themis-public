@@ -119,7 +119,6 @@ workflows:
 workflows:
   android-native:
     name: Android native APK
-    instance_type: linux_x2
     max_build_duration: 90
     environment:
       java: 17
