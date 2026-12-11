@@ -1,0 +1,419 @@
+package app.themis.player
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+const val BASE = "https://themis.dkit.name.ng"
+
+class ApiException(val code: Int, message: String) : Exception(message)
+
+/** One playable catalogue row. Mirrors the iOS Track model: every field
+ *  except title/artist may be missing on an imported upload. */
+data class Track(
+    val id: String,
+    val videoId: String?,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val thumbnail: String? = null,
+    val thumbnailHd: String? = null,
+    val reason: String? = null,
+) {
+    val playable get() = !videoId.isNullOrBlank()
+    fun art(size: Int = 480): String? {
+        val vid = videoId
+        if (!vid.isNullOrBlank()) {
+            return if (size >= 640) "https://i.ytimg.com/vi/$vid/maxresdefault.jpg"
+            else "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        }
+        return thumbnailHd ?: thumbnail
+    }
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id); put("video_id", videoId ?: JSONObject.NULL)
+        put("title", title); put("artist", artist)
+        put("album", album ?: JSONObject.NULL)
+        put("duration_ms", durationMs ?: JSONObject.NULL)
+        put("thumbnail", thumbnail ?: JSONObject.NULL)
+        put("thumbnail_hd", thumbnailHd ?: JSONObject.NULL)
+    }
+    companion object {
+        fun from(o: JSONObject): Track {
+            val vid = o.optString("video_id").ifBlank { null }
+            return Track(
+                id = o.optString("id").ifBlank { vid ?: o.optString("title") },
+                videoId = vid,
+                title = o.optString("title").ifBlank { "Unknown" },
+                artist = o.optString("artist").ifBlank { o.optString("artist_name") }
+                    .ifBlank { "Unknown Artist" },
+                album = o.optString("album").ifBlank { null },
+                durationMs = if (o.has("duration_ms") && !o.isNull("duration_ms"))
+                    o.optLong("duration_ms").takeIf { it > 0 } else null,
+                thumbnail = o.optString("thumbnail").ifBlank { null },
+                thumbnailHd = o.optString("thumbnail_hd").ifBlank { null },
+                reason = o.optString("reason").ifBlank { null },
+            )
+        }
+    }
+}
+
+fun JSONArray?.tracks(): List<Track> {
+    if (this == null) return emptyList()
+    val out = ArrayList<Track>(length())
+    for (i in 0 until length()) optJSONObject(i)?.let { out += Track.from(it) }
+    return out.filter { it.playable }
+}
+
+data class Shelf(
+    val id: String, val title: String, val subtitle: String?,
+    val kind: String?, val artist: String?,
+    val items: List<Track>, val artists: List<Pair<String, String?>>,
+)
+
+data class PlaylistSummary(
+    val id: String, val name: String, val count: Int,
+    val cover: String?, val collab: Boolean, val owner: Boolean,
+) {
+    companion object {
+        fun from(o: JSONObject) = PlaylistSummary(
+            id = o.optString("id"), name = o.optString("name").ifBlank { "Playlist" },
+            count = o.optInt("count"), cover = Api.mediaUrl(o.optString("cover").ifBlank { null }),
+            collab = o.optBoolean("collab"), owner = o.optBoolean("owner", true),
+        )
+    }
+}
+
+fun JSONArray?.playlists(): List<PlaylistSummary> {
+    if (this == null) return emptyList()
+    val out = ArrayList<PlaylistSummary>(length())
+    for (i in 0 until length()) optJSONObject(i)?.let { out += PlaylistSummary.from(it) }
+    return out
+}
+
+/** Cookie jar persisted in SharedPreferences so the session survives
+ *  process death and reboot. This is THE client: API calls and
+ *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
+ *  cookie reaches /audio. */
+class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
+    private val cookies = mutableListOf<Cookie>()
+
+    init { load() }
+
+    @Synchronized
+    private fun load() {
+        cookies.clear()
+        val raw = prefs.getString("cookies", null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val b = Cookie.Builder()
+                    .name(o.getString("name")).value(o.getString("value"))
+                    .path(o.optString("path", "/"))
+                    .expiresAt(o.optLong("expires", Long.MAX_VALUE))
+                if (o.optBoolean("hostOnly")) b.hostOnlyDomain(o.getString("domain"))
+                else b.domain(o.getString("domain"))
+                if (o.optBoolean("secure")) b.secure()
+                if (o.optBoolean("httpOnly")) b.httpOnly()
+                val c = b.build()
+                if (c.expiresAt > System.currentTimeMillis()) cookies += c
+            }
+        }
+    }
+
+    @Synchronized
+    private fun persist() {
+        val arr = JSONArray()
+        for (c in cookies) {
+            arr.put(JSONObject().apply {
+                put("name", c.name); put("value", c.value); put("domain", c.domain)
+                put("path", c.path); put("expires", c.expiresAt)
+                put("secure", c.secure); put("httpOnly", c.httpOnly)
+                put("hostOnly", c.hostOnly)
+            })
+        }
+        prefs.edit().putString("cookies", arr.toString()).apply()
+    }
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, newCookies: List<Cookie>) {
+        for (c in newCookies) {
+            cookies.removeAll { it.name == c.name && it.domain == c.domain && it.path == c.path }
+            if (c.expiresAt > System.currentTimeMillis()) cookies += c
+        }
+        persist()
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val live = cookies.filter { it.expiresAt > now }
+        if (live.size != cookies.size) { cookies.clear(); cookies += live; persist() }
+        return live.filter { it.matches(url) }
+    }
+
+    @Synchronized
+    fun sessionToken(): String? =
+        cookies.firstOrNull { it.name == "themis_session" && it.value.isNotBlank() }
+            ?.value?.trim('"')
+
+    @Synchronized
+    fun adoptToken(token: String) {
+        cookies.removeAll { it.name == "themis_session" }
+        cookies += Cookie.Builder()
+            .name("themis_session").value(token.trim('"'))
+            .hostOnlyDomain("themis.dkit.name.ng").path("/")
+            .expiresAt(System.currentTimeMillis() + 30L * 24 * 3600 * 1000)
+            .secure().httpOnly().build()
+        persist()
+    }
+
+    @Synchronized
+    fun clear() { cookies.clear(); persist() }
+}
+
+object Api {
+    private lateinit var jar: PersistentCookieJar
+    lateinit var prefs: SharedPreferences
+        private set
+    lateinit var client: OkHttpClient
+        private set
+
+    /** Flips true on any 401 so the UI can route back to login. */
+    val sessionExpired = MutableStateFlow(false)
+
+    var quality: String
+        get() = prefs.getString("quality", "high") ?: "high"
+        set(v) { prefs.edit().putString("quality", v).apply() }
+
+    var animatedArt: Boolean
+        get() = prefs.getBoolean("animatedArt", true)
+        set(v) { prefs.edit().putBoolean("animatedArt", v).apply() }
+
+    fun init(context: Context) {
+        if (::client.isInitialized) return
+        prefs = context.getSharedPreferences("themis", Context.MODE_PRIVATE)
+        jar = PersistentCookieJar(context.getSharedPreferences("themis_cookies", Context.MODE_PRIVATE))
+        client = OkHttpClient.Builder()
+            .cookieJar(jar)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    fun hasSession() = jar.sessionToken() != null
+    fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false }
+    fun clearSession() { jar.clear() }
+    fun onUnauthorized() { sessionExpired.value = true }
+
+    fun mediaUrl(path: String?): String? {
+        if (path.isNullOrBlank() || path.startsWith("preset:")) return null
+        return if (path.startsWith("http://") || path.startsWith("https://")) path
+        else BASE + if (path.startsWith("/")) path else "/$path"
+    }
+
+    /** What ExoPlayer loads. kind=m4a (AAC) like iOS; the session token
+     *  rides as ?t= AND the cookie jar sends the cookie — either alone
+     *  authenticates, both together survive a jar/domain hiccup. */
+    fun audioUrl(videoId: String): String {
+        val t = jar.sessionToken()
+        val sb = StringBuilder("$BASE/audio?video_id=${enc(videoId)}&kind=m4a&quality=$quality")
+        if (t != null) sb.append("&t=").append(enc(t))
+        return sb.toString()
+    }
+
+    fun motionArtUrl(track: Track): String =
+        "$BASE/motion-art.mp4?artist=${enc(track.artist)}&album=${enc(track.album ?: "")}&title=${enc(track.title)}"
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun url(path: String, query: Map<String, String> = emptyMap()): String {
+        if (query.isEmpty()) return "$BASE/$path"
+        return "$BASE/$path?" + query.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+    }
+
+    private fun parse(resp: Response, path: String): JSONObject {
+        val text = resp.body?.string() ?: ""
+        if (!resp.isSuccessful) {
+            val detail = runCatching { JSONObject(text).optString("detail") }.getOrNull()
+            if (resp.code == 401 && !path.startsWith("auth/")) sessionExpired.value = true
+            throw ApiException(resp.code, detail?.ifBlank { null } ?: "Server returned ${resp.code}")
+        }
+        if (text.isBlank()) return JSONObject()
+        return runCatching { JSONObject(text) }.getOrElse {
+            // A few endpoints answer a bare array; wrap it.
+            runCatching { JSONObject().put("items", JSONArray(text)) }
+                .getOrElse { throw ApiException(resp.code, "Bad payload from $path") }
+        }
+    }
+
+    suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url(path, query))
+                .header("Accept", "application/json").build()
+            client.newCall(req).execute().use { parse(it, path) }
+        }
+
+    suspend fun post(path: String, body: JSONObject = JSONObject()): JSONObject =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url(path))
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            client.newCall(req).execute().use { parse(it, path) }
+        }
+
+    suspend fun patch(path: String, body: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url(path))
+                .header("Accept", "application/json")
+                .patch(body.toString().toRequestBody("application/json".toMediaType())).build()
+            client.newCall(req).execute().use { parse(it, path) }
+        }
+
+    /** Legacy username/password form (POST /login). Sets the session
+     *  cookie on a 303; do not follow the redirect, the jar keeps it. */
+    suspend fun legacyLogin(username: String, password: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val noFollow = client.newBuilder()
+                .followRedirects(false).followSslRedirects(false).build()
+            val form = FormBody.Builder()
+                .add("username", username).add("password", password).build()
+            val req = Request.Builder().url("$BASE/login").post(form).build()
+            noFollow.newCall(req).execute().use { resp ->
+                resp.code in 300..399 && hasSession()
+            }
+        }
+
+    /** Resolve-only warm for the next track (iOS prepare()). Fire and forget. */
+    fun prepare(videoId: String) {
+        val req = Request.Builder()
+            .url("$BASE/audio/prepare?video_id=${enc(videoId)}&kind=m4a").build()
+        client.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) { response.close() }
+        })
+    }
+
+    fun event(track: Track, type: String, msPlayed: Long) {
+        val vid = track.videoId ?: return
+        val body = JSONObject().apply {
+            put("track_id", track.id); put("video_id", vid)
+            put("event_type", type); put("ms_played", msPlayed)
+            put("title", track.title); put("artist", track.artist)
+            put("duration_ms", track.durationMs ?: 0)
+        }
+        val req = Request.Builder().url("$BASE/events")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) { response.close() }
+        })
+    }
+
+    // ---- Typed calls used across the UI ----
+
+    suspend fun me(): JSONObject = get("me")
+
+    suspend fun home(userId: String): List<Shelf> {
+        val o = get("personal/home", mapOf("user_id" to userId, "k" to "20"))
+        return parseShelves(o.optJSONArray("shelves"))
+    }
+
+    suspend fun homeMore(userId: String, offset: Int): Pair<List<Shelf>, Boolean> {
+        val o = get("personal/home/more",
+            mapOf("user_id" to userId, "offset" to offset.toString(), "k" to "3"))
+        return parseShelves(o.optJSONArray("shelves")) to o.optBoolean("has_more")
+    }
+
+    private fun parseShelves(arr: JSONArray?): List<Shelf> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<Shelf>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val artists = mutableListOf<Pair<String, String?>>()
+            o.optJSONArray("artists")?.let { a ->
+                for (j in 0 until a.length()) {
+                    val ao = a.optJSONObject(j) ?: continue
+                    val name = ao.optString("name")
+                    if (name.isNotBlank()) artists += name to ao.optString("video_id").ifBlank { null }
+                }
+            }
+            val items = o.optJSONArray("items").tracks()
+            if (items.isEmpty() && artists.isEmpty()) continue
+            out += Shelf(
+                id = o.optString("id").ifBlank { "shelf$i" },
+                title = o.optString("title"),
+                subtitle = o.optString("subtitle").ifBlank { null },
+                kind = o.optString("kind").ifBlank { null },
+                artist = o.optString("artist").ifBlank { null },
+                items = items, artists = artists,
+            )
+        }
+        return out
+    }
+
+    suspend fun flow(seedVideoId: String, userId: String, exclude: List<String>): List<Track> =
+        get("personal/flow", mapOf(
+            "seed" to seedVideoId, "user_id" to userId, "k" to "30",
+            "exclude" to exclude.joinToString(","),
+        )).optJSONArray("items").tracks()
+
+    suspend fun artistRadio(artist: String, userId: String, exclude: List<String>): List<Track> =
+        get("personal/artist_radio", mapOf(
+            "artist" to artist, "user_id" to userId, "k" to "30",
+            "exclude" to exclude.joinToString(","),
+        )).optJSONArray("items").tracks()
+
+    suspend fun search(q: String): JSONObject =
+        get("search", mapOf("q" to q, "k" to "30", "similar" to "12"))
+
+    suspend fun suggest(q: String): List<String> {
+        val arr = get("suggest", mapOf("q" to q)).optJSONArray("suggestions") ?: return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i)
+            val text = o?.optString("text") ?: arr.optString(i)
+            if (text.isNotBlank()) out += text
+        }
+        return out
+    }
+
+    suspend fun likedTracks(): List<Track> = get("likes").optJSONArray("items").tracks()
+
+    suspend fun toggleLike(track: Track): Boolean {
+        val body = JSONObject().apply {
+            put("video_id", track.videoId ?: ""); put("title", track.title)
+            put("artist", track.artist)
+            track.album?.let { put("album", it) }
+            track.durationMs?.let { put("duration_ms", it) }
+        }
+        return post("likes", body).optBoolean("liked", true)
+    }
+
+    suspend fun toggleFollow(name: String): Boolean =
+        post("follows/toggle", JSONObject().put("name", name)).optBoolean("following")
+
+    fun logProof(msg: String) { Log.i("THEMIS_PROOF", msg) }
+}

@@ -119,14 +119,24 @@ workflows:
 workflows:
   android-native:
     name: Android native APK
-    max_build_duration: 30
+    max_build_duration: 60
     environment:
       java: 17
+      groups:
+        - themis-test
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: android-native
+          include: true
     scripts:
-      - name: Build debug APK
+      - name: Build debug + signed release APKs
         script: |
           cd android-native
           gradle wrapper --gradle-version 8.9
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug assembleRelease --stacktrace
+          ls -la app/build/outputs/apk/debug app/build/outputs/apk/release
     artifacts:
       - android-native/app/build/outputs/apk/debug/*.apk
+      - android-native/app/build/outputs/apk/release/*.apk

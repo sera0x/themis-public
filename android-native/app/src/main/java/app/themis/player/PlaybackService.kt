@@ -1,21 +1,135 @@
 package app.themis.player
 
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
+/**
+ * Background playback. ExoPlayer reads through the SAME OkHttp client
+ * (and persistent cookie jar) as the API layer via OkHttpDataSource —
+ * without this the session cookie never reaches /audio and every
+ * track 401s. MediaSessionService supplies the media notification
+ * (foregroundServiceType=mediaPlayback in the manifest); audio focus
+ * and becoming-noisy (headphones unplugged) are handled by ExoPlayer.
+ */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var retries = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val proofTicker = object : Runnable {
+        override fun run() {
+            session?.player?.let { p ->
+                if (p.isPlaying) {
+                    Api.logProof(
+                        "pos=${p.currentPosition} dur=${p.duration} " +
+                            "id=${p.currentMediaItem?.mediaId} idx=${p.currentMediaItemIndex} " +
+                            "queue=${p.mediaItemCount} playing=true"
+                    )
+                }
+            }
+            handler.postDelayed(this, 5000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build()
-        session = MediaSession.Builder(this, player).build()
+        Api.init(this)
+        val dataSourceFactory = OkHttpDataSource.Factory(Api.client)
+            .setUserAgent("THEMIS-Android/0.2")
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) retries = 0
+                Api.logProof("state=$state pos=${player.currentPosition} id=${player.currentMediaItem?.mediaId}")
+            }
+
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                retries = 0
+                Api.logProof("transition reason=$reason id=${item?.mediaId} idx=${player.currentMediaItemIndex}")
+                // Preload/resolve the next track while this one plays.
+                val next = player.currentMediaItemIndex + 1
+                if (next < player.mediaItemCount) {
+                    player.getMediaItemAt(next).mediaId.takeIf { it.isNotBlank() }
+                        ?.let { Api.prepare(it) }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Api.logProof("error code=${error.errorCode} msg=${error.message}")
+                val cause = error.cause
+                if (cause is HttpDataSource.InvalidResponseCodeException &&
+                    cause.responseCode == 401
+                ) {
+                    // Session died mid-playback: stop and route to login.
+                    player.pause()
+                    Api.onUnauthorized()
+                    return
+                }
+                // Transient network/server failure: retry the same spot a
+                // few times with backoff instead of skipping the song.
+                if (retries < 3) {
+                    retries++
+                    val pos = player.currentPosition
+                    handler.postDelayed({
+                        if (session != null) {
+                            player.seekTo(player.currentMediaItemIndex, pos)
+                            player.prepare()
+                            player.play()
+                        }
+                    }, 3000L * retries)
+                }
+            }
+        })
+
+        val openApp = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java)
+                .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(openApp)
+            .build()
+        handler.postDelayed(proofTicker, 5000)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = session?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
