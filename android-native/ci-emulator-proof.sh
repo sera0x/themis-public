@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Emulator proof for THEMIS Android, run in Codemagic after the APK build.
+# Never fails the build (APK artifacts must publish); the verdict is in
+# proof-out/proof-summary.txt + instrument logs + screenshots.
+set +e
+OUT="${CM_BUILD_DIR:-$PWD}/proof-out"
+mkdir -p "$OUT"
+SUMMARY="$OUT/proof-summary.txt"
+: > "$SUMMARY"
+log() { echo "[proof] $*" | tee -a "$SUMMARY"; }
+
+SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+log "sdk=$SDK"
+export PATH="$SDK/platform-tools:$SDK/emulator:$SDK/cmdline-tools/latest/bin:$SDK/tools/bin:$PATH"
+which adb emulator sdkmanager avdmanager | tee -a "$SUMMARY"
+ls /dev/kvm 2>&1 | tee -a "$SUMMARY"
+
+DEBUG_APK="android-native/app/build/outputs/apk/debug/app-debug.apk"
+TEST_APK="android-native/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+log "debug_apk=$(ls -la "$DEBUG_APK" 2>&1)"
+log "test_apk=$(ls -la "$TEST_APK" 2>&1)"
+log "test_user_present=$([ -n "$THEMIS_TEST_USER" ] && echo yes || echo no)"
+
+yes | sdkmanager --licenses > /dev/null 2>&1
+sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" \
+  >> "$OUT/sdk.log" 2>&1
+log "sdkmanager34_exit=$?"
+
+echo no | avdmanager create avd -n proof34 \
+  -k "system-images;android-34;google_apis;x86_64" --force >> "$OUT/sdk.log" 2>&1
+log "avd34_exit=$?"
+
+emulator -avd proof34 -no-window -no-audio -no-boot-anim \
+  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 3072 \
+  > "$OUT/emulator34.log" 2>&1 &
+EMU_PID=$!
+
+adb wait-for-device
+BOOTED=""
+for i in $(seq 1 72); do
+  B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+  if [ "$B" = "1" ]; then BOOTED=1; break; fi
+  sleep 5
+done
+log "boot34=${BOOTED:-timeout} after ~$((i * 5))s"
+if [ -z "$BOOTED" ]; then
+  tail -n 60 "$OUT/emulator34.log" | tee -a "$SUMMARY"
+  kill $EMU_PID 2>/dev/null
+  log "PROOF_RESULT=FAIL emulator34 did not boot"
+  exit 0
+fi
+
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+adb install -r "$DEBUG_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
+adb install -r "$TEST_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
+adb shell pm grant app.themis.player android.permission.POST_NOTIFICATIONS
+adb logcat -c
+
+log "running test01 login/play/seek/queue/background"
+timeout 900 adb shell am instrument -w -r \
+  -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
+  -e class 'app.themis.player.ProofTest#test01LoginPlaySeekQueueBackground' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument1.log" 2>&1
+log "instrument1_exit=$?"
+grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument1.log" | tee -a "$SUMMARY"
+
+log "force-stop (process death), then test02 session persistence"
+adb shell am force-stop app.themis.player
+sleep 3
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.ProofTest#test02SessionPersistsAfterProcessDeath' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument2.log" 2>&1
+log "instrument2_exit=$?"
+grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument2.log" | tee -a "$SUMMARY"
+
+adb logcat -d > "$OUT/logcat-full.txt" 2>&1
+grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
+log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
+tail -n 20 "$OUT/proof-logcat.txt" | tee -a "$SUMMARY"
+
+mkdir -p "$OUT/screenshots34"
+adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots34/" \
+  >> "$SUMMARY" 2>&1
+log "screenshots34=$(ls "$OUT/screenshots34" 2>/dev/null | tr '\n' ' ')"
+
+adb emu kill
+sleep 5
+kill $EMU_PID 2>/dev/null
+wait $EMU_PID 2>/dev/null
+
+# --- API 29 smoke: install + launch + screenshot (non-blocking) ---
+log "api29 smoke start"
+sdkmanager "system-images;android-29;google_apis;x86_64" >> "$OUT/sdk.log" 2>&1
+echo no | avdmanager create avd -n proof29 \
+  -k "system-images;android-29;google_apis;x86_64" --force >> "$OUT/sdk.log" 2>&1
+emulator -avd proof29 -no-window -no-audio -no-boot-anim \
+  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 \
+  > "$OUT/emulator29.log" 2>&1 &
+EMU_PID=$!
+adb wait-for-device
+BOOTED=""
+for i in $(seq 1 60); do
+  B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+  if [ "$B" = "1" ]; then BOOTED=1; break; fi
+  sleep 5
+done
+log "boot29=${BOOTED:-timeout}"
+if [ -n "$BOOTED" ]; then
+  adb install -r "$DEBUG_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
+  adb shell am start -n app.themis.player/.MainActivity
+  sleep 10
+  mkdir -p "$OUT/screenshots29"
+  adb exec-out screencap -p > "$OUT/screenshots29/api29-launch.png"
+  log "api29_screenshot_bytes=$(stat -c%s "$OUT/screenshots29/api29-launch.png" 2>/dev/null)"
+fi
+adb emu kill
+sleep 5
+kill $EMU_PID 2>/dev/null
+
+if grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
+   grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log"; then
+  log "PROOF_RESULT=PASS"
+else
+  log "PROOF_RESULT=FAIL see instrument logs"
+fi
+exit 0

@@ -119,7 +119,8 @@ workflows:
 workflows:
   android-native:
     name: Android native APK
-    max_build_duration: 60
+    instance_type: linux_x2
+    max_build_duration: 90
     environment:
       java: 17
       groups:
@@ -135,8 +136,12 @@ workflows:
         script: |
           cd android-native
           gradle wrapper --gradle-version 8.9
-          ./gradlew assembleDebug assembleRelease --stacktrace
+          ./gradlew assembleDebug assembleRelease assembleDebugAndroidTest --stacktrace
           ls -la app/build/outputs/apk/debug app/build/outputs/apk/release
+      - name: Emulator proof (login, playback, seek, queue, session)
+        script: |
+          bash android-native/ci-emulator-proof.sh
     artifacts:
       - android-native/app/build/outputs/apk/debug/*.apk
       - android-native/app/build/outputs/apk/release/*.apk
+      - proof-out/**

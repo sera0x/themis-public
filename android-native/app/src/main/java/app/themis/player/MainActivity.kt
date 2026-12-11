@@ -566,9 +566,7 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
                     Api.flow(seed.videoId!!, userId, playable.mapNotNull { it.videoId })
                 }.getOrDefault(emptyList())
                 val fresh = extra.filter { e -> player.queue.none { it.videoId == e.videoId } }
-                if (fresh.isNotEmpty() && player.current?.videoId == seed.videoId ||
-                    fresh.isNotEmpty() && player.queue.any { it.videoId == seed.videoId }
-                ) {
+                if (fresh.isNotEmpty() && player.queue.any { it.videoId == seed.videoId }) {
                     player.queue = player.queue + fresh
                     player.controller?.addMediaItems(fresh.map { mediaItemOf(it) })
                     Api.logProof("flow appended=${fresh.size} queue=${player.queue.size}")
@@ -1118,7 +1116,7 @@ fun SearchScreen(actions: Actions) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("search_field"),
                 singleLine = true,
                 trailingIcon = {
-                    IconButton(onClick = { runSearch(query.trim()) }) {
+                    IconButton(onClick = { runSearch(query.trim()) }, Modifier.testTag("search_go")) {
                         Icon(Icons.Filled.Search, "Search")
                     }
                 },

@@ -1,0 +1,209 @@
+package app.themis.player
+
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * Emulator proof, run in Codemagic CI (see codemagic.yaml):
+ *  test01: fresh login -> search -> real track plays, position moves,
+ *          seek jumps, queue next, background + notification.
+ *  test02: run by CI after `am force-stop` — session must persist
+ *          (home without login).
+ * Screenshots land in the app's external files dir: proof/*.png
+ */
+@RunWith(AndroidJUnit4::class)
+class ProofTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private val device: UiDevice
+        get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+
+    private fun shot(name: String) {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(ctx.getExternalFilesDir(null), "proof").apply { mkdirs() }
+        device.takeScreenshot(File(dir, "$name.png"))
+        println("PROOF_SHOT $name")
+    }
+
+    private fun waitTag(tag: String, timeoutMs: Long = 30_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val found = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            if (found) return true
+            Thread.sleep(500)
+        }
+        return false
+    }
+
+    private fun trackMatcher() = SemanticsMatcher("track row") { node ->
+        node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("track_") == true
+    }
+
+    private fun waitTracks(timeoutMs: Long = 45_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (compose.onAllNodes(trackMatcher()).fetchSemanticsNodes().isNotEmpty()) return true
+            Thread.sleep(500)
+        }
+        return false
+    }
+
+    private fun positionText(): String {
+        val node = compose.onNodeWithTag("np_position").fetchSemanticsNode()
+        return node.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?: ""
+    }
+
+    private fun toSeconds(t: String): Int {
+        val parts = t.split(":").mapNotNull { it.toIntOrNull() }
+        return if (parts.size == 2) parts[0] * 60 + parts[1] else -1
+    }
+
+    @Test
+    fun test01LoginPlaySeekQueueBackground() {
+        val args = InstrumentationRegistry.getArguments()
+        val user = args.getString("user") ?: ""
+        val pass = args.getString("pass") ?: ""
+        Thread.sleep(3000)
+        shot("01-launch")
+
+        if (!waitTag("home_title", 5_000)) {
+            // Login screen: use the username/password form (test account).
+            assertTrue("test credentials missing", user.isNotBlank() && pass.isNotBlank())
+            compose.onNodeWithText("Use username & password").performClick()
+            compose.onNodeWithTag("login_username").performTextInput(user)
+            compose.onNodeWithTag("login_password").performTextInput(pass)
+            shot("02-login-filled")
+            compose.onNodeWithTag("login_submit").performClick()
+            val end = System.currentTimeMillis() + 45_000
+            var home = false
+            while (System.currentTimeMillis() < end && !home) {
+                home = compose.onAllNodesWithTag("home_title").fetchSemanticsNodes().isNotEmpty()
+                if (!home) {
+                    // Onboarding gate: skip it.
+                    val skip = compose.onAllNodes(
+                        androidx.compose.ui.test.hasText("Skip for now")
+                    ).fetchSemanticsNodes()
+                    if (skip.isNotEmpty()) {
+                        compose.onNodeWithText("Skip for now").performClick()
+                    }
+                    Thread.sleep(1000)
+                }
+            }
+            assertTrue("home never appeared after login", home)
+        }
+        Thread.sleep(4000)
+        shot("03-home")
+
+        // Search a real artist and play the first result.
+        compose.onNodeWithTag("tab_search").performClick()
+        assertTrue("search field missing", waitTag("search_field", 10_000))
+        compose.onNodeWithTag("search_field").performTextInput("tems")
+        compose.onNodeWithTag("search_go").performClick()
+        assertTrue("no search results", waitTracks(60_000))
+        Thread.sleep(2000)
+        shot("04-search-results")
+        compose.onAllNodes(trackMatcher())[0].performClick()
+
+        assertTrue("mini player never appeared", waitTag("mini_player", 20_000))
+        Thread.sleep(6000)
+        shot("05-mini-playing")
+        compose.onNodeWithTag("mini_player").performClick()
+        assertTrue("now playing never appeared", waitTag("now_playing", 10_000))
+        Thread.sleep(3000)
+        shot("06-now-playing")
+
+        // Position must move.
+        val p1 = toSeconds(positionText())
+        Thread.sleep(9000)
+        val p2 = toSeconds(positionText())
+        println("PROOF_POSITION p1=$p1 p2=$p2")
+        assertTrue("position did not move: $p1 -> $p2", p2 > p1 && p2 >= 5)
+        shot("07-playing-advanced")
+
+        // Seek to ~50%: position must jump well past where it was.
+        compose.onNodeWithTag("np_seek").performSemanticsAction(SemanticsActions.SetProgress) {
+            it(0.5f)
+        }
+        Thread.sleep(6000)
+        val p3 = toSeconds(positionText())
+        println("PROOF_SEEK p2=$p2 p3=$p3")
+        assertTrue("seek did not jump: $p2 -> $p3", p3 > p2 + 20)
+        shot("08-after-seek")
+
+        // Queue: open it, then next.
+        compose.onNodeWithTag("np_queue_btn").performClick()
+        Thread.sleep(2000)
+        shot("09-queue")
+        val titleBefore = compose.onNodeWithTag("np_title").fetchSemanticsNode()
+            .config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?: ""
+        compose.onNodeWithTag("np_next").performClick()
+        Thread.sleep(8000)
+        val titleAfter = compose.onNodeWithTag("np_title").fetchSemanticsNode()
+            .config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?: ""
+        println("PROOF_NEXT before=$titleBefore after=$titleAfter")
+        shot("10-after-next")
+
+        // Lyrics panel (content may legitimately be empty for a track).
+        compose.onNodeWithTag("np_lyrics_btn").performClick()
+        Thread.sleep(6000)
+        shot("11-lyrics")
+
+        // Background: home, then notification shade must show playback.
+        device.pressHome()
+        Thread.sleep(8000)
+        shot("12-background")
+        device.openNotification()
+        Thread.sleep(3000)
+        shot("13-notification")
+        device.pressBack()
+
+        // Relaunch: still in the app, player state intact.
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        ctx.startActivity(intent)
+        Thread.sleep(4000)
+        shot("14-relaunch")
+        assertTrue(
+            "app did not relaunch to home/player",
+            compose.onAllNodesWithTag("home_title").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty(),
+        )
+        println("PROOF_TEST01_DONE")
+    }
+
+    @Test
+    fun test02SessionPersistsAfterProcessDeath() {
+        // CI force-stops the app between test01 and this test.
+        Thread.sleep(4000)
+        shot("15-after-process-death")
+        val home = waitTag("home_title", 30_000)
+        println("PROOF_SESSION home=$home")
+        assertTrue("session did not persist: login shown after process death", home)
+        compose.onNodeWithTag("home_title").assertIsDisplayed()
+        shot("16-session-persisted")
+        println("PROOF_TEST02_DONE")
+    }
+}
