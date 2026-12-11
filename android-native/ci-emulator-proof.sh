@@ -21,23 +21,34 @@ log "debug_apk=$(ls -la "$DEBUG_APK" 2>&1)"
 log "test_apk=$(ls -la "$TEST_APK" 2>&1)"
 log "test_user_present=$([ -n "$THEMIS_TEST_USER" ] && echo yes || echo no)"
 
+# Codemagic free plan = Mac mini M2 only (linux/linux_x2 rejected by
+# billing). No nested virtualization there, so: arm64 image + -no-accel
+# (TCG software emulation). Slow boot, but a real emulator run.
+ARCH=$(uname -m)
+if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
+  ABI="arm64-v8a"; ACCEL="-no-accel"
+else
+  ABI="x86_64"; ACCEL=""
+fi
+log "arch=$ARCH abi=$ABI accel=${ACCEL:-kvm}"
+
 yes | sdkmanager --licenses > /dev/null 2>&1
-sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" \
+sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;$ABI" \
   >> "$OUT/sdk.log" 2>&1
 log "sdkmanager34_exit=$?"
 
 echo no | avdmanager create avd -n proof34 \
-  -k "system-images;android-34;google_apis;x86_64" --force >> "$OUT/sdk.log" 2>&1
+  -k "system-images;android-34;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
 log "avd34_exit=$?"
 
-emulator -avd proof34 -no-window -no-audio -no-boot-anim \
+emulator -avd proof34 -no-window -no-audio -no-boot-anim $ACCEL \
   -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 3072 \
   > "$OUT/emulator34.log" 2>&1 &
 EMU_PID=$!
 
 adb wait-for-device
 BOOTED=""
-for i in $(seq 1 72); do
+for i in $(seq 1 240); do
   B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
   if [ "$B" = "1" ]; then BOOTED=1; break; fi
   sleep 5
@@ -94,16 +105,16 @@ wait $EMU_PID 2>/dev/null
 
 # --- API 29 smoke: install + launch + screenshot (non-blocking) ---
 log "api29 smoke start"
-sdkmanager "system-images;android-29;google_apis;x86_64" >> "$OUT/sdk.log" 2>&1
+sdkmanager "system-images;android-29;google_apis;$ABI" >> "$OUT/sdk.log" 2>&1
 echo no | avdmanager create avd -n proof29 \
-  -k "system-images;android-29;google_apis;x86_64" --force >> "$OUT/sdk.log" 2>&1
-emulator -avd proof29 -no-window -no-audio -no-boot-anim \
+  -k "system-images;android-29;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
+emulator -avd proof29 -no-window -no-audio -no-boot-anim $ACCEL \
   -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 \
   > "$OUT/emulator29.log" 2>&1 &
 EMU_PID=$!
 adb wait-for-device
 BOOTED=""
-for i in $(seq 1 60); do
+for i in $(seq 1 180); do
   B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
   if [ "$B" = "1" ]; then BOOTED=1; break; fi
   sleep 5
