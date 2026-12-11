@@ -29,7 +29,7 @@ import java.io.File
  *          seek jumps, queue next, background + notification.
  *  test02: run by CI after `am force-stop` — session must persist
  *          (home without login).
- * Screenshots land in the app's external files dir: proof/*.png
+ * Screenshots land in the app external files dir under proof/
  */
 @RunWith(AndroidJUnit4::class)
 class ProofTest {
