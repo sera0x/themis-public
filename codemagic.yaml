@@ -116,3 +116,17 @@ workflows:
     artifacts:
       - out/*.ipa
       - screenshots/*.png
+workflows:
+  android-native:
+    name: Android native APK
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Build debug APK
+        script: |
+          cd android-native
+          gradle wrapper --gradle-version 8.9
+          ./gradlew assembleDebug --stacktrace
+    artifacts:
+      - android-native/app/build/outputs/apk/debug/*.apk
