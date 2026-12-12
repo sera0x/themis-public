@@ -29,7 +29,7 @@ log "test_user_present=$([ -n "$THEMIS_TEST_USER" ] && echo yes || echo no)"
 # (TCG software emulation). Slow boot, but a real emulator run.
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
-  ABI="arm64-v8a"; ACCEL="-no-accel"
+  ABI="arm64-v8a"; ACCEL="-accel tcg"
 else
   ABI="x86_64"; ACCEL=""
 fi
