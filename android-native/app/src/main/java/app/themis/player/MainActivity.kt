@@ -1794,6 +1794,16 @@ fun YouScreen(me: JSONObject, actions: Actions, onSignOut: () -> Unit) {
                     })
                 }
                 Spacer(Modifier.height(20.dp))
+                                OutlinedButton(onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                }, Modifier.fillMaxWidth().height(52.dp)) { Text("Connect YouTube") }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$BASE/static/themis.apk")))
+                }, Modifier.fillMaxWidth().height(52.dp)) { Text("Check for update") }
+                Spacer(Modifier.height(10.dp))
+                Text("THEMIS Android · Your chief music officer", color = Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = {
                     scope.launch {
                         runCatching { Api.post("algorithm/reset") }
