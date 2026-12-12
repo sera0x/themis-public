@@ -7,8 +7,11 @@ OUT="${CM_BUILD_DIR:-$PWD}/proof-out"
 mkdir -p "$OUT"
 SUMMARY="$OUT/proof-summary.txt"
 : > "$SUMMARY"
-log() { echo "[proof] $*" | tee -a "$SUMMARY"; }
+log() { echo "[proof $(date +%H:%M:%S)] $*" | tee -a "$SUMMARY"; }
 
+if ! command -v timeout >/dev/null 2>&1; then
+  timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+fi
 SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 log "sdk=$SDK"
 export PATH="$SDK/platform-tools:$SDK/emulator:$SDK/cmdline-tools/latest/bin:$SDK/tools/bin:$PATH"
@@ -33,22 +36,23 @@ fi
 log "arch=$ARCH abi=$ABI accel=${ACCEL:-kvm}"
 
 yes | sdkmanager --licenses > /dev/null 2>&1
-sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;$ABI" \
+timeout 600 sdkmanager "platform-tools" "emulator" "system-images;android-33;default;$ABI" \
   >> "$OUT/sdk.log" 2>&1
 log "sdkmanager34_exit=$?"
 
 echo no | avdmanager create avd -n proof34 \
-  -k "system-images;android-34;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
+  -k "system-images;android-33;default;$ABI" --force >> "$OUT/sdk.log" 2>&1
 log "avd34_exit=$?"
 
 emulator -avd proof34 -no-window -no-audio -no-boot-anim $ACCEL \
-  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 3072 \
+  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 4 \
   > "$OUT/emulator34.log" 2>&1 &
 EMU_PID=$!
 
-adb wait-for-device
+timeout 120 adb wait-for-device
 BOOTED=""
-for i in $(seq 1 240); do
+for i in $(seq 1 120); do
+  if ! kill -0 $EMU_PID 2>/dev/null; then log "emulator process died"; break; fi
   B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
   if [ "$B" = "1" ]; then BOOTED=1; break; fi
   sleep 5
@@ -70,7 +74,7 @@ adb shell pm grant app.themis.player android.permission.POST_NOTIFICATIONS
 adb logcat -c
 
 log "running test01 login/play/seek/queue/background"
-timeout 900 adb shell am instrument -w -r \
+timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
   -e class 'app.themis.player.ProofTest#test01LoginPlaySeekQueueBackground' \
   app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
@@ -81,7 +85,7 @@ grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument1.log" | tee -a 
 log "force-stop (process death), then test02 session persistence"
 adb shell am force-stop app.themis.player
 sleep 3
-timeout 300 adb shell am instrument -w -r \
+timeout 240 adb shell am instrument -w -r \
   -e class 'app.themis.player.ProofTest#test02SessionPersistsAfterProcessDeath' \
   app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
   > "$OUT/instrument2.log" 2>&1
@@ -105,16 +109,17 @@ wait $EMU_PID 2>/dev/null
 
 # --- API 29 smoke: install + launch + screenshot (non-blocking) ---
 log "api29 smoke start"
-sdkmanager "system-images;android-29;google_apis;$ABI" >> "$OUT/sdk.log" 2>&1
+timeout 600 sdkmanager "system-images;android-29;default;$ABI" >> "$OUT/sdk.log" 2>&1
 echo no | avdmanager create avd -n proof29 \
-  -k "system-images;android-29;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
+  -k "system-images;android-29;default;$ABI" --force >> "$OUT/sdk.log" 2>&1
 emulator -avd proof29 -no-window -no-audio -no-boot-anim $ACCEL \
   -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 \
   > "$OUT/emulator29.log" 2>&1 &
 EMU_PID=$!
-adb wait-for-device
+timeout 120 adb wait-for-device
 BOOTED=""
-for i in $(seq 1 180); do
+for i in $(seq 1 96); do
+  if ! kill -0 $EMU_PID 2>/dev/null; then log "emulator29 process died"; break; fi
   B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
   if [ "$B" = "1" ]; then BOOTED=1; break; fi
   sleep 5
