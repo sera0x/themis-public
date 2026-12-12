@@ -360,10 +360,12 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var artists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var status by remember { mutableStateOf("Loading artists…") }
+    var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
+    suspend fun load(q: String) {
         runCatching {
-            val items = Api.get("explore/artists", mapOf("limit" to "30")).optJSONArray("items")
+            val params = if (q.isBlank()) mapOf("limit" to "30") else mapOf("limit" to "30", "q" to q)
+            val items = Api.get("explore/artists", params).optJSONArray("items")
             val out = mutableListOf<Pair<String, String>>()
             if (items != null) for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
@@ -371,14 +373,21 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 if (name.isNotBlank()) out += name to o.optString("image")
             }
             artists = out
-            status = if (out.isEmpty()) "No artists to pick from yet." else ""
+            status = if (out.isEmpty()) "No artists found." else ""
         }.onFailure { status = "Could not load artists." }
+    }
+    LaunchedEffect(Unit) { load("") }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) { kotlinx.coroutines.delay(350); load(query.trim()) }
     }
     Column(Modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Spacer(Modifier.height(24.dp))
         Text("Pick your artists", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Black)
         Text("Pick at least three. Your home is built from these.", color = Dim)
         Spacer(Modifier.height(16.dp))
+        OutlinedTextField(query, { query = it }, label = { Text("Search artists") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(12.dp))
         if (status.isNotBlank()) Text(status, color = Dim)
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.weight(1f),
@@ -483,6 +492,28 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
     val player = remember { PlayerUi() }
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var toast by remember { mutableStateOf("") }
+    var showYtPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("themis", android.content.Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("yt_prompted", false)) {
+            showYtPrompt = true
+            prefs.edit().putBoolean("yt_prompted", true).apply()
+        }
+    }
+    if (showYtPrompt) {
+        AlertDialog(
+            onDismissRequest = { showYtPrompt = false },
+            title = { Text("Connect YouTube") },
+            text = { Text("Sign in to YouTube so playback works smoothly on your account.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showYtPrompt = false
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                }) { Text("Sign in") }
+            },
+            dismissButton = { TextButton(onClick = { showYtPrompt = false }) { Text("Later") } },
+        )
+    }
 
     // POST_NOTIFICATIONS (Android 13+): without it the media
     // notification is hidden and background playback looks dead.
