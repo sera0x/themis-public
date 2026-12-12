@@ -149,15 +149,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ThemisApp() {
-    val ctx = LocalContext.current
-    val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx)
-    else darkColorScheme()
-    MaterialTheme(
-        colorScheme = scheme.copy(
-            background = Bg, surface = Color(0xFF0B0B0C),
-            onBackground = Color.White, onSurface = Color.White,
-        )
-    ) {
+    // THEMIS identity: black and white only. No Material You dynamic color.
+    val scheme = darkColorScheme(
+        primary = Color.White, onPrimary = Color.Black,
+        secondary = Color.White, onSecondary = Color.Black,
+        background = Bg, onBackground = Color.White,
+        surface = Color(0xFF0B0B0C), onSurface = Color.White,
+        surfaceVariant = Color(0xFF161618), onSurfaceVariant = Color(0xFFAAAAAA),
+        outline = Color.Transparent, outlineVariant = Color.Transparent,
+    )
+    MaterialTheme(colorScheme = scheme) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
             var checking by remember { mutableStateOf(true) }
