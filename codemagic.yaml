@@ -144,3 +144,39 @@ workflows:
     artifacts:
       - android-native/app/build/outputs/apk/debug/*.apk
       - android-native/app/build/outputs/apk/release/*.apk
+  android-emulator-proof:
+    name: Android emulator proof
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      java: 17
+    scripts:
+      - name: Build APKs
+        script: |
+          cd android-native
+          gradle wrapper --gradle-version 8.9
+          ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Boot emulator and prove
+        script: |
+          set -x
+          export ANDROID_SDK_ROOT=$HOME/android-sdk
+          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools
+          cd /tmp && curl -sL -o cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip && unzip -q cmdtools.zip -d $ANDROID_SDK_ROOT/cmdline-tools && mv $ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools $ANDROID_SDK_ROOT/cmdline-tools/latest
+          export PATH=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          echo no | avdmanager create avd -n proof -k "system-images;android-34;google_apis;x86_64" --force
+          nohup emulator -avd proof -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > /tmp/emu.log 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 60); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break; sleep 10; done
+          adb shell getprop sys.boot_completed
+          cd $CM_BUILD_DIR/android-native
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -n app.themis.player/.MainActivity || adb shell monkey -p app.themis.player -c android.intent.category.LAUNCHER 1
+          sleep 15
+          mkdir -p $CM_BUILD_DIR/proof
+          adb exec-out screencap -p > $CM_BUILD_DIR/proof/01-launch.png
+          adb shell dumpsys activity activities | grep -i -m2 themis || true
+    artifacts:
+      - proof/*.png
+      - android-native/app/build/outputs/apk/debug/*.apk
