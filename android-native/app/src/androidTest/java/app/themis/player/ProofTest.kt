@@ -95,7 +95,7 @@ class ProofTest {
             compose.onNodeWithTag("login_password").performTextInput(pass)
             shot("02-login-filled")
             compose.onNodeWithTag("login_submit").performClick()
-            val end = System.currentTimeMillis() + 45_000
+            val end = System.currentTimeMillis() + 240_000
             var home = false
             while (System.currentTimeMillis() < end && !home) {
                 home = compose.onAllNodesWithTag("home_title").fetchSemanticsNodes().isNotEmpty()
@@ -117,19 +117,19 @@ class ProofTest {
 
         // Search a real artist and play the first result.
         compose.onNodeWithTag("tab_search").performClick()
-        assertTrue("search field missing", waitTag("search_field", 10_000))
+        assertTrue("search field missing", waitTag("search_field", 60_000))
         compose.onNodeWithTag("search_field").performTextInput("tems")
         compose.onNodeWithTag("search_go").performClick()
-        assertTrue("no search results", waitTracks(60_000))
+        assertTrue("no search results", waitTracks(240_000))
         Thread.sleep(2000)
         shot("04-search-results")
         compose.onAllNodes(trackMatcher())[0].performClick()
 
-        assertTrue("mini player never appeared", waitTag("mini_player", 20_000))
+        assertTrue("mini player never appeared", waitTag("mini_player", 120_000))
         Thread.sleep(6000)
         shot("05-mini-playing")
         compose.onNodeWithTag("mini_player").performClick()
-        assertTrue("now playing never appeared", waitTag("now_playing", 10_000))
+        assertTrue("now playing never appeared", waitTag("now_playing", 60_000))
         Thread.sleep(3000)
         shot("06-now-playing")
 
@@ -199,7 +199,7 @@ class ProofTest {
         // CI force-stops the app between test01 and this test.
         Thread.sleep(4000)
         shot("15-after-process-death")
-        val home = waitTag("home_title", 30_000)
+        val home = waitTag("home_title", 180_000)
         println("PROOF_SESSION home=$home")
         assertTrue("session did not persist: login shown after process death", home)
         compose.onNodeWithTag("home_title").assertIsDisplayed()

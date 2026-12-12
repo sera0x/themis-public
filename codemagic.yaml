@@ -137,10 +137,10 @@ workflows:
           gradle wrapper --gradle-version 8.9
           ./gradlew assembleDebug assembleRelease assembleDebugAndroidTest --stacktrace
           ls -la app/build/outputs/apk/debug app/build/outputs/apk/release
-      - name: Emulator proof (login, playback, seek, queue, session)
-        script: |
-          bash android-native/ci-emulator-proof.sh
+      # Emulator proof cannot run here: free plan is Mac M2 only,
+      # linux/linux_x2 rejected by billing, HVF unsupported in the VM,
+      # x86_64 image unsupported on aarch64 host. Proof runs on the
+      # Simular box (TCG) / GitHub Actions (billing blocked) instead.
     artifacts:
       - android-native/app/build/outputs/apk/debug/*.apk
       - android-native/app/build/outputs/apk/release/*.apk
-      - proof-out/**
