@@ -29,7 +29,7 @@ log "test_user_present=$([ -n "$THEMIS_TEST_USER" ] && echo yes || echo no)"
 # (TCG software emulation). Slow boot, but a real emulator run.
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
-  ABI="arm64-v8a"; ACCEL="-accel tcg"
+  ABI="arm64-v8a"; ACCEL="-accel off -qemu -accel tcg,thread=multi"
 else
   ABI="x86_64"; ACCEL=""
 fi
@@ -44,8 +44,8 @@ echo no | avdmanager create avd -n proof34 \
   -k "system-images;android-33;default;$ABI" --force >> "$OUT/sdk.log" 2>&1
 log "avd34_exit=$?"
 
-emulator -avd proof34 -no-window -no-audio -no-boot-anim $ACCEL \
-  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 4 \
+emulator -avd proof34 -no-window -no-audio -no-boot-anim \
+  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 4 $ACCEL \
   > "$OUT/emulator34.log" 2>&1 &
 EMU_PID=$!
 
@@ -112,8 +112,8 @@ log "api29 smoke start"
 timeout 600 sdkmanager "system-images;android-29;default;$ABI" >> "$OUT/sdk.log" 2>&1
 echo no | avdmanager create avd -n proof29 \
   -k "system-images;android-29;default;$ABI" --force >> "$OUT/sdk.log" 2>&1
-emulator -avd proof29 -no-window -no-audio -no-boot-anim $ACCEL \
-  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 \
+emulator -avd proof29 -no-window -no-audio -no-boot-anim \
+  -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 $ACCEL \
   > "$OUT/emulator29.log" 2>&1 &
 EMU_PID=$!
 timeout 120 adb wait-for-device
