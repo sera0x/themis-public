@@ -13,6 +13,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -210,7 +219,8 @@ fun ThemisApp() {
 fun LoginScreen(onDone: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf("password") } // password | code | username
+    var signup by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf("code") } // code | password | username
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -218,53 +228,188 @@ fun LoginScreen(onDone: () -> Unit) {
     var codeSent by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val purpose = if (signup) "signup" else "login"
 
     fun fail(e: Throwable) {
         busy = false
         status = (e as? ApiException)?.message ?: "Could not reach THEMIS. Check your connection."
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Bg).padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("THEMIS", color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Black)
-        Text("Your music. Your flow.", color = Dim, fontSize = 16.sp)
-        Spacer(Modifier.height(32.dp))
+    @Composable
+    fun field(label: String, value: String, tag: String, secure: Boolean = false,
+              keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+        Column {
+            Text(label.uppercase(), color = Dim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.2.sp)
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier.fillMaxWidth().height(48.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(Color(0xFF161618))
+                    .border(1.dp, Color(0xFF26262A), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = value, onValueChange = onChange, singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    visualTransformation = if (secure) PasswordVisualTransformation()
+                        else androidx.compose.ui.text.input.VisualTransformation.None,
+                    modifier = Modifier.fillMaxWidth().testTag(tag),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
 
-        if (!codeSent) {
-            when (mode) {
-                "username" -> {
-                    OutlinedTextField(
-                        username, { username = it }, label = { Text("Username") },
-                        modifier = Modifier.fillMaxWidth().testTag("login_username"), singleLine = true,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        password, { password = it }, label = { Text("Password") },
-                        modifier = Modifier.fillMaxWidth().testTag("login_password"), singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
-                }
-                else -> {
-                    OutlinedTextField(
-                        email, { email = it }, label = { Text("Email") },
-                        modifier = Modifier.fillMaxWidth().testTag("login_email"), singleLine = true,
-                    )
-                    if (mode == "password") {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            password, { password = it }, label = { Text("Password") },
-                            modifier = Modifier.fillMaxWidth().testTag("login_password"), singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
+    @Composable
+    fun primary(title: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+        Box(
+            Modifier.fillMaxWidth().height(50.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = if (enabled) 1f else 0.5f))
+                .clickable(enabled = enabled && !busy) { onClick() }
+                .testTag(tag),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (busy) CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp))
+            else Text(title, color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+    ) {
+        Spacer(Modifier.height(48.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) { Text("TH", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Black) }
+            Spacer(Modifier.width(10.dp))
+            Text("THEMIS · PERSONAL RADIO", color = Dim, fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                letterSpacing = 2.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("Your taste.\nYour frequency.", color = Color.White, fontSize = 34.sp,
+            fontWeight = FontWeight.SemiBold, lineHeight = 38.sp)
+        Spacer(Modifier.height(10.dp))
+        Text("A private listening room that learns from what you actually play. Sign in once and your library, likes and queue follow you.",
+            color = Dim, fontSize = 14.sp, lineHeight = 20.sp)
+        Spacer(Modifier.height(24.dp))
+
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF0B0B0C))
+                .border(1.dp, Color(0xFF1E1E22), RoundedCornerShape(24.dp))
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("ACCOUNT ACCESS", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace, letterSpacing = 1.6.sp)
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF161618))
+                    .border(1.dp, Color(0xFF26262A), CircleShape).padding(4.dp),
+            ) {
+                listOf(false to "Sign in", true to "Create account").forEach { (isSignup, label) ->
+                    val selected = signup == isSignup
+                    Box(
+                        Modifier.weight(1f).clip(CircleShape)
+                            .background(if (selected) Color.White else Color.Transparent)
+                            .clickable { signup = isSignup; codeSent = false; mode = "code"; status = "" }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, color = if (selected) Color.Black else Dim,
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = {
-                    if (busy) return@Button
+            Text(if (signup) "Create your account" else "Welcome back", color = Color.White,
+                fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (signup) "Start with a one-time code. You can pick your artists next."
+                else "Sign in with a one-time code. No password to remember.",
+                color = Dim, fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(18.dp))
+
+            // Google first, like iPhone
+            Box(
+                Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(Color.White)
+                    .clickable {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("$BASE/auth/google?native=1")))
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("G", color = Color(0xFF4285F4), fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(11.dp))
+                    Text("Continue with Google", color = Color.Black, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF26262A)))
+                Text("  OR  ", color = Dim, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                    letterSpacing = 1.4.sp)
+                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF26262A)))
+            }
+            Spacer(Modifier.height(18.dp))
+
+            if (codeSent) {
+                Text("We sent a 6-digit code to ${email.trim()}.", color = Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                field("Verification code", code, "login_code", keyboard = KeyboardType.Number) {
+                    code = it.filter { c -> c.isDigit() }.take(6)
+                }
+                primary("Verify", "login_verify", code.length == 6) {
+                    busy = true; status = ""
+                    scope.launch {
+                        runCatching {
+                            Api.post("auth/email/verify", JSONObject()
+                                .put("email", email.trim()).put("code", code.trim())
+                                .put("purpose", purpose))
+                            if (Api.hasSession()) onDone()
+                            else status = "Signed in, but the session was not saved. Try again."
+                        }.onFailure { fail(it) }
+                        busy = false
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("Codes expire in 10 minutes.", color = Dim, fontSize = 12.sp)
+                TextButton(onClick = { codeSent = false; code = ""; status = "" }) {
+                    Text("Back", color = Dim)
+                }
+            } else {
+                when (mode) {
+                    "username" -> {
+                        field("Username", username, "login_username") { username = it }
+                        field("Password", password, "login_password", secure = true) { password = it }
+                    }
+                    "password" -> {
+                        field("Email", email, "login_email", keyboard = KeyboardType.Email) { email = it }
+                        field("Password", password, "login_password", secure = true) { password = it }
+                    }
+                    else -> field("Email", email, "login_email", keyboard = KeyboardType.Email) { email = it }
+                }
+                Spacer(Modifier.height(6.dp))
+                primary(
+                    if (mode == "code") "Email me a code" else "Sign in", "login_submit",
+                    enabled = when (mode) {
+                        "username" -> username.isNotBlank() && password.isNotEmpty()
+                        "password" -> email.isNotBlank() && password.isNotEmpty()
+                        else -> email.contains("@")
+                    },
+                ) {
                     busy = true; status = ""
                     scope.launch {
                         runCatching {
@@ -275,9 +420,9 @@ fun LoginScreen(onDone: () -> Unit) {
                                 }
                                 "code" -> {
                                     Api.post("auth/email/start", JSONObject()
-                                        .put("email", email.trim()).put("purpose", "login"))
+                                        .put("email", email.trim()).put("purpose", purpose))
                                     codeSent = true
-                                    status = "Code sent to ${email.trim()}"
+                                    status = ""
                                 }
                                 else -> {
                                     val r = Api.post("auth/password", JSONObject()
@@ -292,66 +437,35 @@ fun LoginScreen(onDone: () -> Unit) {
                         }.onFailure { fail(it) }
                         busy = false
                     }
-                },
-                modifier = Modifier.fillMaxWidth().height(54.dp).testTag("login_submit"),
-            ) { Text(if (mode == "code") "Email me a code" else "Sign in") }
-
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = {
-                    val uri = Uri.parse("$BASE/auth/google?native=1")
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                },
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) { Text("Continue with Google") }
-
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { mode = if (mode == "code") "password" else "code"; status = "" }) {
-                    Text(if (mode == "code") "Use password" else "Use an email code")
-                }
-                TextButton(onClick = { mode = if (mode == "username") "password" else "username"; status = "" }) {
-                    Text(if (mode == "username") "Use email" else "Use username & password")
                 }
             }
-        } else {
-            Text("Enter the code we emailed you", color = Color.White, fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
-                code, { code = it.filter { c -> c.isDigit() } }, label = { Text("Code") },
-                modifier = Modifier.fillMaxWidth().testTag("login_code"), singleLine = true,
-            )
+
+            if (status.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text(status, color = Dim, fontSize = 13.sp)
+            }
+
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = {
-                    if (busy) return@Button
-                    busy = true; status = ""
-                    scope.launch {
-                        runCatching {
-                            Api.post("auth/email/verify", JSONObject()
-                                .put("email", email.trim()).put("code", code.trim())
-                                .put("purpose", "login"))
-                            if (Api.hasSession()) onDone()
-                            else status = "Signed in, but the session was not saved. Try again."
-                        }.onFailure { fail(it) }
-                        busy = false
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(54.dp).testTag("login_verify"),
-            ) { Text("Verify") }
-            TextButton(onClick = { codeSent = false; code = ""; status = "" }) {
-                Text("Back")
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                TextButton(onClick = {
+                    mode = if (mode == "code") "password" else "code"; status = ""
+                }) {
+                    Text(if (mode == "code") "Use password" else "Use an email code",
+                        color = Dim, fontSize = 13.sp)
+                }
+                TextButton(onClick = {
+                    mode = if (mode == "username") "code" else "username"; status = ""
+                }) {
+                    Text(if (mode == "username") "Use email code" else "Use username & password",
+                        color = Dim, fontSize = 13.sp)
+                }
             }
+            Spacer(Modifier.height(8.dp))
+            Text("NO ADS  ·  NO AUTOPLAY  ·  YOUR PLAYS STAY YOURS", color = Dim,
+                fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace, letterSpacing = 1.1.sp)
         }
-        if (status.isNotBlank()) {
-            Spacer(Modifier.height(14.dp))
-            Text(status, color = Dim)
-        }
-        if (busy) {
-            Spacer(Modifier.height(14.dp))
-            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp))
-        }
+        Spacer(Modifier.height(32.dp))
     }
 }
 
