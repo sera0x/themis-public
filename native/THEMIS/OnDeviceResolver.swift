@@ -30,6 +30,12 @@ enum OnDeviceResolver {
     struct Resolved {
         let url: URL
         let headers: [String: String]
+        // (build 64, ShadeTube lane) The video's own title/length from
+        // videoDetails, so callers can reject wrong-version uploads
+        // (live/remix/16-minute compilation) before they play.
+        var title: String = ""
+        var author: String = ""
+        var durationSec: Int = 0
     }
 
     private static let vrVersion = "1.65.10"
@@ -214,7 +220,11 @@ enum OnDeviceResolver {
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
             for await r in group {
-                if let r { group.cancelAll(); return r }
+                // (build 64, ShadeTube probe-before-play) A resolved URL
+                // is not proven until a 1 KB range from its middle
+                // answers. Refused URLs never reach AVPlayer, where
+                // they used to sit at 0:00 retrying for minutes.
+                if let r, await probe(r) { group.cancelAll(); return r }
             }
             return nil
         }
@@ -376,6 +386,37 @@ enum OnDeviceResolver {
             "Origin": "https://www.youtube.com",
             "Referer": "https://www.youtube.com/",
         ]
-        return Resolved(url: streamURL, headers: headers)
+        let details = json["videoDetails"] as? [String: Any] ?? [:]
+        return Resolved(
+            url: streamURL, headers: headers,
+            title: details["title"] as? String ?? "",
+            author: details["author"] as? String ?? "",
+            durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0)
+    }
+
+    /// ShadeTube's probe: 1 KB from the middle of the stream. YouTube
+    /// enforcement refuses some URLs only past the first MB, so a head
+    /// request proves nothing. Network trouble (no answer) hands the
+    /// URL on anyway; a refusal (403/404/410) rejects it here.
+    private static func probe(_ r: Resolved) async -> Bool {
+        var comps = URLComponents(url: r.url, resolvingAgainstBaseURL: false)
+        let length = comps?.queryItems?.first { $0.name == "clen" }?.value.flatMap { Int64($0) } ?? 0
+        let at = length > 8192 ? length / 2 : 0
+        comps?.queryItems = (comps?.queryItems ?? []) + [URLQueryItem(name: "range", value: "\(at)-\(at + 1023)")]
+        guard let url = comps?.url else { return true }
+        var request = URLRequest(url: url)
+        for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
+        request.timeoutInterval = 6
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 403 || code == 404 || code == 410 {
+                PlaybackDiag.noteResolve("PROBE", "refused HTTP \(code)")
+                return false
+            }
+            return true
+        } catch {
+            return (error as? URLError)?.code != .cancelled
+        }
     }
 }

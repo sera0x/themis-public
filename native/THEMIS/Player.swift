@@ -3826,6 +3826,21 @@ final class Player {
             guard current?.id == track.id else { return false }
             if i > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
             guard let direct = await OnDeviceResolver.resolve(videoId: altId, quality: isDataSaver ? "low" : "high") else { continue }
+            // (build 64, ShadeTube scored-match gate) The resolved
+            // video must BE this song: length within max(7s, 5%) of
+            // the catalogue length, and no live/remix/slowed/sped/
+            // cover marker the track itself does not carry. A
+            // 16-minute compilation for a 3:21 song (90 Pc Nugget)
+            // and a live take at studio length (Moody Orange) both
+            // used to win here and stick as the remembered upload.
+            if let known = track.durationMs, known > 0, direct.durationSec > 0 {
+                let tol = max(7, known / 1000 / 20)
+                if abs(direct.durationSec - known / 1000) > tol { continue }
+            }
+            let vt = direct.title.lowercased()
+            let tt = track.title.lowercased()
+            let markers = ["live", "remix", "slowed", "sped up", "nightcore", "cover", "karaoke", "instrumental", "8d audio", "reverb"]
+            if markers.contains(where: { vt.contains($0) && !tt.contains($0) }) { continue }
             guard current?.id == track.id else { return false }
             var wins = winningUploads
             wins[track.id] = altId
