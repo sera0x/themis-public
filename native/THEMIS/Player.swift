@@ -933,6 +933,7 @@ final class Player {
     }
 
     func toggle() {
+        if isLoading && !isPlaying { return }
         isPlaying ? pause() : resume()
     }
 
