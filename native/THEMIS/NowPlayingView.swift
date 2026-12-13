@@ -692,8 +692,7 @@ struct QueuePanel: View {
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
-                            .frame(minWidth: 0, maxWidth: .infinity)
-                            Spacer()
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             WebIcon(name: .reorder_three_outline, size: 18)
                                 .foregroundStyle(Theme.dim)
                                 .frame(width: 44, height: 44)

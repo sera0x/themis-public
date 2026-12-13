@@ -247,12 +247,14 @@ struct HomeView: View {
                                 // Jump Back In is one song, not the whole
                                 // shelf as a queue.
                                 player.playSingle(track)
-                            } else {
-                                // An artist shelf hands its artist along:
-                                // tapping a song starts that artist's
-                                // endless radio (more of them, similar
-                                // artists, same-feel tracks).
+                            } else if shelf.artist != nil {
                                 player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                            } else {
+                                // (build 64) A mixed shelf is not a
+                                // playlist: queueing it raw put LUCKI
+                                // after King Krule and repeated the
+                                // catalogue. Seed flow from the tap.
+                                player.playSingle(track)
                             }
                         }
                         .onAppear { logImpression(shelf: shelf, track: track, position: offset) }
@@ -381,7 +383,11 @@ struct ShelfDetailView: View {
                     TrackRow(track: track,
                              playing: player.current?.id == track.id,
                              showDuration: false) {
-                        player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                        if shelf.artist != nil {
+                            player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                        } else {
+                            player.playSingle(track)
+                        }
                     }
                 }
                 .padding(.top, 8)

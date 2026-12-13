@@ -128,7 +128,7 @@ struct DiscoverView: View {
                             sectionHeader("For you")
                             ForEach(Array(feed.enumerated()), id: \.element.id) { index, track in
                                 DiscoverRow(track: track) {
-                                    player.play(feed, startAt: index)
+                                    player.playSingle(track)
                                 }
                             }
                         }

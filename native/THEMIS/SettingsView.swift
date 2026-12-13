@@ -343,10 +343,9 @@ struct SettingsView: View {
             // video count means the system took the object but never
             // asked for the video; a zero set count means no animated
             // artwork was ever offered for the tracks played.
-            Text(AnimatedArtDiag.summary)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 14)
+            // (build 64) Animated-art diagnostics hidden from users:
+            // "Square set 2... Gates: iOS Low Data..." is debug text,
+            // not a setting. Diag still records internally.
         }
     }
 
