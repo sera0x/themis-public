@@ -18,6 +18,8 @@ struct RecapStoryView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             card
+                .id(index)
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 28)
             VStack {
@@ -35,6 +37,7 @@ struct RecapStoryView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
+                HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 36, height: 36).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16)
                 Spacer()
                 Text("THEMIS")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -77,9 +80,9 @@ struct RecapStoryView: View {
 
     private func step(_ d: Int) {
         let next = index + d
-        if next < 0 { index = 0; return }
+        if next < 0 { withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { index = 0 }; return }
         if next >= cardCount { dismiss(); return }
-        withAnimation(.easeInOut(duration: 0.25)) { index = next }
+        withAnimation(.easeInOut(duration: 0.25)) { withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { index = next } }
     }
 
     @ViewBuilder private var card: some View {
