@@ -359,6 +359,11 @@ struct RecapView: View {
                     .onChange(of: period) { _, _ in
                         Task { await loadRecap() }
                     }
+                    .fullScreenCover(isPresented: ) {
+                        if let wrapped {
+                            RecapStoryView(wrapped: wrapped, periodLabel: period.subtitle)
+                        }
+                    }
                     if let wrapped {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(period.subtitle)
@@ -411,9 +416,6 @@ struct RecapView: View {
                                     .padding(.horizontal, 14)
                                     .frame(height: 40)
                                     .background(Color.white, in: Capsule())
-                            }
-                            .fullScreenCover(isPresented: ) {
-                                RecapStoryView(wrapped: wrapped, periodLabel: period.subtitle)
                             }
                             if let busiest = wrapped.busiestDay {
                                 Text("Busiest day: \(busiest.date) — \(busiest.plays) plays")
