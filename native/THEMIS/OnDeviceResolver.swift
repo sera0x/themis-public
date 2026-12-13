@@ -402,7 +402,9 @@ enum OnDeviceResolver {
         var comps = URLComponents(url: r.url, resolvingAgainstBaseURL: false)
         let length = comps?.queryItems?.first { $0.name == "clen" }?.value.flatMap { Int64($0) } ?? 0
         let at = length > 8192 ? length / 2 : 0
-        comps?.queryItems = (comps?.queryItems ?? []) + [URLQueryItem(name: "range", value: "\(at)-\(at + 1023)")]
+        var items = comps?.queryItems ?? []
+        items.append(URLQueryItem(name: "range", value: "\(at)-\(at + 1023)"))
+        comps?.queryItems = items
         guard let url = comps?.url else { return true }
         var request = URLRequest(url: url)
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
