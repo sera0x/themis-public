@@ -396,15 +396,6 @@ struct TrackRow: View {
         // were not hittable, so the menu only opened on the art-to-name
         // stretch and nowhere else on the line.
         .contentShape(Rectangle())
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button {
-                Player.shared.addToQueue(track)
-                ToastCenter.shared.show("Added to queue.")
-            } label: {
-                Label("Queue", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            .tint(Theme.accent)
-        }
         // Long-press the row for the song menu -- the shared
         // .trackMenu (same menu on every track row/card in the app).
         .trackMenu(track)

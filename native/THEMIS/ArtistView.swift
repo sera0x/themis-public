@@ -558,15 +558,6 @@ private struct ArtistRow: View {
         }
         .padding(.horizontal, 18)
         .trackMenu(track)
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button {
-                Player.shared.addToQueue(track)
-                ToastCenter.shared.show("Added to queue.")
-            } label: {
-                Label("Queue", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            .tint(Theme.accent)
-        }
         .padding(.vertical, 6)
     }
 }
