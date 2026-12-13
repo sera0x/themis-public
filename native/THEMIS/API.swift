@@ -566,7 +566,15 @@ final class API: @unchecked Sendable {
             URLQueryItem(name: "similar", value: similar ? "12" : "0"),
         ])
         async let yt = OnDeviceResolver.search(query: query, limit: 10)
-        let payload = try await local
+        let payload: SearchPayload
+        do { payload = try await local } catch {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            payload = try await get("search", query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "k", value: "30"),
+                URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+            ])
+        }
         let ytResults = await yt
         guard !ytResults.isEmpty else { return payload }
         let haveIds = Set(payload.results.compactMap { $0.videoId })
@@ -908,6 +916,7 @@ struct GenreBrowseItem: Decodable {
     /// Several covers for this genre, most-played first. The tiles rotate
     /// through them instead of showing one image forever.
     let covers: [String]
+    var rotatingCover: String? { covers.isEmpty ? cover : covers[Calendar.current.ordinality(of: .day, in: .year, for: Date())! % covers.count] }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

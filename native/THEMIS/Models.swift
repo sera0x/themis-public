@@ -46,7 +46,7 @@ struct Track: Identifiable, Codable, Hashable {
         id = rawId ?? video ?? UUID().uuidString
         videoId = video
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Unknown"
-        artist = (try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist"
+        artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist").replacingOccurrences(of: " - Topic", with: "")
         album = try c.decodeIfPresent(String.self, forKey: .album)
         durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)

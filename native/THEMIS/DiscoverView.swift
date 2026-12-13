@@ -88,8 +88,8 @@ struct DiscoverView: View {
                                             nav.tab = .search
                                             nav.searchPath.append(GenreRoute(genre: item.genre))
                                         } label: {
-                                            Artwork(url: API.hiResThumb(item.covers.first ?? item.cover),
-                                                    fallbacks: [(item.covers.first ?? item.cover).flatMap(URL.init(string:))])
+                                            Artwork(url: API.hiResThumb(item.rotatingCover),
+                                                    fallbacks: [item.rotatingCover.flatMap(URL.init(string:))])
                                                 .frame(width: 150, height: 108)
                                                 .overlay(
                                                     LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)

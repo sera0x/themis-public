@@ -107,7 +107,7 @@ struct SearchView: View {
         for sug in suggestions where !rows.contains(where: { $0.text.lowercased() == sug.text.lowercased() }) {
             rows.append((sug.text, false))
         }
-        return Array(rows.prefix(8))
+        return Array(rows.prefix(4))
     }
 
     private var suggestionList: some View {
