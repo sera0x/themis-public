@@ -909,8 +909,10 @@ struct LyricsPickerView: View {
                         ForEach(Array(data.lines.enumerated()), id: \.offset) { idx, line in
                             Button {
                                 Haptics.light()
-                                if selected.contains(idx) { selected.remove(idx) }
-                                else if selected.count < 4 { selected.insert(idx) }
+                                if selected.contains(idx) { selected = [] }
+                                else if selected.isEmpty { selected = [idx] }
+                                else if let lo = selected.min(), let hi = selected.max(), (idx == lo - 1 || idx == hi + 1), selected.count < 4 { selected.insert(idx) }
+                                else { selected = [idx] }
                             } label: {
                                 HStack(spacing: 0) {
                                     if selected.contains(idx) {
@@ -953,10 +955,10 @@ struct LyricsPickerView: View {
                 } label: {
                     Text("Continue")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
-                        .background(selected.isEmpty ? Color.secondary.opacity(0.35) : Color(red: 0.039, green: 0.518, blue: 1.0),
+                        .background(selected.isEmpty ? Color.secondary.opacity(0.35) : Color.white,
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(PlainHit())

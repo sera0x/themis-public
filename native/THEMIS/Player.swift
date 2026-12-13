@@ -748,6 +748,7 @@ final class Player {
     // MARK: - Queue
 
     func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil) {
+        userPlayedThisLaunch = true
         let playable = tracks.filter { $0.isPlayable }
         guard !playable.isEmpty else { return }
         // The user chose this music: flow is no longer driving.
@@ -778,6 +779,7 @@ final class Player {
     /// Play one song and keep going: the queue is topped up with the
     /// recommender's radio for it, so the end of the list is never a dead end.
     func playSingle(_ track: Track) {
+        userPlayedThisLaunch = true
         radioArtist = nil
         play([track], startAt: 0)
         isRadioQueue = true
@@ -1081,7 +1083,7 @@ final class Player {
     /// A plain return to the app must NOT start playback: reopening THEMIS
     /// leaves the song on rest until the play button is tapped.
     func resumeIfInterrupted() {
-        guard hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
+        guard userPlayedThisLaunch, hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
         resumeRetries = 0
         attemptResume()
     }
