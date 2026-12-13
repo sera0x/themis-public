@@ -26,7 +26,7 @@ enum FluidArtwork {
         // Mid-breath frame of the old loop: scale 1.00 -> 1.12 -> 1.00
         // with the drift back to zero, so the frame is centred and at
         // the most zoomed point of the breath.
-        let scale: CGFloat = 1.12
+        let scale: CGFloat = 1.0
         let imgAspect = CGFloat(cg.width) / CGFloat(cg.height)
         let frameAspect = CGFloat(width) / CGFloat(height)
         var drawW: CGFloat, drawH: CGFloat

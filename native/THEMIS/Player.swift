@@ -4099,8 +4099,8 @@ final class Player {
     @available(iOS 26.0, *)
     private func setFluidStill(for track: Track, token: Int) async {
         guard token == motionToken, current?.id == track.id else { return }
-        var cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280))
-        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
+        var cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:)))
+        if cover == nil { cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280)) }
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
         guard let cover, token == motionToken, current?.id == track.id else {
             clearStaleAnimatedArtwork()
