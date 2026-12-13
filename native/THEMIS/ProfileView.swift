@@ -359,7 +359,7 @@ struct RecapView: View {
                     .onChange(of: period) { _, _ in
                         Task { await loadRecap() }
                     }
-                    .fullScreenCover(isPresented: ) {
+                    .fullScreenCover(isPresented: $showStory) {
                         if let wrapped {
                             RecapStoryView(wrapped: wrapped, periodLabel: period.subtitle)
                         }
