@@ -181,94 +181,125 @@ struct NowPlayingWidgetView: View {
             if family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
                 AccessoryWidgetBackground()
             } else {
-                Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255)
+                Color(red: 0.92, green: 0.92, blue: 0.93)
             }
         }
     }
 
     // MARK: - Home screen
 
-    private var small: some View {
-        ZStack(alignment: .bottomLeading) {
-            artworkBackground
-            LinearGradient(colors: [.clear, .black.opacity(0.82)],
-                           startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(artist)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-                HStack(spacing: 14) {
-                    Button(intent: PreviousTrackIntent()) {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .widgetAccentable()
-                    }
-                    Button(intent: TogglePlayIntent()) {
-                        playGlyph(size: 11, box: 26)
-                    }
-                    Button(intent: NextTrackIntent()) {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .widgetAccentable()
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
-            }
-            .padding(12)
-            .widgetURL(URL(string: "themis://nowplaying"))
+// Disc card (Pinterest ref): artwork as a vinyl disc cropped by
+    // the top edge, centre hole, waveform, artist, title, progress,
+    // time, prev/play/next. Widgets cannot animate the disc sliding
+    // down, so it rests in the landed position.
+    private var disc: some View {
+        ZStack {
+            Circle().fill(Color.black)
+            artwork.clipShape(Circle())
+            Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+            Circle().fill(Color(red: 0.92, green: 0.92, blue: 0.93))
+                .frame(width: 34, height: 34)
+            Circle().fill(Color.gray.opacity(0.5))
+                .frame(width: 10, height: 10)
         }
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
+    }
+
+    private var progressBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.black.opacity(0.15))
+                Capsule().fill(Color.black.opacity(0.7))
+                    .frame(width: geo.size.width * progressFraction)
+            }
+        }
+        .frame(height: 3)
+    }
+
+    private var progressFraction: CGFloat {
+        guard let snap = entry.snapshot, snap.duration > 5 else { return 0 }
+        return min(1, max(0, CGFloat(snap.estimatedPosition / snap.duration)))
+    }
+
+    private func timeLabel(_ sec: Double) -> String {
+        let t = max(0, Int(sec))
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 26) {
+            Button(intent: PreviousTrackIntent()) {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.black)
+            }
+            Button(intent: TogglePlayIntent()) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.black)
+            }
+            Button(intent: NextTrackIntent()) {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.black)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var small: some View {
+        VStack(spacing: 4) {
+            disc.frame(width: 150, height: 150)
+                .offset(y: -52)
+                .frame(height: 58)
+            Image(systemName: "waveform")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.gray)
+            Text(artist)
+                .font(.system(size: 11))
+                .foregroundStyle(.gray)
+                .lineLimit(1)
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.black)
+                .lineLimit(1)
+            progressBar.frame(width: 70)
+            if let snap = entry.snapshot, snap.duration > 5 {
+                Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.black)
+            }
+            controls
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .widgetURL(URL(string: "themis://nowplaying"))
     }
 
     private var medium: some View {
-        HStack(spacing: 14) {
-            artwork
-                .frame(width: 104, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        HStack(spacing: 16) {
+            disc.frame(width: 170, height: 170)
+                .offset(x: -34)
+                .frame(width: 104)
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: isPlaying ? "waveform" : "pause.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Text(isPlaying ? "PLAYING" : "PAUSED")
-                        .font(.system(size: 9, weight: .semibold))
-                        .tracking(1.2)
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
+                Image(systemName: "waveform")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.gray)
                 Text(artist)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(.gray)
                     .lineLimit(1)
-                Spacer(minLength: 0)
-                HStack(spacing: 18) {
-                    Button(intent: PreviousTrackIntent()) {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .widgetAccentable()
-                    }
-                    Button(intent: TogglePlayIntent()) {
-                        playGlyph(size: 16, box: 40)
-                    }
-                    Button(intent: NextTrackIntent()) {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .widgetAccentable()
-                    }
+                Text(title)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.black)
+                    .lineLimit(2)
+                progressBar
+                if let snap = entry.snapshot, snap.duration > 5 {
+                    Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.black)
                 }
-                .buttonStyle(.plain)
+                controls.padding(.top, 2)
             }
         }
         .padding(14)
