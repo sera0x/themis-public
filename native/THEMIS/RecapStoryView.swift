@@ -37,7 +37,6 @@ struct RecapStoryView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 36, height: 36).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16)
                 Spacer()
                 Text("THEMIS")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -55,6 +54,7 @@ struct RecapStoryView: View {
                     .onChanged { _ in paused = true }
                     .onEnded { _ in paused = false }
             )
+            VStack { HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16).padding(.top, 28); Spacer() }
         }
         .task(id: index) {
             progress = 0

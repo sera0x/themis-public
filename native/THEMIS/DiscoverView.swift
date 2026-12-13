@@ -131,6 +131,7 @@ struct DiscoverView: View {
                                     player.playSingle(track)
                                 }
                                 .padding(.horizontal, 18)
+                                .scrollTransition { content, phase in content.opacity(phase.isIdentity ? 1 : 0.4).scaleEffect(phase.isIdentity ? 1 : 0.96) }
                             }
                         }
                     }
@@ -138,6 +139,7 @@ struct DiscoverView: View {
                 .padding(.vertical, 12)
             }
             .screenBackground()
+            .scrollTargetBehavior(.paging)
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 145, for: .scrollContent)
