@@ -317,6 +317,7 @@ struct RecapView: View {
     @State private var loading = false
     @State private var loadFailed = false
     @State private var period: RecapPeriod = .today
+    @State private var showStory = false
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -401,6 +402,19 @@ struct RecapView: View {
                                     .background(Theme.surface, in: Capsule())
                             }
                             .padding(.top, 10)
+                            Button {
+                                showStory = true
+                            } label: {
+                                Label("Play slideshow", systemImage: "play.circle.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 40)
+                                    .background(Color.white, in: Capsule())
+                            }
+                            .fullScreenCover(isPresented: ) {
+                                RecapStoryView(wrapped: wrapped, periodLabel: period.subtitle)
+                            }
                             if let busiest = wrapped.busiestDay {
                                 Text("Busiest day: \(busiest.date) — \(busiest.plays) plays")
                                     .font(.system(size: 14))
