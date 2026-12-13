@@ -181,7 +181,7 @@ struct NowPlayingWidgetView: View {
             if family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
                 AccessoryWidgetBackground()
             } else {
-                Color(red: 0.92, green: 0.92, blue: 0.93)
+                Color(red: 0.05, green: 0.05, blue: 0.06)
             }
         }
     }
@@ -197,7 +197,7 @@ struct NowPlayingWidgetView: View {
             Circle().fill(Color.black)
             artwork.clipShape(Circle())
             Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-            Circle().fill(Color(red: 0.92, green: 0.92, blue: 0.93))
+            Circle().fill(Color(red: 0.05, green: 0.05, blue: 0.06))
                 .frame(width: 34, height: 34)
             Circle().fill(Color.gray.opacity(0.5))
                 .frame(width: 10, height: 10)
@@ -208,8 +208,8 @@ struct NowPlayingWidgetView: View {
     private var progressBar: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.black.opacity(0.15))
-                Capsule().fill(Color.black.opacity(0.7))
+                Capsule().fill(Color.white.opacity(0.18))
+                Capsule().fill(Color.white)
                     .frame(width: geo.size.width * progressFraction)
             }
         }
@@ -231,17 +231,17 @@ struct NowPlayingWidgetView: View {
             Button(intent: PreviousTrackIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
             }
             Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
             }
             Button(intent: NextTrackIntent()) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
             }
         }
         .buttonStyle(.plain)
@@ -250,7 +250,7 @@ struct NowPlayingWidgetView: View {
     private var small: some View {
         VStack(spacing: 4) {
             disc.frame(width: 150, height: 150)
-                .offset(y: -52)
+                .offset(x: 26, y: -52)
                 .frame(height: 58)
             Image(systemName: "waveform")
                 .font(.system(size: 12, weight: .semibold))
@@ -261,13 +261,13 @@ struct NowPlayingWidgetView: View {
                 .lineLimit(1)
             Text(title)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.black)
+                .foregroundStyle(.white)
                 .lineLimit(1)
             progressBar.frame(width: 70)
             if let snap = entry.snapshot, snap.duration > 5 {
                 Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
             }
             controls
         }
@@ -297,7 +297,7 @@ struct NowPlayingWidgetView: View {
                 if let snap = entry.snapshot, snap.duration > 5 {
                     Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.white)
                 }
                 controls.padding(.top, 2)
             }
