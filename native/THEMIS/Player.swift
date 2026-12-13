@@ -14,6 +14,7 @@ import WidgetKit
 @MainActor
 @Observable
 final class Player {
+    static let processLaunchedAt = Date().timeIntervalSince1970
     static let shared = Player()
 
     // Two players, like the web's two audio elements: a real crossfade
@@ -963,6 +964,13 @@ final class Player {
         guard parts.count == 3 else { ThemisKeychain.clearCommand(); return }
         let (name, nonce, tsString) = (parts[0], parts[1], parts[2])
         guard let ts = Double(tsString) else { ThemisKeychain.clearCommand(); return }
+        // Build 64 hard rule: no auto-resume on open. A command
+        // written before this process launched never fires, however
+        // fresh -- only taps while the app is alive count.
+        if ts < Self.processLaunchedAt {
+            ThemisKeychain.clearCommand()
+            return
+        }
         if Date().timeIntervalSince1970 - ts > 60 {
             // Stale: clear it so it can never fire later, and do nothing.
             ThemisKeychain.clearCommand()
