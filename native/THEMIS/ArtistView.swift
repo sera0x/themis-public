@@ -222,7 +222,7 @@ struct ArtistView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .scrollEdgeEffectHidden(true, for: .top)
+        .hideTopScrollEdge()
 
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .navigationDestination(item: $openRelease) { rel in
@@ -713,7 +713,7 @@ struct ReleaseView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .scrollEdgeEffectHidden(true, for: .top)
+        .hideTopScrollEdge()
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
     }
 }

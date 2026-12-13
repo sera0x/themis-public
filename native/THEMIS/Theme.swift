@@ -167,6 +167,19 @@ extension View {
         }
     }
 
+    /// scrollEdgeEffectHidden is iOS 26-only and the deployment target
+    /// is 17.0, so calling it directly fails the archive on the GitHub
+    /// runner (build 67, run 49127334603). Apply it where it exists;
+    /// older iOS keeps the default scroll edge effect.
+    @ViewBuilder
+    func hideTopScrollEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            self.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
+    }
+
     func screenBackground() -> some View {
         background(
             ZStack {
