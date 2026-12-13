@@ -20,7 +20,7 @@ struct DiscoverView: View {
                         Text("Discover")
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(Theme.text)
-                        Text("From the catalogue · shaped by what you play here")
+                        Text("Your sound, as it happens")
                             .font(.system(size: 14))
                             .foregroundStyle(Theme.dim)
                     }
@@ -124,12 +124,13 @@ struct DiscoverView: View {
                         ErrorNote(message: error) { Task { await load() } }
                             .padding(.horizontal, 18)
                     } else if !feed.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            sectionHeader("For you")
+                        VStack(alignment: .leading, spacing: 14) {
+                            sectionHeader("Your feed")
                             ForEach(Array(feed.enumerated()), id: \.element.id) { index, track in
-                                DiscoverRow(track: track) {
+                                FeedCard(track: track, index: index) {
                                     player.playSingle(track)
                                 }
+                                .padding(.horizontal, 18)
                             }
                         }
                     }
@@ -230,5 +231,44 @@ struct DiscoverRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
+    }
+}
+
+/// Airbuds-style feed card: one song, big art, status line.
+struct FeedCard: View {
+    let track: Track
+    let index: Int
+    let onTap: () -> Void
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .bottomLeading) {
+                    Artwork(url: track.artURL(size: 1280))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 300)
+                        .clipped()
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(index == 0 ? "ON REPEAT FOR YOU" : "BECAUSE YOU LISTEN")
+                            .font(.system(size: 11, weight: .semibold)).tracking(1.2)
+                            .foregroundStyle(.white.opacity(0.85))
+                        Text(track.title).font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(.white).lineLimit(2)
+                        Text(track.artist).font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    }.padding(16)
+                }
+                HStack {
+                    Text("Tap to play · builds its own queue").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.dim)
+                    Spacer()
+                    ZStack { Circle().fill(Color.white)
+                        WebIcon(name: .play, size: 16).foregroundStyle(Color.black)
+                    }.frame(width: 40, height: 40)
+                }.padding(14)
+            }
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }.buttonStyle(PlainHit())
     }
 }

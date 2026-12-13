@@ -248,7 +248,7 @@ struct HomeView: View {
                                 // shelf as a queue.
                                 player.playSingle(track)
                             } else if shelf.artist != nil {
-                                player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                                player.playSingle(track)
                             } else {
                                 // (build 64) A mixed shelf is not a
                                 // playlist: queueing it raw put LUCKI
@@ -384,7 +384,7 @@ struct ShelfDetailView: View {
                              playing: player.current?.id == track.id,
                              showDuration: false) {
                         if shelf.artist != nil {
-                            player.play(shelf.items, startAt: offset, artist: shelf.artist)
+                            player.playSingle(track)
                         } else {
                             player.playSingle(track)
                         }

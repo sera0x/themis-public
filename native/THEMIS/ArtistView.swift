@@ -649,7 +649,7 @@ struct ReleaseView: View {
                     HStack(spacing: 12) {
                         Button {
                             guard !songs.isEmpty else { return }
-                            player.play(songs, startAt: 0); showNowPlaying = true
+                            player.play(songs, startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
                             Text("Play").font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.black)
@@ -658,7 +658,7 @@ struct ReleaseView: View {
                         }
                         Button {
                             guard !songs.isEmpty else { return }
-                            player.play(songs.shuffled(), startAt: 0); showNowPlaying = true
+                            player.play(songs.shuffled(), startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
                             Text("Shuffle").font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -697,7 +697,7 @@ struct ReleaseView: View {
                 } else {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { offset, track in
                         TrackRow(track: track, playing: player.current?.id == track.id) {
-                            player.play(songs, startAt: offset); showNowPlaying = true
+                            player.play(songs, startAt: offset, artist: songs.first?.artist); showNowPlaying = true
                         }
                         .padding(.horizontal, 16)
                     }
