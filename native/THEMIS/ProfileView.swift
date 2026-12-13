@@ -355,8 +355,8 @@ struct RecapView: View {
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
-                    .task(id: period) {
-                        await loadRecap()
+                    .onChange(of: period) { _, _ in
+                        Task { await loadRecap() }
                     }
                     if let wrapped {
                         VStack(alignment: .leading, spacing: 4) {
