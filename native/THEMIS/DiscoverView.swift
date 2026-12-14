@@ -26,7 +26,7 @@ struct DiscoverView: View {
                     }
                     .padding(.horizontal, 18)
 
-                    if !dailyMix.isEmpty {
+                    if false && !dailyMix.isEmpty {
                         // HERO — the Daily Mix as the big card at the top,
                         // the way Apple Music's browse page leads with one
                         // large featured card. The art is a 2x2 collage of
@@ -73,7 +73,7 @@ struct DiscoverView: View {
                         .padding(.horizontal, 18)
                     }
 
-                    if !genres.isEmpty {
+                    if false && !genres.isEmpty {
                         // GENRES — a horizontal row of Apple Music-style
                         // browse cards (edge-to-edge art, name at the
                         // bottom), instead of the old two-column list of
