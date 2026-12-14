@@ -1631,6 +1631,7 @@ final class Player {
     /// a reopened app resumes immediately instead of waiting on a
     /// slow 3G resolve.
     private func loadCurrent(autoplay: Bool, preferProxy: Bool = false) {
+        let autoplay = autoplay && userPlayedThisLaunch
         cancelCrossfade()
         // DESYNC FIX: stop the old audio the moment a new track is chosen.
         // The async resolve Task below guards on `timeControlStatus !=
@@ -2444,7 +2445,7 @@ final class Player {
         // Paused unless the caller explicitly asked to play (widget
         // resume): the cached URL still makes play instant when the
         // user presses play.
-        loadCurrent(autoplay: autoplay, preferProxy: true)
+        loadCurrent(autoplay: false, preferProxy: true)
         publishNowPlaying(reloadWidget: true)
     }
 
