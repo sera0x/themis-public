@@ -309,18 +309,16 @@ final class ShareCenter: ObservableObject {
     /// handoff never reached WhatsApp. The system share sheet with the
     /// image is how Photos hands an image to WhatsApp: tapping WhatsApp
     /// opens WhatsApp to its contact picker with the image attached.
+    private var whatsAppController: UIDocumentInteractionController?
     func shareToWhatsApp() {
-        guard let image = preview?.image else { return }
-        guard let vc = topViewController() else { return }
-        // The card, plus the THEMIS link to the song: the receiver gets
-        // both the artwork and a link that opens the track.
-        var shareItems: [Any] = [image]
-        if let track = preview?.track, let link = ShareLinks.track(track) { shareItems.append(link) }
-        let sheet = UIActivityViewController(activityItems: shareItems, applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = vc.view
-        sheet.popoverPresentationController?.sourceRect = CGRect(
-            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
-        vc.present(sheet, animated: true)
+        guard let image = preview?.image, let data = image.jpegData(compressionQuality: 0.92),
+              let vc = topViewController() else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("whatsAppTmp.wai")
+        try? data.write(to: url)
+        let controller = UIDocumentInteractionController(url: url)
+        controller.uti = "net.whatsapp.image"
+        whatsAppController = controller
+        controller.presentOpenInMenu(from: vc.view.bounds, in: vc.view, animated: true)
     }
 
 
