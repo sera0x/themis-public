@@ -130,7 +130,6 @@ struct DiscoverView: View {
                                 FeedCard(track: track, index: index) {
                                     player.playSingle(track)
                                 }
-                                .padding(.horizontal, 18)
                                 .scrollTransition { content, phase in content.opacity(phase.isIdentity ? 1 : 0.4).scaleEffect(phase.isIdentity ? 1 : 0.96) }
                             }
                         }
@@ -247,7 +246,7 @@ struct FeedCard: View {
                 ZStack(alignment: .bottomLeading) {
                     Artwork(url: track.artURL(size: 1280))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 300)
+                        .frame(height: 620)
                         .clipped()
                     LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: 2) {

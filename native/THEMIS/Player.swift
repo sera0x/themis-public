@@ -1272,8 +1272,7 @@ final class Player {
 
     func addToQueue(_ track: Track) {
         guard track.isPlayable else { return }
-        if let videoId = track.videoId,
-           queue.contains(where: { $0.videoId == videoId }) { return }
+        queue.removeAll { $0.videoId == track.videoId && $0.id != current?.id }
         queue.append(track)
         userQueuedIds.insert(track.id)
         publishNowPlaying()
