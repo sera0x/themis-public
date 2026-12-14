@@ -100,10 +100,6 @@ struct DiscoverView: View {
                                                             .font(.system(size: 16, weight: .bold))
                                                             .foregroundStyle(.white)
                                                             .lineLimit(1)
-                                                        Text("\(item.count) tracks")
-                                                            .font(.system(size: 11.5))
-                                                            .foregroundStyle(.white.opacity(0.75))
-                                                            .lineLimit(1)
                                                     }
                                                     .padding(10)
                                                 }

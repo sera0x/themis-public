@@ -15,6 +15,7 @@ struct ArtistView: View {
     let name: String
 
     @State private var player = Player.shared
+    @State private var library = LibraryState.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
     @State private var error: String?
@@ -145,6 +146,21 @@ struct ArtistView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
+                    }
+                    let liked = tracks.filter { library.isLiked($0) }
+                    if !liked.isEmpty {
+                        NavigationLink { ArtistLikedView(name: name, tracks: liked) } label: {
+                            HStack(spacing: 12) {
+                                ZStack { RoundedRectangle(cornerRadius: 8).fill(Color.white).frame(width: 48, height: 48)
+                                    Image(systemName: "heart.fill").foregroundStyle(.black) }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Liked Songs").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                                    Text("\(liked.count) song\(liked.count == 1 ? "" : "s") by \(name)").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(Theme.dim)
+                            }.padding(.horizontal, 16).padding(.top, 16)
+                        }.buttonStyle(PlainHit())
                     }
                     sectionTitle("Popular")
                     ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { offset, track in
@@ -714,6 +730,30 @@ struct ReleaseView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .hideTopScrollEdge()
+        .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
+    }
+}
+
+struct ArtistLikedView: View {
+    let name: String
+    let tracks: [Track]
+    @State private var player = Player.shared
+    @State private var showNowPlaying = false
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("\(tracks.count) liked song\(tracks.count == 1 ? "" : "s")")
+                    .font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    .padding(.horizontal, 18).padding(.top, 16)
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
+                    TrackRow(track: track, playing: player.current?.id == track.id) {
+                        player.play(tracks, startAt: offset, artist: name); showNowPlaying = true
+                    }.padding(.horizontal, 16)
+                }
+            }.padding(.bottom, 160)
+        }
+        .scrollIndicators(.hidden).screenBackground()
+        .navigationTitle("Liked Songs").navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
     }
 }

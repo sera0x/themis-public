@@ -18,7 +18,7 @@ enum ShareLinks {
             return url
         }
         let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://music.youtube.com/search?q=\(q)")
+        return URL(string: "https://themis.dkit.name.ng/player?q=\(q)")
     }
 
     static func playlist(id: String) -> URL? {
@@ -166,7 +166,7 @@ final class ShareCenter: ObservableObject {
     private func presentArtistShare(card: UIImage, name: String) {
         guard let vc = topViewController() else { return }
         var items: [Any] = [card]
-        if let link = URL(string: "https://music.youtube.com/search?q=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
+        if let link = URL(string: "https://themis.dkit.name.ng/player?q=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
             items.append(link)
         }
         let sheet = UIActivityViewController(
@@ -329,7 +329,7 @@ final class ShareCenter: ObservableObject {
         var item: [String: Any] = ["com.instagram.sharedSticker.backgroundImage": data]
         if let videoId = preview?.track?.videoId {
             item["com.instagram.sharedSticker.contentURL"] =
-                "https://www.youtube.com/watch?v=\(videoId)"
+                "https://themis.dkit.name.ng/player?track=\(videoId)"
         }
         UIPasteboard.general.items = [item]
         if let url = URL(string: "instagram-stories://share"),

@@ -1271,8 +1271,10 @@ final class Player {
     }
 
     func addToQueue(_ track: Track) {
-        guard track.isPlayable else { return }
-        queue.removeAll { $0.videoId == track.videoId && $0.id != current?.id }
+        guard track.isPlayable, track.id != current?.id else { return }
+        let currentId = current?.id
+        queue.removeAll { ($0.videoId == track.videoId || $0.id == track.id) && $0.id != currentId }
+        if let cur = currentId, let ci = queue.firstIndex(where: { $0.id == cur }) { index = ci }
         queue.append(track)
         userQueuedIds.insert(track.id)
         publishNowPlaying()
@@ -1287,7 +1289,8 @@ final class Player {
         // Snapshot the current id before mutating: reading `current` inside
         // the removeAll predicate saw a shifting index as rows were removed.
         let currentId = current?.id
-        queue.removeAll { $0.videoId == track.videoId && $0.id != currentId }
+        queue.removeAll { ($0.videoId == track.videoId || $0.id == track.id) && $0.id != currentId }
+        if let cur = currentId, let ci = queue.firstIndex(where: { $0.id == cur }) { index = ci }
         if queue.isEmpty {
             play([track])
             return
@@ -1709,21 +1712,13 @@ final class Player {
         let keepCatalogueDuration = catalogueDuration
         position = 0
         resetStallClock()
-        if let vid = track.videoId, let learned = learnedDuration(for: vid) {
-            // A learned duration that disagrees with the server's track
-            // duration by more than 5s is stale (e.g. Nokia learned 2:14,
-            // server says 242s) and would cap the display via min(). The
-            // server value is the authority: drop the stale entry.
-            if let ms = track.durationMs, ms > 5000, abs(learned - Double(ms) / 1000) > 5 {
-                var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
-                dict.removeValue(forKey: vid)
-                UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
-                duration = Double(ms) / 1000
-            } else {
-                duration = learned
-            }
+        // Catalogue duration is locked: never measure the stream.
+        if let ms = track.durationMs, ms > 5000 {
+            duration = Double(ms) / 1000
+        } else if let vid = track.videoId, let learned = learnedDuration(for: vid) {
+            duration = learned
         } else {
-            duration = Double(track.durationMs ?? 0) / 1000
+            duration = 0
         }
         catalogueDuration = duration
         if pendingRestorePosition != nil || pendingResumeAt != nil {
@@ -2751,14 +2746,9 @@ final class Player {
                     // DOWN to the item when it is shorter, and keep the
                     // catalogue cap when the item is longer.
                     let d = item.duration.seconds
-                    if d.isFinite, d > 1 {
-                        if self.duration <= 1 {
-                            self.duration = d
-                            self.catalogueDuration = d
-                        } else if d < self.catalogueDuration {
-                            self.duration = d
-                            self.catalogueDuration = d
-                        }
+                    if d.isFinite, d > 1, self.duration <= 1 {
+                        self.duration = d
+                        self.catalogueDuration = d
                     }
                     if let resumeAt = self.pendingResumeAt {
                         self.pendingResumeAt = nil
