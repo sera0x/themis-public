@@ -339,6 +339,7 @@ final class Player {
     /// another app or a route change must not count as "they wanted silence",
     /// or the music never comes back on its own.
     private var userStopped = false
+    private var userPlayedThisLaunch = false
     private var extending = false
     /// When the current refill started. A refill's awaits are bounded
     /// by the API session (30s request / 120s resource), so a fetch
