@@ -1022,6 +1022,7 @@ final class Player {
     }
 
     func resume() {
+        userPlayedThisLaunch = true
         // No item yet (fresh launch, or the launch restore bailed): the
         // play button must still start the song. Load the current track
         // on the proxy fast path instead of swallowing the tap; when
@@ -1093,7 +1094,7 @@ final class Player {
     /// after another app lets go, and one failed attempt used to leave the app
     /// paused until it was tapped.
     private func attemptResume() {
-        guard hasTrack, !userStopped else { return }
+        guard userPlayedThisLaunch, hasTrack, !userStopped else { return }
         guard resumeRetries < 6 else {
             resumeAfterInterruption = false
             return
@@ -2440,7 +2441,9 @@ final class Player {
         // Paused unless the caller explicitly asked to play (widget
         // resume): the cached URL still makes play instant when the
         // user presses play.
-        loadCurrent(autoplay: false, preferProxy: true)
+        // No load on launch at all: first tap on play loads it.
+        userStopped = true
+        isPlaying = false
         publishNowPlaying(reloadWidget: true)
     }
 
