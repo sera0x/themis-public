@@ -318,6 +318,10 @@ struct TasteMatchView: View {
                 Spacer(minLength: 0)
             }
 
+            if !match.sameUser, let code = match.code {
+                BlendButton(code: code, with: match.with)
+            }
+
             if !match.sharedArtists.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle("Artists you both keep")

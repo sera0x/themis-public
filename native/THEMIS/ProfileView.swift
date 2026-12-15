@@ -434,7 +434,7 @@ struct RecapView: View {
                                     ShareCenter.shared.shareWrapped(wrapped: wrapped)
                                 }
                             } label: {
-                                Label("Share your Wrapped", systemImage: "square.and.arrow.up")
+                                Label(period == .week ? "Share your week" : "Share your Wrapped", systemImage: "square.and.arrow.up")
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(Theme.text)
                                     .padding(.horizontal, 14)

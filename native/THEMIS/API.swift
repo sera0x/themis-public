@@ -590,6 +590,13 @@ final class API: @unchecked Sendable {
         return r?.text ?? ""
     }
 
+    func songSocial(videoId: String) async throws -> SongSocial {
+        try await get("song/social", query: [URLQueryItem(name: "video_id", value: videoId)])
+    }
+    func makeBlend(code: String) async throws -> PlaylistSummary {
+        try await post("taste/" + code + "/blend", body: [:])
+    }
+
     func tasteReading() async throws -> TastePayload { try await get("taste") }
     func wrapped(days: Int = 365) async throws -> WrappedPayload {
         try await get("wrapped", query: [URLQueryItem(name: "days", value: String(days))])

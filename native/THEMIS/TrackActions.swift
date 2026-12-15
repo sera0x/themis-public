@@ -159,6 +159,7 @@ struct TrackActionSheet: View {
     @StateObject private var share = ShareCenter.shared
     @State private var showPlaylists = false
     @State private var showLanguages = false
+    @State private var showSongPage = false
     @State private var playlistName = ""
     @State private var creating = false
     @State private var notice: String?
@@ -240,6 +241,9 @@ struct TrackActionSheet: View {
                         ToastCenter.shared.show("Won't recommend this song")
                         ActionCenter.shared.track = nil
                     }
+                    row(.musical_notes, "Song page", "friends, sounds like") {
+                        showSongPage = true
+                    }
                     row(.person, "Go to artist", nil) {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
@@ -319,6 +323,7 @@ struct TrackActionSheet: View {
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSendRec) { SendRecSheet(track: track) }
+        .sheet(isPresented: $showSongPage) { SongPageView(track: track) }
         .onAppear {
             Task { await library.refresh() }
             Task { await lyricsAvail.check(track: track) }
