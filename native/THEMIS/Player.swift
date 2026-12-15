@@ -210,7 +210,7 @@ final class Player {
     /// Durations the player measured from the real audio file, keyed by
     /// video id. Once a duration is learned it sticks: a replay never shows
     /// the catalogue's wrong value (0:01, or 5m for a 2m song) again.
-    private static let learnedDurationsKey = "themis.learnedDurations"
+    private static let learnedDurationsKey = "themis.learnedDurations.v2"
     func learnedDuration(for videoId: String) -> Double? {
         (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double])?[videoId]
     }
@@ -227,10 +227,8 @@ final class Player {
     /// correct catalogue value with it on the next play.
     private var currentLearnedDurationMs: Int? {
         guard let vid = current?.videoId else { return nil }
+        if catalogueDuration > 5 { return Int(catalogueDuration * 1000) }
         if duration > 5 { return Int(duration * 1000) }
-        if let item = player.currentItem?.duration.seconds, item.isFinite, item > 5 {
-            return Int(item * 1000)
-        }
         if let learned = learnedDuration(for: vid) { return Int(learned * 1000) }
         return nil
     }
@@ -1561,7 +1559,8 @@ final class Player {
             dict.removeValue(forKey: vid)
             UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
             catalogueDuration = Double(ms) / 1000
-        } else if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
+        } else if (nextTrack.durationMs ?? 0) <= 5000,
+                  let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
             catalogueDuration = learned
         } else {
             catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
