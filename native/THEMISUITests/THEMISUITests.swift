@@ -49,28 +49,78 @@ final class THEMISUITests: XCTestCase {
         shot("01-launch")
         signInIfNeeded()
         completeOnboardingIfNeeded()
+        dismissAlerts()
         guard waitFor(app.buttons["Search"], timeout: 30) else {
-            shot("01d-stuck-after-login")
-            XCTFail("never reached Home after sign-in/onboarding")
-            return
+            shot("01d-stuck-after-login"); XCTFail("never reached Home"); return
         }
-        shot("02-home")
-        if app.buttons["Discover"].exists { app.buttons["Discover"].tap(); sleep(3); shot("02b-discover") }
-        if app.buttons["Home"].exists { app.buttons["Home"].tap(); sleep(2) }
-        app.buttons["Search"].tap()
-        _ = waitFor(app.buttons["Home"], timeout: 10)
-        shot("03-search")
-        searchForTemsIfPossible()
+        // HOME
+        tapTab("Home"); XCTAssertTrue(waitText("Today's picks",45),"Home content must load"); shot("02-home")
+        app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
+        // DISCOVER: must show a song, not just header/loader. Retry once.
+        tapTab("Discover")
+        var discoverLoaded = waitDiscoverContent(45)
+        if !discoverLoaded { tapTab("Home"); sleep(2); tapTab("Discover"); discoverLoaded = waitDiscoverContent(45) }
+        shot("02b-discover")
+        XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
+        if discoverLoaded { app.swipeUp(); sleep(4); shot("02d-discover-next"); dismissAlerts() }
+        // SEARCH + PLAYBACK (position must move)
+        tapTab("Search"); sleep(2); shot("03-search")
+        searchForTemsIfPossible(); dismissAlerts()
         openPlayerIfPossible()
-        if app.buttons["Library"].exists { app.buttons["Library"].tap(); sleep(3); shot("06-library") }
-        if app.buttons["You"].exists { app.buttons["You"].tap(); sleep(3); shot("07-profile") }
-        for label in ["Settings","Chat","Friend activity","Recap","Downloads","Privacy & blocked"] {
-            if app.buttons[label].exists { app.buttons[label].tap(); sleep(2); shot("08-\(label)"); if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) } else { app.swipeDown(); sleep(1) } }
-        }
-        if app.buttons["Home"].exists { app.buttons["Home"].tap(); sleep(2); app.swipeUp(); sleep(2); shot("09-home-scroll") }
-        XCTAssertTrue(app.state == .runningForeground, "app must still be in the foreground")
+        closePlayerIfNeeded()
+        // LIBRARY
+        tapTab("Library"); sleep(3); shot("10-library")
+        XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
+        // PROFILE
+        tapTab("You"); sleep(3); shot("11-profile")
+        XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
+        XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
+        // SETTINGS from profile gear if present
+        if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
+        // HOME again proves tabs still work after player
+        tapTab("Home"); sleep(2); shot("13-home-final")
+        XCTAssertTrue(app.state == .runningForeground)
     }
 
+    private func dismissAlerts() {
+        for label in ["Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
+    }
+    private func tapTab(_ name:String) {
+        dismissAlerts()
+        let b=app.buttons[name]
+        XCTAssertTrue(b.waitForExistence(timeout:15),"tab \(name) exists")
+        if b.exists { b.tap(); sleep(2) }
+        dismissAlerts()
+    }
+    private func waitText(_ text:String,_ timeout:Int)->Bool {
+        for _ in 0..<timeout { if app.staticTexts[text].exists { return true }; sleep(1) }; return false
+    }
+    private func waitDiscoverContent(_ timeout:Int)->Bool {
+        // Loaded = at least 3 meaningful texts besides header/tabs/miniplayer, incl. like/artist row.
+        for _ in 0..<timeout {
+            dismissAlerts()
+            let texts=app.staticTexts.allElementsBoundByIndex.map{ $0.label }.filter{ !$0.isEmpty && !["Discover","Home","Search","Library","You"].contains($0) && $0.range(of:#"^\d+:\d{2}$"#,options:.regularExpression)==nil }
+            print("[THEMIS-TEST] discover texts: \(texts.prefix(6))")
+            if texts.count>=3 { return true }
+            sleep(1)
+        }; return false
+    }
+    private func goBack() {
+        if app.buttons["Back"].exists { app.buttons["Back"].tap() } else { app.swipeRight() }
+        sleep(2)
+    }
+    private func closePlayerIfNeeded() {
+        // Full player covers tabs; swipe down from top area.
+        for _ in 0..<3 {
+            if app.buttons["Library"].exists && app.buttons["Library"].isHittable { return }
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.08)).press(forDuration:0.1,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.85)))
+            sleep(2)
+        }
+    }
+    private func elapsedSeconds()->Int? {
+        guard let t=elapsedLabel() else { return nil }
+        let p=t.split(separator:":"); guard p.count==2,let m=Int(p[0]),let sec=Int(p[1]) else { return nil }; return m*60+sec
+    }
 
     /// iOS offers to save the password after a password sign-in. The
     /// system alert covers the tab bar, so dismiss it before proceeding.
@@ -234,7 +284,7 @@ final class THEMISUITests: XCTestCase {
         // A tap on a half-covered row (keyboard up) never reaches the
         // row Button, so a tap alone proves nothing -- the mini-player
         // appearing is the proof the song loaded.
-        let titles = ["Mine", "First", "Ice T", "Ready", "Tems"]
+        let titles = ["Hold On", "Free Mind", "Me & U", "Love Me JeJe", "Mine", "First", "Ice T", "Ready", "Tems"]
         var loaded = false
         for title in titles {
             let row = app.staticTexts[title]
@@ -278,16 +328,17 @@ final class THEMISUITests: XCTestCase {
         // 10s+ (phone-first YouTube is bot-blocked, then the server
         // proxy). Poll up to 30s for the elapsed time to leave 0:00
         // instead of a fixed 6s sleep that fires while still loading.
-        var played = false
-        for _ in 0..<30 {
-            if let t = elapsedLabel(), t != "0:00" {
-                print("[THEMIS-TEST] elapsed time advancing: \(t)")
-                played = true
-                break
+        var played = false; var firstPos: Int? = nil
+        for _ in 0..<45 {
+            dismissAlerts()
+            if let pos = elapsedSeconds(), pos > 0 {
+                if let f = firstPos, pos > f { print("[THEMIS-TEST] position moved \(f)->\(pos)"); played = true; break }
+                if firstPos == nil { firstPos = pos }
             }
             sleep(1)
         }
-        XCTAssertTrue(played, "elapsed time must advance while playing")
+        shot("05b-playback-position")
+        XCTAssertTrue(played, "playback position must move (not just Pause icon / unavailable skip)")
         shot("06-playing")
         // NEXT: exactly one advance -- the title must change, and only
         // to the next track (the double-advance bug skips two).

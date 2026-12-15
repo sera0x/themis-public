@@ -111,6 +111,15 @@ jobs:
             -only-testing THEMISUITests \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
           kill -INT $(cat /tmp/rec.pid) 2>/dev/null || true; sleep 3; ls -lh ../screenshots/ || true
+          # Trimmed, compressed, verified recording: keep last 240s (app action, not boot), 720p.
+          if command -v ffmpeg >/dev/null && [ -f ../screenshots/simulator-recording.mp4 ]; then
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ../screenshots/simulator-recording.mp4 || echo 0)
+            start=$(python3 -c "d=float('$dur' or 0); print(max(0,d-240))")
+            ffmpeg -y -ss "$start" -i ../screenshots/simulator-recording.mp4 -vf scale=720:-2 -c:v libx264 -crf 28 -preset veryfast -an ../screenshots/simulator-recording-trimmed.mp4 || true
+            ffmpeg -y -i ../screenshots/simulator-recording-trimmed.mp4 -vf "fps=1/30,scale=360:-1,tile=4x2" -frames:v 1 ../screenshots/recording-contact-sheet.jpg || true
+            rm -f ../screenshots/simulator-recording.mp4
+          fi
+          ls -lh ../screenshots/ || true
           mkdir -p "$GITHUB_WORKSPACE/screenshots"
           if [ -d "$RUNNER_TEMP/TestResults.xcresult" ]; then
             python3 scripts/extract_screenshots.py "$RUNNER_TEMP/TestResults.xcresult" "$GITHUB_WORKSPACE/screenshots" || true
