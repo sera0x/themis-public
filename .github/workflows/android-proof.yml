@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   proof:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
@@ -22,6 +22,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -la /dev/kvm
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Build APKs
         run: |
           cd android-native
