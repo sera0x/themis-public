@@ -175,13 +175,7 @@ struct LibraryView: View {
                             ForEach(shared) { playlist in
                                 Button { opened = playlist } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        AsyncImage(url: URL(string: playlist.cover ?? "")) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            }
-                                        }
+                                        Artwork(url: URL(string: playlist.cover ?? ""))
                                         .frame(width: 140, height: 140)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
                                         Text(playlist.name)
@@ -226,13 +220,7 @@ struct LibraryView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     GeometryReader { geo in
-                                        AsyncImage(url: album.cover) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 12).fill(Theme.surfaceHi)
-                                            }
-                                        }
+                                        Artwork(url: album.cover)
                                         .frame(width: geo.size.width, height: geo.size.width)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
                                     }
@@ -397,13 +385,7 @@ struct LibraryView: View {
                     Button { smartOpened = smart } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             GeometryReader { geo in
-                                AsyncImage(url: URL(string: smart.cover ?? "")) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill()
-                                    } else {
-                                        RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.surfaceHi)
-                                    }
-                                }
+                                Artwork(url: URL(string: smart.cover ?? ""))
                                 .frame(width: geo.size.width, height: geo.size.width)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                             }
@@ -514,13 +496,7 @@ private struct FollowAvatar: View {
 
     var body: some View {
         if let url = URL(string: image), !image.isEmpty {
-            AsyncImage(url: url) { phase in
-                if let picture = phase.image {
-                    picture.resizable().scaledToFill()
-                } else {
-                    letter
-                }
-            }
+            Artwork(url: url)
             .frame(width: 42, height: 42)
             .clipShape(Circle())
         } else {
@@ -663,13 +639,7 @@ struct SmartPlaylistView: View {
                                 player.play(tracks, startAt: index)
                             } label: {
                                 HStack(spacing: 12) {
-                                    AsyncImage(url: track.artURL(size: 160)) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                        }
-                                    }
+                                    Artwork(url: track.artURL(size: 160))
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 2) {

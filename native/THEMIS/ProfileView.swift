@@ -30,15 +30,7 @@ struct ProfileView: View {
                                 Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
                                 if let pic = session.me?.picture, !pic.isEmpty,
                                    let url = API.mediaURL(pic) {
-                                    AsyncImage(url: url) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            Text(initial)
-                                                .font(.system(size: 26, weight: .bold))
-                                                .foregroundStyle(Theme.text)
-                                        }
-                                    }
+                                    Artwork(url: url)
                                     .frame(width: 64, height: 64)
                                     .clipShape(Circle())
                                 } else {
@@ -133,13 +125,7 @@ struct ProfileView: View {
                                         ActionCenter.shared.openArtist(artist.name)
                                     } label: {
                                         VStack(spacing: 6) {
-                                            AsyncImage(url: URL(string: artist.thumbnail ?? "")) { phase in
-                                                if let image = phase.image {
-                                                    image.resizable().scaledToFill()
-                                                } else {
-                                                    Circle().fill(Theme.surfaceHi)
-                                                }
-                                            }
+                                            Artwork(url: URL(string: artist.thumbnail ?? ""))
                                             .frame(width: 64, height: 64)
                                             .clipShape(Circle())
                                             Text(artist.name)
@@ -195,13 +181,7 @@ struct ProfileView: View {
                                         player.play([entry.track])
                                     } label: {
                                         HStack(spacing: 12) {
-                                            AsyncImage(url: entry.track.artURL(size: 160)) { phase in
-                                                if let image = phase.image {
-                                                    image.resizable().scaledToFill()
-                                                } else {
-                                                    RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                                }
-                                            }
+                                            Artwork(url: entry.track.artURL(size: 160))
                                             .frame(width: 44, height: 44)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                             VStack(alignment: .leading, spacing: 2) {
@@ -470,13 +450,7 @@ struct RecapView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(Theme.dim)
                                             .frame(width: 24)
-                                        AsyncImage(url: URL(string: artist.thumbnail ?? "")) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                Circle().fill(Theme.surfaceHi)
-                                            }
-                                        }
+                                        Artwork(url: URL(string: artist.thumbnail ?? ""))
                                         .frame(width: 48, height: 48)
                                         .clipShape(Circle())
                                         VStack(alignment: .leading, spacing: 2) {
@@ -511,13 +485,7 @@ struct RecapView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(Theme.dim)
                                             .frame(width: 24)
-                                        AsyncImage(url: track.artURL(size: 160)) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi)
-                                            }
-                                        }
+                                        Artwork(url: track.artURL(size: 160))
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                         VStack(alignment: .leading, spacing: 2) {

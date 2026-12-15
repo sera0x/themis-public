@@ -43,6 +43,8 @@ final class API: @unchecked Sendable {
     static let base = URL(string: "https://themis.dkit.name.ng")!
 
     private let session: URLSession
+    private let backgroundSession: URLSession
+    private var loudnessSeen = Set<String>()
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -53,7 +55,18 @@ final class API: @unchecked Sendable {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 10
         session = URLSession(configuration: config)
+        // Background prep (prepare/loudness/events) on its own capped
+        // session so a failing queue cannot starve feed/search/home.
+        let bg = URLSessionConfiguration.default
+        bg.httpCookieStorage = .shared
+        bg.httpShouldSetCookies = true
+        bg.httpCookieAcceptPolicy = .always
+        bg.httpMaximumConnectionsPerHost = 2
+        bg.timeoutIntervalForRequest = 20
+        bg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        backgroundSession = URLSession(configuration: bg)
     }
 
     // MARK: - Session
@@ -90,21 +103,13 @@ final class API: @unchecked Sendable {
     }
 
     nonisolated static func artURL(videoId: String, size: Int) -> URL? {
-        // Web loads the cover straight from the CDN -- no server round
-        // trip, no PIL processing on the 1-CPU VPS. The frame crops it
-        // to square on display, so the server's /artwork trim is not
-        // needed on the hot path.
-        //
-        // hqdefault is only 480x360, so a full-screen player or the
-        // lockscreen upscales a 360px square and it looks soft next to
-        // Apple Music's art. maxresdefault is 1280x720 (720px square
-        // after the crop) -- much sharper. Small rows keep the lighter
-        // file. A video with no maxres 404s and the caller's fallback
-        // chain (thumbnailHD / thumbnail) covers it.
-        if size >= 640 {
-            return URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg")
-        }
-        return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
+        // Server /artwork returns a square, bar-trimmed cover (original
+        // album art centre, no letterbox/Vevo frame). Raw ytimg frames
+        // are 16:9 with baked bars -- never use them as covers.
+        var c = URLComponents(url: base.appendingPathComponent("artwork"), resolvingAgainstBaseURL: false)
+        c?.queryItems = [URLQueryItem(name: "video_id", value: videoId),
+                         URLQueryItem(name: "size", value: String(max(64, min(size, 1280))))]
+        return c?.url
     }
 
     /// What AVPlayer should load. `kind=m4a` because AVFoundation decodes AAC
@@ -693,9 +698,16 @@ final class API: @unchecked Sendable {
             let ready: Bool?
             let factor: Double?
         }
-        guard let payload: Payload = try? await get("loudness", query: [
-            URLQueryItem(name: "video_id", value: videoId),
-        ]) else { return nil }
+        warmLock.lock()
+        let firstLoudness = loudnessSeen.insert(videoId).inserted
+        if loudnessSeen.count > 400 { loudnessSeen.removeAll() }
+        warmLock.unlock()
+        guard firstLoudness else { return nil }
+        var comps = URLComponents(url: Self.base.appendingPathComponent("loudness"), resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "video_id", value: videoId)]
+        guard let url = comps?.url,
+              let (data, _) = try? await backgroundSession.data(for: URLRequest(url: url)),
+              let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         guard payload.ready == true, let factor = payload.factor, factor.isFinite else { return nil }
         return factor
     }
@@ -714,7 +726,7 @@ final class API: @unchecked Sendable {
         if download { items.append(URLQueryItem(name: "download", value: "1")) }
         components?.queryItems = items
         guard let url = components?.url else { return }
-        session.dataTask(with: url) { [weak self] _, response, error in
+        backgroundSession.dataTask(with: url) { [weak self] _, response, error in
             // A failed warm is forgotten so the next appearance retries it,
             // instead of leaving that track cold for the whole session.
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
@@ -820,7 +832,7 @@ final class API: @unchecked Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
-        session.dataTask(with: request) { _, _, _ in }.resume()
+        backgroundSession.dataTask(with: request) { _, _, _ in }.resume()
     }
 
     // MARK: - Transport

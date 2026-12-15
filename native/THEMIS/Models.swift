@@ -82,6 +82,10 @@ struct Track: Identifiable, Codable, Hashable {
     }
 
     func artURL(size: Int) -> URL? {
+        // Original album art (YTM/Apple square CDN) beats any video frame.
+        for t in [thumbnailHD, thumbnail] {
+            if let t, !t.contains("i.ytimg.com"), let u = URL(string: t) { return u }
+        }
         guard let videoId, !videoId.isEmpty else {
             return thumbnailHD.flatMap(URL.init(string:)) ?? thumbnail.flatMap(URL.init(string:))
         }

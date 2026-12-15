@@ -73,35 +73,45 @@ final class ImageStore: @unchecked Sendable {
             let nearWhite = r >= 231 && g >= 231 && b >= 231
             return !nearBlack && !nearWhite
         }
-        func rowHasContent(_ y: Int) -> Bool {
-            for i in 0..<samples {
-                let x = min(w - 1, i * w / samples)
-                if isContent((y * w + x) * 4) { return true }
+        // Flat band: every sample near-identical (coloured side bands
+        // on Topic uploads, e.g. brown/green) -- not just black/white.
+        func flat(_ offsets: [Int]) -> Bool {
+            let o0 = offsets[0]
+            return offsets.allSatisfy { o in
+                abs(Int(bytes[o]) - Int(bytes[o0])) <= 14 &&
+                abs(Int(bytes[o + 1]) - Int(bytes[o0 + 1])) <= 14 &&
+                abs(Int(bytes[o + 2]) - Int(bytes[o0 + 2])) <= 14
             }
-            return false
+        }
+        func rowHasContent(_ y: Int) -> Bool {
+            let offs = (0..<samples).map { (y * w + min(w - 1, $0 * w / samples)) * 4 }
+            if flat(offs) { return false }
+            return offs.contains { isContent($0) }
         }
         func colHasContent(_ x: Int) -> Bool {
-            for i in 0..<samples {
-                let y = min(h - 1, i * h / samples)
-                if isContent((y * w + x) * 4) { return true }
-            }
-            return false
+            let offs = (0..<samples).map { (min(h - 1, $0 * h / samples) * w + x) * 4 }
+            if flat(offs) { return false }
+            return offs.contains { isContent($0) }
         }
         var top = 0
-        while top < h && !rowHasContent(top) { top += 1 }
+        while top < h * 45 / 100 && !rowHasContent(top) { top += 1 }
         var bottom = h - 1
-        while bottom > top && !rowHasContent(bottom) { bottom -= 1 }
+        while bottom > h * 55 / 100 && !rowHasContent(bottom) { bottom -= 1 }
         var left = 0
-        while left < w && !colHasContent(left) { left += 1 }
+        while left < w * 45 / 100 && !colHasContent(left) { left += 1 }
         var right = w - 1
-        while right > left && !colHasContent(right) { right -= 1 }
+        while right > w * 55 / 100 && !colHasContent(right) { right -= 1 }
         // Nothing but black: leave it alone rather than cropping to nothing.
         guard bottom > top, right > left else { return image }
         // (du/155) Trim the bars only — do NOT force a square. The old
         // code took min(w,h) and cut a centered square, so a wide cover
         // lost its edges (the "still art is cropped" report). Keep the
         // natural aspect; the player letterboxes with scaledToFit.
-        let cw = right - left + 1, ch = bottom - top + 1
+        var cw = right - left + 1, ch = bottom - top + 1
+        // Covers are square: a still-wide frame (Vevo/video still)
+        // centre-crops to square so no bars survive in square cards.
+        if Double(cw) > Double(ch) * 1.15 { left += (cw - ch) / 2; cw = ch }
+        if Double(ch) > Double(cw) * 1.15 { top += (ch - cw) / 2; ch = cw }
         guard cw != w || ch != h || left != 0 || top != 0,
               let cropped = cg.cropping(to: CGRect(x: left, y: top, width: cw, height: ch)) else {
             return image
@@ -153,7 +163,7 @@ final class ImageStore: @unchecked Sendable {
         // (du/155) v2: pre-v2 entries were saved square-cropped by
         // squareTrimmed, and the cropped edges are unrecoverable from the
         // file. Bump the version so they re-download full-frame once.
-        let raw = "v2:" + url.absoluteString
+        let raw = "v3:" + url.absoluteString
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in raw.utf8 {
             hash ^= UInt64(byte)
@@ -174,7 +184,7 @@ struct Artwork: View {
 
     var body: some View {
         ZStack {
-            Color.clear
+            Color.white.opacity(0.06)
             if let image {
                 Image(uiImage: image)
                     .resizable()
