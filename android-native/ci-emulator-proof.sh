@@ -13,6 +13,7 @@ if ! command -v timeout >/dev/null 2>&1; then
   timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 fi
 SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
 log "sdk=$SDK"
 export PATH="$SDK/platform-tools:$SDK/emulator:$SDK/cmdline-tools/latest/bin:$SDK/tools/bin:$PATH"
 which adb emulator sdkmanager avdmanager | tee -a "$SUMMARY"
