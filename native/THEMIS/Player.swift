@@ -2465,8 +2465,8 @@ final class Player {
         blocked.insert(track.id)
         UserDefaults.standard.set(Array(blocked), forKey: "dontRecommend")
         let cur = current?.id
-        queue.removeAll { bash.id == track.id && bash.id != cur }
-        if let cur, let i = queue.firstIndex(where: { bash.id == cur }) { index = i }
+        queue.removeAll { $0.id == track.id && $0.id != cur }
+        if let cur, let i = queue.firstIndex(where: { $0.id == cur }) { index = i }
         publishNowPlaying(reloadWidget: true)
     }
     func clearQueue() {

@@ -88,15 +88,6 @@ enum OnDeviceResolver {
     /// Returns [] on any failure (wave, signed out, parse) so the local
     /// search is never slowed or broken by it.
     static func search(query: String, limit: Int = 10) async -> [Track] {
-        var clientOverride = client
-        var nameOverride = clientName
-        var versionOverride = clientVersion
-        var uaOverride = userAgent
-        if webPo {
-            clientOverride = ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"]
-            nameOverride = "1"; versionOverride = "2.20250101.00.00"
-            uaOverride = safariUA
-        }
         let vd = state.withLock { visitorData }
         var clientDict: [String: Any] = [
             "clientName": "WEB", "clientVersion": "2.20240101.00.00",
@@ -295,6 +286,15 @@ enum OnDeviceResolver {
             userAgent = visionUA
             clientName = "101"
             clientVersion = visionVersion
+        }
+        var clientOverride = client
+        var nameOverride = clientName
+        var versionOverride = clientVersion
+        var uaOverride = userAgent
+        if webPo {
+            clientOverride = ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"]
+            nameOverride = "1"; versionOverride = "2.20250101.00.00"
+            uaOverride = safariUA
         }
         let vd = state.withLock { visitorData }
         var clientDict = clientOverride
