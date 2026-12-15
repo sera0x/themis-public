@@ -529,6 +529,7 @@ final class API: @unchecked Sendable {
         return response.items
     }
 
+    func tasteReading() async throws -> TastePayload { try await get("taste") }
     func wrapped(days: Int = 365) async throws -> WrappedPayload {
         try await get("wrapped", query: [URLQueryItem(name: "days", value: String(days))])
     }
@@ -957,3 +958,5 @@ struct GenreBrowsePayload: Decodable {
     let items: [GenreBrowseItem]?
     let count: Int?
 }
+
+struct TastePayload: Decodable { let topArtists: [String]; let headline: String; let summary: String; enum CodingKeys: String, CodingKey { case topArtists="top_artists"; case headline; case summary } }
