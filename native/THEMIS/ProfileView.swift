@@ -120,6 +120,18 @@ struct ProfileView: View {
                         }.padding(.horizontal, 16)
                     }
 
+                    HStack(spacing: 10) {
+                        NavigationLink { RecsView() } label: {
+                            Text("Recs").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                                .padding(.horizontal, 16).frame(height: 38).background(Theme.surface, in: Capsule())
+                        }
+                        NavigationLink { TasteMatchView() } label: {
+                            Text("Taste match").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                                .padding(.horizontal, 16).frame(height: 38).background(Theme.surface, in: Capsule())
+                        }
+                        Spacer()
+                    }.padding(.horizontal, 16)
+
                     Button { showRecap = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("YOUR DAY IN MUSIC")

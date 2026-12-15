@@ -17,8 +17,11 @@ enum ShareLinks {
            let url = URL(string: "\(API.base.absoluteString)/?track=\(id)") {
             return url
         }
-        let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://themis.dkit.name.ng/player?q=\(q)")
+        var c = URLComponents(string: "https://themis.dkit.name.ng/s/track")!
+        c.queryItems = [URLQueryItem(name: "title", value: track.title),
+                        URLQueryItem(name: "artist", value: track.artist),
+                        URLQueryItem(name: "v", value: track.videoId ?? "")]
+        return c.url
     }
 
     static func playlist(id: String) -> URL? {
@@ -130,6 +133,52 @@ final class ShareCenter: ObservableObject {
     /// no subscriber anywhere in the app, so setting it would show
     /// nothing. This presents the same UIActivityViewController the
     /// track share is documented to open.
+
+    /// 9:16 story card (1080x1920), black/white, link burned in.
+    nonisolated static func makeStoryCard(track: Track, art: UIImage?) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1920
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { _ in
+            UIColor.black.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: W, height: H))
+            if let art {
+                let r = CGRect(x: 90, y: 360, width: 900, height: 900)
+                let scale = max(r.width / art.size.width, r.height / art.size.height)
+                let w = art.size.width * scale, h = art.size.height * scale
+                UIGraphicsGetCurrentContext()?.saveGState()
+                UIBezierPath(roundedRect: r, cornerRadius: 36).addClip()
+                art.draw(in: CGRect(x: r.minX + (r.width - w) / 2, y: r.minY + (r.height - h) / 2, width: w, height: h))
+                UIGraphicsGetCurrentContext()?.restoreGState()
+            }
+            let title = track.title as NSString
+            title.draw(in: CGRect(x: 90, y: 1320, width: 900, height: 180),
+                       withAttributes: [.font: UIFont.systemFont(ofSize: 76, weight: .bold), .foregroundColor: UIColor.white])
+            (track.artist as NSString).draw(at: CGPoint(x: 90, y: 1500),
+                       withAttributes: [.font: UIFont.systemFont(ofSize: 44, weight: .medium), .foregroundColor: UIColor(white: 0.65, alpha: 1)])
+            ("THEMIS" as NSString).draw(at: CGPoint(x: 90, y: 1740),
+                       withAttributes: [.font: UIFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: UIColor.white, .kern: 17])
+            ("themis.dkit.name.ng" as NSString).draw(at: CGPoint(x: 90, y: 1800),
+                       withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .regular), .foregroundColor: UIColor(white: 0.55, alpha: 1)])
+        }
+    }
+
+    func shareStory(track: Track) {
+        if let art = cachedArt(for: track), let card = Self.makeStoryCard(track: track, art: art) {
+            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
+            ActionCenter.shared.track = nil; return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            var art: UIImage?
+            if let url = track.artURL(size: 768), let (data, _) = try? await URLSession.shared.data(from: url) {
+                art = UIImage(data: data)
+            }
+            if let card = Self.makeStoryCard(track: track, art: art) {
+                preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
+                ActionCenter.shared.track = nil
+            }
+        }
+    }
+
     func shareArtist(name: String, art: UIImage?, artURL: URL?) {
         guard !busy else { return }
         if let art,

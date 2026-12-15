@@ -1,0 +1,183 @@
+import SwiftUI
+
+// Executor B: co-sign, recs inbox, followed-by. Share cards + taste match
+// already live in ShareExport.swift / Social.swift; this adds the rest.
+
+struct CoSignItem: Decodable, Identifiable {
+    let id: String
+    let fromName: String
+    let track: Track
+    let reason: String
+    let mine: Bool?
+    enum CodingKeys: String, CodingKey { case id, track, reason, mine; case fromName = "from_name" }
+}
+
+struct RecItem: Decodable, Identifiable {
+    let id: String
+    let fromName: String
+    let toName: String
+    let track: Track
+    let note: String
+    let state: String
+    enum CodingKeys: String, CodingKey { case id, track, note, state; case fromName = "from_name"; case toName = "to_name" }
+}
+
+struct PersonHit: Decodable, Identifiable {
+    let username: String
+    let name: String
+    var id: String { username }
+}
+
+/// "Followed by
+/// "Followed by @friend + 2 you follow" — empty renders nothing.
+struct FollowedByText: View {
+    let artist: String
+    @State private var text = ""
+    var body: some View {
+        Group {
+            if !text.isEmpty {
+                Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
+            }
+        }
+        .task(id: artist) { text = await API.shared.followedBy(artist: artist) }
+    }
+}
+
+struct SendRecSheet: View {
+    let track: Track
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var hits: [PersonHit] = []
+    @State private var picked: PersonHit?
+    @State private var note = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("\(track.title) · \(track.artist)")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                TextField("Search listener", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .onChange(of: query) { _, q in
+                        Task { hits = (try? await API.shared.peopleSearch(q)) ?? [] }
+                    }
+                ForEach(hits) { hit in
+                    Button { picked = hit } label: {
+                        HStack {
+                            Text(hit.name).foregroundStyle(Theme.text)
+                            Text("@\(hit.username)").foregroundStyle(Theme.dim)
+                            Spacer()
+                            if picked?.id == hit.id { WebIcon(name: .checkmark, size: 16).foregroundStyle(Theme.text) }
+                        }.padding(.vertical, 6)
+                    }.buttonStyle(PlainHit())
+                }
+                TextField("Why this song? (optional)", text: $note)
+                    .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                if let error { Text(error).font(.system(size: 12)).foregroundStyle(Theme.dim) }
+                Button {
+                    guard let picked else { return }
+                    busy = true
+                    Task {
+                        do {
+                            try await API.shared.sendRec(to: picked.username, track: track, note: note)
+                            ToastCenter.shared.show("Sent to \(picked.name)")
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                        busy = false
+                    }
+                } label: {
+                    Text(busy ? "Sending…" : "Send")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.bg)
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(PlainHit()).disabled(picked == nil || busy)
+                .opacity(picked == nil ? 0.45 : 1)
+                Spacer()
+            }
+            .padding(20).screenBackground()
+            .navigationTitle("Send to a friend").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }.preferredColorScheme(.dark)
+    }
+}
+
+struct RecsView: View {
+    @State private var inbox: [RecItem] = []
+    @State private var sent: [RecItem] = []
+    @State private var cosigns: [CoSignItem] = []
+    @State private var loading = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if loading { WavyLoader().padding(.top, 40) }
+                section("Sent to you", inbox, inboxMode: true)
+                section("You sent", sent, inboxMode: false)
+                if !cosigns.isEmpty {
+                    title("Co-signed")
+                    ForEach(cosigns) { item in
+                        row(track: item.track, head: "\(item.fromName) · \(item.reason)", sub: nil) {
+                            Player.shared.playSingle(item.track)
+                        }
+                    }
+                }
+                if !loading && inbox.isEmpty && sent.isEmpty && cosigns.isEmpty {
+                    Text("No recs yet. Send a song from any track menu.")
+                        .foregroundStyle(Theme.dim).padding(.horizontal, 16)
+                }
+            }.padding(.vertical, 16)
+        }
+        .screenBackground()
+        .navigationTitle("Recs").navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func title(_ t: String) -> some View {
+        Text(t.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8)
+            .foregroundStyle(Theme.dim).padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private func section(_ t: String, _ items: [RecItem], inboxMode: Bool) -> some View {
+        if !items.isEmpty {
+            title(t)
+            ForEach(items) { item in
+                row(track: item.track,
+                    head: inboxMode ? item.fromName : "To \(item.toName) · \(item.state)",
+                    sub: item.note.isEmpty ? nil : item.note) {
+                    Player.shared.playSingle(item.track)
+                    if inboxMode { Task { await API.shared.recState(id: item.id, state: "played") } }
+                }
+            }
+        }
+    }
+
+    private func row(track: Track, head: String, sub: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Artwork(url: track.artURL(size: 160)).frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(head).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                    Text(track.title).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.text).lineLimit(1)
+                    Text(sub ?? track.artist).font(.system(size: 12))
+                        .foregroundStyle(Theme.dim).lineLimit(1)
+                }
+                Spacer()
+            }.padding(.horizontal, 16).contentShape(Rectangle())
+        }.buttonStyle(PlainHit()).trackMenu(track)
+    }
+
+    private func load() async {
+        async let r = API.shared.recs()
+        async let c = API.shared.cosigns()
+        if let r = try? await r { inbox = r.inbox; sent = r.sent }
+        cosigns = (try? await c) ?? []
+        loading = false
+    }
+}

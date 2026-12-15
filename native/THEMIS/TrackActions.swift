@@ -162,6 +162,7 @@ struct TrackActionSheet: View {
     @State private var playlistName = ""
     @State private var creating = false
     @State private var notice: String?
+    @State private var showSendRec = false
 
     private var liked: Bool { library.isLiked(track) }
 
@@ -243,8 +244,19 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
                     }
+                    row(.sparkles_outline, "Co-sign", "put it on your people\'s radar") {
+                        Task {
+                            do { try await API.shared.cosign(track); ToastCenter.shared.show("Co-signed") }
+                            catch { ToastCenter.shared.show(error.localizedDescription) }
+                        }
+                        ActionCenter.shared.track = nil
+                    }
+                    row(.chatbubble_outline, "Send to a friend", nil) { showSendRec = true }
                     row(.image_outline, "Share artwork", "save or send the card") {
                         share.shareArtwork(track: track)
+                    }
+                    row(.image_outline, "Share story card", "9:16 for WhatsApp / IG") {
+                        share.shareStory(track: track)
                     }
                     // Lyrics rows: only when the track is known to have
                     // lyrics. While the check is still running they show
@@ -306,6 +318,7 @@ struct TrackActionSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSendRec) { SendRecSheet(track: track) }
         .onAppear {
             Task { await library.refresh() }
             Task { await lyricsAvail.check(track: track) }

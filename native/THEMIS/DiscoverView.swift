@@ -66,6 +66,7 @@ struct DiscoverView: View {
                         }
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                    FollowedByText(artist: track.artist)
                 }
                 Spacer()
                 Button { Task { await LibraryState.shared.toggleLike(track) } } label: {

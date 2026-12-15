@@ -554,6 +554,42 @@ final class API: @unchecked Sendable {
         return response.items
     }
 
+    private func trackBody(_ t: Track) -> [String: Any] {
+        ["video_id": t.videoId ?? "", "title": t.title, "artist": t.artist,
+         "album": t.album ?? "", "duration_ms": t.durationMs ?? 0,
+         "thumbnail": t.thumbnail ?? "", "thumbnail_hd": t.thumbnailHD ?? ""]
+    }
+    func cosign(_ track: Track, reason: String = "on repeat") async throws {
+        struct R: Decodable { let ok: Bool }
+        let _: R = try await post("social/cosign", body: ["track": trackBody(track), "reason": reason])
+    }
+    func cosigns() async throws -> [CoSignItem] {
+        struct R: Decodable { let items: [CoSignItem] }
+        return (try await get("social/cosigns") as R).items
+    }
+    func peopleSearch(_ q: String) async throws -> [PersonHit] {
+        struct R: Decodable { let items: [PersonHit] }
+        return (try await get("social/people", query: [URLQueryItem(name: "q", value: q)]) as R).items
+    }
+    func sendRec(to: String, track: Track, note: String) async throws {
+        struct R: Decodable { let ok: Bool }
+        let _: R = try await post("social/recs", body: ["to": to, "track": trackBody(track), "note": note])
+    }
+    func recs() async throws -> (inbox: [RecItem], sent: [RecItem]) {
+        struct R: Decodable { let inbox: [RecItem]; let sent: [RecItem] }
+        let r: R = try await get("social/recs")
+        return (r.inbox, r.sent)
+    }
+    func recState(id: String, state: String) async {
+        struct R: Decodable { let ok: Bool }
+        let _: R? = try? await post("social/recs/\(id)/state", body: ["state": state])
+    }
+    func followedBy(artist: String) async -> String {
+        struct R: Decodable { let text: String }
+        let r: R? = try? await get("social/followed-by", query: [URLQueryItem(name: "artist", value: artist)])
+        return r?.text ?? ""
+    }
+
     func tasteReading() async throws -> TastePayload { try await get("taste") }
     func wrapped(days: Int = 365) async throws -> WrappedPayload {
         try await get("wrapped", query: [URLQueryItem(name: "days", value: String(days))])
