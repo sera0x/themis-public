@@ -8,6 +8,7 @@ struct NowPlayingView: View {
     let namespace: Namespace.ID?
     let onClose: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var vSize
     @State private var player = Player.shared
 
     init(namespace: Namespace.ID? = nil, onClose: (() -> Void)? = nil) {
@@ -423,7 +424,7 @@ struct NowPlayingView: View {
     private var stage: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if showLyrics {
+            if showLyrics || vSize == .compact {
                 // Web keeps lyrics inside the player sheet (np-lyrics),
                 // not in a separate popup: the cover swaps for the words.
                 LyricsPanel(track: track)
