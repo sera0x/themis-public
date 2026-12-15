@@ -289,6 +289,10 @@ struct SettingsView: View {
     private var motionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Animated artwork")
+            Text(AnimatedArtDiag.summary)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 14)
             Button {
                 animatedArt.enabled.toggle()
             } label: {
