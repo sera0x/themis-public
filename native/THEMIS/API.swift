@@ -542,7 +542,7 @@ final class API: @unchecked Sendable {
     }
     func friendNotes() async throws -> [FriendNote] {
         struct Response: Decodable { let items: [FriendNote] }
-        return try await get("social/notes").items
+        let r: Response = try await get("social/notes"); return r.items
     }
     func setNote(text: String, track: Track?) async throws {
         let _: EmptyReply = try await post("social/notes", body: ["text": text, "title": track?.title ?? "", "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""])
