@@ -69,6 +69,18 @@ struct Track: Identifiable, Codable, Hashable {
     /// Square, server-processed cover at the size asked for. The web player
     /// asked for 768 and drew it blurred behind the UI; here it is the actual
     /// artwork, so it asks for the largest the server will render.
+    /// Shazam-style correction: uploads named "Artist - Title" by a
+    /// channel that is not the artist (Paste Magazine etc.) display
+    /// as the real artist/title.
+    var displayTitle: String {
+        if let r = title.range(of: " - ") { return String(title[r.upperBound...]) }
+        return title
+    }
+    var displayArtist: String {
+        if let r = title.range(of: " - ") { return String(title[..<r.lowerBound]) }
+        return artist
+    }
+
     func artURL(size: Int) -> URL? {
         guard let videoId, !videoId.isEmpty else {
             return thumbnailHD.flatMap(URL.init(string:)) ?? thumbnail.flatMap(URL.init(string:))

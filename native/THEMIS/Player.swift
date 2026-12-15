@@ -3353,8 +3353,8 @@ final class Player {
             return
         }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyTitle] = track.title
-        info[MPMediaItemPropertyArtist] = track.artist
+        info[MPMediaItemPropertyTitle] = track.displayTitle
+        info[MPMediaItemPropertyArtist] = track.displayArtist
         if let album = track.album, !album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
