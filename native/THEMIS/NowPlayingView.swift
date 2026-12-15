@@ -668,6 +668,12 @@ struct QueuePanel: View {
                     .tracking(0)
                     .foregroundStyle(Theme.dim)
                 Spacer()
+                if !rest.isEmpty {
+                    Button("CLEAR") { player.clearQueue() }
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .tracking(1.2)
+                        .foregroundStyle(Theme.dim)
+                }
                 Button("CLOSE") { onClose() }
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .tracking(1.2)

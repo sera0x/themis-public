@@ -2458,6 +2458,12 @@ final class Player {
 
     var volume: Double { Double(player.volume) }
 
+    func clearQueue() {
+        guard index + 1 < queue.count else { return }
+        queue.removeSubrange((index + 1)...)
+        userQueuedIds = []
+        publishNowPlaying(reloadWidget: true)
+    }
     func moveQueue(from source: IndexSet, to destination: Int) {
         var items = queue
         let moving = source.map { items[$0] }
