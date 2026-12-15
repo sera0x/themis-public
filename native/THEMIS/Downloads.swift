@@ -323,6 +323,14 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didFinishDownloadingTo location: URL) {
         guard let videoId = downloadTask.taskDescription, !videoId.isEmpty else { return }
+        // Error bodies (400/502 JSON) must never be saved as audio:
+        // that gave 4 "downloaded" songs, 0 MB, none playable.
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard (status == 200 || status == 206), size > 100_000 else {
+            Task { @MainActor in DownloadStore.shared.finish(videoId: videoId, moved: false, failure: "Download failed — tap to retry.") }
+            return
+        }
         let destination = Self.destination(videoId)
         var moved = false
         try? FileManager.default.removeItem(at: destination)
@@ -425,6 +433,8 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         for row in stored {
             let url = directory.appendingPathComponent(Self.filename(row.video_id))
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            let sz = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            if sz <= 100_000 { try? FileManager.default.removeItem(at: url); continue }
             // Trust the file on disk, not the stored count: an index saved
             // mid-download (or a finish that read 0) shows "0 MB" for a
             // file that is really there.
