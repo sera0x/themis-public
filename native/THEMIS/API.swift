@@ -102,7 +102,13 @@ final class API: @unchecked Sendable {
         return URL(string: hi)
     }
 
-    nonisolated static func artURL(videoId: String, size: Int) -> URL? {
+    nonisolated static func artURL(videoId rawId: String, size: Int) -> URL? {
+        // Cached/imported rows may carry yt:/ytm: prefixed ids; prefixed
+        // thumbnail URLs 404 and covers render blank.
+        var videoId = rawId
+        for pre in ["ytm:", "yt:"] where videoId.hasPrefix(pre) {
+            videoId = String(videoId.dropFirst(pre.count)); break
+        }
         // Server /artwork returns a square, bar-trimmed cover (original
         // album art centre, no letterbox/Vevo frame). Raw ytimg frames
         // are 16:9 with baked bars -- never use them as covers.
