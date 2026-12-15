@@ -103,7 +103,7 @@ jobs:
             -project THEMIS.xcodeproj \
             -scheme THEMIS \
             -configuration Release \
-            -destination 'generic/platform=iOS Simulator' \
+            -destination "platform=iOS Simulator,id=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)" \
             -only-testing THEMISUITests \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
           mkdir -p "$GITHUB_WORKSPACE/screenshots"
