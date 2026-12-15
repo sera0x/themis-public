@@ -128,8 +128,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Bg = Color.Black
-private val Card = Color(0xFF141416)
+private val Bg = Color(0xFF121212) // Spotify-style dark base, THEMIS B/W
+private val Card = Color(0xFF1F1F1F)
 private val Dim = Color(0xFF9A9AA3)
 
 class MainActivity : ComponentActivity() {
@@ -163,8 +163,8 @@ fun ThemisApp() {
         primary = Color.White, onPrimary = Color.Black,
         secondary = Color.White, onSecondary = Color.Black,
         background = Bg, onBackground = Color.White,
-        surface = Color(0xFF0B0B0C), onSurface = Color.White,
-        surfaceVariant = Color(0xFF161618), onSurfaceVariant = Color(0xFFAAAAAA),
+        surface = Color(0xFF181818), onSurface = Color.White,
+        surfaceVariant = Color(0xFF232323), onSurfaceVariant = Color(0xFFAAAAAA),
         outline = Color.Transparent, outlineVariant = Color.Transparent,
     )
     MaterialTheme(colorScheme = scheme) {
@@ -301,9 +301,9 @@ fun LoginScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(24.dp))
 
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF0B0B0C))
-                .border(1.dp, Color(0xFF1E1E22), RoundedCornerShape(24.dp))
+                .border(1.dp, Color(0xFF1E1E22), RoundedCornerShape(8.dp))
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -2021,7 +2021,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                 // Slideshow card: auto-advances, tap to move on.
                 Box(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp).aspectRatio(0.85f)
-                        .clip(RoundedCornerShape(20.dp)).background(Card)
+                        .clip(RoundedCornerShape(8.dp)).background(Card)
                         .clickable { page = (page + 1) % pages }
                         .padding(24.dp),
                 ) {
@@ -2065,7 +2065,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                                 topTracks.firstOrNull()?.let { t ->
                                     Spacer(Modifier.height(16.dp))
                                     AsyncImage(t.art(720), t.title,
-                                        Modifier.size(160.dp).clip(RoundedCornerShape(16.dp)).background(Bg),
+                                        Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Bg),
                                         contentScale = ContentScale.Crop)
                                     Spacer(Modifier.height(16.dp))
                                     Text(t.title, color = Color.White, fontSize = 30.sp,
@@ -2293,7 +2293,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             item {
                 Box(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp).aspectRatio(1f)
-                        .clip(RoundedCornerShape(18.dp)).background(Card),
+                        .clip(RoundedCornerShape(8.dp)).background(Card),
                 ) {
                     AsyncImage(track.art(720), track.title, Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop)
