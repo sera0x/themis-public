@@ -401,6 +401,7 @@ struct SettingsView: View {
                           subtitle: "Beat-blend into the next song with a long crossfade",
                           isOn: Binding(get: { player.crossfadeSeconds >= 8 },
                                         set: { player.crossfadeSeconds = $0 ? 8 : 0 }))
+                }
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
@@ -772,5 +773,4 @@ struct SettingsView: View {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         return build.isEmpty ? short : "\(short) (\(build))"
     }
-}
 }
