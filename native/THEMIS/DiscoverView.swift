@@ -55,9 +55,21 @@ struct DiscoverView: View {
                 .frame(width: UIScreen.main.bounds.width, height: height)
                 .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
-                Text(track.artist).font(.system(size: 16)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { ActionCenter.shared.openArtist(track.artist) } label: {
+                        HStack(spacing: 8) {
+                            AsyncImage(url: track.artURL(size: 160)) { img in img.resizable().scaledToFill() } placeholder: { Circle().fill(.white.opacity(0.2)) }
+                                .frame(width: 36, height: 36).clipShape(Circle())
+                            Text(track.artist).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                        }
+                    }
+                    Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                }
+                Spacer()
+                Button { Task { await LibraryState.shared.toggleLike(track) } } label: {
+                    WebIcon(name: LibraryState.shared.isLiked(track) ? .heart : .heart_outline, size: 32).foregroundStyle(.white)
+                }
             }.padding(18).padding(.bottom, 120)
         }
         .contentShape(Rectangle())
