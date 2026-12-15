@@ -282,6 +282,21 @@ struct PlaylistSummary: Identifiable, Codable, Hashable {
 
 /// The server sends follows as objects ({"name": ...}); older payloads
 /// sent plain strings. Accept both, so a follow can never break the library.
+struct PrivacyState: Codable {
+    struct Flags: Codable {
+        let showRecent: Bool
+        let showFollows: Bool
+        let showActivity: Bool
+        enum CodingKeys: String, CodingKey {
+            case showRecent = "show_recent"
+            case showFollows = "show_follows"
+            case showActivity = "show_activity"
+        }
+    }
+    let privacy: Flags
+    let blocked: [String]
+}
+
 struct FriendActivity: Codable {
     let title: String
     let artist: String

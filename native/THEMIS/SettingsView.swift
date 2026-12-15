@@ -174,6 +174,10 @@ struct SettingsView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Privacy")
+            NavigationLink { PrivacySettingsView() } label: {
+                Text("Privacy & blocked").foregroundStyle(Theme.text)
+            }.padding(.horizontal, 14).padding(.vertical, 10)
             sectionTitle("Account")
             VStack(spacing: 0) {
                 infoRow("Email", me?.email.isEmpty == false ? (me?.email ?? "") : "Not added")

@@ -505,6 +505,16 @@ final class API: @unchecked Sendable {
         let _: Reply = try await post("auth/onboarding", body: ["artists": artists])
     }
 
+    func privacy() async throws -> PrivacyState { try await get("privacy") }
+    func setPrivacy(showRecent: Bool, showFollows: Bool, showActivity: Bool) async throws {
+        let _: PrivacyState = try await post("privacy", body: ["show_recent": showRecent, "show_follows": showFollows, "show_activity": showActivity])
+    }
+    func block(user: String, unblock: Bool) async throws -> [String] {
+        struct Reply: Decodable { let blocked: [String] }
+        let r: Reply = try await post("block", body: ["user": user, "unblock": unblock])
+        return r.blocked
+    }
+
     func friendActivity() async throws -> [FriendActivity] {
         struct Response: Decodable { let items: [FriendActivity] }
         let response: Response = try await get("friends/activity")
