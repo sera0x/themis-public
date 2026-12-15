@@ -65,6 +65,10 @@ final class THEMISUITests: XCTestCase {
         openPlayerIfPossible()
         if app.buttons["Library"].exists { app.buttons["Library"].tap(); sleep(3); shot("06-library") }
         if app.buttons["You"].exists { app.buttons["You"].tap(); sleep(3); shot("07-profile") }
+        for label in ["Settings","Chat","Friend activity","Recap","Downloads","Privacy & blocked"] {
+            if app.buttons[label].exists { app.buttons[label].tap(); sleep(2); shot("08-\(label)"); if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) } else { app.swipeDown(); sleep(1) } }
+        }
+        if app.buttons["Home"].exists { app.buttons["Home"].tap(); sleep(2); app.swipeUp(); sleep(2); shot("09-home-scroll") }
         XCTAssertTrue(app.state == .runningForeground, "app must still be in the foreground")
     }
 
