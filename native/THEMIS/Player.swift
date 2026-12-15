@@ -2474,6 +2474,7 @@ final class Player {
         queue.removeSubrange((index + 1)...)
         userQueuedIds = []
         publishNowPlaying(reloadWidget: true)
+        if let vid = current?.videoId { reseedRadio(from: vid) }
     }
     func moveQueue(from source: IndexSet, to destination: Int) {
         var items = queue
