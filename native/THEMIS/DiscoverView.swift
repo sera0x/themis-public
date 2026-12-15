@@ -9,6 +9,7 @@ struct DiscoverView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var currentId: String?
+    @State private var loadTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
@@ -17,7 +18,7 @@ struct DiscoverView: View {
                 if loading {
                     WavyLoader()
                 } else if let error, feed.isEmpty {
-                    ErrorNote(message: error) { Task { await load() } }.padding(18)
+                    ErrorNote(message: error) { loadTask = Task { await load(); loadTask = nil } }.padding(18)
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 0) {
@@ -46,7 +47,7 @@ struct DiscoverView: View {
                 }
             }
         }
-        .task { await load() }
+        .onAppear { if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } } }
     }
 
     private func page(_ track: Track, height: CGFloat) -> some View {

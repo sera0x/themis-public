@@ -60,6 +60,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     private(set) var items: [String: Item] = [:]
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
+    private var retryAttempts: [String: Int] = [:]
 
     private let directory: URL
     private let indexURL: URL
@@ -374,6 +375,30 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
 
     private func finish(videoId: String, moved: Bool, failure: String?) {
         tasks[videoId] = nil
+        guard items[videoId] != nil else { return }
+        if !moved {
+            let attempt = (retryAttempts[videoId] ?? 0) + 1
+            if attempt <= 3, let item = items[videoId] {
+                retryAttempts[videoId] = attempt
+                var retrying = item
+                retrying.state = .downloading(0)
+                items[videoId] = retrying
+                save()
+                let track = Track(id: item.trackId ?? item.videoId, videoId: item.videoId,
+                                  title: item.title, artist: item.artist, durationMs: item.durationMs)
+                let delay = UInt64([5, 15, 30][attempt - 1]) * 1_000_000_000
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: delay)
+                    guard let self, self.tasks[videoId] == nil,
+                          let cur = self.items[videoId], case .downloading = cur.state else { return }
+                    self.startTask(videoId: videoId, track: track, resumeData: Self.loadResumeData(videoId))
+                }
+                return
+            }
+            retryAttempts[videoId] = nil
+        } else {
+            retryAttempts[videoId] = nil
+        }
         var item = items[videoId]
             ?? Item(videoId: videoId, title: videoId, artist: "", bytes: 0,
                     durationMs: nil, state: .downloading(0))

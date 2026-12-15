@@ -781,6 +781,7 @@ final class Player {
     /// Play one song and keep going: the queue is topped up with the
     /// recommender's radio for it, so the end of the list is never a dead end.
     func playSingle(_ track: Track) {
+        consecutiveFailures = 0
         userPlayedThisLaunch = true
         radioArtist = nil
         play([track], startAt: 0)
@@ -1023,6 +1024,7 @@ final class Player {
     }
 
     func resume() {
+        consecutiveFailures = 0
         userPlayedThisLaunch = true
         // No item yet (fresh launch, or the launch restore bailed): the
         // play button must still start the song. Load the current track
@@ -2960,8 +2962,8 @@ final class Player {
         // the queue is finite and extendQueue stops it. (The tick
         // already resets consecutiveFailures the moment a track really
         // plays, position > 5.)
-        if consecutiveFailures >= 4, Connectivity.shared.isOffline {
-            lastError = "Connection is slow — tap play to try again"
+        if consecutiveFailures >= 3 {
+            lastError = "Songs aren't available right now — tap play to try again"
             publishNowPlaying(reloadWidget: true)
             return
         }
