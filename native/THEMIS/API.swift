@@ -505,6 +505,12 @@ final class API: @unchecked Sendable {
         let _: Reply = try await post("auth/onboarding", body: ["artists": artists])
     }
 
+    func friendActivity() async throws -> [FriendActivity] {
+        struct Response: Decodable { let items: [FriendActivity] }
+        let response: Response = try await get("friends/activity")
+        return response.items
+    }
+
     func wrapped(days: Int = 365) async throws -> WrappedPayload {
         try await get("wrapped", query: [URLQueryItem(name: "days", value: String(days))])
     }

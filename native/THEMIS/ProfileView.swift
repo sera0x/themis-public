@@ -9,6 +9,7 @@ struct ProfileView: View {
     @State private var wrapped: WrappedPayload?
     @State private var history: [HistoryDay] = []
     @State private var follows: [FollowSummary] = []
+    @State private var friendActivity: [FriendActivity] = []
     @State private var showRecap = false
     @State private var loading = true
     @State private var avatarItem: PhotosPickerItem?
@@ -173,6 +174,19 @@ struct ProfileView: View {
                         }
                     }
 
+                    if !friendActivity.isEmpty {
+                        sectionTitle("Friend activity")
+                        ForEach(Array(friendActivity.prefix(8).enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                                    Text("\(item.artist) · \(item.listener)").font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                                }
+                                Spacer()
+                            }.padding(.horizontal, 16)
+                        }
+                    }
+
                     if !history.isEmpty {
                         sectionTitle("Listening history")
                         ForEach(history.prefix(3), id: \.date) { day in
@@ -266,6 +280,7 @@ struct ProfileView: View {
         wrapped = try? await w
         history = (try? await h) ?? []
         follows = (try? await l)?.follows ?? []
+        friendActivity = (try? await API.shared.friendActivity()) ?? []
         loading = false
     }
 }
