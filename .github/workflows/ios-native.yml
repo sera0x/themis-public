@@ -98,11 +98,12 @@ jobs:
           set -euo pipefail
           cd native
           xcodebuild -list -project THEMIS.xcodeproj || true
+          xcrun simctl list devices available | head -30
           xcodebuild test \
             -project THEMIS.xcodeproj \
             -scheme THEMIS \
             -configuration Release \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -destination 'generic/platform=iOS Simulator' \
             -only-testing THEMISUITests \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
           mkdir -p "$GITHUB_WORKSPACE/screenshots"
