@@ -750,7 +750,8 @@ final class Player {
 
     func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil) {
         userPlayedThisLaunch = true
-        let playable = tracks.filter { $0.isPlayable }
+        let blocked = Set(UserDefaults.standard.stringArray(forKey: "dontRecommend") ?? [])
+        let playable = tracks.filter { $0.isPlayable && !blocked.contains($0.id) && !blocked.contains($0.videoId ?? "") }
         guard !playable.isEmpty else { return }
         // The user chose this music: flow is no longer driving.
         isAutomixing = false
