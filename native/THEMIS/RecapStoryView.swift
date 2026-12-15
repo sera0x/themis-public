@@ -56,6 +56,7 @@ struct RecapStoryView: View {
             )
             VStack { HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16).padding(.top, 28); Spacer() }
         }
+        .onAppear { if let top = wrapped.topTracks.first { Player.shared.playSingle(top) } }
         .task(id: index) {
             progress = 0
             let steps = 80
