@@ -242,7 +242,8 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         if let resumeData {
             task = session.downloadTask(withResumeData: resumeData)
         } else {
-            guard let url = API.audioURL(videoId: videoId) else { return }
+            let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+            guard let url = API.audioURL(videoId: videoId, quality: q) else { return }
             API.shared.prepare(videoId: videoId, download: true)
             var request = URLRequest(url: url)
             // Same rendition AVPlayer decodes, and a plain full-file GET so the

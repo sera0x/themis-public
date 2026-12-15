@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var downloads = DownloadStore.shared
+    @AppStorage("downloadQuality") private var downloadQuality = "high"
     @State private var player = Player.shared
     @State private var animatedArt = AnimatedArt.shared
     @State private var youTubeAuth = YouTubeAuth.shared
@@ -646,6 +647,8 @@ struct SettingsView: View {
                 infoRow("Downloaded", "\(downloads.downloaded.count) songs")
                 divider
                 infoRow("On this iPhone", downloads.sizeText(downloads.totalBytes))
+                divider
+                HStack { Text("Download quality").font(.system(size: 15)); Spacer(); Picker("", selection: $downloadQuality) { Text("Data saver").tag("low"); Text("Normal").tag("normal"); Text("High").tag("high") }.pickerStyle(.menu) }.padding(.horizontal, 14).frame(height: 50)
                 if !downloads.downloaded.isEmpty {
                     divider
                     Button {
