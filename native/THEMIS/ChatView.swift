@@ -10,25 +10,42 @@ struct ChatMessage: Codable, Identifiable {
 struct ChatView: View {
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
-    @State private var session = Session.shared
+    @State private var loading = true
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(messages) { m in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.from).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.dim)
-                                Text(m.text).font(.system(size: 15)).foregroundStyle(Theme.text)
-                                    .padding(10)
-                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                            }.id(m.id)
-                        }
-                    }.padding(16)
+            if loading {
+                Spacer(); WavyLoader(); Spacer()
+            } else if messages.isEmpty {
+                Spacer()
+                VStack(spacing: 8) {
+                    WebIcon(name: .chatbubble_outline, size: 36).foregroundStyle(Theme.dim)
+                    Text("No messages yet").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Say something to start the conversation.").font(.system(size: 13)).foregroundStyle(Theme.dim)
                 }
-                .onChange(of: messages.count) { _, _ in
-                    if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                Spacer()
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(messages) { m in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(m.from).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.dim)
+                                    Text(m.text).font(.system(size: 15)).foregroundStyle(Theme.text)
+                                        .padding(10)
+                                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                                }.id(m.id)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        Task { _ = try? await API.shared.block(user: m.from, unblock: false); await load() }
+                                    } label: { Text("Block \(m.from)") }
+                                }
+                            }
+                        }.padding(16)
+                    }
+                    .onChange(of: messages.count) { _, _ in
+                        if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    }
                 }
             }
             HStack(spacing: 10) {
@@ -38,12 +55,13 @@ struct ChatView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
             }.padding(12)
         }
-        .navigationTitle("Chat")
+        .navigationTitle("Messages")
         .task { await load() }
     }
 
     private func load() async {
         messages = (try? await API.shared.chatMessages()) ?? []
+        loading = false
     }
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespaces)
