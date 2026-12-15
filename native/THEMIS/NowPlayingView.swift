@@ -828,7 +828,7 @@ struct LyricsPanel: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let translatingLanguage {
                         HStack(spacing: 8) {
-                            ProgressView()
+                            WavyLoader()
                                 .controlSize(.small)
                             Text("Translating to \(translatingLanguage)\u{2026}")
                                 .font(.system(size: 13))
@@ -838,7 +838,7 @@ struct LyricsPanel: View {
                     }
                     if meaningsLoading {
                         HStack(spacing: 8) {
-                            ProgressView()
+                            WavyLoader()
                                 .controlSize(.small)
                             Text("Loading meanings\u{2026}")
                                 .font(.system(size: 13))
@@ -847,7 +847,7 @@ struct LyricsPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if loading {
-                        ProgressView().padding(.top, 120)
+                        WavyLoader().padding(.top, 120)
                     } else if lines.isEmpty {
                         Text(plain ?? "No lyrics for this one")
                             .font(.system(size: 16))

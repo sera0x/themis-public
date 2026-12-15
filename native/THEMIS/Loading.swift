@@ -171,3 +171,16 @@ struct OfflineBadge: View {
             .accessibilityLabel("Downloaded")
     }
 }
+
+struct WavyLoader: View {
+    @State private var phase = false
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<5, id: \.self) { i in
+                Capsule().fill(Color.white)
+                    .frame(width: 3, height: phase ? 18 : 6)
+                    .animation(.easeInOut(duration: 0.45).repeatForever().delay(Double(i)*0.09), value: phase)
+            }
+        }.onAppear { phase = true }
+    }
+}

@@ -15,7 +15,7 @@ struct DiscoverView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if loading {
-                    ProgressView().tint(.white)
+                    WavyLoader()
                 } else if let error, feed.isEmpty {
                     ErrorNote(message: error) { Task { await load() } }.padding(18)
                 } else {

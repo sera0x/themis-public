@@ -117,7 +117,7 @@ struct HomeView: View {
                         if hasMore {
                             HStack {
                                 Spacer()
-                                if loadingMore { ProgressView() }
+                                if loadingMore { WavyLoader() }
                                 Spacer()
                             }
                             .padding(.vertical, 16)

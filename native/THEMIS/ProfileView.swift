@@ -47,7 +47,7 @@ struct ProfileView: View {
                                         .foregroundStyle(Theme.text)
                                 }
                                 if avatarBusy {
-                                    ProgressView()
+                                    WavyLoader()
                                         .tint(.white)
                                         .frame(width: 64, height: 64)
                                         .background(Circle().fill(Color.black.opacity(0.4)))
@@ -556,7 +556,7 @@ struct RecapView: View {
                         }
                     } else if loading {
                         HStack(spacing: 10) {
-                            ProgressView()
+                            WavyLoader()
                                 .tint(.white)
                             Text("Loading your Recap…")
                                 .font(.system(size: 15))
