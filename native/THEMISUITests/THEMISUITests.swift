@@ -56,11 +56,15 @@ final class THEMISUITests: XCTestCase {
             return
         }
         shot("02-home")
+        if app.buttons["Discover"].exists { app.buttons["Discover"].tap(); sleep(3); shot("02b-discover") }
+        if app.buttons["Home"].exists { app.buttons["Home"].tap(); sleep(2) }
         app.buttons["Search"].tap()
         _ = waitFor(app.buttons["Home"], timeout: 10)
         shot("03-search")
         searchForTemsIfPossible()
         openPlayerIfPossible()
+        if app.buttons["Library"].exists { app.buttons["Library"].tap(); sleep(3); shot("06-library") }
+        if app.buttons["You"].exists { app.buttons["You"].tap(); sleep(3); shot("07-profile") }
         XCTAssertTrue(app.state == .runningForeground, "app must still be in the foreground")
     }
 
