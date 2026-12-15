@@ -175,6 +175,9 @@ struct ProfileView: View {
                     }
 
                     if !friendActivity.isEmpty {
+                        NavigationLink { ChatView() } label: {
+                            Text("Chat").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
+                        }.padding(.horizontal, 16)
                         sectionTitle("Friend activity")
                         ForEach(Array(friendActivity.prefix(8).enumerated()), id: \.offset) { _, item in
                             HStack(spacing: 10) {
