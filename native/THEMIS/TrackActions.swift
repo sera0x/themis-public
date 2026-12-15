@@ -234,6 +234,11 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Downloading…")
                         }
                     }
+                    row(.close_circle_outline, "Don't recommend this song", nil) {
+                        player.dontRecommend(track)
+                        ToastCenter.shared.show("Won't recommend this song")
+                        ActionCenter.shared.track = nil
+                    }
                     row(.person, "Go to artist", nil) {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil

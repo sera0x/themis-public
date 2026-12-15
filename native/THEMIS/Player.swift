@@ -2458,6 +2458,16 @@ final class Player {
 
     var volume: Double { Double(player.volume) }
 
+    func dontRecommend(_ track: Track) {
+        var blocked = Set(UserDefaults.standard.stringArray(forKey: "dontRecommend") ?? [])
+        if let vid = track.videoId { blocked.insert(vid) }
+        blocked.insert(track.id)
+        UserDefaults.standard.set(Array(blocked), forKey: "dontRecommend")
+        let cur = current?.id
+        queue.removeAll { bash.id == track.id && bash.id != cur }
+        if let cur, let i = queue.firstIndex(where: { bash.id == cur }) { index = i }
+        publishNowPlaying(reloadWidget: true)
+    }
     func clearQueue() {
         guard index + 1 < queue.count else { return }
         queue.removeSubrange((index + 1)...)
