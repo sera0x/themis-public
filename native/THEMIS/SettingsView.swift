@@ -773,3 +773,4 @@ struct SettingsView: View {
         return build.isEmpty ? short : "\(short) (\(build))"
     }
 }
+}
