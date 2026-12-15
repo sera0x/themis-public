@@ -25,6 +25,7 @@ import CoreMedia
 struct AudioEffectSettings {
     var crossfeed: Bool = false
     var crossfeedAmount: Float = 0.3
+    var vocalLevel: Float = 1.0 // Sing: 1 full vocals, 0 removed
 
     static let defaultsKey = "themis.audioEffects"
 
@@ -32,16 +33,18 @@ struct AudioEffectSettings {
         guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey) else { return AudioEffectSettings() }
         var s = AudioEffectSettings()
         s.crossfeed = d["crossfeed"] as? Bool ?? false
+        s.vocalLevel = d["vocalLevel"] as? Float ?? 1.0
         return s
     }
 
     func save() {
         UserDefaults.standard.set([
             "crossfeed": crossfeed,
+            "vocalLevel": vocalLevel,
         ], forKey: Self.defaultsKey)
     }
 
-    var anyOn: Bool { crossfeed }
+    var anyOn: Bool { crossfeed || vocalLevel < 0.99 }
 }
 
 final class AudioEffects {
@@ -112,6 +115,12 @@ final class AudioEffects {
                     xfeedPos[1] = (xfeedPos[1] + 1) % xfeedLen
                     l = l * (1 - a) + dr * a
                     r = r * (1 - a) + dl * a
+                }
+                // Sing: scale the mid (center/vocals), keep the sides.
+                if settings.vocalLevel < 0.99, channels >= 2 {
+                    let mid = (l + r) * 0.5, side = (l - r) * 0.5
+                    let m = mid * settings.vocalLevel
+                    l = m + side; r = m - side
                 }
                 if isInterleaved {
                     p[f * 2] = l; p[f * 2 + 1] = r

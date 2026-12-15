@@ -389,6 +389,19 @@ struct SettingsView: View {
                           isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))
                 divider
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("Sing — vocals").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+                    Text("Slide down to pull the vocals out and sing along. Applies next song.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    Slider(value: Binding(get: { Double(AudioEffects.shared.settings.vocalLevel) },
+                                          set: { AudioEffects.shared.settings.vocalLevel = Float($0) }), in: 0...1)
+                }.padding(.horizontal, 14).padding(.vertical, 10)
+                divider
+                toggleRow(icon: .musical_notes, title: "AutoMix",
+                          subtitle: "Beat-blend into the next song with a long crossfade",
+                          isOn: Binding(get: { player.crossfadeSeconds >= 8 },
+                                        set: { player.crossfadeSeconds = $0 ? 8 : 0 }))
+                divider
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text)
