@@ -99,6 +99,10 @@ jobs:
           cd native
           xcodebuild -list -project THEMIS.xcodeproj || true
           xcrun simctl list devices available | head -30
+          SIMID=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)
+          xcrun simctl boot "$SIMID" || true
+          mkdir -p ../screenshots
+          (xcrun simctl io "$SIMID" recordVideo --codec=h264 ../screenshots/simulator-recording.mp4 & echo $! > /tmp/rec.pid) || true
           xcodebuild test \
             -project THEMIS.xcodeproj \
             -scheme THEMIS \
@@ -106,6 +110,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)" \
             -only-testing THEMISUITests \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
+          kill -INT $(cat /tmp/rec.pid) 2>/dev/null || true; sleep 3; ls -lh ../screenshots/ || true
           mkdir -p "$GITHUB_WORKSPACE/screenshots"
           if [ -d "$RUNNER_TEMP/TestResults.xcresult" ]; then
             python3 scripts/extract_screenshots.py "$RUNNER_TEMP/TestResults.xcresult" "$GITHUB_WORKSPACE/screenshots" || true
@@ -115,7 +120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: themis-screenshots
-          path: screenshots/*.png
+          path: screenshots/*
           if-no-files-found: warn
 
       - name: Attach IPA to the tag's release
