@@ -86,8 +86,15 @@ struct ProfileView: View {
                                 .foregroundStyle(Theme.dim)
                         }
                         Spacer()
+                        NavigationLink { ChatView() } label: {
+                            WebIcon(name: .chatbubble_outline, size: 22).foregroundStyle(Theme.text)
+                        }
                     }
                     .padding(.horizontal, 16)
+                    HStack(spacing: 24) {
+                        VStack(alignment:.leading){ Text("0").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                    }.padding(.horizontal,16)
 
                     Button { showRecap = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -175,9 +182,6 @@ struct ProfileView: View {
                     }
 
                     if !friendActivity.isEmpty {
-                        NavigationLink { ChatView() } label: {
-                            Text("Chat").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
-                        }.padding(.horizontal, 16)
                         sectionTitle("Friend activity")
                         ForEach(Array(friendActivity.prefix(8).enumerated()), id: \.offset) { _, item in
                             HStack(spacing: 10) {
