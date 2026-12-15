@@ -524,14 +524,28 @@ final class API: @unchecked Sendable {
     func sendChat(_ text: String) async throws {
         let _: EmptyReply = try await post("chat/messages", body: ["text": text])
     }
-    func privacy() async throws -> PrivacyState { try await get("privacy") }
-    func setPrivacy(showRecent: Bool, showFollows: Bool, showActivity: Bool) async throws {
-        let _: PrivacyState = try await post("privacy", body: ["show_recent": showRecent, "show_follows": showFollows, "show_activity": showActivity])
+    func privacy() async throws -> PrivacyState { try await get("social/privacy") }
+    func setPrivacy(_ body: [String: Any]) async throws {
+        let _: PrivacyState = try await post("social/privacy", body: body)
     }
     func block(user: String, unblock: Bool) async throws -> [String] {
         struct Reply: Decodable { let blocked: [String] }
-        let r: Reply = try await post("block", body: ["user": user, "unblock": unblock])
+        let r: Reply = try await post("social/block", body: ["handle": user, "unblock": unblock])
         return r.blocked
+    }
+    func socialMe() async throws -> SocialProfile { try await get("social/me") }
+    func socialUser(_ handle: String) async throws -> SocialProfile { try await get("social/users/\(handle)") }
+    func follow(_ handle: String, unfollow: Bool = false) async throws -> String {
+        struct Reply: Decodable { let state: String }
+        let r: Reply = try await post("social/follow", body: ["handle": handle, "unfollow": unfollow])
+        return r.state
+    }
+    func friendNotes() async throws -> [FriendNote] {
+        struct Response: Decodable { let items: [FriendNote] }
+        return try await get("social/notes").items
+    }
+    func setNote(text: String, track: Track?) async throws {
+        let _: EmptyReply = try await post("social/notes", body: ["text": text, "title": track?.title ?? "", "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""])
     }
 
     func friendActivity() async throws -> [FriendActivity] {

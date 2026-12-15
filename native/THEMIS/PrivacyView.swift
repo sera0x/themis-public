@@ -1,49 +1,57 @@
 import SwiftUI
 
 struct PrivacySettingsView: View {
-    @AppStorage("privacy.showRecent") private var showRecent = true
-    @AppStorage("privacy.showFollows") private var showFollows = true
-    @AppStorage("privacy.showActivity") private var showActivity = true
+    @State private var showRecent = true
+    @State private var showFollows = true
+    @State private var showActivity = true
+    @State private var privateAccount = false
+    @State private var ghost = false
+    @State private var hideLists = false
     @State private var blocked: [String] = []
-    @State private var blockName = ""
 
     var body: some View {
         List {
+            Section("Account") {
+                Toggle("Private account", isOn: $privateAccount)
+                Toggle("Ghost listening", isOn: $ghost)
+                Text("Ghost stays on until you turn it off. Friends see no activity.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
+            }
             Section("Profile visibility") {
                 Toggle("Show recent songs", isOn: $showRecent)
                 Toggle("Show artists & people I follow", isOn: $showFollows)
                 Toggle("Show my activity to friends", isOn: $showActivity)
+                Toggle("Hide follower lists", isOn: $hideLists)
             }
-            .onChange(of: showRecent) { _, _ in save() }
-            .onChange(of: showFollows) { _, _ in save() }
-            .onChange(of: showActivity) { _, _ in save() }
             Section("Blocked") {
-                ForEach(blocked, id: \.self) { name in
-                    HStack { Text(name); Spacer()
-                        Button("Unblock") { Task { await block(name, unblock: true) } } }
+                if blocked.isEmpty {
+                    Text("Nobody blocked. Block from a chat or profile.")
+                        .foregroundStyle(Theme.dim)
                 }
-                HStack {
-                    TextField("Username to block", text: $blockName)
-                    Button("Block") { Task { await block(blockName, unblock: false); blockName = "" } }
+                ForEach(blocked, id: \.self) { name in
+                    HStack { Text("@\(name)"); Spacer()
+                        Button("Unblock") { Task { await unblock(name) } } }
                 }
             }
         }
         .navigationTitle("Privacy")
         .task { await load() }
+        .onChange(of: showRecent) { _, v in save("show_recent", v) }
+        .onChange(of: showFollows) { _, v in save("show_follows", v) }
+        .onChange(of: showActivity) { _, v in save("show_activity", v) }
+        .onChange(of: privateAccount) { _, v in save("private_account", v) }
+        .onChange(of: ghost) { _, v in save("ghost", v) }
+        .onChange(of: hideLists) { _, v in save("hide_lists", v) }
     }
-
-    private func save() {
-        Task { try? await API.shared.setPrivacy(showRecent: showRecent, showFollows: showFollows, showActivity: showActivity) }
-    }
+    private func save(_ k: String, _ v: Bool) { Task { try? await API.shared.setPrivacy([k: v]) } }
     private func load() async {
         if let p = try? await API.shared.privacy() {
             showRecent = p.privacy.showRecent; showFollows = p.privacy.showFollows
-            showActivity = p.privacy.showActivity; blocked = p.blocked
+            showActivity = p.privacy.showActivity; privateAccount = p.privacy.privateAccount
+            ghost = p.privacy.ghost; hideLists = p.privacy.hideLists; blocked = p.blocked
         }
     }
-    private func block(_ name: String, unblock: Bool) async {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty else { return }
-        blocked = (try? await API.shared.block(user: n, unblock: unblock)) ?? blocked
+    private func unblock(_ name: String) async {
+        blocked = (try? await API.shared.block(user: name, unblock: true)) ?? blocked
     }
 }

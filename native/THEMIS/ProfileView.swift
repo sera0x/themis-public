@@ -9,7 +9,9 @@ struct ProfileView: View {
     @State private var wrapped: WrappedPayload?
     @State private var history: [HistoryDay] = []
     @State private var follows: [FollowSummary] = []
-    @State private var friendActivity: [FriendActivity] = []
+    @State private var social: SocialProfile?
+    @State private var notes: [FriendNote] = []
+    @State private var noteDraft = ""
     @State private var showRecap = false
     @State private var loading = true
     @State private var avatarItem: PhotosPickerItem?
@@ -72,7 +74,7 @@ struct ProfileView: View {
                                 .font(.system(size: 27, weight: .semibold))
                                 .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text("SIGNED IN")
+                            Text(social.map { "@\($0.handle)" } ?? "SIGNED IN")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
@@ -84,9 +86,39 @@ struct ProfileView: View {
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {
-                        VStack(alignment:.leading){ Text("0").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
-                        VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text("\(social?.followersCount ?? 0)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text("\(social?.followingCount ?? 0)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Artists").font(.system(size:12)).foregroundStyle(Theme.dim) }
                     }.padding(.horizontal,16)
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionTitle("Friends notes")
+                        if notes.isEmpty {
+                            Text("Notes from mutuals show here for 24 hours.").font(.system(size: 13)).foregroundStyle(Theme.dim).padding(.horizontal, 16)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 14) {
+                                    ForEach(notes) { n in
+                                        NavigationLink { OtherProfileView(handle: n.handle) } label: {
+                                            VStack(spacing: 6) {
+                                                Circle().fill(Theme.surfaceHi).frame(width: 56, height: 56)
+                                                    .overlay(Text(String(n.displayName.prefix(1)).uppercased()).foregroundStyle(Theme.text))
+                                                Text(n.displayName).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
+                                                Text(n.title.isEmpty ? n.text : n.title).font(.system(size: 11)).foregroundStyle(Theme.dim).lineLimit(1)
+                                            }.frame(width: 76)
+                                        }.buttonStyle(PlainHit())
+                                    }
+                                }.padding(.horizontal, 16)
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            TextField(player.current.map { "Note on \($0.title)" } ?? "Set a note", text: $noteDraft)
+                                .foregroundStyle(Theme.text).padding(.horizontal, 12).frame(height: 40)
+                                .background(Theme.surface, in: Capsule())
+                            Button("Post") {
+                                Task { try? await API.shared.setNote(text: noteDraft, track: player.current); noteDraft = ""; notes = (try? await API.shared.friendNotes()) ?? notes }
+                            }.foregroundStyle(Theme.text)
+                        }.padding(.horizontal, 16)
+                    }
 
                     Button { showRecap = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -255,7 +287,8 @@ struct ProfileView: View {
         wrapped = try? await w
         history = (try? await h) ?? []
         follows = (try? await l)?.follows ?? []
-        friendActivity = (try? await API.shared.friendActivity()) ?? []
+        social = try? await API.shared.socialMe()
+        notes = (try? await API.shared.friendNotes()) ?? []
         loading = false
     }
 }

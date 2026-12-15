@@ -291,14 +291,68 @@ struct PrivacyState: Codable {
         let showRecent: Bool
         let showFollows: Bool
         let showActivity: Bool
+        let privateAccount: Bool
+        let ghost: Bool
+        let hideLists: Bool
         enum CodingKeys: String, CodingKey {
             case showRecent = "show_recent"
             case showFollows = "show_follows"
             case showActivity = "show_activity"
+            case privateAccount = "private_account"
+            case ghost, hideLists = "hide_lists"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            showRecent = try c.decodeIfPresent(Bool.self, forKey: .showRecent) ?? true
+            showFollows = try c.decodeIfPresent(Bool.self, forKey: .showFollows) ?? true
+            showActivity = try c.decodeIfPresent(Bool.self, forKey: .showActivity) ?? true
+            privateAccount = try c.decodeIfPresent(Bool.self, forKey: .privateAccount) ?? false
+            ghost = try c.decodeIfPresent(Bool.self, forKey: .ghost) ?? false
+            hideLists = try c.decodeIfPresent(Bool.self, forKey: .hideLists) ?? false
         }
     }
     let privacy: Flags
     let blocked: [String]
+}
+
+struct SocialProfile: Codable, Identifiable {
+    var id: String { handle }
+    let handle: String
+    let displayName: String
+    let picture: String
+    let followersCount: Int
+    let followingCount: Int
+    let followers: [String]
+    let following: [String]
+    let isFollowing: Bool
+    let followsYou: Bool
+    let privateAccount: Bool
+    let artists: [String]
+    enum CodingKeys: String, CodingKey {
+        case handle, picture, followers, following, artists
+        case displayName = "display_name"
+        case followersCount = "followers_count"
+        case followingCount = "following_count"
+        case isFollowing = "is_following"
+        case followsYou = "follows_you"
+        case privateAccount = "private_account"
+    }
+}
+
+struct FriendNote: Codable, Identifiable {
+    var id: String { handle }
+    let handle: String
+    let displayName: String
+    let picture: String
+    let text: String
+    let title: String
+    let artist: String
+    let videoId: String
+    enum CodingKeys: String, CodingKey {
+        case handle, picture, text, title, artist
+        case displayName = "display_name"
+        case videoId = "video_id"
+    }
 }
 
 struct FriendActivity: Codable {

@@ -11,9 +11,25 @@ struct ChatView: View {
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
     @State private var loading = true
+    @State private var notes: [FriendNote] = []
 
     var body: some View {
         VStack(spacing: 0) {
+            if !notes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(notes) { n in
+                            NavigationLink { OtherProfileView(handle: n.handle) } label: {
+                                VStack(spacing: 4) {
+                                    Circle().fill(Theme.surfaceHi).frame(width: 48, height: 48)
+                                        .overlay(Text(String(n.displayName.prefix(1)).uppercased()).foregroundStyle(Theme.text))
+                                    Text(n.title.isEmpty ? n.text : n.title).font(.system(size: 10)).foregroundStyle(Theme.dim).lineLimit(1)
+                                }.frame(width: 68)
+                            }
+                        }
+                    }.padding(.horizontal, 16).padding(.vertical, 8)
+                }
+            }
             if loading {
                 Spacer(); WavyLoader(); Spacer()
             } else if messages.isEmpty {
@@ -61,6 +77,7 @@ struct ChatView: View {
 
     private func load() async {
         messages = (try? await API.shared.chatMessages()) ?? []
+        notes = (try? await API.shared.friendNotes()) ?? []
         loading = false
     }
     private func send() async {
