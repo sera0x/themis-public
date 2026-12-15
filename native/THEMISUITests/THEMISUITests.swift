@@ -50,9 +50,8 @@ final class THEMISUITests: XCTestCase {
         signInIfNeeded()
         completeOnboardingIfNeeded()
         guard waitFor(app.buttons["Search"], timeout: 30) else {
-            // Still on login/onboarding: the launch screenshot is the
-            // deliverable, and the app is alive.
-            XCTAssertTrue(app.state == .runningForeground)
+            shot("01d-stuck-after-login")
+            XCTFail("never reached Home after sign-in/onboarding")
             return
         }
         shot("02-home")
@@ -183,28 +182,23 @@ final class THEMISUITests: XCTestCase {
     // MARK: - Onboarding (pick artists, continue)
 
     private func completeOnboardingIfNeeded() {
-        // Onboarding is a LazyVGrid of artist Buttons (not List cells):
-        // tap a few known artist names, then Start listening.
-        guard app.staticTexts["Pick your artists"].waitForExistence(timeout: 5) else { return }
-        let names = ["Tems", "Burna Boy", "Wizkid", "Davido", "Asake", "Rema",
-                     "Drake", "Taylor Swift", "The Weeknd", "Beyoncé", "Ed Sheeran", "Coldplay"]
-        var picked = 0
-        for name in names {
-            guard picked < 3 else { break }
-            let b = app.buttons[name]
-            if b.exists {
-                b.tap()
-                picked += 1
-                print("[THEMIS-TEST] picked onboarding artist: \(name)")
-            }
+        guard app.staticTexts["Pick your artists"].waitForExistence(timeout: 15) else { return }
+        shot("01b-onboarding")
+        var tapped: Set<String> = []
+        for _ in 0..<6 {
+            if app.buttons["Start listening"].isEnabled { break }
+            let tiles = app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width < 160 && $0.frame.height > 80 && !$0.label.isEmpty && !tapped.contains($0.label) }
+            guard let tile = tiles.first else { sleep(2); continue }
+            tapped.insert(tile.label); tile.tap(); sleep(1)
         }
-        print("[THEMIS-TEST] onboarding picked: \(picked)")
-        if picked >= 2 {
-            let go = app.buttons["Start listening"]
-            if go.waitForExistence(timeout: 5) { go.tap() }
-        }
-        _ = app.buttons["Search"].waitForExistence(timeout: 20)
+        shot("01c-onboarding-picked")
+        let go = app.buttons["Start listening"]
+        if go.waitForExistence(timeout: 5), go.isEnabled { go.tap() }
+        let notNow = app.buttons["Not now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        _ = app.buttons["Search"].waitForExistence(timeout: 30)
     }
+
 
     // MARK: - Search
 
