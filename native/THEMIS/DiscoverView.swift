@@ -23,7 +23,7 @@ struct DiscoverView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(feed) { track in
                                 page(track, height: geo.size.height)
-                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .frame(width: geo.size.width, height: geo.size.height).clipped()
                                     .id(track.id)
                             }
                         }
@@ -52,7 +52,7 @@ struct DiscoverView: View {
     private func page(_ track: Track, height: CGFloat) -> some View {
         ZStack(alignment: .bottomLeading) {
             Artwork(url: track.artURL(size: 1280))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: UIScreen.main.bounds.width, height: height)
                 .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 4) {
