@@ -88,6 +88,15 @@ enum OnDeviceResolver {
     /// Returns [] on any failure (wave, signed out, parse) so the local
     /// search is never slowed or broken by it.
     static func search(query: String, limit: Int = 10) async -> [Track] {
+        var clientOverride = client
+        var nameOverride = clientName
+        var versionOverride = clientVersion
+        var uaOverride = userAgent
+        if webPo {
+            clientOverride = ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"]
+            nameOverride = "1"; versionOverride = "2.20250101.00.00"
+            uaOverride = safariUA
+        }
         let vd = state.withLock { visitorData }
         var clientDict: [String: Any] = [
             "clientName": "WEB", "clientVersion": "2.20240101.00.00",
@@ -219,6 +228,7 @@ enum OnDeviceResolver {
         await withTaskGroup(of: Resolved?.self) { group in
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
+            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false, webPo: true) }
             for await r in group {
                 // (build 64, ShadeTube probe-before-play) A resolved URL
                 // is not proven until a 1 KB range from its middle
@@ -259,8 +269,8 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
-    private static func attempt(videoId: String, wantItag: Int, vr: Bool) async -> Resolved? {
-        let tag = vr ? "VR" : "VISION"
+    private static func attempt(videoId: String, wantItag: Int, vr: Bool, webPo: Bool = false) async -> Resolved? {
+        let tag = webPo ? "WEBPO" : (vr ? "VR" : "VISION")
         let client: [String: Any]
         let userAgent: String
         let clientName: String
@@ -287,9 +297,9 @@ enum OnDeviceResolver {
             clientVersion = visionVersion
         }
         let vd = state.withLock { visitorData }
-        var clientDict = client
+        var clientDict = clientOverride
         if let vd { clientDict["visitorData"] = vd }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "videoId": videoId,
             "context": ["client": clientDict],
             "playbackContext": ["contentPlaybackContext": [
@@ -298,15 +308,19 @@ enum OnDeviceResolver {
             "racyCheckOk": true,
             "contentCheckOk": true,
         ]
+        if webPo {
+            guard let po = await MainActor.run(body: { PoTokenProvider.shared }).token(for: videoId) else { return nil }
+            body["serviceIntegrityDimensions"] = ["poToken": po]
+        }
         guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
               let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(clientName, forHTTPHeaderField: "X-Youtube-Client-Name")
-        request.setValue(clientVersion, forHTTPHeaderField: "X-Youtube-Client-Version")
+        request.setValue(nameOverride, forHTTPHeaderField: "X-Youtube-Client-Name")
+        request.setValue(versionOverride, forHTTPHeaderField: "X-Youtube-Client-Version")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(uaOverride, forHTTPHeaderField: "User-Agent")
         if let vd { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         // (1.17ds) Per-user YouTube login: when signed in, send the
         // account's cookies + SAPISIDHASH instead of the anonymous
