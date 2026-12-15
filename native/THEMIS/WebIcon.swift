@@ -113,7 +113,7 @@ private enum WebIconPaths {
         case .time_outline: return 512
         case .share_outline: return 512
         case .image_outline: return 512
-        case .copy_outline: return 512
+        case .copy_outline: return 24
         case .reorder_three_outline: return 512
         case .document_text_outline: return 512
         case .browsers_outline: return 512
@@ -133,7 +133,7 @@ private enum WebIconPaths {
         case .swap_horizontal: return 512
         case .albums: return 512
         case .musical_notes: return 512
-        case .link: return 512
+        case .link: return 24
         case .logo_whatsapp: return 512
         case .logo_instagram: return 512
         case .people: return 512
@@ -189,7 +189,7 @@ private enum WebIconPaths {
         case .time_outline: return 0.0625
         case .share_outline: return 0.0625
         case .image_outline: return 0.0625
-        case .copy_outline: return 0.0625
+        case .copy_outline: return 0.0833
         case .reorder_three_outline: return 0.0625
         case .document_text_outline: return 0.0625
         case .browsers_outline: return 0.0625
@@ -209,7 +209,7 @@ private enum WebIconPaths {
         case .swap_horizontal: return 0.0625
         case .albums: return 0.0625
         case .musical_notes: return 0.0625
-        case .link: return 0.0625
+        case .link: return 0.0833
         case .logo_whatsapp: return 0.0000
         case .logo_instagram: return 0.0000
         case .people: return 0.0625
@@ -739,18 +739,18 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 421.84, y: 37.37), control1: CGPoint(x: 432.04, y: 49.91), control2: CGPoint(x: 428.28, y: 42.27))
             p.closeSubpath()
         case .link:
-            p.move(to: CGPoint(x: 200.66, y: 352))
-            p.addLine(to: CGPoint(x: 144, y: 352))
-            p.addCurve(to: CGPoint(x: 48, y: 256), control1: CGPoint(x: 90.98, y: 352), control2: CGPoint(x: 48, y: 309.02))
-            p.addCurve(to: CGPoint(x: 240, y: 256), control1: CGPoint(x: 197.02, y: 160), control2: CGPoint(x: 240, y: 202.98))
-            p.addLine(to: CGPoint(x: 199.41, y: 160))
-            p.move(to: CGPoint(x: 312.59, y: 160))
-            p.addLine(to: CGPoint(x: 368, y: 160))
-            p.addCurve(to: CGPoint(x: 464, y: 256), control1: CGPoint(x: 421.02, y: 160), control2: CGPoint(x: 464, y: 202.98))
-            p.addCurve(to: CGPoint(x: 272, y: 256), control1: CGPoint(x: 314.98, y: 352), control2: CGPoint(x: 272, y: 309.02))
-            p.addLine(to: CGPoint(x: 311.34, y: 352))
-            p.move(to: CGPoint(x: 169.07, y: 256))
-            p.addLine(to: CGPoint(x: 344.93, y: 256))
+            p.move(to: CGPoint(x: 10.25, y: 8.0))
+            p.addLine(to: CGPoint(x: 7.0, y: 8.0))
+            p.addCurve(to: CGPoint(x: 3.000, y: 12.000), control1: CGPoint(x: 4.791, y: 8.000), control2: CGPoint(x: 3.000, y: 9.791))
+            p.addCurve(to: CGPoint(x: 7.000, y: 16.000), control1: CGPoint(x: 3.000, y: 14.209), control2: CGPoint(x: 4.791, y: 16.000))
+            p.addLine(to: CGPoint(x: 10.25, y: 16.0))
+            p.move(to: CGPoint(x: 13.75, y: 8.0))
+            p.addLine(to: CGPoint(x: 17.0, y: 8.0))
+            p.addCurve(to: CGPoint(x: 21.000, y: 12.000), control1: CGPoint(x: 19.209, y: 8.000), control2: CGPoint(x: 21.000, y: 9.791))
+            p.addCurve(to: CGPoint(x: 17.000, y: 16.000), control1: CGPoint(x: 21.000, y: 14.209), control2: CGPoint(x: 19.209, y: 16.000))
+            p.addLine(to: CGPoint(x: 13.75, y: 16.0))
+            p.move(to: CGPoint(x: 8.0, y: 12.0))
+            p.addLine(to: CGPoint(x: 16.0, y: 12.0))
         case .people:
             p.move(to: CGPoint(x: 336, y: 256))
             p.addCurve(to: CGPoint(x: 280, y: 230.16), control1: CGPoint(x: 315.44, y: 256), control2: CGPoint(x: 295.56, y: 246.82))
@@ -1674,19 +1674,32 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 390.45, y: 306.66), control1: CGPoint(x: 359.03, y: 296.95), control2: CGPoint(x: 377.72, y: 296.08))
             p.addLine(to: CGPoint(x: 464, y: 368))
         case .copy_outline:
-            p.move(to: CGPoint(x: 128, y: 128))
-            p.addLine(to: CGPoint(x: 464, y: 128))
-            p.addLine(to: CGPoint(x: 464, y: 464))
-            p.addLine(to: CGPoint(x: 128, y: 464))
+            p.move(to: CGPoint(x: 4.0, y: 8.05))
+            p.addCurve(to: CGPoint(x: 4.659, y: 4.659), control1: CGPoint(x: 4.0, y: 6.378), control2: CGPoint(x: 4.0, y: 5.318))
+            p.addCurve(to: CGPoint(x: 8.05, y: 4.0), control1: CGPoint(x: 5.318, y: 4.0), control2: CGPoint(x: 6.378, y: 4.0))
+            p.addLine(to: CGPoint(x: 10.95, y: 4.0))
+            p.addCurve(to: CGPoint(x: 14.341, y: 4.659), control1: CGPoint(x: 12.622, y: 4.0), control2: CGPoint(x: 13.682, y: 4.0))
+            p.addCurve(to: CGPoint(x: 15.0, y: 8.05), control1: CGPoint(x: 15.0, y: 5.318), control2: CGPoint(x: 15.0, y: 6.378))
+            p.addLine(to: CGPoint(x: 15.0, y: 10.95))
+            p.addCurve(to: CGPoint(x: 14.341, y: 14.341), control1: CGPoint(x: 15.0, y: 12.622), control2: CGPoint(x: 15.0, y: 13.682))
+            p.addCurve(to: CGPoint(x: 10.95, y: 15.0), control1: CGPoint(x: 13.682, y: 15.0), control2: CGPoint(x: 12.622, y: 15.0))
+            p.addLine(to: CGPoint(x: 8.05, y: 15.0))
+            p.addCurve(to: CGPoint(x: 4.659, y: 14.341), control1: CGPoint(x: 6.378, y: 15.0), control2: CGPoint(x: 5.318, y: 15.0))
+            p.addCurve(to: CGPoint(x: 4.0, y: 10.95), control1: CGPoint(x: 4.0, y: 13.682), control2: CGPoint(x: 4.0, y: 12.622))
             p.closeSubpath()
-            p.move(to: CGPoint(x: 383.50, y: 128))
-            p.addLine(to: CGPoint(x: 384, y: 104))
-            p.addCurve(to: CGPoint(x: 328, y: 48), control1: CGPoint(x: 383.91, y: 73.11), control2: CGPoint(x: 358.89, y: 48.09))
-            p.addLine(to: CGPoint(x: 112, y: 48))
-            p.addCurve(to: CGPoint(x: 48, y: 112), control1: CGPoint(x: 76.70, y: 48.10), control2: CGPoint(x: 48.10, y: 76.70))
-            p.addLine(to: CGPoint(x: 48, y: 328))
-            p.addCurve(to: CGPoint(x: 104, y: 384), control1: CGPoint(x: 48.09, y: 358.89), control2: CGPoint(x: 73.11, y: 383.91))
-            p.addLine(to: CGPoint(x: 128, y: 384))
+            p.move(to: CGPoint(x: 9.0, y: 13.05))
+            p.addCurve(to: CGPoint(x: 9.659, y: 9.659), control1: CGPoint(x: 9.0, y: 11.378), control2: CGPoint(x: 9.0, y: 10.318))
+            p.addCurve(to: CGPoint(x: 13.05, y: 9.0), control1: CGPoint(x: 10.318, y: 9.0), control2: CGPoint(x: 11.378, y: 9.0))
+            p.addLine(to: CGPoint(x: 15.95, y: 9.0))
+            p.addCurve(to: CGPoint(x: 19.341, y: 9.659), control1: CGPoint(x: 17.622, y: 9.0), control2: CGPoint(x: 18.682, y: 9.0))
+            p.addCurve(to: CGPoint(x: 20.0, y: 13.05), control1: CGPoint(x: 20.0, y: 10.318), control2: CGPoint(x: 20.0, y: 11.378))
+            p.addLine(to: CGPoint(x: 20.0, y: 15.95))
+            p.addCurve(to: CGPoint(x: 19.341, y: 19.341), control1: CGPoint(x: 20.0, y: 17.622), control2: CGPoint(x: 20.0, y: 18.682))
+            p.addCurve(to: CGPoint(x: 15.95, y: 20.0), control1: CGPoint(x: 18.682, y: 20.0), control2: CGPoint(x: 17.622, y: 20.0))
+            p.addLine(to: CGPoint(x: 13.05, y: 20.0))
+            p.addCurve(to: CGPoint(x: 9.659, y: 19.341), control1: CGPoint(x: 11.378, y: 20.0), control2: CGPoint(x: 10.318, y: 20.0))
+            p.addCurve(to: CGPoint(x: 9.0, y: 15.95), control1: CGPoint(x: 9.0, y: 18.682), control2: CGPoint(x: 9.0, y: 17.622))
+            p.closeSubpath()
         case .reorder_three_outline:
             p.move(to: CGPoint(x: 96, y: 256))
             p.addLine(to: CGPoint(x: 416, y: 256))
