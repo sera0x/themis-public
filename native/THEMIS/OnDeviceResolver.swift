@@ -219,7 +219,6 @@ enum OnDeviceResolver {
         await withTaskGroup(of: Resolved?.self) { group in
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
             group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
-            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false, webPo: true) }
             for await r in group {
                 // (build 64, ShadeTube probe-before-play) A resolved URL
                 // is not proven until a 1 KB range from its middle
