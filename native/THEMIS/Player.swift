@@ -3341,6 +3341,7 @@ final class Player {
 
     // MARK: - Now playing
 
+    var currentLyricLine: String?
     private func publishNowPlaying(reloadWidget: Bool = false) {
         Task { @MainActor in self.syncLikeCommand() }
         guard let track = current else {
@@ -3374,6 +3375,7 @@ final class Player {
         // Without these the system can treat the session as something other
         // than the app's own audio, and tapping it in Control Center does not
         // bring the app forward.
+        if let line = currentLyricLine, !line.isEmpty { info[MPMediaItemPropertyLyrics] = line }
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
         // AssetURL must be the track's own audio file, never the server root.
