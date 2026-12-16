@@ -100,8 +100,19 @@ class PlaybackService : MediaSessionService() {
                     Api.onUnauthorized()
                     return
                 }
-                // Transient network/server failure: retry the same spot a
-                // few times with backoff instead of skipping the song.
+                // Seek-into-stream failure (hook seek): fall back to 0
+                // once so the song actually plays instead of dying at
+                // a fake position.
+                if (retries == 0 && player.currentPosition > 5_000) {
+                    retries++
+                    handler.postDelayed({
+                        if (session != null) {
+                            player.seekTo(player.currentMediaItemIndex, 0L)
+                            player.prepare(); player.play()
+                        }
+                    }, 600L)
+                    return
+                }
                 if (retries < 3) {
                     retries++
                     val pos = player.currentPosition

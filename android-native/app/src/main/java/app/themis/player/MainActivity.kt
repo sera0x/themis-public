@@ -13,6 +13,14 @@ import android.os.Build
 import android.os.Bundle
 import android.graphics.drawable.BitmapDrawable
 import android.widget.VideoView
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -242,6 +250,57 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
 }
 
 
+/** In-app browser (Custom Tab): Google sign-in stays inside THEMIS'
+ *  task with a black toolbar instead of dumping the user in Chrome.
+ *  Falls back to a plain VIEW intent only if no Custom Tab provider. */
+fun openInAppBrowser(ctx: Context, url: String) {
+    // Custom Tab via raw intent extras (no androidx.browser dep):
+    // SESSION extra makes Chrome/Brave/etc open it as an in-app tab
+    // in THEMIS' task; toolbar forced black. No provider -> VIEW.
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        putExtras(android.os.Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",
+            android.graphics.Color.BLACK)
+        putExtra("android.support.customtabs.extra.SECONDARY_TOOLBAR_COLOR",
+            android.graphics.Color.BLACK)
+        putExtra("androidx.browser.customtabs.extra.SHARE_STATE", 2)
+        putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+    }
+    runCatching { ctx.startActivity(intent) }.onFailure {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+/** Honest Discover reason: "Because you play X" only when X is in the
+ *  user's own artists (likes/follows/picks). Anything else gets an
+ *  honest explore/country line, never a fake play history. */
+fun honestReason(t: Track, ownArtists: Set<String>): String {
+    val own = ownArtists.map { it.lowercase() }.toSet()
+    val r = t.reason?.trim().orEmpty()
+    val claimsPlay = Regex("(?i)because you (play|played|listen)").containsMatchIn(r)
+    if (r.isNotBlank() && (!claimsPlay || t.artist.lowercase() in own ||
+            own.any { r.lowercase().contains(it) })) return r
+    if (t.artist.lowercase() in own) return "Because you play ${t.artist}"
+    return "New to you · explore ${t.artist}"
+}
+
+/** Cold-start guard: a personal-claim shelf (essentials/radio/because
+ *  you/your top) whose dominant artist the user never played, liked,
+ *  followed or picked is server leak from another profile — drop it.
+ *  Country/diverse/explore shelves pass untouched. */
+fun honestShelves(shelves: List<Shelf>, ownArtists: Set<String>): List<Shelf> {
+    val own = ownArtists.map { it.lowercase() }.toSet()
+    val personal = Regex("(?i)essentials|radio|because you|your top|made for you|based on|for fans of")
+    return shelves.filter { shelf ->
+        if (!personal.containsMatchIn(shelf.title)) return@filter true
+        val artists = shelf.items.map { it.artist.lowercase() }
+        if (artists.isEmpty()) return@filter false
+        val dominant = artists.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
+        dominant in own || shelf.artist?.lowercase() in own ||
+            own.any { shelf.title.lowercase().contains(it) }
+    }
+}
+
 /** Cover with Coil crossfade, hairline separation, one radius system. */
 fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|lyric)[^)]*\\)", RegexOption.IGNORE_CASE), "").trim().ifBlank { t }
 
@@ -262,13 +321,16 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
         ImageRequest.Builder(ctx).data(effective).crossfade(200).build()
     }
     val shape = RoundedCornerShape(radius.dp)
-    AsyncImage(req, desc,
-        modifier
-            .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
-            .clip(shape).background(Card)
-            .border(1.dp, Hairline, shape),
-        contentScale = ContentScale.Crop,
-        onError = { if (!failed && fallback != null) failed = true })
+    Box(modifier
+        .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
+        .clip(shape).background(CardRaised)
+        .border(1.dp, Hairline, shape), Alignment.Center) {
+        Text(desc?.trim()?.take(1)?.uppercase()?.ifBlank { "♪" } ?: "♪",
+            color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        AsyncImage(req, desc, Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            onError = { if (!failed && fallback != null) failed = true })
+    }
 }
 
 /** Palette ambient colour from a cover, desaturated toward grey so the
@@ -756,8 +818,7 @@ fun LoginScreen(onDone: () -> Unit) {
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(Color.White)
                     .clickable {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("$BASE/auth/google?native=1")))
+                        openInAppBrowser(ctx, "$BASE/auth/google?native=1")
                     }
                     .testTag("login_google"),
                 contentAlignment = Alignment.Center,
@@ -898,7 +959,9 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var loadSeq by remember { mutableIntStateOf(0) }
     suspend fun load(q: String) {
+        val seq = ++loadSeq
         runCatching {
             val params = if (q.isBlank()) mapOf("limit" to "30", "country" to country)
                 else mapOf("limit" to "30", "q" to q, "country" to country)
@@ -908,6 +971,30 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 val o = items.optJSONObject(i) ?: continue
                 val name = o.optString("name")
                 if (name.isNotBlank()) out += name to o.optString("image")
+            }
+            if (seq != loadSeq) return@runCatching
+            if (out.isEmpty() && q.isNotBlank()) {
+                // Catalogue artist index misses real artists (zayleveltan,
+                // wavestar): fall back to song search and surface the
+                // artists behind the results, covers included.
+                val found = runCatching { Api.search(q) }.getOrNull()
+                val seen = linkedMapOf<String, String>()
+                listOf("artist_tracks", "results", "similar").forEach { key ->
+                    found?.optJSONArray(key).tracks().forEach { t ->
+                        if (t.artist.isNotBlank() && t.artist != "Unknown Artist")
+                            seen.putIfAbsent(t.artist, t.art(240) ?: "")
+                    }
+                }
+                val seed = found?.optJSONObject("seed")?.optString("artist")
+                if (!seed.isNullOrBlank() && seed !in seen)
+                    seen[seed] = found.optJSONArray("results").tracks()
+                        .firstOrNull()?.art(240) ?: ""
+                if (seq != loadSeq) return@runCatching
+                if (seen.isNotEmpty()) {
+                    artists = seen.entries.map { it.key to it.value }
+                    status = ""
+                    return@runCatching
+                }
             }
             if (out.isEmpty() && q.isBlank()) {
                 // Never dead-end the picker (iOS parity): if the server has
@@ -921,15 +1008,15 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 status = if (out.isEmpty()) "No artists found." else ""
             }
         }.onFailure {
+            if (seq != loadSeq) return@onFailure
             if (q.isBlank() && artists.isEmpty()) {
                 artists = listOf("Burna Boy", "Wizkid", "Davido", "Tems", "Asake",
                     "Rema", "Drake", "Taylor Swift", "The Weeknd", "Beyoncé",
                     "Ed Sheeran", "Coldplay").map { it to "" }
                 status = ""
-            } else status = "Could not load artists."
+            } else if (artists.isEmpty()) status = "Could not load artists." else status = ""
         }
     }
-    LaunchedEffect(Unit) { load("") }
     LaunchedEffect(query) {
         // Clearing the search restores the default grid, not stale results.
         kotlinx.coroutines.delay(350); load(query.trim())
@@ -1062,6 +1149,8 @@ class PlayerUi {
     var position by mutableLongStateOf(0L)
     var duration by mutableLongStateOf(0L)
     var shuffle by mutableStateOf(false)
+    var pendingHookMs by mutableLongStateOf(0L)
+    var hookAppliedFor by mutableStateOf("")
     var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
     val current: Track? get() = queue.getOrNull(index)
 }
@@ -1193,8 +1282,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     var showPlayer by remember { mutableStateOf(false) }
     val player = remember { PlayerUi() }
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var ownArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var toast by remember { mutableStateOf("") }
     var showYtPrompt by remember { mutableStateOf(false) }
+    var showYouTube by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val prefs = ctx.getSharedPreferences("themis", android.content.Context.MODE_PRIVATE)
         if (!prefs.getBoolean("yt_prompted", false)) {
@@ -1215,7 +1306,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = {
                         showYtPrompt = false
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                        showYouTube = true
                     }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = Color.White, contentColor = Color.Black)) { Text("Sign in") }
                 }
@@ -1254,7 +1345,21 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         future.addListener({
             runCatching { player.controller = future.get() }
         }, MoreExecutors.directExecutor())
-        runCatching { likedIds = Api.likedTracks().mapNotNull { it.videoId }.toSet() }
+        runCatching {
+            val liked = Api.likedTracks()
+            likedIds = liked.mapNotNull { it.videoId }.toSet()
+            val follows = runCatching {
+                val f = Api.get("library").optJSONArray("follows")
+                buildSet {
+                    if (f != null) for (i in 0 until f.length()) {
+                        val o = f.optJSONObject(i)
+                        val n = o?.optString("name") ?: f.optString(i)
+                        if (!n.isNullOrBlank()) add(n)
+                    }
+                }
+            }.getOrDefault(emptySet())
+            ownArtists = liked.map { it.artist }.filter { it.isNotBlank() }.toSet() + follows
+        }
     }
 
     // Poll the controller: position, index, queue truth from the service.
@@ -1264,8 +1369,26 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         var lastPos = 0L
         while (true) {
             player.playing = c.isPlaying
-            player.position = c.currentPosition.coerceAtLeast(0)
-            player.duration = c.duration.takeIf { it > 0 } ?: 0L
+            // No fake progress: until audio actually plays, position
+            // reads 0:00 (Discover hook used to show 0:50 pre-play).
+            player.position = if (c.isPlaying || c.playbackState == Player.STATE_READY && c.currentPosition > 0 && lastPos > 0)
+                c.currentPosition.coerceAtLeast(0) else if (c.isPlaying) c.currentPosition else 0L
+            if (c.isPlaying && player.pendingHookMs > 0) {
+                val id = c.currentMediaItem?.mediaId ?: ""
+                if (id.isNotBlank() && player.hookAppliedFor != id &&
+                    c.currentPosition < player.pendingHookMs) {
+                    player.hookAppliedFor = id
+                    c.seekTo(c.currentMediaItemIndex, player.pendingHookMs)
+                }
+                player.pendingHookMs = 0L
+            }
+            // Extra-duration cap: catalogue duration is truth; a stream
+            // reporting longer (silence/ads tail) never extends the song.
+            val streamDur = c.duration.takeIf { it > 0 } ?: 0L
+            val catDur = player.current?.durationMs ?: 0L
+            player.duration = if (catDur > 0 && streamDur > catDur) catDur else streamDur
+            if (player.duration > 0 && player.position > player.duration)
+                player.position = player.duration
             player.shuffle = c.shuffleModeEnabled
             player.repeat = c.repeatMode
             val idx = c.currentMediaItemIndex
@@ -1305,10 +1428,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (c == null) { toast = "Player is still starting…"; return }
         player.queue = playable
         player.index = startIdx
-        // Discover passes a hook startPositionMs: Media3 lands there
-        // on prepare, no label/badge, progress is normal position.
-        player.position = startPositionMs
-        c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, startPositionMs)
+        // Discover hook: start at 0 and seek only once audio is
+        // actually playing. Seeking a progressive m4a to 0:50 before
+        // prepare stalls/errors on phone — track never played and
+        // progress showed a fake 0:50. Position resets to 0 here.
+        player.position = 0L
+        player.duration = 0L
+        player.pendingHookMs = startPositionMs
+        player.hookAppliedFor = ""
+        playable.getOrNull(startIdx)?.videoId?.let { Api.prepare(it) }
+        c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, 0L)
         c.prepare()
         c.play()
         playable.getOrNull(startIdx + 1)?.videoId?.let { Api.prepare(it) }
@@ -1383,6 +1512,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         toast = { toast = it },
         userId = userId,
         currentVideoId = player.current?.videoId,
+        connectYouTube = { showYouTube = true },
+        ownArtists = ownArtists,
     )
 
     // Share deep link: open the shared song/artist/playlist/album.
@@ -1451,6 +1582,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 else -> YouScreen(me, actions, social, socialRevealed, player, onSignOut)
             }
+        }
+        if (showYouTube) {
+            YouTubeConnectScreen { showYouTube = false }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (toast.isNotBlank()) {
@@ -1568,7 +1702,66 @@ class Actions(
     val toast: (String) -> Unit,
     val userId: String,
     val currentVideoId: String?,
+    val connectYouTube: () -> Unit = {},
+    val ownArtists: Set<String> = emptySet(),
 )
+
+/** Connect YouTube inside THEMIS: full-screen WebView, never the
+ *  YouTube app. Cookies persist in the WebView store. If Google
+ *  refuses WebView sign-in, the fallback button opens a Custom Tab
+ *  (still in-app, still not the YouTube app). */
+@Composable
+fun YouTubeConnectScreen(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var blocked by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(Color.Black).testTag("youtube_connect")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            SolidCircleButton(Icons.Filled.Close, "Close", size = 44, iconSize = 20) { onClose() }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Connect YouTube", color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold)
+                Text("Sign in without leaving THEMIS", color = Dim, fontSize = 13.sp)
+            }
+            PillBtn("Done", active = true) { onClose() }
+        }
+        if (blocked) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text("Google blocked sign-in in this view.",
+                    color = Color.White, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                PillBtn("Continue in in-app browser", active = true,
+                    modifier = Modifier.fillMaxWidth()) {
+                    openInAppBrowser(ctx, "https://www.youtube.com")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        AndroidView(factory = { c ->
+            WebView(c).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.userAgentString =
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        val u = url.orEmpty()
+                        if (u.contains("disallowed") || u.contains("signin/rejected"))
+                            blocked = true
+                        CookieManager.getInstance().flush()
+                    }
+                }
+                loadUrl("https://www.youtube.com")
+            }
+        }, modifier = Modifier.fillMaxSize())
+    }
+}
 
 @Composable
 fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
@@ -1856,7 +2049,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         loading = true; error = ""
         scope.launch {
             runCatching { Api.home(actions.userId) }
-                .onSuccess { shelves = it; if (it.isEmpty()) error = "Nothing here yet — like some songs and follow artists." }
+                .onSuccess { shelves = honestShelves(it, actions.ownArtists); if (shelves.isEmpty()) error = "Nothing here yet — like some songs and follow artists." }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load your home." }
             loading = false
         }
@@ -2020,7 +2213,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         scope.launch {
                             runCatching { Api.homeMore(actions.userId, offset) }
                                 .onSuccess { (more, hm) ->
-                                    shelves = shelves + more
+                                    shelves = shelves + honestShelves(more, actions.ownArtists)
                                     hasMore = hm
                                     offset += 3
                                 }
@@ -2140,8 +2333,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             val isCurrent = t.videoId != null && t.videoId == player.current?.videoId
             val dur = if (isCurrent && player.duration > 0) player.duration
                 else (t.durationMs ?: 0L)
-            val hookMs = if (dur > 90_000) (dur * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
-            val pos = if (isCurrent) player.position else hookMs
             val liked = t.videoId in actions.likedIds
             val matching = notes.filter { it.videoId == t.videoId && !it.isSelf }
             var menu by remember(t.videoId) { mutableStateOf(false) }
@@ -2360,7 +2551,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         .clip(RoundedCornerShape(99.dp))
                         .background(Color.Black.copy(alpha = 0.5f))
                         .padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        Text(t.reason ?: "Because you play ${t.artist}",
+                        Text(honestReason(t, actions.ownArtists),
                             color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold, maxLines = 1,
                             style = ArtTextStyle,
@@ -2397,21 +2588,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 maxLines = 1, style = ArtTextStyle)
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(fmtTime(pos), color = Color.White, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        Text(fmtTime(dur), color = Color.White, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.28f))) {
-                        Box(Modifier.fillMaxWidth(
-                            if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f)
-                            .height(3.dp).background(Color.White))
-                    }
                 }
             }
         }
@@ -2429,6 +2605,7 @@ fun SearchScreen(actions: Actions) {
     var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var versions by remember { mutableStateOf<List<Track>>(emptyList()) }
     var seedArtist by remember { mutableStateOf<String?>(null) }
+    var people by remember { mutableStateOf<List<SocialPerson>>(emptyList()) }
     var genres by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
@@ -2438,6 +2615,7 @@ fun SearchScreen(actions: Actions) {
     fun runSearch(q: String) {
         if (q.isBlank()) return
         searching = true; searched = true; error = ""; suggestions = emptyList()
+        scope.launch { people = runCatching { Api.searchPeople(q) }.getOrDefault(emptyList()) }
         scope.launch {
             runCatching { Api.search(q) }
                 .onSuccess { o ->
@@ -2554,6 +2732,25 @@ fun SearchScreen(actions: Actions) {
                     Icon(Icons.Filled.Search, null, tint = Dim, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(s, color = Color.White)
+                }
+            }
+        }
+        if (people.isNotEmpty()) {
+            item { SectionHeader("People") }
+            items(people) { person ->
+                Row(Modifier.fillMaxWidth()
+                    .clickable { actions.openDest(Dest.UserProfile(person.handle)) }
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("people_${person.handle}"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Cover(person.picture, Modifier.size(52.dp), radius = 99, desc = person.name)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(person.name, color = Color.White, fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text("@${person.handle}", color = Dim, fontSize = 13.sp, maxLines = 1)
+                    }
                 }
             }
         }
@@ -4163,7 +4360,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 Spacer(Modifier.height(20.dp))
                 PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                    actions.connectYouTube()
                 }
                 Spacer(Modifier.height(10.dp))
                 PillBtn("Check for update", modifier = Modifier.fillMaxWidth()) {
@@ -4682,7 +4879,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             }
             return@Surface
         }
-        val dur = player.duration.takeIf { it > 0 } ?: (track.durationMs ?: 0L)
+        val dur = listOf(player.duration, track.durationMs ?: 0L)
+            .filter { it > 0 }.minOrNull() ?: 0L
         val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
         val liked = track.videoId in actions.likedIds
 
@@ -4909,23 +5107,40 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                 }
 
-                // Progress
-                Spacer(Modifier.height(10.dp))
-                Slider(
-                    value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                    onValueChange = { scrubbing = it },
-                    onValueChangeFinished = {
-                        val target = ((scrubbing ?: 0f) * dur).toLong()
-                        player.controller?.seekTo(target)
-                        Api.logProof("seek to=$target dur=$dur")
-                        scrubbing = null
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth().height(26.dp).testTag("np_seek"),
-                )
+                // Progress: thin iPhone-style scrubber, no Material slider.
+                // pos is 0 until audio actually plays (no fake 0:50).
+                Spacer(Modifier.height(14.dp))
+                var scrubW by remember { mutableIntStateOf(1) }
+                val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+                Box(Modifier.fillMaxWidth().height(26.dp).testTag("np_seek")
+                    .onSizeChanged { scrubW = it.width.coerceAtLeast(1) }
+                    .pointerInput(dur) {
+                        detectTapGestures { off ->
+                            if (dur > 0) player.controller?.seekTo(
+                                (off.x / scrubW * dur).toLong().coerceIn(0, dur))
+                        }
+                    }
+                    .pointerInput(dur) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { off -> scrubbing = (off.x / scrubW).coerceIn(0f, 1f) },
+                            onHorizontalDrag = { change, _ ->
+                                scrubbing = (change.position.x / scrubW).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                val target = ((scrubbing ?: 0f) * dur).toLong()
+                                player.controller?.seekTo(target)
+                                Api.logProof("seek to=$target dur=$dur")
+                                scrubbing = null
+                            },
+                            onDragCancel = { scrubbing = null })
+                    }, Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().height(4.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.25f))) {
+                        Box(Modifier.fillMaxWidth(frac).height(4.dp)
+                            .background(Color.White))
+                    }
+                }
                 Row(Modifier.fillMaxWidth()) {
                     Text(fmtTime(pos), color = Dim, fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,

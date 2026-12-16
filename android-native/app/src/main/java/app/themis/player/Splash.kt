@@ -7,7 +7,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -159,82 +161,27 @@ fun OpeningSplashOverlay(
 }
 
 /**
- * The waveform mark: 29 rounded bars in a diamond envelope with a
- * soft glow, revealed by a left-to-right sweep; a thin sine thread
- * runs ahead of the sweep and settles across the finished bars.
+ * The real THEMIS wave logo, undulating like a wave and settling
+ * exact — no hand-drawn bars, no travelling thread (Excel rejected
+ * both). Reveal sweeps left to right via clip, scaleY breathes with
+ * a sine that decays to rest, alpha settles to full.
  */
 @Composable
 private fun SplashWaveformMark(progress: Float) {
-    Canvas(Modifier.size(272.dp, 128.dp)) {
-        val bars = 29
-        val centerY = size.height / 2f
-        val slot = size.width / bars
-        val barWidth = 4.5.dp.toPx()
-        val glowWidth = 10.dp.toPx()
-        val maxHeight = size.height * 0.92f
-
-        // Gentle settle: the whole mark eases from 98.5% to full size.
-        val settle = 0.985f + 0.015f * splashPhase(progress, 0.55f, 0.9f)
-        scale(settle, settle, pivot = Offset(size.width / 2f, centerY)) {
-            val sweep = splashSweep(progress, 0.08f, 0.85f)
-
-            for (i in 0 until bars) {
-                // Diamond envelope with an alternating tall/short rhythm.
-                val t = (i + 0.5f) / bars
-                val envelope = sin(PI.toFloat() * t).pow(0.75f)
-                val rhythm = if (i % 2 == 0) 1f else 0.74f
-                val target = (maxHeight * envelope * rhythm)
-                    .coerceAtLeast(12.dp.toPx())
-
-                // Sweep reveal: bars bloom over a soft leading edge.
-                val localRaw = ((sweep * (bars + 6) - i) / 6f).coerceIn(0f, 1f)
-                if (localRaw <= 0f) continue
-                val local = SplashEaseOut.transform(localRaw)
-                val height = target * (0.2f + 0.8f * local)
-                val cx = slot * (i + 0.5f)
-
-                // Glow halo behind the bar.
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.16f * local),
-                    topLeft = Offset(cx - glowWidth / 2f, centerY - height / 2f),
-                    size = Size(glowWidth, height),
-                    cornerRadius = CornerRadius(glowWidth / 2f, glowWidth / 2f),
-                )
-                drawRoundRect(
-                    color = Color.White.copy(alpha = local),
-                    topLeft = Offset(cx - barWidth / 2f, centerY - height / 2f),
-                    size = Size(barWidth, height),
-                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-                )
-            }
-
-            // Thin sine thread, drawn ahead of the bar sweep.
-            val lineProgress = splashSweep(progress, 0f, 0.72f)
-            if (lineProgress > 0f) {
-                val path = Path()
-                val steps = 140
-                for (s in 0..steps) {
-                    val t = s.toFloat() / steps
-                    val x = size.width * t
-                    val amp = size.height * 0.30f *
-                        sin(PI.toFloat() * t.coerceIn(0.02f, 0.98f)).pow(0.6f)
-                    val y = centerY + amp *
-                        sin(2f * PI.toFloat() * 2.15f * t - 0.7f)
-                    if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                val measure = PathMeasure().apply { setPath(path, false) }
-                val segment = Path()
-                measure.getSegment(
-                    0f, measure.length * lineProgress, segment, true,
-                )
-                // Bright while drawing, quieter once the bars land.
-                val lineAlpha = 0.75f - 0.35f * splashPhase(progress, 0.6f, 0.9f)
-                drawPath(
-                    segment,
-                    color = Color(0xFFB8B8BE).copy(alpha = lineAlpha),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
-        }
+    val reveal = splashSweep(progress, 0.05f, 0.8f)
+    val settle = splashPhase(progress, 0.55f, 0.95f)
+    val wave = sin(progress * PI.toFloat() * 3f) * (1f - settle) * 0.14f
+    Box(Modifier.size(240.dp, 150.dp), Alignment.Center) {
+        Image(
+            painter = painterResource(R.drawable.themis_wave_logo),
+            contentDescription = "THEMIS",
+            modifier = Modifier.size(220.dp, 138.dp)
+                .alpha(0.25f + 0.75f * reveal)
+                .graphicsLayer {
+                    scaleX = 0.92f + 0.08f * settle
+                    scaleY = (0.92f + 0.08f * settle) * (1f + wave)
+                    rotationZ = wave * 6f
+                },
+        )
     }
 }

@@ -45,6 +45,12 @@ data class Track(
         // Server /artwork returns a trimmed square JPEG. Raw ytimg
         // hqdefault/maxresdefault are 4:3 / 16:9 with baked-in bars,
         // which is the letterbox Excel kept seeing on Android.
+        // Small rows (search/library): use the CDN thumbnail directly.
+        // Forcing every row through server /artwork generation left
+        // blank squares on phone; Crop square-fills the thumb.
+        if (size <= 480) {
+            Api.mediaUrl(thumbnailHd ?: thumbnail)?.let { return it }
+        }
         val vid = videoId?.removePrefix("yt:")?.removePrefix("ytm:")
         if (!vid.isNullOrBlank() && vid.matches(Regex("[A-Za-z0-9_-]{6,64}"))) {
             val px = when { size >= 1000 -> 1280; size >= 560 -> 640; size >= 360 -> 480; else -> 240 }
@@ -820,6 +826,38 @@ object Api {
         post("follows/toggle", JSONObject().put("name", name)).optBoolean("following")
 
     suspend fun socialMe(): SocialMe = SocialMe.from(get("social/me"))
+
+    /** People/username search. Tries the social search routes, then an
+     *  exact-handle profile lookup so "@name" always resolves. */
+    suspend fun searchPeople(qRaw: String): List<SocialPerson> {
+        val q = qRaw.trim().removePrefix("@")
+        if (q.length < 2) return emptyList()
+        for (path in listOf("social/search", "social/users", "people/search")) {
+            val found = runCatching {
+                val o = get(path, mapOf("q" to q))
+                val arr = o.optJSONArray("items") ?: o.optJSONArray("users")
+                    ?: o.optJSONArray("people") ?: o.optJSONArray("results")
+                SocialPerson.list(arr).filter { !it.isArtist }
+            }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) return found
+        }
+        if (!q.contains(" ")) {
+            val exact = runCatching { get("social/users/" + java.net.URLEncoder.encode(q, "UTF-8")) }
+                .getOrNull()
+            if (exact != null && exact.optString("handle").isNotBlank()) {
+                return listOf(SocialPerson(
+                    type = "user",
+                    handle = exact.optString("handle"),
+                    name = exact.optString("display_name")
+                        .ifBlank { exact.optString("name") }
+                        .ifBlank { exact.optString("handle") },
+                    picture = mediaUrl(exact.optString("picture")
+                        .ifBlank { exact.optString("image") }.ifBlank { null }),
+                ))
+            }
+        }
+        return emptyList()
+    }
 
     /** Friends who liked/co-signed/are playing a track (/song/bubbles). */
     suspend fun songBubbles(videoId: String): List<SongBubble> {
