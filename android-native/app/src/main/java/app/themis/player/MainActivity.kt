@@ -722,8 +722,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     }
 
     LaunchedEffect(Unit) {
-        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
+        // applicationContext: activity relaunch/recreate must not kill
+        // the controller binding (Service not registered crash).
+        val appCtx = ctx.applicationContext
+        val token = SessionToken(appCtx, ComponentName(appCtx, PlaybackService::class.java))
+        val future = MediaController.Builder(appCtx, token).buildAsync()
         future.addListener({
             runCatching { player.controller = future.get() }
         }, MoreExecutors.directExecutor())
