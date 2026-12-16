@@ -110,7 +110,7 @@ struct ChatMessage: Codable, Identifiable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .recipient)) ?? nil
         displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         picture = try c.decodeIfPresent(String.self, forKey: .picture)
-            ?? c.decodeIfPresent(String.self, forKey: .avatar)
+            ?? (try c.decodeIfPresent(String.self, forKey: .avatar))
         // reply_to is a ts string, or an embedded {ts,from,text} object.
         let replyObj = (try? c.decodeIfPresent(ReplyPayload.self, forKey: .replyTo)) ?? nil
         replyTo = (try? c.decodeIfPresent(String.self, forKey: .replyTo)) ?? replyObj?.ts
@@ -119,17 +119,20 @@ struct ChatMessage: Codable, Identifiable {
             ?? ((try? c.decodeIfPresent(String.self, forKey: .replySender)) ?? nil) ?? replyObj?.from
         let nested = ((try? c.decodeIfPresent(SongPayload.self, forKey: .song)) ?? nil)
             ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .track)) ?? nil)
-        songTitle = nested?.title ?? ((try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil)
-        songArtist = nested?.artist ?? ((try? c.decodeIfPresent(String.self, forKey: .artist)) ?? nil)
-        songVideoId = nested?.videoId ?? ((try? c.decodeIfPresent(String.self, forKey: .videoId)) ?? nil)
+        songTitle = nested?.title
+        if songTitle == nil { songTitle = try c.decodeIfPresent(String.self, forKey: .title) }
+        songArtist = nested?.artist
+        if songArtist == nil { songArtist = try c.decodeIfPresent(String.self, forKey: .artist) }
+        songVideoId = nested?.videoId
+        if songVideoId == nil { songVideoId = try c.decodeIfPresent(String.self, forKey: .videoId) }
         songThumbnail = nested?.thumbnail
-            ?? ((try? c.decodeIfPresent(String.self, forKey: .thumbnail)) ?? nil)
-            ?? ((try? c.decodeIfPresent(String.self, forKey: .thumbnailHD)) ?? nil)
-            ?? ((try? c.decodeIfPresent(String.self, forKey: .cover)) ?? nil)
-        mineFlag = (try? c.decodeIfPresent(Bool.self, forKey: .isMine)) ?? nil
-            ?? (try? c.decodeIfPresent(Bool.self, forKey: .mine)) ?? nil
-            ?? (try? c.decodeIfPresent(Bool.self, forKey: .own)) ?? nil
-            ?? (try? c.decodeIfPresent(Bool.self, forKey: .fromMe)) ?? nil
+        if songThumbnail == nil { songThumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail) }
+        if songThumbnail == nil { songThumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnailHD) }
+        if songThumbnail == nil { songThumbnail = try c.decodeIfPresent(String.self, forKey: .cover) }
+        mineFlag = try c.decodeIfPresent(Bool.self, forKey: .isMine)
+        if mineFlag == nil { mineFlag = try c.decodeIfPresent(Bool.self, forKey: .mine) }
+        if mineFlag == nil { mineFlag = try c.decodeIfPresent(Bool.self, forKey: .own) }
+        if mineFlag == nil { mineFlag = try c.decodeIfPresent(Bool.self, forKey: .fromMe) }
     }
 
     func encode(to encoder: Encoder) throws {
