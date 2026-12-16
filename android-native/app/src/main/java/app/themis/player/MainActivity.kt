@@ -2030,7 +2030,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 maxLines = 1)
                         }
                     }
-                    Row(Modifier.padding(end = 76.dp),
+                    Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(t.art(240), Modifier.size(40.dp), radius = 99,
                             desc = t.artist)
@@ -2038,7 +2038,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Text(t.artist, color = Color.White, fontSize = 16.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f)
                                 .clickable { actions.openArtist(t.artist) })
                         Spacer(Modifier.width(12.dp))
                         val isFollowing = t.artist in followingArtists
@@ -2066,14 +2066,14 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.8).sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 84.dp)
+                        modifier = Modifier.padding(end = 20.dp)
                             .testTag("discover_song_title"))
                     Spacer(Modifier.height(6.dp))
                     Text(t.reason ?: "Because you play ${t.artist}",
                         color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 84.dp))
+                        modifier = Modifier.padding(end = 20.dp))
                     Spacer(Modifier.height(14.dp))
                     val friendsLiked = t.videoId?.let { likedFriends[it] }.orEmpty()
                     if (friendsLiked.isNotEmpty()) {
@@ -2454,7 +2454,10 @@ fun LibraryScreen(actions: Actions) {
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-Cover(Api.mediaUrl(image), Modifier.size(54.dp), radius = 99, desc = name)
+Box(Modifier.size(54.dp).clip(CircleShape).background(Highlight.copy(alpha = 0.94f)), Alignment.Center) {
+                        Text(name.take(1).uppercase(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Cover(Api.mediaUrl(image), Modifier.size(54.dp), radius = 99, desc = name)
+                    }
                     Spacer(Modifier.width(14.dp))
                     Text(name, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
@@ -3740,6 +3743,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     val wash = rememberCoverColor(track?.art(240))
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val artH = (screenH * 0.30f).toInt().coerceIn(190, 300)
 
     Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Color.Black) {
         if (track == null) {
@@ -3821,12 +3826,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 } else {
                     // Tall animated art like iPhone, static cover underneath
                     Box(
-                        Modifier.fillMaxWidth().height(268.dp)
+                        Modifier.fillMaxWidth().height(artH.dp)
                             .shadow(24.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp)).background(Card),
                     ) {
-                        Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
-                            desc = track.title)
                         if (Api.animatedArt && !motionFailed) {
                             AndroidView(
                                 factory = { c ->
@@ -3856,9 +3859,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize().then(
-                                    if (motionReady) Modifier else Modifier.height(1.dp)),
+                                modifier = Modifier.fillMaxSize(),
                             )
+                            if (!motionReady) Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
+                                desc = track.title)
                             if (motionReady) Box(Modifier.align(Alignment.BottomStart)
                                 .padding(14.dp).clip(RoundedCornerShape(99.dp))
                                 .background(Color.Black.copy(alpha = 0.72f))
@@ -3867,13 +3871,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                     fontSize = 10.sp, fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.4.sp)
                             }
+                        } else {
+                            Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
+                                desc = track.title)
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, color = Color.White, fontSize = 28.sp,
+                            Text(track.title, color = Color.White, fontSize = 26.sp,
                                 lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.5).sp, maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
