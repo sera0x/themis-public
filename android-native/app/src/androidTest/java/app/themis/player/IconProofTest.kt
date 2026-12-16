@@ -46,12 +46,9 @@ class IconProofTest {
         val size = 432
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        // Adaptive layers are 108dp, launchers mask the centre 72dp:
-        // scale so the centre viewport fills the bitmap, then circle-mask.
-        val scale = size / 288f
-        canvas.scale(scale, scale)
-        canvas.translate(-72f, -72f)
-        adaptive.setBounds(0, 0, 432, 432)
+        // Draw the adaptive icon at launcher size, then circle-mask
+        // it the way a circle-mask launcher presents it.
+        adaptive.setBounds(0, 0, size, size)
         adaptive.draw(canvas)
         val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -61,7 +58,6 @@ class IconProofTest {
         }
         val maskBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         Canvas(maskBmp).drawPath(circle, Paint(Paint.ANTI_ALIAS_FLAG))
-        canvas.setMatrix(android.graphics.Matrix())
         canvas.drawBitmap(maskBmp, 0f, 0f, maskPaint)
 
         var white = 0
