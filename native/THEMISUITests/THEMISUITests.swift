@@ -281,9 +281,13 @@ final class THEMISUITests: XCTestCase {
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
         // SETTINGS gear lives on Home alone.
-        tapTab("Home"); sleep(2)
+        tapTab("Home"); sleep(2); dismissAlerts()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10),
+                      "Settings gear must show on Home")
         if app.buttons["Settings"].exists {
-            app.buttons["Settings"].tap(); sleep(3); shot("12-settings")
+            app.buttons["Settings"].tap()
+            _ = app.staticTexts["Settings"].waitForExistence(timeout: 10)
+            sleep(2); shot("12-settings")
             XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
             // Sing + AutoMix controls live here now (off the player).
             for _ in 0..<6 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
