@@ -493,7 +493,7 @@ final class THEMISUITests: XCTestCase {
         // SING + AUTOMIX pills in Now Playing extra row.
         XCTAssertTrue(app.buttons["Sing"].waitForExistence(timeout: 10), "Sing pill must show in Now Playing")
         XCTAssertTrue(app.buttons["AutoMix"].exists, "AutoMix pill must show in Now Playing")
-        shot("05f-sing-automix-pills")
+        dismissAlerts(); sleep(1); shot("05f-sing-automix-pills")
         if app.buttons["Sing"].exists {
             app.buttons["Sing"].tap(); sleep(2); shot("05g-sing-sheet")
             XCTAssertTrue(app.staticTexts["Vocals 100%"].exists || app.navigationBars["Sing"].exists,
@@ -502,8 +502,11 @@ final class THEMISUITests: XCTestCase {
             if app.buttons["Off"].exists { app.buttons["Off"].tap(); sleep(1) }
             if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
         }
+        dismissAlerts(); sleep(1)
         if app.buttons["AutoMix"].exists {
-            app.buttons["AutoMix"].tap(); sleep(3); shot("05i-automix-sheet")
+            app.buttons["AutoMix"].tap()
+            _ = app.navigationBars["AutoMix"].waitForExistence(timeout: 10)
+            sleep(2); shot("05i-automix-sheet")
             XCTAssertTrue(app.navigationBars["AutoMix"].exists, "AutoMix sheet must open")
             if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
         }
