@@ -582,9 +582,18 @@ final class THEMISUITests: XCTestCase {
             search.tap(); search.typeText("THEMIS"); sleep(2)
             sbShot("45-widget-gallery-themis")
         }
-        let themisCell = springboard.staticTexts["THEMIS"].firstMatch
-        if themisCell.waitForExistence(timeout: 5) {
-            themisCell.tap(); sleep(2)
+        // The gallery result is a cell; staticTexts["THEMIS"] also
+        // matches the search field text, and tapping that went
+        // nowhere (build 83 shots). Tap the cell, else the row
+        // coordinate under the search bar.
+        let themisCell = springboard.cells.containing(.staticText, identifier: "THEMIS").firstMatch
+        if themisCell.waitForExistence(timeout: 5) || springboard.staticTexts["THEMIS"].exists {
+            if themisCell.exists && themisCell.isHittable {
+                themisCell.tap()
+            } else {
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.235)).tap()
+            }
+            sleep(2)
             sbShot("46-widget-sizes")
             let add = springboard.buttons["Add Widget"].firstMatch
             if add.waitForExistence(timeout: 5) { add.tap(); sleep(2) }
