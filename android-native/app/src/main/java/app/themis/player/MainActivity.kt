@@ -183,8 +183,8 @@ private val Dim = Color(0xFF9A9AA3)
 // Legibility over light cover art (Discover full-bleed cards): white
 // text carries a soft black shadow on top of the scrim gradient.
 private val ArtTextShadow = Shadow(
-    color = Color.Black.copy(alpha = 0.6f),
-    offset = Offset(0f, 2f), blurRadius = 8f)
+    color = Color.Black.copy(alpha = 0.85f),
+    offset = Offset(0f, 3f), blurRadius = 12f)
 private val ArtTextStyle = TextStyle(shadow = ArtTextShadow)
 
 // Inter (OFL, rsms/inter) — closest free match to SF/Circular.
@@ -2074,9 +2074,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         0f to Color.Black.copy(alpha = 0.55f),
                         0.18f to Color.Black.copy(alpha = 0.12f),
                         0.45f to Color.Transparent,
-                        0.62f to Color.Black.copy(alpha = 0.45f),
-                        0.78f to Color.Black.copy(alpha = 0.78f),
-                        1f to Color.Black.copy(alpha = 0.94f)))))
+                        0.62f to Color.Black.copy(alpha = 0.55f),
+                        0.78f to Color.Black.copy(alpha = 0.85f),
+                        1f to Color.Black.copy(alpha = 0.96f)))))
                 // Top bar
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -2236,13 +2236,17 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Cover(t.art(240), Modifier.size(36.dp), radius = 99,
                             desc = t.artist)
                         Spacer(Modifier.width(10.dp))
-                        Text(t.artist, color = Color.White, fontSize = 16.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1,
-                            style = ArtTextStyle,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                                .clickable { actions.openArtist(t.artist) })
+                        Box(Modifier.weight(1f, fill = false)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { actions.openArtist(t.artist) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text(t.artist, color = Color.White, fontSize = 16.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                style = ArtTextStyle,
+                                overflow = TextOverflow.Ellipsis)
+                        }
                         Spacer(Modifier.width(12.dp))
                         val isFollowing = t.artist in followingArtists
                         PillBtn(if (isFollowing) "Following" else "Follow",
@@ -2273,12 +2277,16 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         modifier = Modifier.padding(end = 20.dp)
                             .testTag("discover_song_title"))
                     Spacer(Modifier.height(6.dp))
-                    Text(t.reason ?: "Because you play ${t.artist}",
-                        color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        style = ArtTextStyle,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 20.dp))
+                    Box(Modifier.padding(end = 20.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(t.reason ?: "Because you play ${t.artist}",
+                            color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            style = ArtTextStyle,
+                            overflow = TextOverflow.Ellipsis)
+                    }
                     Spacer(Modifier.height(14.dp))
                     val friendsLiked = t.videoId?.let { likedFriends[it] }.orEmpty()
                     if (friendsLiked.isNotEmpty()) {
