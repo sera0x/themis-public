@@ -170,11 +170,11 @@ import org.json.JSONObject
 
 // Option B Depth Dock tokens. Pure B/W, no Material You dynamic color,
 // no glass. Layered charcoal gives the depth; white is the highlight.
-private val Bg = Color(0xFF0A0A0A)
-private val Card = Color(0xFF1C1C1E)
-private val CardRaised = Color(0xFF26262A)
-private val Dock = Color(0xFF1C1C1E)
-private val Highlight = Color(0xFF2C2C2E)
+private val Bg = Color(0xFF000000)
+private val Card = Color(0xFF101012)
+private val CardRaised = Color(0xFF1A1A1C)
+private val Dock = Color(0xFF0A0A0A)
+private val Highlight = Color(0xFF222224)
 private val Hairline = Color.White.copy(alpha = 0.08f)
 private val Dim = Color(0xFF9A9AA3)
 
@@ -821,9 +821,9 @@ fun LoginScreen(onDone: () -> Unit) {
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
     // Excel's rule (same as iOS): pick 2-3 artists, no import required.
-    // The picker requires 2 and allows up to 5.
+    // The picker requires 2 and allows up to 3.
     val minPicks = 2
-    val maxPicks = 5
+    val maxPicks = 3
     // Country from the device locale seeds the first algorithm: it goes
     // with the artist grid request (regional charts) and the save below.
     val country = remember { java.util.Locale.getDefault().country.uppercase() }
@@ -2061,7 +2061,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent,
-                        Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                        Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.96f)))))
                 // Top bar
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically) {
