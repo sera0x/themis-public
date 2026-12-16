@@ -502,18 +502,22 @@ final class API: @unchecked Sendable {
     /// The onboarding grid: the account's most-listened artists, from
     /// GET /explore/artists — the same endpoint the web login wall and the
     /// web onboarding grid use (subscriptions + history, charts as fallback).
-    func exploreArtists(limit: Int = 30) async throws -> [ExploreArtist] {
-        let payload: ExploreArtistsPayload = try await get("explore/artists", query: [
-            URLQueryItem(name: "limit", value: String(limit)),
-        ])
+    func exploreArtists(limit: Int = 30, country: String? = nil) async throws -> [ExploreArtist] {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let country, !country.isEmpty {
+            query.append(URLQueryItem(name: "country", value: country))
+        }
+        let payload: ExploreArtistsPayload = try await get("explore/artists", query: query)
         return payload.items.filter { !$0.name.isEmpty }
     }
 
     /// POST /auth/onboarding: the picked seed artists. The server marks the
     /// account onboarded, stores the names, and follows each artist.
-    func submitOnboarding(artists: [String]) async throws {
+    func submitOnboarding(artists: [String], country: String? = nil) async throws {
         struct Reply: Decodable { let ok: Bool? }
-        let _: Reply = try await post("auth/onboarding", body: ["artists": artists])
+        var body: [String: Any] = ["artists": artists]
+        if let country, !country.isEmpty { body["country"] = country }
+        let _: Reply = try await post("auth/onboarding", body: body)
     }
 
     func chatMessages() async throws -> [ChatMessage] {

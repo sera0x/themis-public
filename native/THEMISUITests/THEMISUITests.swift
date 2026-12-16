@@ -45,6 +45,37 @@ final class THEMISUITests: XCTestCase {
         return nil
     }
 
+    /// Fresh-account picker proof: forced launch, no account needed.
+    /// Asserts pick-2-to-3 copy, search field and Skip, taps two
+    /// tiles so Start listening enables, screenshots both states.
+    func testOnboardingScreen() {
+        app.terminate()
+        app.launchArguments = ["-THEMIS_FORCE_ONBOARDING"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pick your artists"].waitForExistence(timeout: 20),
+                      "onboarding title must show")
+        XCTAssertTrue(app.buttons["Skip for now"].waitForExistence(timeout: 10),
+                      "skip (no import required) must show")
+        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 10),
+                      "artist search field must show")
+        // Wait for the grid (server artists or the bundled fallback).
+        sleep(5)
+        shot("01b-onboarding")
+        var tapped: Set<String> = []
+        for _ in 0..<4 {
+            if app.buttons["Start listening"].isEnabled { break }
+            let tiles = app.buttons.allElementsBoundByIndex.filter {
+                $0.isHittable && $0.frame.width < 160 && $0.frame.height > 80
+                    && !$0.label.isEmpty && !tapped.contains($0.label)
+            }
+            guard let tile = tiles.first else { sleep(2); continue }
+            tapped.insert(tile.label); tile.tap(); sleep(1)
+        }
+        XCTAssertTrue(app.buttons["Start listening"].isEnabled,
+                      "Start listening must enable after 2 picks (tapped: \(tapped))")
+        shot("01c-onboarding-picked")
+    }
+
     func testScreenshotsAndPlayback() {
         shot("01-launch")
         signInIfNeeded()

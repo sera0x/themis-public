@@ -5,17 +5,35 @@ import SwiftUI
 /// reappears even if /me has not refreshed yet. The server copy of the
 /// same truth is the account's `onboarded` flag (POST /auth/onboarding).
 enum OnboardingStore {
-    private static let artistsKey = "themis.onboarding.artists"
-    private static let doneKey = "themis.onboarding.done"
-
-    static var done: Bool {
-        get { UserDefaults.standard.bool(forKey: doneKey) }
-        set { UserDefaults.standard.set(newValue, forKey: doneKey) }
+    // Keyed by account: a device-global flag meant a second fresh
+    // account on the same phone never saw the picker (and inherited
+    // the first account's picks as pre-fill).
+    private static func artistsKey(_ account: String) -> String {
+        "themis.onboarding.artists.\(account.lowercased())"
+    }
+    private static func doneKey(_ account: String) -> String {
+        "themis.onboarding.done.\(account.lowercased())"
     }
 
-    static var savedArtists: [String] {
-        get { UserDefaults.standard.stringArray(forKey: artistsKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: artistsKey) }
+    static func done(for account: String) -> Bool {
+        UserDefaults.standard.bool(forKey: doneKey(account))
+    }
+    static func setDone(_ done: Bool, for account: String) {
+        UserDefaults.standard.set(done, forKey: doneKey(account))
+    }
+    static func savedArtists(for account: String) -> [String] {
+        UserDefaults.standard.stringArray(forKey: artistsKey(account)) ?? []
+    }
+    static func setSavedArtists(_ names: [String], for account: String) {
+        UserDefaults.standard.set(names, forKey: artistsKey(account))
+    }
+
+    /// Device region (e.g. "NG") so the first feed/radio can seed from
+    /// the listener's own country, not the server's. Sent with the
+    /// artist picks and with the picker grid request.
+    static var countryCode: String? {
+        let code = Locale.current.region?.identifier.uppercased() ?? ""
+        return code.count == 2 ? code : nil
     }
 }
 
@@ -44,10 +62,9 @@ struct OnboardingView: View {
     @State private var showYouTubePrompt = false
     @State private var finishAfterYouTubeLogin = false
 
-    /// The user's own rule: at least 2, at most 5 (they said 2–3; the
-    /// picker requires 2 and allows up to 5).
+    /// Excel's rule: pick 2–3 artists, no import required.
     private static let minPicks = 2
-    private static let maxPicks = 5
+    private static let maxPicks = 3
 
     /// Last resort when the server has no artists at all (no history, no
     /// subscriptions, charts down): the picker still has to work.
@@ -91,12 +108,20 @@ struct OnboardingView: View {
             if loading {
                 HStack(spacing: 10) {
                     EqBars(color: Theme.accent, height: 11)
-                    Text("Reading your listening history…")
+                    Text("Finding artists for you…")
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.dim)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 60)
+            } else if query.trimmingCharacters(in: .whitespaces).count >= 2 && shownArtists.isEmpty {
+                Text(searching ? "Searching…" : "No artists found for \"\(query.trimmingCharacters(in: .whitespaces))\". Try another spelling.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.dim)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 60)
+                Spacer(minLength: 8)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
@@ -187,7 +212,18 @@ struct OnboardingView: View {
             .buttonStyle(PlainHit())
             .disabled(!canContinue || saving)
             .opacity(canContinue ? 1 : 0.45)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
+
+            // No import, no picks required to enter: skipping still
+            // sends the country so Home has a regional seed.
+            Button("Skip for now") { Task { await skip() } }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .buttonStyle(PlainHit())
+                .disabled(saving)
+                .padding(.bottom, 8)
         }
         .padding(.horizontal, 22)
         .screenBackground()
@@ -379,7 +415,7 @@ struct OnboardingView: View {
     private func loadArtists() async {
         // Pre-fill from picks already saved on this device or on the
         // account, like the web grid pre-filling from me.artists.
-        let saved = OnboardingStore.savedArtists + (session.me?.artists ?? [])
+        let saved = OnboardingStore.savedArtists(for: account) + (session.me?.artists ?? [])
         for name in saved {
             let key = name.lowercased()
             if !selected.contains(key), selected.count < Self.maxPicks {
@@ -390,7 +426,7 @@ struct OnboardingView: View {
         }
         loading = true
         do {
-            let items = try await API.shared.exploreArtists(limit: 30)
+            let items = try await API.shared.exploreArtists(limit: 30, country: OnboardingStore.countryCode)
             artists = items.isEmpty
                 ? Self.fallbackNames.map { ExploreArtist(name: $0, image: "", subscribers: "", source: "fallback", plays: 0) }
                 : items
@@ -401,6 +437,8 @@ struct OnboardingView: View {
         }
         loading = false
     }
+
+    private var account: String { session.me?.username ?? "personal" }
 
     private var pickedNames: [String] {
         // Tap order: the first pick is the radio seed.
@@ -414,16 +452,37 @@ struct OnboardingView: View {
         let names = pickedNames
         // Persist locally first, then tell the server — the server flips
         // onboarded and follows each artist (POST /auth/onboarding).
-        OnboardingStore.savedArtists = names
+        OnboardingStore.setSavedArtists(names, for: account)
         do {
-            try await API.shared.submitOnboarding(artists: names)
-            OnboardingStore.done = true
+            try await API.shared.submitOnboarding(artists: names,
+                                                  country: OnboardingStore.countryCode)
+            OnboardingStore.setDone(true, for: account)
         } catch {
             notice = error.localizedDescription
             saving = false
             return
         }
         await seedPlayback(from: names)
+        await session.refreshMe()
+        saving = false
+    }
+
+    /// Skip: no picks, no import, no YouTube prompt. Country alone
+    /// still seeds Home regionally; picks can be made later by
+    /// following artists.
+    private func skip() async {
+        guard !saving else { return }
+        saving = true
+        notice = nil
+        do {
+            try await API.shared.submitOnboarding(artists: [],
+                                                  country: OnboardingStore.countryCode)
+            OnboardingStore.setDone(true, for: account)
+        } catch {
+            notice = error.localizedDescription
+            saving = false
+            return
+        }
         await session.refreshMe()
         saving = false
     }
