@@ -1,7 +1,11 @@
 package app.themis.player
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -44,7 +48,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -123,6 +129,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -178,23 +185,87 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
     }
 }
 
+// ---- Inbox badge / local notification ----
+// No FCM/push exists: this notification is posted by the in-app 30s
+// poll when unread increases. On most launchers the notification's
+// setNumber is also the launcher-icon badge count (ShortcutBadger-
+// free); launchers that ignore notification badges show no number,
+// and nothing here can change that without push or a badger library.
+private const val INBOX_CHANNEL = "themis_inbox"
+private const val INBOX_NOTIF_ID = 1001
+
+private fun ensureInboxChannel(ctx: Context) {
+    val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+    if (nm.getNotificationChannel(INBOX_CHANNEL) == null) {
+        nm.createNotificationChannel(
+            NotificationChannel(INBOX_CHANNEL, "Messages",
+                NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "New inbox messages"
+                setShowBadge(true)
+            })
+    }
+}
+
+private fun showInboxNotification(ctx: Context, info: UnreadInfo) {
+    if (info.unread <= 0) return
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+        != PackageManager.PERMISSION_GRANTED) return
+    ensureInboxChannel(ctx)
+    val open = Intent(ctx, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        putExtra("open_inbox", true)
+    }
+    val pi = PendingIntent.getActivity(ctx, INBOX_NOTIF_ID, open,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val title = info.latestFrom?.let { "@$it" } ?: "New messages"
+    val text = when {
+        info.unread > 1 -> "${info.unread} unread messages"
+        !info.latestText.isNullOrBlank() -> info.latestText
+        else -> "1 unread message"
+    }
+    val notif = NotificationCompat.Builder(ctx, INBOX_CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setContentTitle(title)
+        .setContentText(text)
+        .apply { info.latestText?.let { setStyle(NotificationCompat.BigTextStyle().bigText(it)) } }
+        .setNumber(info.unread)
+        .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(false)
+        .setContentIntent(pi)
+        .build()
+    ctx.getSystemService(NotificationManager::class.java)
+        ?.notify(INBOX_NOTIF_ID, notif)
+}
+
+private fun clearInboxNotification(ctx: Context) {
+    ctx.getSystemService(NotificationManager::class.java)?.cancel(INBOX_NOTIF_ID)
+}
+
 class MainActivity : ComponentActivity() {
     // Proof hook: force the social layer hidden (before-shot) even for
     // an account that already follows someone. Normal launches omit it.
     private var forceSocialHidden by mutableStateOf(false)
+    // Bumped when a message notification is tapped (open_inbox extra).
+    private var openInboxSignal by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
+        if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
         handleAuthIntent(intent)
-        setContent { ThemisApp(forceSocialHidden) }
+        setContent { ThemisApp(forceSocialHidden, openInboxSignal) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
+        if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
         if (handleAuthIntent(intent)) recreate()
     }
 
@@ -210,7 +281,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ThemisApp(forceSocialHidden: Boolean = false) {
+fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
     // THEMIS identity: black and white only. No Material You dynamic color.
     val scheme = darkColorScheme(
         primary = Color.White, onPrimary = Color.Black,
@@ -262,7 +333,7 @@ fun ThemisApp(forceSocialHidden: Boolean = false) {
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
-                else -> MainScreen(me!!, forceSocialHidden) {
+                else -> MainScreen(me!!, forceSocialHidden, openInboxSignal) {
                     Api.clearSession(); me = null
                 }
             }
@@ -660,7 +731,8 @@ fun fmtTime(ms: Long): String {
 }
 
 @Composable
-fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: () -> Unit) {
+fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
+               openInboxSignal: Int = 0, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val userId = me.optString("username").ifBlank { "personal" }
@@ -668,22 +740,71 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     // and You only once social is revealed, shifting every index.
     var tab by remember { mutableStateOf("home") }
     var social by remember { mutableStateOf<SocialMe?>(null) }
+    var unread by remember { mutableIntStateOf(0) }
     val socialRevealed = !forceSocialHidden && social?.revealed == true
     LaunchedEffect(Unit) {
         // Reveal check, refreshed so following/interacting elsewhere
         // surfaces Inbox without an app restart. Hidden until proven.
         while (true) {
             runCatching { Api.socialMe() }.onSuccess { social = it }
+            // Unread rides the same 30s poll: tab badge + local
+            // notification on increase. No push/FCM, no WorkManager
+            // dependency in the build, so this only runs while the
+            // app process is alive. A 404 (server not yet deployed)
+            // just leaves the badge at its last value.
+            val info = runCatching { Api.unread() }.getOrNull()
+            if (info != null) {
+                // Read fresh state, not the composition-time val:
+                // this effect outlives many recompositions.
+                val revealedNow = !forceSocialHidden && social?.revealed == true
+                val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+                when {
+                    tab == "inbox" && revealedNow -> {
+                        // Looking at the inbox: new arrivals are read.
+                        if (info.unread > 0) runCatching { Api.markRead() }
+                        unread = 0
+                        prefs.edit().putInt("inbox_last_unread", 0).apply()
+                        clearInboxNotification(ctx)
+                    }
+                    revealedNow -> {
+                        val prev = prefs.getInt("inbox_last_unread", 0)
+                        unread = info.unread
+                        if (info.unread > prev) showInboxNotification(ctx, info)
+                        if (info.unread == 0) clearInboxNotification(ctx)
+                        prefs.edit().putInt("inbox_last_unread", info.unread).apply()
+                    }
+                    else -> unread = info.unread
+                }
+            }
             delay(30_000)
         }
     }
     LaunchedEffect(socialRevealed) {
         if (!socialRevealed && tab == "inbox") tab = "home"
     }
+    // Opening Inbox marks read server-side and clears the badge +
+    // notification. If markRead fails, the next poll restores the
+    // server-truth count (and re-marks while the tab stays open).
+    LaunchedEffect(tab, socialRevealed) {
+        if (tab == "inbox" && socialRevealed) {
+            unread = 0
+            clearInboxNotification(ctx)
+            ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+                .edit().putInt("inbox_last_unread", 0).apply()
+            runCatching { Api.markRead() }
+        }
+    }
     var destStack by remember { mutableStateOf<List<Dest>>(emptyList()) }
     val dest = destStack.lastOrNull()
     fun pushDest(d: Dest) { destStack = destStack + d }
     fun popDest() { destStack = destStack.dropLast(1) }
+    var handledOpenInbox by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openInboxSignal, socialRevealed) {
+        if (openInboxSignal > handledOpenInbox && socialRevealed) {
+            handledOpenInbox = openInboxSignal
+            tab = "inbox"; destStack = emptyList()
+        }
+    }
     var showPlayer by remember { mutableStateOf(false) }
     val player = remember { PlayerUi() }
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -725,6 +846,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     ) { }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    // Inbox revealed is when message notifications become real: ask
+    // then (API 33+) if the media-playback ask above was declined.
+    // Fires once per reveal transition; the system suppresses it
+    // after a permanent denial.
+    LaunchedEffect(socialRevealed) {
+        if (socialRevealed && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -917,7 +1048,24 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
                                     .clickable { tab = id; destStack = emptyList() }
                                     .padding(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
+                                Box {
+                                    Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
+                                    if (id == "inbox" && unread > 0) {
+                                        Box(
+                                            Modifier.align(Alignment.TopEnd)
+                                                .offset(x = 10.dp, y = (-5).dp)
+                                                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.White)
+                                                .padding(horizontal = 4.dp)
+                                                .testTag("inbox_badge"),
+                                            contentAlignment = Alignment.Center) {
+                                            Text(if (unread > 99) "99+" else unread.toString(),
+                                                color = Color.Black, fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                }
                                 Spacer(Modifier.height(3.dp))
                                 Text(label, color = tint, fontSize = 10.sp, maxLines = 1,
                                     softWrap = false, overflow = TextOverflow.Ellipsis,

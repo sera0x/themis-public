@@ -202,11 +202,6 @@ data class ChatMessage(val from: String, val text: String, val ts: String) {
     }
 }
 
-/** Cookie jar persisted in SharedPreferences so the session survives
- *  process death and reboot. This is THE client: API calls and
- *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
- *  cookie reaches /audio. */
-
 /** GET /social/unread {unread, by_sender, latest}. Parsed defensively:
  *  by_sender may be a {handle: count} object or [{handle,count}] list,
  *  latest an object {from,text,ts}, a bare string, or null. */
@@ -248,6 +243,10 @@ data class UnreadInfo(
     }
 }
 
+/** Cookie jar persisted in SharedPreferences so the session survives
+ *  process death and reboot. This is THE client: API calls and
+ *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
+ *  cookie reaches /audio. */
 class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     private val cookies = mutableListOf<Cookie>()
 
