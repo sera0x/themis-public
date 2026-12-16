@@ -217,6 +217,8 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
 
 
 /** Cover with Coil crossfade, hairline separation, one radius system. */
+fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|lyric)[^)]*\\)", RegexOption.IGNORE_CASE), "").trim().ifBlank { t }
+
 @Composable
 fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
           desc: String? = null, shadowDp: Int = 0) {
@@ -1555,8 +1557,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     Text("Home", color = Color.White, fontSize = 32.sp,
                         fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp,
                         modifier = Modifier.testTag("home_title"))
-                    Text("Made from what you actually play." +
-                        if (name.isNotBlank()) " For $name." else "",
+                    Text("Made from what you actually play.",
                         color = Dim, fontSize = 14.sp)
                 }
             }
@@ -1581,7 +1582,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Cover(t.art(240), Modifier.size(56.dp), radius = 12)
                                     Spacer(Modifier.width(10.dp))
-                                    Text(t.title, color = Color.White, fontSize = 13.sp,
+                                    Text(cleanTitle(t.title), color = Color.White, fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold, maxLines = 2,
                                         overflow = TextOverflow.Ellipsis)
                                 }
@@ -1929,43 +1930,43 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
                         .offset(y = (-24).dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.PlayArrow, "Play",
-                            active = true, size = 56, iconSize = 26,
+                            active = true, size = 44, iconSize = 24,
                             modifier = Modifier.testTag("discover_play")) {
                             actions.playQueue(pages, page)
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text("Play", color = Color.White, fontSize = 12.sp,
+                        Spacer(Modifier.height(3.dp))
+                        Text("Play", color = Color.White, fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(
                             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            "Like", active = liked, size = 56, iconSize = 24,
+                            "Like", active = liked, size = 44, iconSize = 23,
                             modifier = Modifier.testTag("discover_like")) {
                             actions.toggleLike(t)
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text("Like", color = Color.White, fontSize = 12.sp,
+                        Spacer(Modifier.height(3.dp))
+                        Text("Like", color = Color.White, fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
-                            size = 56, iconSize = 24) {
+                            size = 44, iconSize = 23) {
                             shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text("Share", color = Color.White, fontSize = 12.sp,
+                        Spacer(Modifier.height(3.dp))
+                        Text("Share", color = Color.White, fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold)
                     }
                     Box {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             SolidCircleButton(Icons.Filled.MoreHoriz, "More",
-                                size = 56, iconSize = 26) { menu = true }
-                            Spacer(Modifier.height(5.dp))
-                            Text("More", color = Color.White, fontSize = 12.sp,
+                                size = 44, iconSize = 24) { menu = true }
+                            Spacer(Modifier.height(3.dp))
+                            Text("More", color = Color.White, fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
@@ -2240,8 +2241,8 @@ fun SearchScreen(actions: Actions) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                 listOf(Color.Transparent,
                                     Color.Black.copy(alpha = 0.65f)))))
-                            Text(name, color = Color.White, fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp, maxLines = 1,
+                            Text(name.replaceFirstChar { it.uppercase() }, color = Color.White, fontWeight = FontWeight.ExtraBold,
+                                fontSize = 17.sp, maxLines = 1,
                                 modifier = Modifier.align(Alignment.BottomStart)
                                     .padding(14.dp))
                         }
