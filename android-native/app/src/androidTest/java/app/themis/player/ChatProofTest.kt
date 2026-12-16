@@ -88,7 +88,22 @@ class ChatProofTest {
 
         if (!waitTag("home_title", 5_000)) {
             assertTrue("test credentials missing", user.isNotBlank() && pass.isNotBlank())
-            compose.onNodeWithText("Use username & password").performClick()
+            shot("chat-00-login")
+            // Username form hides behind a toggle that can sit below
+            // the fold; scroll + retry until the field appears.
+            var formShown = waitTag("login_username", 3_000)
+            repeat(6) {
+                if (!formShown) {
+                    runCatching {
+                        val toggle = compose.onNodeWithText("Use username & password")
+                        runCatching { toggle.performScrollTo() }
+                        Thread.sleep(600)
+                        toggle.performClick()
+                    }
+                    formShown = waitTag("login_username", 5_000)
+                }
+            }
+            if (!formShown) shot("chat-00b-login-no-form")
             typeInto("login_username", user)
             typeInto("login_password", pass)
             runCatching { compose.onNodeWithTag("login_submit").performScrollTo() }
