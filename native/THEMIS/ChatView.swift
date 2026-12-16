@@ -81,7 +81,13 @@ struct ChatView: View {
         // keep the message field clear of both.
         .padding(.bottom, player.hasTrack ? 140 : 80)
         .navigationTitle("Inbox")
-        .task { await load() }
+        .task {
+            // Opening the inbox/chat marks everything read and
+            // clears the pill + app-icon badges.
+            MessageBadges.shared.noteInboxOpened()
+            await MessageBadges.shared.markRead()
+            await load()
+        }
         .sheet(isPresented: $showComposer) { composer }
     }
 

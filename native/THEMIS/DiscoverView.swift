@@ -35,7 +35,7 @@ struct DiscoverView: View {
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
-                        if player.current?.id != track.id { playBestPart(track) }
+                        if player.current?.id != track.id { playFromHook(track) }
                     }
                 }
                 VStack {
@@ -75,16 +75,17 @@ struct DiscoverView: View {
             }.padding(18).padding(.bottom, 120)
         }
         .contentShape(Rectangle())
-        .onTapGesture { playBestPart(track) }
+        .onTapGesture { playFromHook(track) }
         .trackMenu(track)
     }
 
-    /// Best part first: land on the hook (~30% in, 20-60s) instead of
-    /// the intro, like TikTok previews. Short tracks start at 0.
-    private func playBestPart(_ track: Track) {
-        player.playSingle(track)
+    /// Land on the hook (~30% in, 20-60s) instead of the intro,
+    /// automatically -- no label, progress is the normal position.
+    /// Short tracks start at 0.
+    private func playFromHook(_ track: Track) {
         let dur = Double(track.durationMs ?? 0) / 1000.0
-        if dur > 90 { player.seek(min(max(dur * 0.3, 20), 60)) }
+        let start = dur > 90 ? min(max(dur * 0.3, 20), 60) : 0
+        player.playSingle(track, startAt: start)
     }
     private func load() async {
         loading = feed.isEmpty

@@ -140,6 +140,39 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.state == .runningForeground)
     }
 
+    /// Unread badge proof: a forced count shows the red bubble on the
+    /// Inbox pill tab, 150 caps at 99+, and opening Inbox clears it.
+    /// Needs the signed-in session from testScreenshotsAndPlayback
+    /// (runs first, S < U); on a fresh simulator at the login screen
+    /// it screenshots and returns instead of failing.
+    func testUnreadBadge() {
+        guard app.buttons["Search"].waitForExistence(timeout: 15) else {
+            shot("11f-badge-skipped-login"); return
+        }
+        app.terminate()
+        app.launchArguments = ["-THEMIS_FORCE_SOCIAL_SHOWN", "-THEMIS_FORCE_UNREAD=3"]
+        app.launch(); dismissAlerts()
+        _ = app.buttons["Search"].waitForExistence(timeout: 30)
+        sleep(2); shot("11f-inbox-badge-3")
+        let inbox = app.buttons["tab-inbox"]
+        XCTAssertTrue(inbox.exists, "Inbox tab must exist when social is forced shown")
+        XCTAssertEqual(inbox.value as? String, "3 unread messages",
+                       "Badge must announce 3 unread messages")
+        // 99+ cap.
+        app.terminate()
+        app.launchArguments = ["-THEMIS_FORCE_SOCIAL_SHOWN", "-THEMIS_FORCE_UNREAD=150"]
+        app.launch(); dismissAlerts()
+        _ = app.buttons["Search"].waitForExistence(timeout: 30)
+        sleep(2); shot("11g-inbox-badge-99plus")
+        XCTAssertEqual(app.buttons["tab-inbox"].value as? String, "150 unread messages",
+                       "Badge must announce the real count while showing 99+")
+        // Opening Inbox clears the badge.
+        tapTab("Inbox"); sleep(2); shot("11h-inbox-badge-cleared")
+        XCTAssertNotEqual(app.buttons["tab-inbox"].value as? String, "150 unread messages",
+                          "Opening Inbox must clear the badge")
+        app.launchArguments = []
+    }
+
     private func dismissAlerts() {
         for label in ["Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
     }

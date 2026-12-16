@@ -528,6 +528,12 @@ final class API: @unchecked Sendable {
         if let to, !to.isEmpty { body["to"] = to }
         let _: EmptyReply = try await post("chat/messages", body: body)
     }
+    /// GET /social/unread {unread, by_sender, latest}: badge counts.
+    func unread() async throws -> UnreadState { try await get("social/unread") }
+    /// POST /social/read: mark all incoming messages read.
+    func markRead() async throws {
+        let _: EmptyReply = try await post("social/read", body: [:])
+    }
     func privacy() async throws -> PrivacyState { try await get("social/privacy") }
     func setPrivacy(_ body: [String: Any]) async throws {
         let _: PrivacyState = try await post("social/privacy", body: body)

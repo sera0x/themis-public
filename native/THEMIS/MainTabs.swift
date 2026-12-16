@@ -4,6 +4,10 @@ struct MainTabs: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var gate = SocialGate.shared
+    @State private var badges = MessageBadges.shared
+    /// False until the first gate refresh lands, so an already-revealed
+    /// inbox at cold launch never triggers a permission prompt.
+    @State private var gateSettled = false
     @State private var showNowPlaying = false
     @Namespace private var playerNamespace
     @State private var showDownloads = false
@@ -233,7 +237,10 @@ struct MainTabs: View {
             }
             .preferredColorScheme(.dark)
         }
-        .task { await library.refresh(); await gate.refresh() }
+        .task {
+            await library.refresh(); await gate.refresh(); await badges.refresh()
+            gateSettled = true
+        }
         // Poll the gate so a first incoming message reveals the Inbox
         // tab live, without waiting for a tab change (Android: 30s too).
         .task {
@@ -241,19 +248,35 @@ struct MainTabs: View {
                 try? await Task.sleep(for: .seconds(30))
                 if Task.isCancelled { break }
                 await gate.refresh()  // both ways: reveal on first message, hide if server says false
+                await badges.refresh()
+                // Reading the inbox right now: anything that just
+                // landed counts as read, badge stays cleared.
+                if nav.tab == .inbox, badges.unread > 0 { await badges.markRead() }
             }
         }
-        .onChange(of: nav.tab) { _, _ in
-            Task { await gate.refresh() }
+        .onChange(of: nav.tab) { _, tab in
+            Task {
+                await gate.refresh()
+                if tab == .inbox {
+                    badges.noteInboxOpened()
+                    await badges.markRead()
+                } else {
+                    await badges.refresh()
+                }
+            }
         }
         .onChange(of: gate.revealed) { _, revealed in
             if !revealed, nav.tab == .inbox { nav.tab = .you }
+            // Reveal during use (first message / new follow) is the
+            // moment to ask for notification permission -- not cold
+            // launch, where gateSettled is still false.
+            if revealed, gateSettled { badges.noteInboxRevealed() }
         }
         .onChange(of: scenePhase) { _, phase in
             // Back from Instagram, a call or the lock screen: if the session
             // was taken away, this is the moment it is free again.
             if phase == .active {
-                Task { await gate.refresh() }
+                Task { await gate.refresh(); await badges.refresh() }
                 player.resumeIfInterrupted()
                 // Widget tap woke the app: act on its command at once
                 // instead of waiting up to 0.5s for the poll timer.
@@ -391,6 +414,7 @@ struct MiniPlayer: View {
 struct CustomTabBar: View {
     @State private var nav = Navigation.shared
     @State private var gate = SocialGate.shared
+    @State private var badges = MessageBadges.shared
     @Namespace private var lens
 
     /// Water-drop state: the tab the lens just left, which way it is
@@ -503,6 +527,21 @@ struct CustomTabBar: View {
         } label: {
             VStack(spacing: 3) {
                 WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
+                    .overlay(alignment: .topTrailing) {
+                        // Unread bubble on Inbox only: red/white,
+                        // 99+ cap, hidden at zero.
+                        if tab == .inbox, badges.unread > 0 {
+                            Text(badges.badgeText)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .frame(minWidth: 18)
+                                .background(Color.red, in: Capsule())
+                                .offset(x: 11, y: -6)
+                                .accessibilityIdentifier("inbox-unread-badge")
+                        }
+                    }
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
             }
@@ -515,5 +554,8 @@ struct CustomTabBar: View {
             }
         }
         .buttonStyle(PlainHit())
+        .accessibilityIdentifier("tab-\(label.lowercased())")
+        .accessibilityValue(tab == .inbox && badges.unread > 0
+                            ? "\(badges.unread) unread messages" : "")
     }
 }

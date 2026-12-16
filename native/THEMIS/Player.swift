@@ -746,7 +746,7 @@ final class Player {
 
     // MARK: - Queue
 
-    func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil) {
+    func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil, startSeconds: Double = 0) {
         userPlayedThisLaunch = true
         let blocked = Set(UserDefaults.standard.stringArray(forKey: "dontRecommend") ?? [])
         let playable = tracks.filter { $0.isPlayable && !blocked.contains($0.id) && !blocked.contains($0.videoId ?? "") }
@@ -771,18 +771,19 @@ final class Player {
         index = min(max(0, start), playable.count - 1)
         if let wanted, playable[index].id == wanted, player.currentItem != nil {
             resume()
+            if startSeconds > 0 { seek(startSeconds) }
             return
         }
-        loadCurrent(autoplay: true)
+        loadCurrent(autoplay: true, startSeconds: startSeconds)
     }
 
     /// Play one song and keep going: the queue is topped up with the
     /// recommender's radio for it, so the end of the list is never a dead end.
-    func playSingle(_ track: Track) {
+    func playSingle(_ track: Track, startAt startSeconds: Double = 0) {
         consecutiveFailures = 0
         userPlayedThisLaunch = true
         radioArtist = nil
-        play([track], startAt: 0)
+        play([track], startAt: 0, startSeconds: startSeconds)
         isRadioQueue = true
         radioSeedId = track.id
         if let videoId = track.videoId { topUpRadio(seed: videoId) }
@@ -1639,7 +1640,7 @@ final class Player {
     /// the server already has the audio cached from the last play, so
     /// a reopened app resumes immediately instead of waiting on a
     /// slow 3G resolve.
-    private func loadCurrent(autoplay: Bool, preferProxy: Bool = false) {
+    private func loadCurrent(autoplay: Bool, preferProxy: Bool = false, startSeconds: Double = 0) {
         let autoplay = autoplay && userPlayedThisLaunch
         cancelCrossfade()
         // DESYNC FIX: stop the old audio the moment a new track is chosen.
@@ -1731,6 +1732,13 @@ final class Player {
             position = keepPosition
             duration = keepDuration
             catalogueDuration = keepCatalogueDuration
+        }
+        // Discover hook start: hold the seek for THIS track's item.
+        // Seeking right after play() hit the old ready item and the
+        // new song started at 0; pendingSeek lands on readyToPlay.
+        if startSeconds > 0 {
+            pendingSeek = startSeconds
+            position = startSeconds
         }
         // (FIX 7) The row this play came from may be a cached copy (the
         // saved queue, the Home shelves, a Library payload) carrying a
@@ -2303,6 +2311,12 @@ final class Player {
             }
         }
         observe(item)
+        // Local/cached items can already be ready before the status
+        // observer fires; land a held hook seek now in that case.
+        if item.status == .readyToPlay, let held = pendingSeek {
+            pendingSeek = nil
+            seek(held)
+        }
         if autoplay {
             userStopped = false
             resumeAfterInterruption = false
