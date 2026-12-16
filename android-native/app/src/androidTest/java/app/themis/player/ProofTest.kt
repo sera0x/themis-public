@@ -165,7 +165,8 @@ class ProofTest {
         Thread.sleep(3000)
         shot("03b-discover")
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
-        assertTrue("discover songs never loaded", discoverSongs)
+        // Assert deferred until after social shots so one Discover
+        // failure cannot hide profile/inbox proof.
         dismissYtPrompt(); compose.onNodeWithTag("tab_library").performClick()
         Thread.sleep(4000); dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
@@ -225,6 +226,7 @@ class ProofTest {
         Thread.sleep(2000)
 
 
+        assertTrue("discover songs never loaded", discoverSongs)
         // Search a real artist and play the first result.
         dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
         assertTrue("search field missing", waitTag("search_field", 60_000))
