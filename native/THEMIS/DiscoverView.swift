@@ -69,31 +69,6 @@ struct DiscoverView: View {
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                     FollowedByText(artist: track.artist)
-                    // Like + Play under title/artist. Play = track normally
-                    // from the start; swiping still lands on the hook.
-                    HStack(spacing: 10) {
-                        Button { playFromStart(track) } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
-                                Text("Play").font(.system(size: 16, weight: .bold))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 22).padding(.vertical, 11)
-                            .background(Color.white, in: Capsule())
-                        }
-                        .accessibilityIdentifier("discover-play")
-                        Button { Task { await LibraryState.shared.toggleLike(track) } } label: {
-                            HStack(spacing: 7) {
-                                WebIcon(name: LibraryState.shared.isLiked(track) ? .heart : .heart_outline, size: 18)
-                                Text("Like").font(.system(size: 16, weight: .semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 20).padding(.vertical, 11)
-                            .background(Color.white.opacity(0.18), in: Capsule())
-                        }
-                        .accessibilityIdentifier("discover-like")
-                    }
-                    .padding(.top, 8)
                     if let friends = likedFriends[track.id], !friends.isEmpty {
                         HStack(spacing: 8) {
                             HStack(spacing: -8) {
@@ -121,13 +96,33 @@ struct DiscoverView: View {
                     }
                 }
                 Spacer()
-            }.padding(.horizontal, 18).padding(.bottom, 98)
+            }.padding(.horizontal, 18).padding(.trailing, 76).padding(.bottom, 84)
         }
+            // Right side rail: Play + Like with Share/More, like the others.
+            VStack(spacing: 18) {
+                railButton(icon: "play.fill", label: "Play", active: true, id: "discover-play") { playFromStart(track) }
+                railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
+                railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
+                railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            .padding(.trailing, 16).padding(.bottom, 150)
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
         .trackMenu(track)
     }
 
+    private func railButton(icon: String, label: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(active ? .black : .white)
+                    .frame(width: 56, height: 56)
+                    .background(active ? Color.white : Color.white.opacity(0.18), in: Circle())
+                Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            }
+        }.accessibilityIdentifier(id)
+    }
     /// Land on the hook (~30% in, 20-60s) instead of the intro,
     /// automatically -- no label, progress is the normal position.
     /// Short tracks start at 0.
