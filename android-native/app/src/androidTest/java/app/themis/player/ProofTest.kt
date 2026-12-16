@@ -150,8 +150,16 @@ class ProofTest {
         }
         Thread.sleep(4000)
         dismissYtPrompt(); shot("03-home")
+        fun clickTag(tag: String) {
+            // Semantics OnClick: dock sits over full-screen Discover pager;
+            // coordinate clicks flake when ExoPlayer error-retries hammer
+            // the main thread on the datacenter emulator.
+            compose.onNodeWithTag(tag)
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        }
 
-        dismissYtPrompt(); compose.onNodeWithTag("tab_discover").performClick()
+
+        dismissYtPrompt(); clickTag(\"tab_discover\")
         var discoverSongs = false
         val dDeadline = System.currentTimeMillis() + 90_000
         while (System.currentTimeMillis() < dDeadline) {
@@ -167,20 +175,20 @@ class ProofTest {
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
-        dismissYtPrompt(); compose.onNodeWithTag("tab_library").performClick()
+        dismissYtPrompt(); clickTag(\"tab_library\")
         Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
-        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        dismissYtPrompt(); clickTag(\"tab_you\")
         Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
-        dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
+        dismissYtPrompt(); clickTag(\"tab_search\")
         if (!waitTag("search_field", 15_000)) {
             if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
                 device.pressBack(); Thread.sleep(1500)
             }
-            compose.onNodeWithTag("tab_search").performClick()
+            clickTag(\"tab_search\")
             waitTag("search_field", 30_000)
         }
         Thread.sleep(3000); dismissYtPrompt(); shot("03e-search")
-        compose.onNodeWithTag("tab_home").performClick()
+        clickTag(\"tab_home\")
         Thread.sleep(2000)
 
         // Social reveal gate, before/after. Before: force_social_hidden
@@ -200,7 +208,7 @@ class ProofTest {
         println("PROOF_SOCIAL_HIDDEN inbox_absent=$inboxHidden")
         shot("03a-social-hidden")
         assertTrue("tab_inbox shown while social hidden", inboxHidden)
-        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        dismissYtPrompt(); clickTag(\"tab_you\")
         Thread.sleep(3000); dismissYtPrompt()
         val trayHidden = compose.onAllNodesWithTag("notes_tray")
             .fetchSemanticsNodes().isEmpty()
@@ -217,7 +225,7 @@ class ProofTest {
         val inboxShown = waitTag("tab_inbox", 20_000)
         println("PROOF_SOCIAL_REVEALED inbox_present=$inboxShown")
         if (inboxShown) {
-            dismissYtPrompt(); compose.onNodeWithTag("tab_inbox").performClick()
+            dismissYtPrompt(); clickTag(\"tab_inbox\")
             assertTrue("inbox screen missing", waitTag("inbox_title", 30_000))
             Thread.sleep(5000); dismissYtPrompt()
             val trayShown = compose.onAllNodesWithTag("notes_tray")
@@ -229,7 +237,7 @@ class ProofTest {
         if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
             device.pressBack(); Thread.sleep(1500)
         }
-        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        dismissYtPrompt(); clickTag(\"tab_you\")
         waitTag("profile_following_count", 30_000)
         Thread.sleep(3000); dismissYtPrompt()
         val profileTray = compose.onAllNodesWithTag("notes_tray")
@@ -241,7 +249,7 @@ class ProofTest {
         // merged users+artists list. Screenshot both lists.
         assertTrue("following count missing on You profile",
             waitTag("profile_following_count", 30_000))
-        dismissYtPrompt(); compose.onNodeWithTag("profile_following_count").performClick()
+        dismissYtPrompt(); clickTag(\"profile_following_count\")
         assertTrue("following list never appeared", waitTag("people_list", 30_000))
         Thread.sleep(5000); dismissYtPrompt(); shot("03h-following-list")
         val followingRows = compose.onAllNodes(
@@ -253,17 +261,17 @@ class ProofTest {
         device.pressBack(); Thread.sleep(2000)
         assertTrue("back from following list did not return to You profile",
             waitTag("profile_followers_count", 30_000))
-        dismissYtPrompt(); compose.onNodeWithTag("profile_followers_count").performClick()
+        dismissYtPrompt(); clickTag(\"profile_followers_count\")
         assertTrue("followers list never appeared", waitTag("people_list", 30_000))
         Thread.sleep(5000); dismissYtPrompt(); shot("03i-followers-list")
         device.pressBack(); Thread.sleep(2000)
-        dismissYtPrompt(); compose.onNodeWithTag("tab_home").performClick()
+        dismissYtPrompt(); clickTag(\"tab_home\")
         Thread.sleep(2000)
 
 
         assertTrue("discover songs never loaded", discoverSongs)
         // Search a real artist and play the first result.
-        dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
+        dismissYtPrompt(); clickTag(\"tab_search\")
         assertTrue("search field missing", waitTag("search_field", 60_000))
         typeInto("search_field", "tems")
         compose.onNodeWithTag("search_go").performClick()
