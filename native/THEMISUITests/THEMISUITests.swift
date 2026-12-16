@@ -88,7 +88,7 @@ final class THEMISUITests: XCTestCase {
         func waitGone(_ seconds: Int) -> Bool {
             for _ in 0..<(seconds * 2) {
                 if !opening.exists { return true }
-                usleep(500_000)
+                Thread.sleep(forTimeInterval: 0.5)
             }
             return !opening.exists
         }

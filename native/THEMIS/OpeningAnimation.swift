@@ -4,15 +4,15 @@ import SwiftUI
 ///
 /// The logo mark is two crossing waves, so it draws itself: five white
 /// strands stroke-trim left to right over ~0.92s, then crossfade into the
-/// real LaunchLogo asset so the settled mark is pixel-exact, while the
-/// THEMIS letters tighten from wide tracking to their resting spacing.
-/// Total on screen ~1.2s, then the overlay fades and is removed.
+/// real LaunchLogo asset so the settled mark is pixel-exact. The mark
+/// only — no THEMIS wordmark (Excel, 2026-12-16). Total on screen
+/// ~1.2s, then the overlay fades and is removed.
 ///
 /// It is an overlay only: RootView's content and the session restore run
 /// underneath from the first frame, so loading is never blocked and
 /// nothing here touches playback (no autoplay). A tap skips it.
 /// Reduce Motion gets the finished mark + wordmark as a static card with
-/// a 200ms fade in and out, no drawing and no letter movement.
+/// a 200ms fade in and out, no drawing movement.
 ///
 /// CI hooks (same pattern as -THEMIS_FORCE_ONBOARDING):
 ///   -THEMIS_SKIP_OPENING            other screenshot tests bypass it so
@@ -104,52 +104,41 @@ struct OpeningAnimationView: View {
         }
     }
 
-    /// 0→1 over 0.92s with a smoothstep ease: the wave head leaves
-    /// gently, travels, and settles into the finished mark.
+    /// 0→1 over 0.98s, easeInOutCubic: the wave head leaves gently,
+    /// travels at a steady premium pace, and settles long and soft
+    /// into the finished mark (no snap at either end).
     static func drawProgress(elapsed: TimeInterval) -> Double {
-        let p = min(1, max(0, elapsed / 0.92))
-        return p * p * (3 - 2 * p)
+        let p = min(1, max(0, elapsed / 0.98))
+        return p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
     }
 
     private func content(progress: Double) -> some View {
         // The real asset takes over for the last stretch so the mark
         // that settles is the exact logo, not the stroke approximation.
-        let settle = Self.clamp((progress - 0.86) / 0.14)
-        let letterP = Self.clamp((progress - 0.10) / 0.72)
+        let settle = Self.clamp((progress - 0.82) / 0.18)
+        let settleEased = settle * settle * (3 - 2 * settle)
 
         return ZStack {
             Theme.bg.ignoresSafeArea()
-            VStack(spacing: 10) {
-                ZStack {
-                    ForEach(Array(Self.strands.enumerated()), id: \.offset) { _, strand in
-                        WaveStrand(strand: strand)
-                            .trim(from: 0, to: strand.trim(at: progress))
-                            .stroke(Color.white,
-                                    style: StrokeStyle(lineWidth: 176 * 34 / 480,
-                                                       lineCap: .round, lineJoin: .round))
-                    }
-                    .opacity(1 - settle)
-                    .shadow(color: .white.opacity(0.35 * (1 - settle)), radius: 7)
-                    Image("LaunchLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .opacity(settle)
+            ZStack {
+                ForEach(Array(Self.strands.enumerated()), id: \.offset) { _, strand in
+                    WaveStrand(strand: strand)
+                        .trim(from: 0, to: strand.trim(at: progress))
+                        .stroke(Color.white,
+                                style: StrokeStyle(lineWidth: 196 * 34 / 480,
+                                                   lineCap: .round, lineJoin: .round))
                 }
-                .frame(width: 176, height: 176)
-
-                HStack(spacing: 16 - 10.5 * letterP) {
-                    ForEach(Array("THEMIS".enumerated()), id: \.offset) { index, letter in
-                        Text(String(letter))
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Theme.text.opacity(0.92))
-                            .opacity(Self.clamp(letterP * 1.5 - Double(index) * 0.07))
-                    }
-                }
-                .offset(y: 6 * (1 - letterP))
-                // Optical centre: the mark's ink sits high in its square
-                // frame, so nudge the whole lockup up a touch.
-                .padding(.bottom, 26)
+                .opacity(1 - settleEased)
+                .shadow(color: .white.opacity(0.28 * (1 - settleEased)), radius: 9)
+                Image("LaunchLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .opacity(settleEased)
             }
+            .frame(width: 196, height: 196)
+            // A barely-there settle: the mark breathes the last 2.5%
+            // of scale as it draws, then rests. No bounce, no overshoot.
+            .scaleEffect(0.975 + 0.025 * progress)
         }
     }
 
@@ -182,7 +171,7 @@ struct OpeningAnimationView: View {
             (172, 64, 216, 104, 252, 138),
             (288, 172, 326, 188, 366, 187),
             (406, 186, 442, 168, 464, 140),
-        ], window: 0.0...0.98),
+        ], window: 0.0...1.0),
         // Bottom wave: lower-left tip, through the left lens, under the
         // trough, out to the lower-right tip.
         Strand(start: (12, 366), curves: [
@@ -190,20 +179,20 @@ struct OpeningAnimationView: View {
             (162, 294, 206, 318, 242, 344),
             (286, 378, 322, 410, 362, 412),
             (404, 414, 442, 392, 464, 354),
-        ], window: 0.0...0.98),
+        ], window: 0.0...1.0),
         // Left branch: middle-left tip into the left lens.
         Strand(start: (12, 260), curves: [
             (48, 276, 82, 288, 114, 292),
-        ], window: 0.0...0.24),
+        ], window: 0.0...0.18),
         // Diagonal: left lens up through the centre to the right lens.
         Strand(start: (114, 292), curves: [
             (168, 276, 210, 256, 240, 240),
             (276, 221, 322, 199, 366, 187),
-        ], window: 0.18...0.82),
+        ], window: 0.16...0.84),
         // Right branch: right lens out to the middle-right tip.
         Strand(start: (366, 187), curves: [
             (408, 194, 444, 218, 464, 250),
-        ], window: 0.76...1.0),
+        ], window: 0.82...1.0),
     ]
 }
 
