@@ -83,7 +83,7 @@ struct ProfileView: View {
                                 .font(.system(size: 27, weight: .semibold))
                                 .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text(verbatim: social.map { "@\($0.handle)" } ?? session.me?.username.map { "@\($0)" } ?? "SIGNED IN")
+                            Text(verbatim: social.map { "@\($0.handle)" } ?? session.me.map { "@\($0.username)" } ?? "SIGNED IN")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
