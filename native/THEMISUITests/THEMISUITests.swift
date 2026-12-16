@@ -235,7 +235,11 @@ final class THEMISUITests: XCTestCase {
         if !discoverLoaded { tapTab("Home"); sleep(2); tapTab("Discover"); discoverLoaded = waitDiscoverContent(45) }
         shot("02b-discover")
         XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
-        if discoverLoaded { app.swipeUp(); sleep(4); shot("02d-discover-next"); dismissAlerts() }
+        if discoverLoaded {
+            app.swipeUp(); sleep(4); shot("02d-discover-next"); dismissAlerts()
+            app.swipeUp(); sleep(4); shot("02h-discover-next2"); dismissAlerts()
+            app.swipeUp(); sleep(4); shot("02i-discover-next3"); dismissAlerts()
+        }
         tapTab("Search"); sleep(2); shot("03-search")
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")

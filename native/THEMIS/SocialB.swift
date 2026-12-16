@@ -53,11 +53,23 @@ struct PersonHit: Decodable, Identifiable {
 /// "Followed by @friend + 2 you follow" — empty renders nothing.
 struct FollowedByText: View {
     let artist: String
+    /// Discover passes pill: true — dark capsule behind the reason
+    /// line so it reads over bright artwork. Empty still renders
+    /// nothing (no empty capsule).
+    var pill = false
     @State private var text = ""
     var body: some View {
         Group {
             if !text.isEmpty {
-                Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
+                Text(text)
+                    .font(.system(size: 12, weight: pill ? .semibold : .regular))
+                    .foregroundStyle(.white.opacity(pill ? 0.96 : 0.75))
+                    .shadow(color: .black.opacity(0.75), radius: 8, x: 0, y: 2)
+                    .padding(.horizontal, pill ? 10 : 0)
+                    .padding(.vertical, pill ? 5 : 0)
+                    .background(pill ? Color.black.opacity(0.62) : Color.clear, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(pill ? 0.22 : 0), lineWidth: 1))
+                    .shadow(color: .black.opacity(pill ? 0.6 : 0), radius: 10, x: 0, y: 3)
             }
         }
         .task(id: artist) { text = await API.shared.followedBy(artist: artist) }

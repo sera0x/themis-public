@@ -79,10 +79,10 @@ struct DiscoverView: View {
             // the artist line (~70% height) that white text reads
             // even over near-white artwork.
             LinearGradient(stops: [
-                .init(color: .clear, location: 0.35),
-                .init(color: .black.opacity(0.45), location: 0.62),
-                .init(color: .black.opacity(0.78), location: 0.82),
-                .init(color: .black.opacity(0.92), location: 1),
+                .init(color: .clear, location: 0.32),
+                .init(color: .black.opacity(0.58), location: 0.60),
+                .init(color: .black.opacity(0.86), location: 0.80),
+                .init(color: .black.opacity(0.96), location: 1),
             ], startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false)
             HStack(alignment: .bottom) {
@@ -93,8 +93,15 @@ struct DiscoverView: View {
                                 .frame(width: 36, height: 36).clipShape(Circle())
                                 .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
                             Text(track.artist).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.55), radius: 8, x: 0, y: 2)
+                                .shadow(color: .black.opacity(0.75), radius: 10, x: 0, y: 2)
                         }
+                        // Dark capsule behind the artist line: readable
+                        // even where the artwork itself is near-white
+                        // (LUCKI ft. Babyface Ray case).
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.6), radius: 10, x: 0, y: 3)
                     }
                     // Trending now #n, only when this song is on the
                     // chart. White badge, black text, no border.
@@ -102,9 +109,8 @@ struct DiscoverView: View {
                         TrendingBadge(rank: rank)
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
-                        .shadow(color: .black.opacity(0.55), radius: 10, x: 0, y: 2)
-                    FollowedByText(artist: track.artist)
-                        .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
+                        .shadow(color: .black.opacity(0.75), radius: 12, x: 0, y: 2)
+                    FollowedByText(artist: track.artist, pill: true)
                     if let friends = likedFriends[track.id], !friends.isEmpty {
                         HStack(spacing: 8) {
                             HStack(spacing: -8) {
