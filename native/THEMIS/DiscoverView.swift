@@ -57,7 +57,7 @@ struct DiscoverView: View {
                 .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
             HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Button { ActionCenter.shared.openArtist(track.artist) } label: {
                         HStack(spacing: 8) {
                             AsyncImage(url: track.artURL(size: 160)) { img in img.resizable().scaledToFill() } placeholder: { Circle().fill(.white.opacity(0.2)) }
@@ -67,12 +67,34 @@ struct DiscoverView: View {
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                     FollowedByText(artist: track.artist)
+                    // Like + Play under title/artist. Play = track normally
+                    // from the start; swiping still lands on the hook.
+                    HStack(spacing: 10) {
+                        Button { playFromStart(track) } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
+                                Text("Play").font(.system(size: 16, weight: .bold))
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 22).padding(.vertical, 11)
+                            .background(Color.white, in: Capsule())
+                        }
+                        .accessibilityIdentifier("discover-play")
+                        Button { Task { await LibraryState.shared.toggleLike(track) } } label: {
+                            HStack(spacing: 7) {
+                                WebIcon(name: LibraryState.shared.isLiked(track) ? .heart : .heart_outline, size: 18)
+                                Text("Like").font(.system(size: 16, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20).padding(.vertical, 11)
+                            .background(Color.white.opacity(0.18), in: Capsule())
+                        }
+                        .accessibilityIdentifier("discover-like")
+                    }
+                    .padding(.top, 8)
                 }
                 Spacer()
-                Button { Task { await LibraryState.shared.toggleLike(track) } } label: {
-                    WebIcon(name: LibraryState.shared.isLiked(track) ? .heart : .heart_outline, size: 32).foregroundStyle(.white)
-                }
-            }.padding(18).padding(.bottom, 120)
+            }.padding(.horizontal, 18).padding(.bottom, 98)
         }
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
@@ -82,6 +104,15 @@ struct DiscoverView: View {
     /// Land on the hook (~30% in, 20-60s) instead of the intro,
     /// automatically -- no label, progress is the normal position.
     /// Short tracks start at 0.
+    /// Play button: the track normally, from 0:00.
+    private func playFromStart(_ track: Track) {
+        if player.current?.id == track.id {
+            player.seek(0)
+            if !player.isPlaying { player.resume() }
+        } else {
+            player.playSingle(track, startAt: 0)
+        }
+    }
     private func playFromHook(_ track: Track) {
         let dur = Double(track.durationMs ?? 0) / 1000.0
         let start = dur > 90 ? min(max(dur * 0.3, 20), 60) : 0

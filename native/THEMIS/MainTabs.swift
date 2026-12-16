@@ -528,16 +528,16 @@ struct CustomTabBar: View {
             VStack(spacing: 3) {
                 WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
                     .overlay(alignment: .topTrailing) {
-                        // Unread bubble on Inbox only: red/white,
+                        // Unread bubble on Inbox only: white bubble, black number (B/W accent),
                         // 99+ cap, hidden at zero.
                         if tab == .inbox, badges.unread > 0 {
                             Text(badges.badgeText)
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .frame(minWidth: 18)
-                                .background(Color.red, in: Capsule())
+                                .background(Color.white, in: Capsule())
                                 .offset(x: 11, y: -6)
                                 .accessibilityIdentifier("inbox-unread-badge")
                         }
