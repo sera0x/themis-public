@@ -314,7 +314,8 @@ final class THEMISUITests: XCTestCase {
     }
     private func tapTab(_ name:String) {
         dismissAlerts()
-        let b=app.buttons[name]
+        let byId=app.buttons["tab-"+name.lowercased()]
+        let b=byId.exists ? byId : app.buttons[name]
         XCTAssertTrue(b.waitForExistence(timeout:15),"tab \(name) exists")
         if b.exists { b.tap(); sleep(2) }
         dismissAlerts()
