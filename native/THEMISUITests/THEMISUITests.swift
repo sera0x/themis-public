@@ -195,6 +195,27 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.state == .runningForeground)
     }
 
+    /// Share deep links: themis://artist opens the artist sheet,
+    /// themis://track (no video id, like a copied link) resolves the
+    /// song and opens the player on it. Needs the signed-in session
+    /// from testScreenshotsAndPlayback (runs first, Sc < Sh < U); on a
+    /// fresh simulator at login it screenshots and returns.
+    func testShareDeepLinks() {
+        guard app.buttons["Search"].waitForExistence(timeout: 15) else {
+            shot("14-share-deeplink-skipped-login"); return
+        }
+        app.open(URL(string: "themis://artist?name=Tems")!)
+        sleep(6); shot("14a-deeplink-artist")
+        XCTAssertTrue(app.buttons["Share artist"].waitForExistence(timeout: 20),
+                      "themis://artist must open the artist page")
+        app.swipeDown(); sleep(2)
+        app.open(URL(string: "themis://track?title=Hold%20On&artist=Tems")!)
+        sleep(10); shot("14b-deeplink-track")
+        XCTAssertTrue(app.staticTexts["Hold On"].waitForExistence(timeout: 30),
+                      "themis://track must open the player on the shared song")
+        print("[THEMIS-TEST] share deeplinks artist+track opened")
+    }
+
     /// Unread badge proof: a forced count shows the red bubble on the
     /// Inbox pill tab, 150 caps at 99+, and opening Inbox clears it.
     /// Needs the signed-in session from testScreenshotsAndPlayback

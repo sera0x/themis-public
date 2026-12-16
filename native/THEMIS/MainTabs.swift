@@ -16,6 +16,7 @@ struct MainTabs: View {
     @StateObject private var share = ShareCenter.shared
     @State private var tasteCode: SocialCode?
     @State private var collabCode: SocialCode?
+    @State private var deepPlaylist: DeepPlaylistRef?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -205,6 +206,7 @@ struct MainTabs: View {
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showNowPlaying)
         .onOpenURL { url in
+            if handleDeepLink(url) { return }
             guard url.scheme == "themis" else { return }
             let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "c" }?.value ?? ""
@@ -223,6 +225,17 @@ struct MainTabs: View {
             default:
                 break
             }
+        }
+        // Universal Links land here once paid signing + the applinks
+        // entitlement exist; the parser is the same one themis:// uses.
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = handleDeepLink(url) }
+        }
+        .sheet(item: $deepPlaylist) { ref in
+            NavigationStack {
+                PlaylistView(playlistId: ref.id, fallbackName: ref.name)
+            }
+            .preferredColorScheme(.dark)
         }
         .sheet(item: $tasteCode) { ref in
             TasteMatchView(initialCode: ref.value)
@@ -291,6 +304,81 @@ struct MainTabs: View {
                 .preferredColorScheme(.dark)
         }
 
+    }
+}
+
+/// A playlist opened from a share link, wrapped for `.sheet(item:)`.
+struct DeepPlaylistRef: Identifiable {
+    let id: String
+    let name: String
+}
+
+extension MainTabs {
+    /// Share deep links, both forms:
+    ///   https://themis.dkit.name.ng/s/track?title=&artist=&v=
+    ///   themis://track?title=&artist=&v=   (landing Open button)
+    /// and /s/artist, /s/playlist, /s/album likewise. Returns true when
+    /// the URL was a share link (handled or deliberately ignored).
+    func handleDeepLink(_ url: URL) -> Bool {
+        let kind: String?
+        if url.scheme == "themis" {
+            kind = url.host
+        } else if url.scheme == "https", url.host == "themis.dkit.name.ng",
+                  url.path.hasPrefix("/s/") {
+            kind = String(url.path.dropFirst(3))
+        } else {
+            kind = nil
+        }
+        guard let kind, ["track", "artist", "playlist", "album"].contains(kind)
+        else { return false }
+        let q = Dictionary(
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems ?? []).compactMap { item in
+                    item.value.map { (item.name, $0) }
+                },
+            uniquingKeysWith: { first, _ in first })
+        switch kind {
+        case "artist":
+            let name = (q["name"] ?? "").trimmingCharacters(in: .whitespaces)
+            if !name.isEmpty { actions.openArtist(name) }
+        case "playlist":
+            let id = (q["id"] ?? "").trimmingCharacters(in: .whitespaces)
+            if !id.isEmpty {
+                deepPlaylist = DeepPlaylistRef(id: id, name: q["name"] ?? "Playlist")
+            }
+        case "album":
+            // Albums live on the artist page / in search; land on the
+            // search results for "<album> <artist>".
+            let query = [q["name"] ?? "", q["artist"] ?? ""]
+                .joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            if !query.isEmpty { nav.tab = .search; nav.query = query }
+        default: // track
+            let title = (q["title"] ?? "").trimmingCharacters(in: .whitespaces)
+            let artist = (q["artist"] ?? "").trimmingCharacters(in: .whitespaces)
+            let vid = (q["v"] ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+            if !vid.isEmpty {
+                player.playSingle(Track(
+                    id: vid, videoId: vid,
+                    title: title.isEmpty ? "Shared song" : title,
+                    artist: artist.isEmpty ? "THEMIS" : artist))
+                showNowPlaying = true
+            } else if !title.isEmpty {
+                // No video id in the link: resolve through the same
+                // catalogue search the Search tab uses, play the top hit.
+                Task {
+                    let payload = try? await API.shared.search(
+                        "\(title) \(artist)", similar: false)
+                    if let hit = payload?.results.first(where: { $0.isPlayable }) {
+                        player.playSingle(hit)
+                        showNowPlaying = true
+                    } else {
+                        nav.tab = .search
+                        nav.query = "\(title) \(artist)"
+                    }
+                }
+            }
+        }
+        return true
     }
 }
 
