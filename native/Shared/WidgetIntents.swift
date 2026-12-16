@@ -21,6 +21,21 @@ enum WidgetCommand {
     static func send(_ name: String) {
         let ts = Int(Date().timeIntervalSince1970)
         ThemisKeychain.saveCommand("\(name):\(UUID().uuidString):\(ts)")
+        // Optimistic flip: reloadAllTimelines alone re-rendered the
+        // OLD snapshot, so the play/pause glyph never changed until
+        // the app drained the command and republished (never, if the
+        // app was dead). Flip the stored snapshot now; the app's
+        // publishNowPlaying overwrites it with the truth on drain,
+        // and the provider's stale check flips it back if no drain
+        // ever comes. next/previous cannot know the next track, so
+        // they leave the snapshot alone.
+        if name == "toggle-play" || name == "resume-last",
+           var snap = NowPlayingSnapshot.load() {
+            snap.position = snap.estimatedPosition
+            snap.isPlaying = name == "resume-last" ? true : !snap.isPlaying
+            snap.updatedAt = Date()
+            NowPlayingSnapshot.save(snap)
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 }

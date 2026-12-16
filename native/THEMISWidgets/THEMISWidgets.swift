@@ -50,7 +50,26 @@ struct NowPlayingProvider: TimelineProvider {
                 current = keychainEntry(snapshot: snap)
             } else {
                 current = entry()
-                Task { _ = await serverEntry() }
+                // Server fallback (the sideload-proof channel when the
+                // keychain group does not survive re-signing): adopt
+                // what it returns into the keychain and reload once.
+                // The result used to be discarded, so this fallback
+                // never showed anything. Reload ONLY if the save is
+                // readable back -- if keychain writes are denied,
+                // reloading would loop getTimeline -> fetch -> reload
+                // and burn the WidgetKit budget.
+                Task {
+                    guard let server = await serverEntry(),
+                          let snap = server.snapshot else { return }
+                    NowPlayingSnapshot.save(snap)
+                    if let art = server.artwork,
+                       let data = art.resized(to: 320).jpegData(compressionQuality: 0.7) {
+                        ThemisKeychain.saveArtwork(data)
+                    }
+                    if NowPlayingSnapshot.load() != nil {
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
+                }
             }
             let refresh: Date
             if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
@@ -76,7 +95,22 @@ struct NowPlayingProvider: TimelineProvider {
         if image == nil, let url = ThemisGroup.artworkURL {
             image = UIImage(contentsOfFile: url.path)
         }
-        return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
+        return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snapshot), artwork: image)
+    }
+
+    /// A snapshot that says "playing" long after the track must have
+    /// ended (app killed mid-song, optimistic flip never drained) is
+    /// stale: render it paused at the end instead of showing a pause
+    /// glyph and a full scrubber forever. Title/art stay, so the
+    /// resume tap still makes sense.
+    static func normalized(_ snap: NowPlayingSnapshot) -> NowPlayingSnapshot {
+        guard snap.isPlaying, snap.duration > 5 else { return snap }
+        let endsAt = snap.updatedAt.addingTimeInterval(max(0, snap.duration - snap.position))
+        guard Date() > endsAt.addingTimeInterval(120) else { return snap }
+        var stale = snap
+        stale.isPlaying = false
+        stale.position = snap.duration
+        return stale
     }
 
     /// Fetch the now-playing state the app reported to the server.
@@ -142,12 +176,13 @@ struct NowPlayingProvider: TimelineProvider {
     }
 
     private func entry() -> NowPlayingEntry {
-        let snapshot = NowPlayingSnapshot.load()
-        var image: UIImage?
-        if let url = ThemisGroup.artworkURL {
-            image = UIImage(contentsOfFile: url.path)
+        // Same sources as keychainEntry: getSnapshot (widget gallery)
+        // used to skip the keychain cover, so the gallery preview and
+        // any no-snapshot entry showed blank art.
+        if let snap = NowPlayingSnapshot.load() {
+            return keychainEntry(snapshot: snap)
         }
-        return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
+        return NowPlayingEntry(date: Date(), snapshot: nil, artwork: nil)
     }
 }
 
@@ -291,7 +326,7 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
                 Text(title)
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
                     .lineLimit(2)
                 progressBar
                 if let snap = entry.snapshot, snap.duration > 5 {

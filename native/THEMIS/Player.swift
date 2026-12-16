@@ -14,7 +14,22 @@ import WidgetKit
 @MainActor
 @Observable
 final class Player {
-    static let processLaunchedAt = Date().timeIntervalSince1970
+    /// Real process start (sysctl), NOT Date() in a static let: a static
+    /// let is lazy-initialised on first access, which was the first
+    /// checkWidgetCommands() drain itself -- so processLaunchedAt was
+    /// "now", every command's ts was < it, and the first widget tap
+    /// after any launch was silently eaten. That is why the widget
+    /// looked inert whenever the app was not already running.
+    static let processLaunchedAt: Double = {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        if sysctl(&mib, 4, &info, &size, nil, 0) == 0 {
+            let t = info.kp_proc.p_starttime
+            return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
+        }
+        return Date().timeIntervalSince1970
+    }()
     static let shared = Player()
 
     // Two players, like the web's two audio elements: a real crossfade
@@ -969,10 +984,14 @@ final class Player {
         guard parts.count == 3 else { ThemisKeychain.clearCommand(); return }
         let (name, nonce, tsString) = (parts[0], parts[1], parts[2])
         guard let ts = Double(tsString) else { ThemisKeychain.clearCommand(); return }
-        // Build 64 hard rule: no auto-resume on open. A command
-        // written before this process launched never fires, however
-        // fresh -- only taps while the app is alive count.
-        if ts < Self.processLaunchedAt {
+        // Build 64 hard rule: no auto-resume on open. A command from
+        // a previous session never fires. 20s grace before process
+        // start: an openAppWhenRun intent tap writes its command and
+        // THEN iOS launches the app, so the tap that launched us is
+        // legitimately a second or two older than the process. A
+        // stale command from an earlier session is minutes/hours old
+        // and still rejected (here and by the 60s rule below).
+        if ts < Self.processLaunchedAt - 20 {
             ThemisKeychain.clearCommand()
             return
         }

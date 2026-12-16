@@ -538,4 +538,74 @@ final class THEMISUITests: XCTestCase {
         print("[THEMIS-TEST] no elapsed label found, cannot seek")
         return false
     }
+
+    /// Widget proof (build 83): seed a fake now-playing snapshot via
+    /// THEMIS_SEED_WIDGET, go to the home screen, add the THEMIS
+    /// widget through SpringBoard, and screenshot every step. Home
+    /// screen automation is version-sensitive, so each step is
+    /// defensive and screenshotted; the shots are the deliverable,
+    /// never a hard failure (CI runs this continue-on-error).
+    func testWidgetOnHomeScreen() {
+        app.terminate()
+        app.launchEnvironment["THEMIS_SEED_WIDGET"] = "1"
+        app.launch()
+        sleep(3)
+        shot("40-widget-seeded-app")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        func sbShot(_ name: String) {
+            let a = XCTAttachment(screenshot: springboard.screenshot())
+            a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        sbShot("41-home-screen")
+        // Long-press empty home-screen space to enter jiggle/edit mode.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            .press(forDuration: 1.6)
+        sleep(2)
+        sbShot("42-home-edit-mode")
+        // iOS 18+: "Edit" button top-left, then "Add Widget".
+        let edit = springboard.buttons["Edit"]
+        if edit.waitForExistence(timeout: 5) { edit.tap(); sleep(1); sbShot("43-home-edit-menu") }
+        let addWidget = springboard.buttons["Add Widget"]
+        if addWidget.waitForExistence(timeout: 5) {
+            addWidget.tap()
+        } else {
+            // Older layout: + button top-left.
+            let plus = springboard.buttons.element(matching: .button, identifier: "Add Widget")
+            if plus.exists { plus.tap() }
+        }
+        sleep(2)
+        sbShot("44-widget-gallery")
+        let search = springboard.searchFields.firstMatch
+        if search.waitForExistence(timeout: 5) {
+            search.tap(); search.typeText("THEMIS"); sleep(2)
+            sbShot("45-widget-gallery-themis")
+        }
+        let themisCell = springboard.staticTexts["THEMIS"].firstMatch
+        if themisCell.waitForExistence(timeout: 5) {
+            themisCell.tap(); sleep(2)
+            sbShot("46-widget-sizes")
+            let add = springboard.buttons["Add Widget"].firstMatch
+            if add.waitForExistence(timeout: 5) { add.tap(); sleep(2) }
+            sbShot("47-widget-added-jiggle")
+            // Tap empty space / Done to leave edit mode.
+            let done = springboard.buttons["Done"]
+            if done.exists { done.tap() } else {
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+            }
+            sleep(2)
+            sbShot("48-widget-on-home-screen")
+            // Tap the widget body: should open THEMIS (themis://nowplaying).
+            let proof = springboard.staticTexts["Widget Proof Track"].firstMatch
+            if proof.exists {
+                proof.tap(); sleep(3)
+                shot("49-widget-tap-opened-app")
+            } else {
+                print("[THEMIS-TEST] seeded widget title not found on home screen")
+            }
+        } else {
+            print("[THEMIS-TEST] THEMIS not found in widget gallery")
+        }
+    }
 }

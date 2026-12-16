@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import MediaPlayer
 import WidgetKit
+import UIKit
 
 @main
 struct THEMISApp: App {
@@ -160,6 +161,28 @@ struct RootView: View {
                 LoginView()
             }
         }
-        .task { await session.restore() }
+        .task {
+            // CI widget proof only: THEMIS_SEED_WIDGET=1 (set by the UI
+            // test, never in normal use) publishes a fake now-playing
+            // snapshot + cover so the home-screen widget screenshot
+            // shows a real tile without sign-in or playback.
+            if ProcessInfo.processInfo.environment["THEMIS_SEED_WIDGET"] == "1" {
+                NowPlayingStore.publish(title: "Widget Proof Track", artist: "THEMIS",
+                                        album: nil, isPlaying: true,
+                                        position: 42, duration: 214)
+                let size = CGSize(width: 320, height: 320)
+                let art = UIGraphicsImageRenderer(size: size).image { ctx in
+                    UIColor(white: 0.12, alpha: 1).setFill()
+                    ctx.fill(CGRect(origin: .zero, size: size))
+                    UIColor.white.setFill()
+                    ctx.cgContext.fillEllipse(in: CGRect(x: 60, y: 60, width: 200, height: 200))
+                    UIColor(white: 0.12, alpha: 1).setFill()
+                    ctx.cgContext.fillEllipse(in: CGRect(x: 140, y: 140, width: 40, height: 40))
+                }
+                NowPlayingStore.publishArtwork(art)
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            await session.restore()
+        }
     }
 }
