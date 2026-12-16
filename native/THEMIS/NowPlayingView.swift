@@ -26,9 +26,6 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showLyrics = false
     @State private var showSpeed = false
-    @State private var showSing = false
-    @State private var showAutoMix = false
-    @State private var vocalLevel = Double(AudioEffects.shared.settings.vocalLevel)
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
@@ -295,8 +292,6 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
-        .sheet(isPresented: $showSing) { singSheet }
-        .sheet(isPresented: $showAutoMix) { autoMixSheet }
         .task(id: track?.id) { player.refreshAutoMixMeta() }
         .alert("Sign in with YouTube?", isPresented: $showYouTubePrompt) {
             Button("Sign in with YouTube") { showYouTubeLogin = true }
@@ -314,107 +309,6 @@ struct NowPlayingView: View {
               !youTubeAuth.isSignedIn else { return }
         promptedEpisode = player.youTubePromptEpisode
         showYouTubePrompt = true
-    }
-
-    /// Sing: live vocal level (mid-side). Slider applies mid-song
-    /// through LiveAudio; 100% = original, lower = vocals pulled
-    /// down so you sing over the track.
-    private var singSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Vocals \(Int(vocalLevel * 100))%")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                Slider(value: $vocalLevel, in: 0...1, step: 0.01) { _ in }
-                    .tint(.white)
-                    .onChange(of: vocalLevel) { _, value in
-                        AudioEffects.shared.settings.vocalLevel = Float(value)
-                    }
-                HStack {
-                    Text("Instrumental").font(.system(size: 12)).foregroundStyle(Theme.dim)
-                    Spacer()
-                    Text("Original").font(.system(size: 12)).foregroundStyle(Theme.dim)
-                }
-                HStack(spacing: 10) {
-                    ForEach([0.0, 0.3, 0.6, 1.0], id: \.self) { level in
-                        Button(level == 1 ? "Off" : "\(Int(level * 100))%") {
-                            vocalLevel = level
-                        }
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(abs(vocalLevel - level) < 0.01 ? Color.black : Color.white)
-                        .padding(.horizontal, 14).frame(height: 36)
-                        .background(abs(vocalLevel - level) < 0.01 ? Color.white : Color.white.opacity(0.12),
-                                    in: Capsule())
-                    }
-                }
-                Text("Pulls the centre vocal down live. Works best on studio mixes; live and chopped vocals leave traces.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                Spacer()
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bg)
-            .navigationTitle("Sing")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { showSing = false }
-                }
-            }
-        }
-        .presentationDetents([.medium])
-        .preferredColorScheme(.dark)
-    }
-
-    /// AutoMix: DJ transition into the next song. Shows the real
-    /// BPM/key the blend is planned from when measured.
-    private var autoMixSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Toggle(isOn: Binding(get: { player.autoMixOn },
-                                     set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("AutoMix").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-                        Text("Beat-matched DJ blend into the next song")
-                            .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                    }
-                }
-                .tint(.white)
-                autoMixMetaRow(title: track?.title ?? "Now", meta: player.currentAutoMixMeta)
-                autoMixMetaRow(title: "Next", meta: player.nextAutoMixMeta)
-                if player.autoMixOn {
-                    Text("Blend: \(Int(player.autoMixFadeSeconds.rounded()))s · tempo-matched · filter sweep")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                }
-                Text("BPM and key are measured from each song's own audio. Songs not measured yet blend on the standard length.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                Spacer()
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bg)
-            .navigationTitle("AutoMix")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { showAutoMix = false }
-                }
-            }
-        }
-        .presentationDetents([.medium])
-        .preferredColorScheme(.dark)
-    }
-
-    private func autoMixMetaRow(title: String, meta: AutoMix.Meta?) -> some View {
-        HStack {
-            Text(title).font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.text).lineLimit(1)
-            Spacer()
-            Text(meta?.bpm.map { "\($0) BPM" } ?? "— BPM")
-                .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.dim)
-            Text(meta?.keyLabel ?? "key —")
-                .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.dim)
-        }
     }
 
     /// Playback speed as explicit full-width Buttons in a sheet, not a
@@ -706,31 +600,6 @@ struct NowPlayingView: View {
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
-            Spacer()
-            // Sing + AutoMix pills (Excel: Now Playing placement).
-            // White solid = on, glass = off.
-            Button { Haptics.light(); showSing = true } label: {
-                Text("Sing")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(vocalLevel < 0.99 ? Color.black : Color.white)
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(vocalLevel < 0.99 ? Color.white : Color.white.opacity(0.12),
-                                in: Capsule())
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Sing")
-            Button { Haptics.light(); player.refreshAutoMixMeta(); showAutoMix = true } label: {
-                Text("AutoMix")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(player.autoMixOn ? Color.black : Color.white)
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(player.autoMixOn ? Color.white : Color.white.opacity(0.12),
-                                in: Capsule())
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("AutoMix")
             Spacer()
             Button {
                 if let track { ActionCenter.shared.present(track) }
