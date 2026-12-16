@@ -266,7 +266,11 @@ class ProofTest {
             println("PROOF_SETTINGS_SING shown=$singShown automix=" +
                 compose.onAllNodesWithTag("settings_automix_switch")
                     .fetchSemanticsNodes().isNotEmpty())
-            if (singShown) shot("03d4-settings-sing-automix")
+            if (singShown) {
+                runCatching { compose.onNodeWithTag("settings_sing_slider").performScrollTo() }
+                Thread.sleep(1500); dismissYtPrompt()
+                shot("03d4-settings-sing-automix")
+            }
         }
         // Chart country override lives in You > Settings. Open the
         // picker for the screenshot, cancel without saving (never
