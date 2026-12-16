@@ -149,10 +149,28 @@ class ProofTest {
             assertTrue("home never appeared after login", home)
         }
         Thread.sleep(4000)
-        shot("03-home")
+        dismissYtPrompt(); shot("03-home")
         dismissYtPrompt(); compose.onNodeWithTag("tab_discover").performClick()
-        Thread.sleep(6000)
+        var discoverSongs = false
+        val dDeadline = System.currentTimeMillis() + 90_000
+        while (System.currentTimeMillis() < dDeadline) {
+            dismissYtPrompt()
+            val nodes = compose.onAllNodes(
+                androidx.compose.ui.test.hasText("Songs for you")
+            ).fetchSemanticsNodes()
+            if (nodes.isNotEmpty()) { discoverSongs = true; break }
+            Thread.sleep(2000)
+        }
+        Thread.sleep(3000)
         shot("03b-discover")
+        println("PROOF_DISCOVER_SONGS=$discoverSongs")
+        assertTrue("discover songs never loaded", discoverSongs)
+        dismissYtPrompt(); compose.onNodeWithTag("tab_library").performClick()
+        Thread.sleep(4000); dismissYtPrompt(); shot("03c-library")
+        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
+        dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
+        Thread.sleep(3000); dismissYtPrompt(); shot("03e-search")
         compose.onNodeWithTag("tab_home").performClick()
         Thread.sleep(2000)
 

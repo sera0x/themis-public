@@ -17,7 +17,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material3.Typography
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
@@ -135,6 +140,29 @@ private val Bg = Color(0xFF121212) // Spotify-style dark base, THEMIS B/W
 private val Card = Color(0xFF1F1F1F)
 private val Dim = Color(0xFF9A9AA3)
 
+// Inter (OFL, rsms/inter) — closest free match to SF/Circular.
+// Bundled TTFs in res/font, no downloadable-font provider needed.
+private val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold),
+)
+private val ThemisType = Typography(
+    displayLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, letterSpacing = (-0.8).sp),
+    headlineLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, letterSpacing = (-0.6).sp),
+    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.4).sp),
+    titleLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+    bodyLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 16.sp),
+    bodyMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 14.sp),
+    bodySmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 12.sp),
+    labelLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 11.sp),
+)
+
 /** Wavy playing-bars loader. No spinners anywhere in THEMIS. */
 @Composable
 fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
@@ -184,10 +212,11 @@ fun ThemisApp() {
         surfaceVariant = Color(0xFF232323), onSurfaceVariant = Color(0xFFAAAAAA),
         outline = Color.Transparent, outlineVariant = Color.Transparent,
     )
-    MaterialTheme(colorScheme = scheme, shapes = Shapes(
+    MaterialTheme(colorScheme = scheme, typography = ThemisType, shapes = Shapes(
         extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(8.dp),
         medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(12.dp),
         extraLarge = RoundedCornerShape(12.dp))) {
+        CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = Inter)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
             var checking by remember { mutableStateOf(true) }
@@ -875,6 +904,8 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
     }
 }
 
+}
+
 class Actions(
     val playQueue: (List<Track>, Int) -> Unit,
     val playQueueNoFlow: (List<Track>, Int) -> Unit,
@@ -1125,6 +1156,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
 
 @Composable
 fun DiscoverScreen(actions: Actions) {
+    var songs by remember { mutableStateOf<List<Track>>(emptyList()) }
     var genres by remember { mutableStateOf<List<Triple<String, Int, String?>>>(emptyList()) }
     var smart by remember { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
     var artists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -1134,6 +1166,16 @@ fun DiscoverScreen(actions: Actions) {
 
     fun load() {
         loading = true; error = ""
+        // Songs first and independently: one slow section (genres/smart/
+        // artists) must never leave Discover on the loader with no songs.
+        scope.launch {
+            runCatching {
+                songs = Api.get("feed", mapOf(
+                    "user_id" to actions.userId, "section" to "discover", "k" to "30",
+                )).optJSONArray("items").tracks()
+            }.onFailure { if (songs.isEmpty()) error = "Could not load Discover songs." }
+            loading = false
+        }
         scope.launch {
             runCatching {
                 val g = Api.get("genres").optJSONArray("items")
@@ -1145,6 +1187,10 @@ fun DiscoverScreen(actions: Actions) {
                         Api.mediaUrl(o.optString("cover").ifBlank { null }))
                 }
                 genres = gl
+            }
+        }
+        scope.launch {
+            runCatching {
                 val s = Api.get("smart").optJSONArray("lists")
                 val sl = mutableListOf<PlaylistSummary>()
                 if (s != null) for (i in 0 until s.length()) {
@@ -1154,6 +1200,10 @@ fun DiscoverScreen(actions: Actions) {
                         false, true)
                 }
                 smart = sl
+            }
+        }
+        scope.launch {
+            runCatching {
                 val a = Api.get("explore/artists", mapOf("limit" to "20")).optJSONArray("items")
                 val al = mutableListOf<Pair<String, String>>()
                 if (a != null) for (i in 0 until a.length()) {
@@ -1162,15 +1212,45 @@ fun DiscoverScreen(actions: Actions) {
                     if (n.isNotBlank()) al += n to o.optString("image")
                 }
                 artists = al
-            }.onFailure { error = (it as? ApiException)?.message ?: "Could not load Discover." }
-            loading = false
+            }
         }
     }
     LaunchedEffect(Unit) { load() }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle("Discover") }
-        item { LoadingOrError(loading, error) { load() } }
+        item { LoadingOrError(loading && songs.isEmpty(), if (songs.isEmpty()) error else "") { load() } }
+        if (songs.isNotEmpty()) {
+            item {
+                Text("Songs for you", color = Color.White, fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold, fontFamily = Inter,
+                    modifier = Modifier.padding(horizontal = 20.dp))
+                Spacer(Modifier.height(10.dp))
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(songs.take(12)) { t ->
+                        Column(Modifier.width(150.dp).clickable {
+                            actions.playQueue(songs, songs.indexOf(t))
+                        }) {
+                            AsyncImage(t.art(480), t.title,
+                                Modifier.size(150.dp).clip(RoundedCornerShape(10.dp)).background(Card),
+                                contentScale = ContentScale.Crop)
+                            Spacer(Modifier.height(8.dp))
+                            Text(t.title, color = Color.White, fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold, fontFamily = Inter,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t.artist, color = Dim, fontSize = 13.sp, fontFamily = Inter,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+            items(songs.drop(12).withIndex().toList()) { (i, t) ->
+                TrackRow(t, actions, onClick = { actions.playQueue(songs, i + 12) })
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
         if (artists.isNotEmpty()) {
             item {
                 Text("Artists for you", color = Color.White, fontSize = 19.sp,

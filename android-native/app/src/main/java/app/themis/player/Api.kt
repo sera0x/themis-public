@@ -42,12 +42,15 @@ data class Track(
 ) {
     val playable get() = !videoId.isNullOrBlank()
     fun art(size: Int = 480): String? {
-        val vid = videoId
-        if (!vid.isNullOrBlank()) {
-            return if (size >= 640) "https://i.ytimg.com/vi/$vid/maxresdefault.jpg"
-            else "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        // Server /artwork returns a trimmed square JPEG. Raw ytimg
+        // hqdefault/maxresdefault are 4:3 / 16:9 with baked-in bars,
+        // which is the letterbox Excel kept seeing on Android.
+        val vid = videoId?.removePrefix("yt:")?.removePrefix("ytm:")
+        if (!vid.isNullOrBlank() && vid.matches(Regex("[A-Za-z0-9_-]{6,64}"))) {
+            val px = when { size >= 1000 -> 1280; size >= 560 -> 640; size >= 360 -> 480; else -> 240 }
+            return "$BASE/artwork?video_id=$vid&size=$px"
         }
-        return thumbnailHd ?: thumbnail
+        return Api.mediaUrl(thumbnailHd ?: thumbnail)
     }
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("video_id", videoId ?: JSONObject.NULL)
@@ -230,6 +233,11 @@ object Api {
 
     fun mediaUrl(path: String?): String? {
         if (path.isNullOrBlank() || path.startsWith("preset:")) return null
+        // Any raw YouTube thumbnail (playlist/artist covers included)
+        // goes through the square-trimming /artwork endpoint.
+        Regex("i\.ytimg\.com/vi/([A-Za-z0-9_-]{6,64})/").find(path)?.let {
+            return "$BASE/artwork?video_id=${it.groupValues[1]}&size=640"
+        }
         return if (path.startsWith("http://") || path.startsWith("https://")) path
         else BASE + if (path.startsWith("/")) path else "/$path"
     }
