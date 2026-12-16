@@ -288,7 +288,7 @@ object Api {
         if (path.isNullOrBlank() || path.startsWith("preset:")) return null
         // Any raw YouTube thumbnail (playlist/artist covers included)
         // goes through the square-trimming /artwork endpoint.
-        Regex("i\.ytimg\.com/vi/([A-Za-z0-9_-]{6,64})/").find(path)?.let {
+        Regex("""i\.ytimg\.com/vi/([A-Za-z0-9_-]{6,64})/""").find(path)?.let {
             return "$BASE/artwork?video_id=${it.groupValues[1]}&size=640"
         }
         return if (path.startsWith("http://") || path.startsWith("https://")) path

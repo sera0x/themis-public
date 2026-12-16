@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.Typography
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
@@ -267,6 +266,7 @@ fun ThemisApp(forceSocialHidden: Boolean = false) {
                     Api.clearSession(); me = null
                 }
             }
+        }
         }
     }
 }
@@ -931,8 +931,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     if (showPlayer) {
         NowPlayingScreen(player, actions, onClose = { showPlayer = false })
     }
-}
-
 }
 
 class Actions(
