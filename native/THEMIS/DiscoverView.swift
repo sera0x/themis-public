@@ -43,9 +43,21 @@ struct DiscoverView: View {
                         Task { await loadBubbles(track) }
                     }
                 }
+                // Top scrim so the header stays readable over light art.
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.55), location: 0),
+                    .init(color: .black.opacity(0.28), location: 0.55),
+                    .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(maxWidth: .infinity)
+                .frame(height: 150)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
                 VStack {
                     HStack {
                         Text("Discover").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.55), radius: 8, x: 0, y: 2)
                         Spacer()
                     }.padding(.horizontal, 18).padding(.top, 54)
                     Spacer()
@@ -63,14 +75,25 @@ struct DiscoverView: View {
             Artwork(url: track.artURL(size: 1280))
                 .frame(width: UIScreen.main.bounds.width, height: height)
                 .clipped()
-            LinearGradient(colors: [.clear, .black.opacity(0.95)], startPoint: .center, endPoint: .bottom)
+            // Bottom scrim: clear over the art, then dark enough by
+            // the artist line (~70% height) that white text reads
+            // even over near-white artwork.
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.35),
+                .init(color: .black.opacity(0.45), location: 0.62),
+                .init(color: .black.opacity(0.78), location: 0.82),
+                .init(color: .black.opacity(0.92), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
                     Button { ActionCenter.shared.openArtist(track.artist) } label: {
                         HStack(spacing: 8) {
                             AsyncImage(url: track.artURL(size: 160)) { img in img.resizable().scaledToFill() } placeholder: { Circle().fill(.white.opacity(0.2)) }
                                 .frame(width: 36, height: 36).clipShape(Circle())
-                            Text(track.artist).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
+                            Text(track.artist).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.55), radius: 8, x: 0, y: 2)
                         }
                     }
                     // Trending now #n, only when this song is on the
@@ -79,7 +102,9 @@ struct DiscoverView: View {
                         TrendingBadge(rank: rank)
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                        .shadow(color: .black.opacity(0.55), radius: 10, x: 0, y: 2)
                     FollowedByText(artist: track.artist)
+                        .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
                     if let friends = likedFriends[track.id], !friends.isEmpty {
                         HStack(spacing: 8) {
                             HStack(spacing: -8) {
@@ -100,7 +125,8 @@ struct DiscoverView: View {
                             }
                             Text("Your friends also liked this")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
                         }
                         .padding(.top, 10)
                         .accessibilityIdentifier("discover-friends-liked")
@@ -131,6 +157,7 @@ struct DiscoverView: View {
                     .frame(width: 56, height: 56)
                     .background(active ? Color.white : Color.white.opacity(0.18), in: Circle())
                 Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
             }
         }.accessibilityIdentifier(id)
     }
