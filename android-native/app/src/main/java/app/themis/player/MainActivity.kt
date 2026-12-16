@@ -1199,11 +1199,22 @@ fun DiscoverScreen(actions: Actions) {
         // Songs first and independently: one slow section (genres/smart/
         // artists) must never leave Discover on the loader with no songs.
         scope.launch {
-            runCatching {
-                songs = Api.get("feed", mapOf(
-                    "user_id" to actions.userId, "section" to "discover", "k" to "30",
-                )).optJSONArray("items").tracks()
-            }.onFailure { if (songs.isEmpty()) error = "Could not load Discover songs." }
+            // Retry once, then home feed fallback: Discover must show
+            // songs, never a dead error card, on a cold/slow feed build.
+            var lastError: Throwable? = null
+            for (section in listOf("discover", "discover", "home")) {
+                val r = runCatching {
+                    Api.get("feed", mapOf(
+                        "user_id" to actions.userId, "section" to section, "k" to "30",
+                    )).optJSONArray("items").tracks()
+                }
+                if (r.isSuccess && r.getOrThrow().isNotEmpty()) {
+                    songs = r.getOrThrow(); lastError = null; break
+                }
+                lastError = r.exceptionOrNull()
+                android.util.Log.w("THEMIS", "discover feed  failed", lastError)
+            }
+            if (songs.isEmpty()) error = "Could not load Discover songs."
             loading = false
         }
         scope.launch {
