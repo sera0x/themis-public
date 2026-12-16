@@ -1927,9 +1927,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 // Right rail
                 Column(
                     Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
-                        .offset(y = 30.dp),
+                        .offset(y = (-24).dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.PlayArrow, "Play",
                             active = true, size = 56, iconSize = 26,
