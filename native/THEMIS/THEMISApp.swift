@@ -129,13 +129,18 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if session.signedIn || API.sessionToken() != nil {
+            if ProcessInfo.processInfo.arguments.contains("-THEMIS_FORCE_ONBOARDING") {
+                // CI screenshot proof only (set by the UI test, never in
+                // normal use): the fresh-account picker without needing
+                // a fresh account on the runner.
+                OnboardingView()
+            } else if session.signedIn || API.sessionToken() != nil {
                 // A saved token means the tabs open at once; /me refreshes
                 // in the background instead of holding the launch screen.
-                // A new account (onboarded == false) picks 2–5 seed artists
+                // A new account (onboarded == false) picks 2–3 seed artists
                 // first, so Home opens with music, not an empty screen.
                 // Existing accounts never see the picker again.
-                if let me = session.me, !me.onboarded, !OnboardingStore.done {
+                if let me = session.me, !me.onboarded, !OnboardingStore.done(for: me.username) {
                     OnboardingView()
                 } else {
                     MainTabs()
