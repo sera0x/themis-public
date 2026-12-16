@@ -1,5 +1,7 @@
 package app.themis.player
 
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -89,15 +91,25 @@ fun OpeningSplashOverlay(
     val fade = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
 
+    // Dismissal is wall-clock (Handler), never the animation clock:
+    // with animator scale 0 the Animatable clock can stall and the
+    // overlay would trap the app on the splash (proof runs hit this).
     LaunchedEffect(Unit) {
         if (proofProgress != null) return@LaunchedEffect
-        if (reducedMotion) {
-            delay(380)
-            fade.animateTo(0f, tween(240, easing = LinearEasing))
-        } else {
-            progress.animateTo(1f, tween(1200, easing = LinearEasing))
+        val handler = Handler(Looper.getMainLooper())
+        val dismiss = Runnable { visible = false }
+        handler.postDelayed(dismiss, if (reducedMotion) 620L else 1250L)
+        try {
+            if (reducedMotion) {
+                delay(380)
+                fade.animateTo(0f, tween(240, easing = LinearEasing))
+            } else {
+                progress.animateTo(1f, tween(1200, easing = LinearEasing))
+            }
+            visible = false
+        } finally {
+            handler.removeCallbacks(dismiss)
         }
-        visible = false
     }
 
     if (!visible) return
@@ -122,9 +134,13 @@ fun OpeningSplashOverlay(
                 if (!skipping) {
                     skipping = true
                     scope.launch {
-                        fade.animateTo(0f, tween(140, easing = LinearEasing))
+                        runCatching {
+                            fade.animateTo(0f, tween(140, easing = LinearEasing))
+                        }
                         visible = false
                     }
+                    Handler(Looper.getMainLooper())
+                        .postDelayed({ visible = false }, 300L)
                 }
             },
         contentAlignment = Alignment.Center,

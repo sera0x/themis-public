@@ -169,7 +169,7 @@ adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots3
   >> "$SUMMARY" 2>&1
 log "screenshots34=$(ls "$OUT/screenshots34" 2>/dev/null | tr '\n' ' ')"
 
-adb emu kill
+timeout 20 adb emu kill || true
 sleep 5
 kill $EMU_PID 2>/dev/null
 wait $EMU_PID 2>/dev/null
@@ -200,7 +200,7 @@ if [ -n "$BOOTED" ]; then
   adb exec-out screencap -p > "$OUT/screenshots29/api29-launch.png"
   log "api29_screenshot_bytes=$(stat -c%s "$OUT/screenshots29/api29-launch.png" 2>/dev/null)"
 fi
-adb emu kill
+timeout 20 adb emu kill || true
 sleep 5
 kill $EMU_PID 2>/dev/null
 
