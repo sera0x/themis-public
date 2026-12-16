@@ -35,7 +35,7 @@ struct DiscoverView: View {
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
-                        if player.current?.id != track.id { player.playSingle(track) }
+                        if player.current?.id != track.id { playBestPart(track) }
                     }
                 }
                 VStack {
@@ -75,18 +75,29 @@ struct DiscoverView: View {
             }.padding(18).padding(.bottom, 120)
         }
         .contentShape(Rectangle())
-        .onTapGesture { player.playSingle(track) }
+        .onTapGesture { playBestPart(track) }
         .trackMenu(track)
     }
 
+    /// Best part first: land on the hook (~30% in, 20-60s) instead of
+    /// the intro, like TikTok previews. Short tracks start at 0.
+    private func playBestPart(_ track: Track) {
+        player.playSingle(track)
+        let dur = Double(track.durationMs ?? 0) / 1000.0
+        if dur > 90 { player.seek(min(max(dur * 0.3, 20), 60)) }
+    }
     private func load() async {
         loading = feed.isEmpty
         error = nil
-        do {
-            feed = try await API.shared.feed(userId: session.userId, section: "discover")
-            if currentId == nil { currentId = feed.first?.id }
-        } catch {
-            if feed.isEmpty { self.error = error.localizedDescription }
+        for attempt in 0..<3 {
+            do {
+                feed = try await API.shared.feed(userId: session.userId, section: "discover")
+                if currentId == nil { currentId = feed.first?.id }
+                error = nil; break
+            } catch {
+                if attempt == 2, feed.isEmpty { self.error = error.localizedDescription }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
         }
         loading = false
     }

@@ -1893,7 +1893,7 @@ final class Player {
         // is a cache hit and instant. check() also records whether the
         // track has lyrics, so the three-dot menu knows without a
         // second fetch.
-        Task { await LyricsAvailability.shared.check(track: track) }
+        loadTimedLyrics(for: track)
         ShareCenter.shared.prefetchLyrics(track: track)
         // PLAY FIRST. Everything below used to start in the same instant
         // as the song itself, on a one-core server that is also resolving
@@ -3133,6 +3133,7 @@ final class Player {
                 // The track is really playing: clear the failure streak, so
                 // one genuinely broken song can still be skipped later.
                 if self.position > 5 { self.consecutiveFailures = 0 }
+                self.updateCurrentLyricLine()
                 // (du/153) SAFETY NET, repaired. The du/152 version could
                 // never fire: it required isPlaying, but the tick sets
                 // isPlaying=false the moment the player stops — and it
@@ -3344,6 +3345,32 @@ final class Player {
     // MARK: - Now playing
 
     var currentLyricLine: String?
+    private var timedLyricLines: [(start: Double, text: String)] = []
+    private var timedLyricsTrackId: String?
+    /// Lockscreen lyrics: fetch timed lines once per track (reusing the
+    /// availability cache), then the 0.25s tick keeps currentLyricLine
+    /// on the line being sung and republishes Now Playing on change.
+    func loadTimedLyrics(for track: Track) {
+        timedLyricLines = []; currentLyricLine = nil; timedLyricsTrackId = track.id
+        guard let vid = track.videoId else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await LyricsAvailability.shared.check(track: track)
+            var payload = LyricsAvailability.shared.payload(for: vid, translate: nil, meanings: false)
+            if payload == nil {
+                payload = try? await API.shared.lyrics(videoId: vid, title: track.title, artist: track.artist, durationMs: track.durationMs ?? 0)
+            }
+            guard self.timedLyricsTrackId == track.id, let payload else { return }
+            self.timedLyricLines = payload.lines.map { (start: $0.startMs / 1000.0, text: $0.text) }.sorted { $0.start < $1.start }
+            self.updateCurrentLyricLine()
+        }
+    }
+    func updateCurrentLyricLine() {
+        guard !timedLyricLines.isEmpty else { return }
+        var line: String? = nil
+        for l in timedLyricLines { if position >= l.start { line = l.text } else { break } }
+        if line != currentLyricLine { currentLyricLine = line; publishNowPlaying() }
+    }
     private func publishNowPlaying(reloadWidget: Bool = false) {
         Task { @MainActor in self.syncLikeCommand() }
         guard let track = current else {
@@ -3379,7 +3406,7 @@ final class Player {
         // Without these the system can treat the session as something other
         // than the app's own audio, and tapping it in Control Center does not
         // bring the app forward.
-        if let line = currentLyricLine, !line.isEmpty { info[MPMediaItemPropertyLyrics] = line }
+        if let line = currentLyricLine, !line.isEmpty { info[MPMediaItemPropertyLyrics] = line } else { info.removeValue(forKey: MPMediaItemPropertyLyrics) }
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
         // AssetURL must be the track's own audio file, never the server root.

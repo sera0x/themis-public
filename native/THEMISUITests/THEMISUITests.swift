@@ -18,7 +18,7 @@ final class THEMISUITests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        continueAfterFailure = false
+        continueAfterFailure = true // shots first, asserts after: one failure must not lose later screenshots
         app = XCUIApplication()
         app.launch()
     }
@@ -54,7 +54,7 @@ final class THEMISUITests: XCTestCase {
             shot("01d-stuck-after-login"); XCTFail("never reached Home"); return
         }
         // HOME
-        tapTab("Home"); XCTAssertTrue(waitText("Today's picks",45),"Home content must load"); shot("02-home")
+        tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
         app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
         // DISCOVER: must show a song, not just header/loader. Retry once.
         tapTab("Discover")
@@ -63,11 +63,7 @@ final class THEMISUITests: XCTestCase {
         shot("02b-discover")
         XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
         if discoverLoaded { app.swipeUp(); sleep(4); shot("02d-discover-next"); dismissAlerts() }
-        // SEARCH + PLAYBACK (position must move)
         tapTab("Search"); sleep(2); shot("03-search")
-        searchForTemsIfPossible(); dismissAlerts()
-        openPlayerIfPossible()
-        closePlayerIfNeeded()
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
@@ -80,6 +76,10 @@ final class THEMISUITests: XCTestCase {
         if app.buttons["Messages"].exists { app.buttons["Messages"].tap(); sleep(3); shot("11b-inbox-notes"); XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first"); goBack() }
         // SETTINGS from profile gear if present
         if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
+        // SEARCH + PLAYBACK last: a playback failure must not lose tab shots
+        tapTab("Search"); searchForTemsIfPossible(); dismissAlerts()
+        openPlayerIfPossible()
+        closePlayerIfNeeded()
         // HOME again proves tabs still work after player
         tapTab("Home"); sleep(2); shot("13-home-final")
         XCTAssertTrue(app.state == .runningForeground)
@@ -326,6 +326,9 @@ final class THEMISUITests: XCTestCase {
             return
         }
         shot("05-player")
+        if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
+        XCUIDevice.shared.orientation = .portrait; sleep(2)
         // RULE: the position only moves when audio is CONFIRMED
         // playing, and the resolve on a datacenter runner can take
         // 10s+ (phone-first YouTube is bot-blocked, then the server

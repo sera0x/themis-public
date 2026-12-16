@@ -103,6 +103,7 @@ final class LyricsAvailability {
                 videoId: vid, title: track.title, artist: track.artist,
                 durationMs: track.durationMs ?? 0)
             let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            store(payload: payload, videoId: vid, translate: nil, meanings: false)
             record(videoId: vid, hasLyrics: payload.available && (!payload.lines.isEmpty || !text.isEmpty))
         } catch {
             // Stay unknown; the menu rows stay disabled.
