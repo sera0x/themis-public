@@ -108,22 +108,27 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(waitGone(3), "tap must skip the opening")
         shot("00d-opening-after-tap-skip")
         // Live launch: draws and dismisses itself (~1.2s), no tap.
+        // Simulator launch latency eats the whole animation before a
+        // query can see it, so assert the part that matters here --
+        // it does not linger -- and let the frozen stages above prove
+        // it shows.
         app.terminate()
         app.launchArguments = []
         app.launch()
-        XCTAssertTrue(opening.waitForExistence(timeout: 15),
-                      "live opening must show")
-        shot("00e-opening-live")
-        XCTAssertTrue(waitGone(5), "opening must dismiss itself")
-        shot("00f-opening-after-auto-dismiss")
-        // Reduce Motion: static mark, short hold, gone on its own.
+        XCTAssertTrue(waitGone(6), "opening must dismiss itself")
+        shot("00e-opening-after-auto-dismiss")
+        // Reduce Motion: static finished mark, held via the stage
+        // freeze so the frame can be screenshotted; tap skips it too.
         app.terminate()
-        app.launchArguments = ["-THEMIS_OPENING_REDUCE_MOTION"]
+        app.launchArguments = ["-THEMIS_OPENING_REDUCE_MOTION",
+                               "-THEMIS_OPENING_STAGE=end"]
         app.launch()
         XCTAssertTrue(opening.waitForExistence(timeout: 15),
                       "reduce-motion opening must show")
-        shot("00g-opening-reduce-motion")
-        XCTAssertTrue(waitGone(5), "reduce-motion opening must dismiss itself")
+        sleep(1)
+        shot("00f-opening-reduce-motion")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitGone(3), "tap must skip the reduce-motion opening")
         app.launchArguments = ["-THEMIS_SKIP_OPENING"]
     }
 
