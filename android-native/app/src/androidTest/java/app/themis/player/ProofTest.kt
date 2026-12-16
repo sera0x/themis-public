@@ -159,6 +159,28 @@ class ProofTest {
         }
 
 
+        // Player proof from Home before Discover: tap first track,
+        // mini-player opens the full-screen player.
+        val homeTracks = compose.onAllNodes(trackMatcher()).fetchSemanticsNodes()
+        if (homeTracks.isNotEmpty()) {
+            compose.onAllNodes(trackMatcher())[0]
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            if (waitTag("mini_player", 60_000)) {
+                Thread.sleep(3000); shot("05-mini-playing")
+                compose.onNodeWithTag("mini_player")
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                if (waitTag("now_playing", 30_000)) {
+                    Thread.sleep(4000); shot("06-now-playing")
+                    compose.onNodeWithTag("np_lyrics_btn")
+                        .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                    Thread.sleep(5000); shot("11-lyrics")
+                    compose.onNodeWithTag("np_queue_btn")
+                        .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                    Thread.sleep(3000); shot("09-queue")
+                    device.pressBack(); Thread.sleep(2000)
+                }
+            }
+        }
         dismissYtPrompt(); clickTag("tab_discover")
         var discoverSongs = false
         val dDeadline = System.currentTimeMillis() + 90_000
