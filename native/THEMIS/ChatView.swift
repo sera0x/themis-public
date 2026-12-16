@@ -116,16 +116,16 @@ struct ChatMessage: Codable, Identifiable {
         replyTo = (try? c.decodeIfPresent(String.self, forKey: .replyTo)) ?? replyObj?.ts
         replyText = try c.decodeIfPresent(String.self, forKey: .replyText) ?? replyObj?.text
         replyFrom = try c.decodeIfPresent(String.self, forKey: .replyFrom)
-            ?? c.decodeIfPresent(String.self, forKey: .replySender) ?? replyObj?.from
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .replySender)) ?? nil) ?? replyObj?.from
         let nested = ((try? c.decodeIfPresent(SongPayload.self, forKey: .song)) ?? nil)
             ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .track)) ?? nil)
-        songTitle = nested?.title ?? c.decodeIfPresent(String.self, forKey: .title)
-        songArtist = nested?.artist ?? c.decodeIfPresent(String.self, forKey: .artist)
-        songVideoId = nested?.videoId ?? c.decodeIfPresent(String.self, forKey: .videoId)
+        songTitle = nested?.title ?? ((try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil)
+        songArtist = nested?.artist ?? ((try? c.decodeIfPresent(String.self, forKey: .artist)) ?? nil)
+        songVideoId = nested?.videoId ?? ((try? c.decodeIfPresent(String.self, forKey: .videoId)) ?? nil)
         songThumbnail = nested?.thumbnail
-            ?? c.decodeIfPresent(String.self, forKey: .thumbnail)
-            ?? c.decodeIfPresent(String.self, forKey: .thumbnailHD)
-            ?? c.decodeIfPresent(String.self, forKey: .cover)
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .thumbnail)) ?? nil)
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .thumbnailHD)) ?? nil)
+            ?? ((try? c.decodeIfPresent(String.self, forKey: .cover)) ?? nil)
         mineFlag = (try? c.decodeIfPresent(Bool.self, forKey: .isMine)) ?? nil
             ?? (try? c.decodeIfPresent(Bool.self, forKey: .mine)) ?? nil
             ?? (try? c.decodeIfPresent(Bool.self, forKey: .own)) ?? nil
