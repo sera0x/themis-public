@@ -46,6 +46,15 @@ import kotlin.math.sin
 
 private val SplashEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
+// Gentler curve for the left-to-right sweep so the reveal tracks the
+// timeline instead of rushing ahead of it (preview pacing).
+private val SplashSweepEasing = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
+
+private fun splashSweep(progress: Float, start: Float, end: Float): Float {
+    val raw = ((progress - start) / (end - start)).coerceIn(0f, 1f)
+    return SplashSweepEasing.transform(raw)
+}
+
 /** Eased 0..1 slice of the overall splash timeline. */
 private fun splashPhase(progress: Float, start: Float, end: Float): Float {
     val raw = ((progress - start) / (end - start)).coerceIn(0f, 1f)
@@ -167,7 +176,7 @@ private fun SplashWaveformMark(progress: Float) {
         // Gentle settle: the whole mark eases from 98.5% to full size.
         val settle = 0.985f + 0.015f * splashPhase(progress, 0.55f, 0.9f)
         scale(settle, settle, pivot = Offset(size.width / 2f, centerY)) {
-            val sweep = splashPhase(progress, 0.02f, 0.78f)
+            val sweep = splashSweep(progress, 0.08f, 0.85f)
 
             for (i in 0 until bars) {
                 // Diamond envelope with an alternating tall/short rhythm.
@@ -200,7 +209,7 @@ private fun SplashWaveformMark(progress: Float) {
             }
 
             // Thin sine thread, drawn ahead of the bar sweep.
-            val lineProgress = splashPhase(progress, 0f, 0.62f)
+            val lineProgress = splashSweep(progress, 0f, 0.72f)
             if (lineProgress > 0f) {
                 val path = Path()
                 val steps = 140

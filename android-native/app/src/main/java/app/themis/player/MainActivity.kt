@@ -133,6 +133,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -440,6 +441,7 @@ class MainActivity : ComponentActivity() {
     private var showSplash by mutableStateOf(true)
     private var splashProofProgress by mutableStateOf<Float?>(null)
     private var splashProofReduced by mutableStateOf(false)
+    private var splashSession by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -459,7 +461,7 @@ class MainActivity : ComponentActivity() {
             ThemisApp(
                 forceSocialHidden, openInboxSignal,
                 showSplash, splashProofProgress, splashProofReduced,
-                deepLink, deepLinkSignal,
+                splashSession, deepLink, deepLinkSignal,
             )
         }
     }
@@ -470,6 +472,19 @@ class MainActivity : ComponentActivity() {
         forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
         if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
         ShareLinks.parse(intent.data)?.let { deepLink = it; deepLinkSignal++ }
+        // Proof launches reuse this singleTop activity: refresh the
+        // splash hooks and bump the session so overlay state resets.
+        if (intent.hasExtra("splash_proof_progress") ||
+            intent.hasExtra("splash_proof_reduced")) {
+            splashProofProgress =
+                if (intent.hasExtra("splash_proof_progress"))
+                    intent.getFloatExtra("splash_proof_progress", 0f) else null
+            splashProofReduced =
+                intent.getBooleanExtra("splash_proof_reduced", false)
+            showSplash = true
+            splashSession++
+            return
+        }
         if (handleAuthIntent(intent)) recreate()
     }
 
@@ -491,6 +506,7 @@ fun ThemisApp(
     showSplash: Boolean = false,
     splashProofProgress: Float? = null,
     splashProofReduced: Boolean = false,
+    splashSession: Int = 0,
     deepLink: ShareLinks.DeepLink? = null,
     deepLinkSignal: Int = 0,
 ) {
@@ -553,7 +569,7 @@ fun ThemisApp(
 
             when {
                 checking -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-WavyLoader()
+                    WavyLoader()
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
@@ -565,7 +581,9 @@ WavyLoader()
         // Opening animation overlays the app while it loads underneath;
         // it never gates session checks, first paint, or playback.
         if (showSplash) {
-            OpeningSplashOverlay(splashProofProgress, splashProofReduced)
+            key(splashSession) {
+                OpeningSplashOverlay(splashProofProgress, splashProofReduced)
+            }
         }
         }
         }
