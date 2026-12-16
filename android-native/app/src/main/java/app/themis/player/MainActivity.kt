@@ -1903,7 +1903,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Text(t.artist, color = Color.White, fontSize = 16.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { actions.openArtist(t.artist) })
+                            modifier = Modifier.weight(1f, fill = false)
+                                .clickable { actions.openArtist(t.artist) })
                         Spacer(Modifier.width(12.dp))
                         val isFollowing = t.artist in followingArtists
                         PillBtn(if (isFollowing) "Following" else "Follow",
@@ -2980,7 +2981,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         if (social != null) {
             item {
                 SocialCounts(
-                    displayHandle = social.handle,
+                    displayHandle = null,
                     followers = social.followersCount,
                     following = social.followingCount,
                     onFollowers = {

@@ -168,10 +168,17 @@ class ProofTest {
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
         dismissYtPrompt(); compose.onNodeWithTag("tab_library").performClick()
-        Thread.sleep(4000); dismissYtPrompt(); shot("03c-library")
+        Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
         Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
         dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
+        if (!waitTag("search_field", 15_000)) {
+            if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
+                device.pressBack(); Thread.sleep(1500)
+            }
+            compose.onNodeWithTag("tab_search").performClick()
+            waitTag("search_field", 30_000)
+        }
         Thread.sleep(3000); dismissYtPrompt(); shot("03e-search")
         compose.onNodeWithTag("tab_home").performClick()
         Thread.sleep(2000)
@@ -219,8 +226,12 @@ class ProofTest {
             shot("03f-inbox")
             assertTrue("notes tray missing in inbox", trayShown)
         }
+        if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
+            device.pressBack(); Thread.sleep(1500)
+        }
         dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
-        Thread.sleep(5000); dismissYtPrompt()
+        waitTag("profile_following_count", 30_000)
+        Thread.sleep(3000); dismissYtPrompt()
         val profileTray = compose.onAllNodesWithTag("notes_tray")
             .fetchSemanticsNodes().isNotEmpty()
         println("PROOF_SOCIAL_REVEALED profile_notes_tray=$profileTray")
