@@ -619,6 +619,12 @@ sealed interface Dest {
     data class TrackList(val title: String, val tracks: List<Track>) : Dest
     data class Genre(val genre: String) : Dest
     data class Smart(val key: String, val name: String) : Dest
+    /** Followers/Following list. handle null = own profile (social/me),
+     *  else that user's profile JSON. seed renders instantly while the
+     *  fresh list loads. kind is "followers" or "following". */
+    data class People(val title: String, val handle: String?, val kind: String,
+                      val seed: List<SocialPerson>) : Dest
+    data class UserProfile(val handle: String) : Dest
     data object Recap : Dest
     data object Import : Dest
 }
@@ -674,7 +680,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     LaunchedEffect(socialRevealed) {
         if (!socialRevealed && tab == "inbox") tab = "home"
     }
-    var dest by remember { mutableStateOf<Dest?>(null) }
+    var destStack by remember { mutableStateOf<List<Dest>>(emptyList()) }
+    val dest = destStack.lastOrNull()
+    fun pushDest(d: Dest) { destStack = destStack + d }
+    fun popDest() { destStack = destStack.dropLast(1) }
     var showPlayer by remember { mutableStateOf(false) }
     val player = remember { PlayerUi() }
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -771,7 +780,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
         }
     }
 
-    fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true) {
+    fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true, startPositionMs: Long = 0L) {
         val playable = tracks.filter { it.playable }
         if (playable.isEmpty()) { toast = "Nothing playable there."; return }
         val startTrack = tracks.getOrNull(start)
@@ -781,7 +790,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
         if (c == null) { toast = "Player is still starting…"; return }
         player.queue = playable
         player.index = startIdx
-        c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, 0L)
+        // Discover passes a hook startPositionMs: Media3 lands there
+        // on prepare, no label/badge, progress is normal position.
+        player.position = startPositionMs
+        c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, startPositionMs)
         c.prepare()
         c.play()
         playable.getOrNull(startIdx + 1)?.videoId?.let { Api.prepare(it) }
@@ -835,14 +847,20 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
     }
 
     BackHandler(enabled = showPlayer || dest != null) {
-        if (showPlayer) showPlayer = false else dest = null
+        if (showPlayer) showPlayer = false else popDest()
     }
 
     val actions = Actions(
         playQueue = { tracks, i -> playQueue(tracks, i) },
         playQueueNoFlow = { tracks, i -> playQueue(tracks, i, appendFlow = false) },
-        openArtist = { dest = Dest.Artist(it) },
-        openDest = { dest = it },
+        playDiscover = { tracks, i ->
+            // Land on the hook (~30% in, 20-60s) automatically.
+            val durMs = tracks.getOrNull(i)?.durationMs ?: 0L
+            val startMs = if (durMs > 90_000) (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
+            playQueue(tracks, i, startPositionMs = startMs)
+        },
+        openArtist = { pushDest(Dest.Artist(it)) },
+        openDest = { pushDest(it) },
         toggleLike = { toggleLike(it) },
         likedIds = likedIds,
         playNext = { playNext(it) },
@@ -896,7 +914,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
                             val tint = if (selected) Color.White else Dim
                             Column(
                                 Modifier.weight(1f).testTag(tag)
-                                    .clickable { tab = id; dest = null }
+                                    .clickable { tab = id; destStack = emptyList() }
                                     .padding(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
@@ -914,13 +932,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
         Box(Modifier.fillMaxSize().padding(pad)) {
             val d = dest
             when {
-                d is Dest.Artist -> ArtistScreen(d.name, actions) { dest = null }
-                d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { dest = null }
-                d is Dest.TrackList -> TrackListScreen(d.title, d.tracks, actions) { dest = null }
-                d is Dest.Genre -> GenreScreen(d.genre, actions) { dest = null }
-                d is Dest.Smart -> SmartScreen(d.key, d.name, actions) { dest = null }
-                d is Dest.Recap -> RecapScreen(actions) { dest = null }
-                d is Dest.Import -> ImportScreen(actions) { dest = null }
+                d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
+                d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { popDest() }
+                d is Dest.TrackList -> TrackListScreen(d.title, d.tracks, actions) { popDest() }
+                d is Dest.Genre -> GenreScreen(d.genre, actions) { popDest() }
+                d is Dest.Smart -> SmartScreen(d.key, d.name, actions) { popDest() }
+                d is Dest.People -> PeopleListScreen(d, actions) { popDest() }
+                d is Dest.UserProfile -> UserProfileScreen(d.handle, actions) { popDest() }
+                d is Dest.Recap -> RecapScreen(actions) { popDest() }
+                d is Dest.Import -> ImportScreen(actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions)
                 tab == "search" -> SearchScreen(actions)
@@ -939,6 +959,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
 class Actions(
     val playQueue: (List<Track>, Int) -> Unit,
     val playQueueNoFlow: (List<Track>, Int) -> Unit,
+    val playDiscover: (List<Track>, Int) -> Unit,
     val openArtist: (String) -> Unit,
     val openDest: (Dest) -> Unit,
     val toggleLike: (Track) -> Unit,
@@ -1271,7 +1292,7 @@ fun DiscoverScreen(actions: Actions) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(songs.take(12)) { t ->
                         Column(Modifier.width(150.dp).clickable {
-                            actions.playQueue(songs, songs.indexOf(t))
+                            actions.playDiscover(songs, songs.indexOf(t))
                         }) {
                             AsyncImage(t.art(480), t.title,
                                 Modifier.size(150.dp).clip(RoundedCornerShape(10.dp)).background(Card),
@@ -1288,7 +1309,7 @@ fun DiscoverScreen(actions: Actions) {
                 Spacer(Modifier.height(24.dp))
             }
             items(songs.drop(12).withIndex().toList()) { (i, t) ->
-                TrackRow(t, actions, onClick = { actions.playQueue(songs, i + 12) })
+                TrackRow(t, actions, onClick = { actions.playDiscover(songs, i + 12) })
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -2293,12 +2314,20 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
             }
         }
-        if (socialRevealed && social != null) {
+        if (social != null) {
             item {
-                Text(
-                    "@${social.handle}  ·  ${social.followersCount} followers  ·  " +
-                        "${social.followingCount} following",
-                    color = Dim, fontSize = 13.sp,
+                SocialCounts(
+                    displayHandle = social.handle,
+                    followers = social.followersCount,
+                    following = social.followingCount,
+                    onFollowers = {
+                        actions.openDest(Dest.People(
+                            "Followers", null, "followers", social.followersItems))
+                    },
+                    onFollowing = {
+                        actions.openDest(Dest.People(
+                            "Following", null, "following", social.followingItems))
+                    },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                         .testTag("profile_social_counts"),
                 )
@@ -2394,6 +2423,165 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             ) { Text("Sign out") }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+// ------------------------------------------------- followers / following
+
+/** "@handle · N followers · N following" with both counts tappable.
+ *  Following includes followed artists (merged server-side), so there
+ *  is no separate Artists count anywhere on the profile. */
+@Composable
+fun SocialCounts(displayHandle: String?, followers: Int, following: Int,
+                 onFollowers: () -> Unit, onFollowing: () -> Unit,
+                 modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (!displayHandle.isNullOrBlank()) {
+            Text("@$displayHandle  \u00b7  ", color = Dim, fontSize = 13.sp)
+        }
+        Text("$followers followers", color = Dim, fontSize = 13.sp,
+            modifier = Modifier.clickable { onFollowers() }
+                .padding(vertical = 6.dp).testTag("profile_followers_count"))
+        Text("  \u00b7  ", color = Dim, fontSize = 13.sp)
+        Text("$following following", color = Dim, fontSize = 13.sp,
+            modifier = Modifier.clickable { onFollowing() }
+                .padding(vertical = 6.dp).testTag("profile_following_count"))
+    }
+}
+
+/** Followers/Following list: users and (in Following) artists in one
+ *  list. Seed items render instantly; the profile JSON is refetched
+ *  so the list is never staler than the counts that opened it. */
+@Composable
+fun PeopleListScreen(dest: Dest.People, actions: Actions, onBack: () -> Unit) {
+    var items by remember(dest) { mutableStateOf(dest.seed) }
+    var loading by remember(dest) { mutableStateOf(dest.seed.isEmpty()) }
+    var error by remember(dest) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun load() {
+        if (items.isEmpty()) loading = true
+        error = ""
+        scope.launch {
+            runCatching {
+                if (dest.handle == null) {
+                    val me = Api.socialMe()
+                    if (dest.kind == "followers") me.followersItems else me.followingItems
+                } else {
+                    val o = Api.get("social/users/" + Uri.encode(dest.handle))
+                    SocialPerson.list(o.optJSONArray(dest.kind + "_items"))
+                }
+            }.onSuccess { items = it }
+                .onFailure {
+                    if (items.isEmpty())
+                        error = (it as? ApiException)?.message
+                            ?: "Could not load ${dest.title.lowercase()}."
+                }
+            loading = false
+        }
+    }
+    LaunchedEffect(dest) { load() }
+
+    LazyColumn(Modifier.fillMaxSize().testTag("people_list")) {
+        item { ScreenTitle(dest.title, onBack = onBack) }
+        item { LoadingOrError(loading, error) { load() } }
+        if (!loading && error.isBlank() && items.isEmpty()) {
+            item {
+                Text(
+                    if (dest.kind == "followers") "No followers yet."
+                    else "Not following anyone yet \u2014 artists you follow show up here too.",
+                    color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                )
+            }
+        }
+        items(items, key = { it.type + ":" + it.handle }) { person ->
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    if (person.isArtist) actions.openArtist(person.name)
+                    else actions.openDest(Dest.UserProfile(person.handle))
+                }.padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag("person_${person.type}_${person.handle}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AsyncImage(person.picture, person.name,
+                    Modifier.size(54.dp).clip(CircleShape).background(Card),
+                    contentScale = ContentScale.Crop)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(person.name, color = Color.White,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(if (person.isArtist) "Artist" else "@${person.handle}",
+                        color = Dim, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Another user's profile (GET /social/users/{handle}): avatar, name,
+ *  handle and the same tappable followers/following counts, whose
+ *  lists open on top of this screen. */
+@Composable
+fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
+    var profile by remember(handle) { mutableStateOf<JSONObject?>(null) }
+    var loading by remember(handle) { mutableStateOf(true) }
+    var error by remember(handle) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun load() {
+        loading = true; error = ""
+        scope.launch {
+            runCatching { Api.get("social/users/" + Uri.encode(handle)) }
+                .onSuccess { profile = it }
+                .onFailure {
+                    error = (it as? ApiException)?.message ?: "Could not load this profile."
+                }
+            loading = false
+        }
+    }
+    LaunchedEffect(handle) { load() }
+
+    LazyColumn(Modifier.fillMaxSize().testTag("user_profile")) {
+        item { ScreenTitle("Profile", onBack = onBack) }
+        item { LoadingOrError(loading, error) { load() } }
+        profile?.let { o ->
+            val name = o.optString("display_name").ifBlank { o.optString("name") }
+                .ifBlank { o.optString("handle").ifBlank { handle } }
+            val pic = Api.mediaUrl(
+                o.optString("picture").ifBlank { o.optString("image") }.ifBlank { null })
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AsyncImage(pic, name,
+                        Modifier.size(96.dp).clip(CircleShape).background(Card),
+                        contentScale = ContentScale.Crop)
+                    Spacer(Modifier.height(12.dp))
+                    Text(name, color = Color.White, fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    SocialCounts(
+                        displayHandle = o.optString("handle").ifBlank { handle },
+                        followers = o.optInt("followers_count"),
+                        following = o.optInt("following_count"),
+                        onFollowers = {
+                            actions.openDest(Dest.People("Followers", handle, "followers",
+                                SocialPerson.list(o.optJSONArray("followers_items"))))
+                        },
+                        onFollowing = {
+                            actions.openDest(Dest.People("Following", handle, "following",
+                                SocialPerson.list(o.optJSONArray("following_items"))))
+                        },
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -2732,7 +2920,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             }
             item {
                 Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp).aspectRatio(1f)
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp).aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(8.dp)).background(Card),
                 ) {
                     AsyncImage(track.art(720), track.title, Modifier.fillMaxSize(),

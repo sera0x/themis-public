@@ -222,6 +222,26 @@ class ProofTest {
         println("PROOF_SOCIAL_REVEALED profile_notes_tray=$profileTray")
         shot("03g-you-no-notes")
         assertTrue("notes tray on profile (inbox only, profile is Now Playing only)", !profileTray)
+        // Followers/Following counts are tappable; Following is the
+        // merged users+artists list. Screenshot both lists.
+        assertTrue("following count missing on You profile",
+            waitTag("profile_following_count", 30_000))
+        dismissYtPrompt(); compose.onNodeWithTag("profile_following_count").performClick()
+        assertTrue("following list never appeared", waitTag("people_list", 30_000))
+        Thread.sleep(5000); dismissYtPrompt(); shot("03h-following-list")
+        val followingRows = compose.onAllNodes(
+            SemanticsMatcher("person row") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)
+                    ?.startsWith("person_") == true
+            }).fetchSemanticsNodes().size
+        println("PROOF_FOLLOWING_LIST rows=$followingRows")
+        device.pressBack(); Thread.sleep(2000)
+        assertTrue("back from following list did not return to You profile",
+            waitTag("profile_followers_count", 30_000))
+        dismissYtPrompt(); compose.onNodeWithTag("profile_followers_count").performClick()
+        assertTrue("followers list never appeared", waitTag("people_list", 30_000))
+        Thread.sleep(5000); dismissYtPrompt(); shot("03i-followers-list")
+        device.pressBack(); Thread.sleep(2000)
         dismissYtPrompt(); compose.onNodeWithTag("tab_home").performClick()
         Thread.sleep(2000)
 

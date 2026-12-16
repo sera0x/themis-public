@@ -113,12 +113,44 @@ fun JSONArray?.playlists(): List<PlaylistSummary> {
     return out
 }
 
-/** /social/me. social_revealed is the server truth (follow or any
- *  interaction with another user); until it ships, following someone
- *  is the fallback signal. Hidden until revealed. */
+/** /social/me. social_revealed is the server truth: inbox hidden
+ *  until the user follows someone new OR receives a first incoming
+ *  message. Sending/co-sign/rec never reveal. Following someone is
+ *  the fallback signal for older servers. */
+/** One row of a followers/following list. Artists are merged into
+ *  Following server-side: type "artist" rows carry the artist name
+ *  (in name/display_name, handle may be absent) and open the artist
+ *  screen; type "user" rows open that user's profile. */
+data class SocialPerson(
+    val type: String, val handle: String, val name: String, val picture: String?,
+) {
+    val isArtist: Boolean get() = type == "artist"
+    companion object {
+        fun from(o: JSONObject): SocialPerson {
+            val name = o.optString("display_name").ifBlank { o.optString("name") }
+            return SocialPerson(
+                type = o.optString("type").ifBlank { "user" },
+                handle = o.optString("handle").ifBlank { name },
+                name = name.ifBlank { o.optString("handle") },
+                picture = Api.mediaUrl(
+                    o.optString("picture").ifBlank { o.optString("image") }.ifBlank { null }),
+            )
+        }
+        fun list(arr: JSONArray?): List<SocialPerson> {
+            if (arr == null) return emptyList()
+            val out = ArrayList<SocialPerson>(arr.length())
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += from(it) }
+            return out.filter { it.handle.isNotBlank() || it.name.isNotBlank() }
+                .distinctBy { it.type + ":" + it.handle.lowercase() }
+        }
+    }
+}
+
 data class SocialMe(
     val handle: String, val displayName: String, val picture: String?,
     val followersCount: Int, val followingCount: Int, val revealed: Boolean,
+    val followersItems: List<SocialPerson> = emptyList(),
+    val followingItems: List<SocialPerson> = emptyList(),
 ) {
     companion object {
         fun from(o: JSONObject): SocialMe {
@@ -131,6 +163,10 @@ data class SocialMe(
                 followingCount = following,
                 revealed = if (o.has("social_revealed") && !o.isNull("social_revealed"))
                     o.optBoolean("social_revealed") else following > 0,
+                followersItems = SocialPerson.list(o.optJSONArray("followers_items")),
+                // following_count includes followed artists; the items
+                // list is the merged users+artists truth.
+                followingItems = SocialPerson.list(o.optJSONArray("following_items")),
             )
         }
     }
@@ -170,6 +206,48 @@ data class ChatMessage(val from: String, val text: String, val ts: String) {
  *  process death and reboot. This is THE client: API calls and
  *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
  *  cookie reaches /audio. */
+
+/** GET /social/unread {unread, by_sender, latest}. Parsed defensively:
+ *  by_sender may be a {handle: count} object or [{handle,count}] list,
+ *  latest an object {from,text,ts}, a bare string, or null. */
+data class UnreadInfo(
+    val unread: Int,
+    val bySender: Map<String, Int>,
+    val latestFrom: String?,
+    val latestText: String?,
+) {
+    companion object {
+        fun from(o: JSONObject): UnreadInfo {
+            val by = linkedMapOf<String, Int>()
+            o.optJSONObject("by_sender")?.let { m ->
+                val keys = m.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = m.optInt(k)
+                    if (k.isNotBlank() && v > 0) by[k] = v
+                }
+            }
+            o.optJSONArray("by_sender")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    val k = e.optString("handle").ifBlank { e.optString("from") }
+                    val v = e.optInt("count").takeIf { it > 0 } ?: e.optInt("unread")
+                    if (k.isNotBlank() && v > 0) by[k] = v
+                }
+            }
+            val latest = o.optJSONObject("latest")
+            return UnreadInfo(
+                unread = o.optInt("unread").coerceAtLeast(0),
+                bySender = by,
+                latestFrom = latest?.optString("from")?.ifBlank { null }
+                    ?: latest?.optString("handle")?.ifBlank { null },
+                latestText = latest?.optString("text")?.ifBlank { null }
+                    ?: o.optString("latest").ifBlank { null },
+            )
+        }
+    }
+}
+
 class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     private val cookies = mutableListOf<Cookie>()
 
@@ -277,10 +355,11 @@ object Api {
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+        prefetchMediaToken()
     }
 
     fun hasSession() = jar.sessionToken() != null
-    fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false }
+    fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null; prefetchMediaToken() }
     fun clearSession() { jar.clear() }
     fun onUnauthorized() { sessionExpired.value = true }
 
@@ -305,8 +384,46 @@ object Api {
         return sb.toString()
     }
 
-    fun motionArtUrl(track: Track): String =
-        "$BASE/motion-art.mp4?artist=${enc(track.artist)}&album=${enc(track.album ?: "")}&title=${enc(track.title)}"
+    // Scoped 15-min media token (GET /audio/token), prefetched so the
+    // synchronous motionArtUrl can append it: VideoView sends no cookies,
+    // which was the Android animated-art 401. Falls back to the session
+    // token (server transition) until the first prefetch lands.
+    @Volatile private var mediaToken: String? = null
+    @Volatile private var mediaTokenExp: Long = 0
+
+    fun prefetchMediaToken() {
+        if (!::client.isInitialized || jar.sessionToken() == null) return
+        if (mediaToken != null && System.currentTimeMillis() < mediaTokenExp - 60_000) return
+        Thread {
+            runCatching {
+                val req = Request.Builder().url("$BASE/audio/token").build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val o = JSONObject(resp.body?.string() ?: "{}")
+                        val tok = o.optString("token")
+                        if (tok.isNotBlank()) {
+                            mediaToken = tok
+                            mediaTokenExp = System.currentTimeMillis() +
+                                o.optLong("expires_in", 900) * 1000
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** Tall (3:4) animated art like iOS full-screen, token in query.
+     *  Static cover stays underneath; VideoView error -> still. */
+    fun motionArtUrl(track: Track): String {
+        prefetchMediaToken()
+        val t = mediaToken?.takeIf { System.currentTimeMillis() < mediaTokenExp }
+            ?: jar.sessionToken()
+        val sb = StringBuilder(
+            "$BASE/motion-art.mp4?variant=tall&artist=${enc(track.artist)}" +
+                "&album=${enc(track.album ?: "")}&title=${enc(track.title)}")
+        if (t != null) sb.append("&t=").append(enc(t))
+        return sb.toString()
+    }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -502,8 +619,19 @@ object Api {
         return out
     }
 
-    suspend fun sendChat(text: String): JSONObject =
-        post("chat/messages", JSONObject().put("text", text.trim().take(500)))
+    /** Directed when [toHandle] set: reveals recipient's inbox only,
+     *  never the sender's. */
+    suspend fun sendChat(text: String, toHandle: String? = null): JSONObject =
+        post("chat/messages", JSONObject().apply {
+            put("text", text.trim().take(500))
+            if (!toHandle.isNullOrBlank()) put("to", toHandle)
+        })
+
+    /** Unread inbox count for the tab badge + local notification. */
+    suspend fun unread(): UnreadInfo = UnreadInfo.from(get("social/unread"))
+
+    /** Opening the inbox marks everything read server-side. */
+    suspend fun markRead(): JSONObject = post("social/read")
 
     fun logProof(msg: String) { Log.i("THEMIS_PROOF", msg) }
 }
