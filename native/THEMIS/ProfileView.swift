@@ -86,8 +86,8 @@ struct ProfileView: View {
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {
-                        VStack(alignment:.leading){ Text("\(social?.followersCount ?? 0)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
-                        VStack(alignment:.leading){ Text("\(social?.followingCount ?? 0)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text(social.map { "\($0.followersCount)" } ?? "—").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        VStack(alignment:.leading){ Text(social.map { "\($0.followingCount)" } ?? "—").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
                         VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Artists").font(.system(size:12)).foregroundStyle(Theme.dim) }
                     }.padding(.horizontal,16)
                     VStack(alignment: .leading, spacing: 10) {
@@ -296,10 +296,11 @@ struct ProfileView: View {
         async let w = API.shared.wrapped(days: 1)
         async let h = API.shared.history()
         async let l = API.shared.library()
+        async let s = API.shared.socialMe()
         wrapped = try? await w
         history = (try? await h) ?? []
         follows = (try? await l)?.follows ?? []
-        social = try? await API.shared.socialMe()
+        social = try? await s
         notes = (try? await API.shared.friendNotes()) ?? []
         loading = false
     }

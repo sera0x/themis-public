@@ -3,23 +3,44 @@ import SwiftUI
 // Executor B: co-sign, recs inbox, followed-by. Share cards + taste match
 // already live in ShareExport.swift / Social.swift; this adds the rest.
 
+/// Display names must never show an email: anything from the first "@"
+/// onward is dropped (handles/display names only).
+private func displayNameOnly(_ name: String) -> String {
+    name.firstIndex(of: "@").map { String(name[..<$0]) } ?? name
+}
+
 struct CoSignItem: Decodable, Identifiable {
     let id: String
     let fromName: String
+    let fromHandle: String?
+    let toHandle: String?
     let track: Track
     let reason: String
     let mine: Bool?
-    enum CodingKeys: String, CodingKey { case id, track, reason, mine; case fromName = "from_name" }
+    enum CodingKeys: String, CodingKey {
+        case id, track, reason, mine
+        case fromName = "from_name"
+        case fromHandle = "from_handle"
+        case toHandle = "to_handle"
+    }
 }
 
 struct RecItem: Decodable, Identifiable {
     let id: String
     let fromName: String
     let toName: String
+    let fromHandle: String?
+    let toHandle: String?
     let track: Track
     let note: String
     let state: String
-    enum CodingKeys: String, CodingKey { case id, track, note, state; case fromName = "from_name"; case toName = "to_name" }
+    enum CodingKeys: String, CodingKey {
+        case id, track, note, state
+        case fromName = "from_name"
+        case toName = "to_name"
+        case fromHandle = "from_handle"
+        case toHandle = "to_handle"
+    }
 }
 
 struct PersonHit: Decodable, Identifiable {
@@ -67,8 +88,8 @@ struct SendRecSheet: View {
                 ForEach(hits) { hit in
                     Button { picked = hit } label: {
                         HStack {
-                            Text(hit.name).foregroundStyle(Theme.text)
-                            Text("@\(hit.username)").foregroundStyle(Theme.dim)
+                            Text(displayNameOnly(hit.name)).foregroundStyle(Theme.text)
+                            Text("@\(displayNameOnly(hit.username))").foregroundStyle(Theme.dim)
                             Spacer()
                             if picked?.id == hit.id { WebIcon(name: .checkmark, size: 16).foregroundStyle(Theme.text) }
                         }.padding(.vertical, 6)
@@ -83,7 +104,7 @@ struct SendRecSheet: View {
                     Task {
                         do {
                             try await API.shared.sendRec(to: picked.username, track: track, note: note)
-                            ToastCenter.shared.show("Sent to \(picked.name)")
+                            ToastCenter.shared.show("Sent to \(displayNameOnly(picked.name))")
                             dismiss()
                         } catch { self.error = error.localizedDescription }
                         busy = false
@@ -120,7 +141,7 @@ struct RecsView: View {
                 if !cosigns.isEmpty {
                     title("Co-signed")
                     ForEach(cosigns) { item in
-                        row(track: item.track, head: "\(item.fromName) · \(item.reason)", sub: nil) {
+                        row(track: item.track, head: "\(displayNameOnly(item.fromName)) · \(item.reason)", sub: nil) {
                             Player.shared.playSingle(item.track)
                         }
                     }
@@ -147,7 +168,7 @@ struct RecsView: View {
             title(t)
             ForEach(items) { item in
                 row(track: item.track,
-                    head: inboxMode ? item.fromName : "To \(item.toName) · \(item.state)",
+                    head: inboxMode ? displayNameOnly(item.fromName) : "To \(displayNameOnly(item.toName)) · \(item.state)",
                     sub: item.note.isEmpty ? nil : item.note) {
                     Player.shared.playSingle(item.track)
                     if inboxMode { Task { await API.shared.recState(id: item.id, state: "played") } }

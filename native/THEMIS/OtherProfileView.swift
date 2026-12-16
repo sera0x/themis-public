@@ -45,11 +45,20 @@ struct OtherProfileView: View {
                         Text("TOP ARTISTS").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
                         Text(p.artists.joined(separator: " · ")).foregroundStyle(Theme.text)
                     }
-                    let theirs = activity.filter { $0.listener == p.displayName }
+                    let byHandle = activity.filter { $0.handle == p.handle }
+                    let theirs = byHandle.isEmpty ? activity.filter { $0.listener == p.displayName } : byHandle
                     if !theirs.isEmpty {
                         Text("FRIEND ACTIVITY").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
                         ForEach(theirs, id: \.ts) { a in
-                            Text("\(a.title) — \(a.artist)").foregroundStyle(Theme.text)
+                            if let track = a.track {
+                                Button { Player.shared.playSingle(track) } label: {
+                                    Text("\(a.title) — \(a.artist)").foregroundStyle(Theme.text)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(PlainHit())
+                            } else {
+                                Text("\(a.title) — \(a.artist)").foregroundStyle(Theme.text)
+                            }
                         }
                     }
                 } else {

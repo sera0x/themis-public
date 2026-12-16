@@ -359,7 +359,11 @@ struct FriendActivity: Codable {
     let title: String
     let artist: String
     let listener: String
+    /// Handle of the listener (never an email); nil on older payloads.
+    let handle: String?
     let ts: String?
+    /// Embedded track so the row is tappable/playable; nil on older payloads.
+    let track: Track?
 }
 
 struct FollowSummary: Codable, Hashable {

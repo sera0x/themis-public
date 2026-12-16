@@ -77,10 +77,12 @@ struct SongPageView: View {
                     if !activity.isEmpty {
                         section("Friend activity")
                         ForEach(Array(activity.prefix(8).enumerated()), id: \.offset) { _, item in
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("\(item.listener) played \(item.title)")
-                                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                                Text(item.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                            if let track = item.track {
+                                Button { player.playSingle(track) } label: {
+                                    activityRow(item)
+                                }.buttonStyle(PlainHit())
+                            } else {
+                                activityRow(item)
                             }
                         }
                     }
@@ -100,6 +102,16 @@ struct SongPageView: View {
         }
         .preferredColorScheme(.dark)
         .task { await load() }
+    }
+
+    private func activityRow(_ item: FriendActivity) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("\(item.listener) played \(item.title)")
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(item.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func section(_ title: String) -> some View {
