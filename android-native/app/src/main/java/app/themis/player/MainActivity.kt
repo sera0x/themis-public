@@ -926,7 +926,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: ()
                 tab == "search" -> SearchScreen(actions)
                 tab == "library" -> LibraryScreen(actions)
                 tab == "inbox" && socialRevealed -> InboxScreen(social, actions)
-                else -> YouScreen(me, actions, social, socialRevealed, onSignOut)
+                else -> YouScreen(me, actions, social, socialRevealed, player, onSignOut)
             }
         }
     }
@@ -2193,7 +2193,8 @@ fun InboxScreen(social: SocialMe?, actions: Actions) {
 
 @Composable
 fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
-              socialRevealed: Boolean = false, onSignOut: () -> Unit) {
+              socialRevealed: Boolean = false, player: PlayerUi? = null,
+              onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var displayName by remember { mutableStateOf(me.optString("display_name")) }
@@ -2202,18 +2203,6 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
     var history by remember { mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
-    var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
-    var notesLoading by remember { mutableStateOf(false) }
-    fun loadNotes() {
-        if (!socialRevealed) return
-        notesLoading = notes.isEmpty()
-        scope.launch {
-            runCatching { Api.friendNotes() }.onSuccess { notes = it }
-            notesLoading = false
-        }
-    }
-    LaunchedEffect(socialRevealed) { loadNotes() }
-
     LaunchedEffect(Unit) {
         runCatching {
             val days = Api.get("history").optJSONArray("days")
@@ -2257,6 +2246,26 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle("You") }
+        // Profile bubble is Now Playing only, live with the song.
+        // Notes live in the inbox, never here.
+        val np = player?.current
+        if (player?.playing == true && np != null) {
+            item {
+                Column(
+                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(Card)
+                        .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("profile_now_playing"),
+                ) {
+                    Text("NOW PLAYING", color = Dim, fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text(np.title, color = Color.White, fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(np.artist, color = Dim, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -2283,8 +2292,6 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         .testTag("profile_social_counts"),
                 )
             }
-            item { SectionHeader("Notes") }
-            item { NotesTray(notes, notesLoading, social) { loadNotes() } }
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),

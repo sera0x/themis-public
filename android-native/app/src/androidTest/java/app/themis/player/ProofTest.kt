@@ -198,7 +198,7 @@ class ProofTest {
             .fetchSemanticsNodes().isEmpty()
         println("PROOF_SOCIAL_HIDDEN profile_tray_absent=$trayHidden")
         shot("03a2-social-hidden-you")
-        assertTrue("notes tray shown on profile while social hidden", trayHidden)
+        assertTrue("notes tray shown on profile (inbox only)", trayHidden)
 
         // After: normal launch. themis-test follows someone, so
         // social/me reveals Inbox between Library and You.
@@ -219,8 +219,8 @@ class ProofTest {
         val profileTray = compose.onAllNodesWithTag("notes_tray")
             .fetchSemanticsNodes().isNotEmpty()
         println("PROOF_SOCIAL_REVEALED profile_notes_tray=$profileTray")
-        shot("03g-you-notes")
-        assertTrue("notes tray missing on profile", profileTray)
+        shot("03g-you-no-notes")
+        assertTrue("notes tray on profile (inbox only, profile is Now Playing only)", !profileTray)
         dismissYtPrompt(); compose.onNodeWithTag("tab_home").performClick()
         Thread.sleep(2000)
 
