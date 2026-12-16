@@ -2125,48 +2125,49 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                     }
                 }
-                // Right rail
+                // Right rail: bottom-anchored thumb zone (IG position),
+                // More just above the progress/friends row, same 118dp/pt as iOS.
                 Column(
-                    Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
-                        .offset(y = (-64).dp),
+                    Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 118.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.PlayArrow, "Play",
-                            active = true, size = 44, iconSize = 24,
+                            active = true, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_play")) {
                             actions.playQueue(pages, page)
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text("Play", color = Color.White, fontSize = 10.sp,
+                        Text("Play", color = Color.White, fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(
                             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            "Like", active = liked, size = 44, iconSize = 23,
+                            "Like", active = liked, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_like")) {
                             actions.toggleLike(t)
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text("Like", color = Color.White, fontSize = 10.sp,
+                        Text("Like", color = Color.White, fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
-                            size = 44, iconSize = 23) {
+                            size = 44, iconSize = 22) {
                             shareText(ctx, "${t.title} — ${t.artist}\n${ShareLinks.track(t)}")
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text("Share", color = Color.White, fontSize = 10.sp,
+                        Text("Share", color = Color.White, fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Box {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             SolidCircleButton(Icons.Filled.MoreHoriz, "More",
-                                size = 44, iconSize = 24) { menu = true }
+                                size = 44, iconSize = 22) { menu = true }
                             Spacer(Modifier.height(3.dp))
-                            Text("More", color = Color.White, fontSize = 10.sp,
+                            Text("More", color = Color.White, fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
@@ -2195,7 +2196,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 }
                 // Bottom block above the floating dock
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(horizontal = 20.dp).padding(bottom = 88.dp)) {
+                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 88.dp)) {
                     // Friend bubbles on this song
                     matching.take(2).forEach { n ->
                         Row(Modifier.padding(bottom = 10.dp),
