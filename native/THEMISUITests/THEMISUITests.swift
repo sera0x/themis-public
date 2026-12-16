@@ -62,11 +62,11 @@ final class THEMISUITests: XCTestCase {
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11a-profile-social-hidden")
         XCTAssertFalse(app.buttons["Inbox"].exists,"Inbox tab must be hidden before follow/interact")
-        XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile notes tray must be hidden before reveal")
+        XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must never show notes (inbox only)")
         XCTAssertFalse(app.buttons["Messages"].exists,"Profile Messages icon is gone (moved to pill)")
         // SOCIAL GATE, AFTER: normal launch. The test account already
-        // follows someone, so the real server flag reveals: notes tray
-        // on the profile (yours first) + Inbox tab in the pill.
+        // follows someone, so the real server flag reveals the Inbox
+        // tab in the pill. Profile shows ONLY Now Playing, no notes.
         app.terminate()
         app.launchArguments = []
         app.launch(); dismissAlerts()
@@ -74,7 +74,7 @@ final class THEMISUITests: XCTestCase {
         tapTab("You"); sleep(3); shot("11-profile")
         XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
         XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
-        XCTAssertTrue(waitText("Your note",15),"Profile notes tray must show yours first once revealed")
+        XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
         XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")

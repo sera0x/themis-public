@@ -12,7 +12,6 @@ struct ProfileView: View {
     @State private var social: SocialProfile?
     @State private var gate = SocialGate.shared
     @State private var nav = Navigation.shared
-    @State private var notes: [FriendNote] = []
     @State private var showRecap = false
     @State private var loading = true
     @State private var avatarItem: PhotosPickerItem?
@@ -93,9 +92,6 @@ struct ProfileView: View {
                         VStack(alignment:.leading){ Text(social.map { "\($0.followingCount)" } ?? "—").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
                         VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Artists").font(.system(size:12)).foregroundStyle(Theme.dim) }
                     }.padding(.horizontal,16)
-                    if gate.revealed {
-                        notesTray
-                    }
                     HStack(spacing: 10) {
                         NavigationLink { RecsView() } label: {
                             Text("Recs").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
@@ -255,12 +251,7 @@ struct ProfileView: View {
         }
         .task { await load() }
         .onAppear {
-            Task {
-                await gate.refresh()
-                if gate.revealed {
-                    notes = (try? await API.shared.friendNotes()) ?? notes
-                }
-            }
+            Task { await gate.refresh() }
         }
         .sheet(isPresented: $showRecap) {
             RecapView(wrapped: wrapped)
@@ -286,46 +277,9 @@ struct ProfileView: View {
         follows = (try? await l)?.follows ?? []
         social = try? await s
         gate.apply(social)
-        if gate.revealed {
-            notes = (try? await API.shared.friendNotes()) ?? []
-        }
         loading = false
     }
 
-    /// Inbox notes on the profile, yours first then friends'. Only
-    /// rendered once social is revealed. Tapping yours opens the inbox
-    /// (composer lives there); tapping a friend opens their profile.
-    /// The Now Playing bubble above is separate and never a note.
-    private var notesTray: some View {
-        let mine = notes.first { $0.isSelf == true }
-        let others = notes.filter { $0.isSelf != true }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 6) {
-                Button {
-                    nav.tab = .inbox
-                } label: {
-                    AvatarBubble(
-                        bubble: mine?.bubbleText ?? "Share a song…",
-                        bubbleSub: mine?.bubbleSub ?? "",
-                        name: "Your note",
-                        picture: session.me?.picture ?? social?.picture ?? "",
-                        dimBubble: mine == nil)
-                }
-                .buttonStyle(PlainHit())
-                ForEach(others) { n in
-                    NavigationLink { OtherProfileView(handle: n.handle) } label: {
-                        AvatarBubble(
-                            bubble: n.bubbleText ?? n.displayName,
-                            bubbleSub: n.bubbleSub,
-                            name: n.displayName,
-                            picture: n.picture)
-                    }
-                    .buttonStyle(PlainHit())
-                }
-            }
-            .padding(.horizontal, 12)
-        }
-    }
 }
 
 /// A small badge chip for a Replay milestone.
