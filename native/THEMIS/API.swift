@@ -666,6 +666,25 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
+    /// GET /trending?limit=20: the chart behind the Home "Trending
+    /// now" row and the Discover badge. Rank order is the server's;
+    /// items without a video id can never play, so they never show.
+    func trending(limit: Int = 20) async throws -> [TrendingItem] {
+        let payload: TrendingPayload = try await get("trending", query: [
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        var seen = Set<String>()
+        var chart = payload.items.filter {
+            $0.isPlayable
+                && seen.insert(TrendingStore.normalizedId($0.videoId) ?? $0.videoId).inserted
+        }
+        chart.sort { $0.rank < $1.rank }
+        for index in chart.indices where chart[index].rank <= 0 {
+            chart[index].rank = index + 1
+        }
+        return chart
+    }
+
     func suggest(_ query: String) async throws -> SuggestPayload {
         try await get("suggest", query: [URLQueryItem(name: "q", value: query)])
     }

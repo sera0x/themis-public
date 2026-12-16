@@ -5,6 +5,8 @@ struct HomeView: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var shelves: [Shelf] = []
+    /// The shared trending chart (Home row + Discover badge).
+    @State private var trending = TrendingStore.shared
     /// Day 0: (shelfId:trackId) pairs already logged for this load.
     /// onAppear fires again on every re-render, so without this the
     /// same card would log an impression per scroll.
@@ -97,6 +99,9 @@ struct HomeView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         heroSection
+                        if !trending.items.isEmpty {
+                            trendingSection
+                        }
                         ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                             if let first = section.first {
                                 if first.kind == "artist_row" {
@@ -128,7 +133,10 @@ struct HomeView: View {
             }
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await load() }
+            .refreshable {
+                await load()
+                await trending.refresh(force: true)
+            }
             // Endless Home: when the user scrolls to the bottom, fetch
             // the next few "More from <artist>" shelves instead of
             // ending the page (see homeEndlessTrigger below).
@@ -146,6 +154,9 @@ struct HomeView: View {
             }
         }
         .task { if shelves.isEmpty || shelvesStale { await load() } }
+        // Trending loads beside the shelves, never in front of them:
+        // a slow or missing chart must not delay Home.
+        .task { await trending.refresh() }
     }
 
     private var skeleton: some View {
@@ -263,6 +274,27 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
             }
         }
+    }
+
+    /// Trending now: the chart row under the hero. Square covers,
+    /// rank badge, delta arrow when the server sent one; tapping a
+    /// card plays that song, same as every other Home track card.
+    /// Hidden entirely until a chart loads (see body).
+    private var trendingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Trending now", subtitle: "Last 24 hours")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 13) {
+                    ForEach(trending.items) { item in
+                        TrendingCard(item: item, width: cardWidth) {
+                            player.playSingle(item.track)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .accessibilityIdentifier("home-trending-row")
     }
 
     /// A row of big cards: This Is / Radio / Daily Mix / Top Mix / Album.
