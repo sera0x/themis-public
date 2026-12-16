@@ -353,7 +353,7 @@ class ProofTest {
                 Intent(ctx3, MainActivity::class.java)
                     .putExtra("chat_proof_demo", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Thread.sleep(3500); dismissYtPrompt()
+            Thread.sleep(3500); dismissYtPrompt(); clickTag("tab_inbox"); Thread.sleep(2000)
             val rowsShown = waitTag("conversation_themisdemo1", 30_000)
             println("PROOF_CHAT_DEMO inbox_rows=$rowsShown")
             Thread.sleep(1500); shot("03f2-inbox-demo")
