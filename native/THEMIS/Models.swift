@@ -83,8 +83,15 @@ struct Track: Identifiable, Codable, Hashable {
 
     func artURL(size: Int) -> URL? {
         // Original album art (YTM/Apple square CDN) beats any video frame.
+        // But the server payload's thumbnail/thumbnail_hd are themselves
+        // /artwork URLs (480/1280): returning thumbnailHD here made every
+        // Home card download the 1280 sleeve (up to ~580KB each), which
+        // timed out in bulk on mobile data and left blank covers. Only
+        // prefer a genuinely external square CDN; otherwise build the
+        // /artwork URL at the size the view actually asked for.
         for t in [thumbnailHD, thumbnail] {
-            if let t, !t.contains("i.ytimg.com"), let u = URL(string: t) { return u }
+            if let t, !t.contains("i.ytimg.com"), !t.contains("/artwork?"),
+               let u = URL(string: t) { return u }
         }
         guard let videoId, !videoId.isEmpty else {
             return thumbnailHD.flatMap(URL.init(string:)) ?? thumbnail.flatMap(URL.init(string:))
@@ -94,11 +101,14 @@ struct Track: Identifiable, Codable, Hashable {
 
     /// Covers to try when the server's /artwork has none for this video.
     var artFallbacks: [URL?] {
-        var list: [URL?] = [thumbnailHD.flatMap(URL.init(string:)),
-                            thumbnail.flatMap(URL.init(string:))]
+        // Fast CDN frame first; the 1280 server sleeve is last resort,
+        // not the first fallback a struggling connection must pull.
+        var list: [URL?] = []
         if let videoId, !videoId.isEmpty {
             list.append(URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"))
         }
+        list.append(thumbnail.flatMap(URL.init(string:)))
+        list.append(thumbnailHD.flatMap(URL.init(string:)))
         return list
     }
 

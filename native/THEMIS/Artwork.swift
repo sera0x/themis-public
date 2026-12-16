@@ -119,8 +119,29 @@ final class ImageStore: @unchecked Sendable {
         return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
     }
 
+    // In-flight coalescing: the same cover appears in several shelves
+    // at once; without this each copy downloads separately and the
+    // bulk request storm is what left cards blank.
+    private var inflight: [URL: Task<UIImage?, Never>] = [:]
+    private let inflightLock = NSLock()
+
     func image(for url: URL?) async -> UIImage? {
         guard let url else { return nil }
+        if let cached = memory.object(forKey: url as NSURL) { return cached }
+        inflightLock.lock()
+        if let existing = inflight[url] {
+            inflightLock.unlock()
+            return await existing.value
+        }
+        let task = Task { await self.fetchImage(for: url) }
+        inflight[url] = task
+        inflightLock.unlock()
+        let result = await task.value
+        inflightLock.lock(); inflight[url] = nil; inflightLock.unlock()
+        return result
+    }
+
+    private func fetchImage(for url: URL) async -> UIImage? {
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
         if let data = try? Data(contentsOf: file), let raw = UIImage(data: data), !Self.isFlatPlaceholder(raw) {
@@ -138,6 +159,12 @@ final class ImageStore: @unchecked Sendable {
         // with hqdefault before giving up, so the art isn't a grey square.
         var fetchURL = url
         var fetched: (Data, URLResponse)? = try? await session.data(from: fetchURL)
+        if fetched == nil {
+            // One retry: a single dropped request on mobile data used
+            // to leave the card blank for the whole visit.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            fetched = try? await session.data(from: fetchURL)
+        }
         if fetched == nil || !((fetched!.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true) {
             let abs = url.absoluteString
             if abs.contains("/maxresdefault.jpg"),
