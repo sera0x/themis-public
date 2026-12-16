@@ -12,7 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -56,6 +57,28 @@ class ProofTest {
         return false
     }
 
+
+    /** BasicTextField in a scrolling column: scroll into view, focus,
+     *  then SetText semantics (performTextInput clicks first and fails
+     *  with "Failed to perform text input" when the field is below the
+     *  fold / keyboard-covered on the emulator). */
+    private fun typeInto(tag: String, text: String) {
+        assertTrue("field $tag missing", waitTag(tag, 30_000))
+        val node = compose.onNodeWithTag(tag)
+        runCatching { node.performScrollTo() }
+        Thread.sleep(500)
+        runCatching { node.performClick() }
+        node.performTextReplacement(text)
+        Thread.sleep(500)
+    }
+
+    private fun clickText(text: String) {
+        val node = compose.onNodeWithText(text)
+        runCatching { node.performScrollTo() }
+        Thread.sleep(500)
+        node.performClick()
+    }
+
     private fun trackMatcher() = SemanticsMatcher("track row") { node ->
         node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("track_") == true
     }
@@ -90,11 +113,11 @@ class ProofTest {
         if (!waitTag("home_title", 5_000)) {
             // Login screen: use the username/password form (test account).
             assertTrue("test credentials missing", user.isNotBlank() && pass.isNotBlank())
-            compose.onNodeWithText("Use username & password").performClick()
-            compose.onNodeWithTag("login_username").performTextInput(user)
-            compose.onNodeWithTag("login_password").performTextInput(pass)
+            clickText("Use username & password")
+            typeInto("login_username", user)
+            typeInto("login_password", pass)
             shot("02-login-filled")
-            compose.onNodeWithTag("login_submit").performClick()
+            runCatching { compose.onNodeWithTag("login_submit").performScrollTo() }; Thread.sleep(500); compose.onNodeWithTag("login_submit").performClick(); Thread.sleep(3000); shot("02b-login-submitted")
             val end = System.currentTimeMillis() + 240_000
             var home = false
             while (System.currentTimeMillis() < end && !home) {
@@ -105,7 +128,7 @@ class ProofTest {
                         androidx.compose.ui.test.hasText("Skip for now")
                     ).fetchSemanticsNodes()
                     if (skip.isNotEmpty()) {
-                        compose.onNodeWithText("Skip for now").performClick()
+                        clickText("Skip for now")
                     }
                     Thread.sleep(1000)
                 }
@@ -114,11 +137,16 @@ class ProofTest {
         }
         Thread.sleep(4000)
         shot("03-home")
+        compose.onNodeWithTag("tab_discover").performClick()
+        Thread.sleep(6000)
+        shot("03b-discover")
+        compose.onNodeWithTag("tab_home").performClick()
+        Thread.sleep(2000)
 
         // Search a real artist and play the first result.
         compose.onNodeWithTag("tab_search").performClick()
         assertTrue("search field missing", waitTag("search_field", 60_000))
-        compose.onNodeWithTag("search_field").performTextInput("tems")
+        typeInto("search_field", "tems")
         compose.onNodeWithTag("search_go").performClick()
         assertTrue("no search results", waitTracks(240_000))
         Thread.sleep(2000)
