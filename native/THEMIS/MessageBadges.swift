@@ -86,6 +86,19 @@ final class MessageBadges {
 
     private(set) var unread = 0
     private(set) var bySender: [String: Int] = [:]
+    /// Per-sender unread captured BEFORE markRead cleared it, so the
+    /// inbox rows can show their white badges for this visit while
+    /// the pill/app badges already cleared. Cleared on leaving the
+    /// inbox tab; in-memory only, never a stale next-launch badge.
+    private(set) var capturedBySender: [String: Int] = [:]
+
+    func captureBySender(_ dict: [String: Int]) {
+        for (sender, count) in dict where count > 0 {
+            capturedBySender[sender] = max(capturedBySender[sender] ?? 0, count)
+        }
+    }
+
+    func clearCapturedBySender() { capturedBySender = [:] }
     private(set) var latest: UnreadState.Latest?
 
     /// Bubble text: the count, capped at 99+.
@@ -155,6 +168,7 @@ final class MessageBadges {
     func markRead() async {
         if forcedUnread != nil { forcedCleared = true }
         let hadUnread = unread > 0
+        captureBySender(bySender)
         unread = 0
         bySender = [:]
         syncAppIconBadge()

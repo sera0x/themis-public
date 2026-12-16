@@ -1,27 +1,304 @@
 import SwiftUI
 
+/// One chat message. The wire shape is from/text/ts today; the server
+/// lane may add directed (to/to_handle), reply (reply_to/reply_text/
+/// reply_from) and song (title/artist/video_id/thumbnail, flat or
+/// nested under song/track) fields, plus sender display_name/picture.
+/// Everything beyond from/text/ts decodes defensively as optional, so
+/// a richer payload never sinks the whole inbox.
 struct ChatMessage: Codable, Identifiable {
-    var id: String { ts + from + text }
+    var id: String { ts + "|" + from + "|" + (to ?? "") + "|" + text }
     let from: String
     let text: String
     let ts: String
+    let to: String?
+    let displayName: String?
+    let picture: String?
+    let replyTo: String?
+    let replyText: String?
+    let replyFrom: String?
+    let songTitle: String?
+    let songArtist: String?
+    let songVideoId: String?
+    let songThumbnail: String?
+    /// Server-sent own-flag (is_mine/mine/own/from_me) when present.
+    let mineFlag: Bool?
+
+    init(from: String, text: String, ts: String, to: String? = nil,
+         displayName: String? = nil, picture: String? = nil,
+         replyTo: String? = nil, replyText: String? = nil,
+         replyFrom: String? = nil, songTitle: String? = nil,
+         songArtist: String? = nil, songVideoId: String? = nil,
+         songThumbnail: String? = nil, mineFlag: Bool? = nil) {
+        self.from = from; self.text = text; self.ts = ts; self.to = to
+        self.displayName = displayName; self.picture = picture
+        self.replyTo = replyTo; self.replyText = replyText
+        self.replyFrom = replyFrom; self.songTitle = songTitle
+        self.songArtist = songArtist; self.songVideoId = songVideoId
+        self.songThumbnail = songThumbnail; self.mineFlag = mineFlag
+    }
+
+    private struct SongPayload: Decodable {
+        let title: String?; let artist: String?
+        let videoId: String?; let thumbnail: String?
+        enum CodingKeys: String, CodingKey {
+            case title, artist, thumbnail, cover
+            case videoId = "video_id"
+            case thumbnailHD = "thumbnail_hd"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decodeIfPresent(String.self, forKey: .title)
+            artist = try c.decodeIfPresent(String.self, forKey: .artist)
+            videoId = try c.decodeIfPresent(String.self, forKey: .videoId)
+            thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+                ?? c.decodeIfPresent(String.self, forKey: .thumbnailHD)
+                ?? c.decodeIfPresent(String.self, forKey: .cover)
+        }
+    }
+
+    private struct ReplyPayload: Decodable {
+        let ts: String?; let text: String?; let from: String?
+        enum CodingKeys: String, CodingKey { case ts, text, body, from, sender, handle }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ts = try c.decodeIfPresent(String.self, forKey: .ts)
+            text = try c.decodeIfPresent(String.self, forKey: .text)
+                ?? c.decodeIfPresent(String.self, forKey: .body)
+            from = try c.decodeIfPresent(String.self, forKey: .from)
+                ?? c.decodeIfPresent(String.self, forKey: .sender)
+                ?? c.decodeIfPresent(String.self, forKey: .handle)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case from, sender, handle, text, body, ts, to, song, track, picture, avatar
+        case title, artist, thumbnail, cover
+        case createdAt = "created_at"
+        case toHandle = "to_handle"
+        case recipient
+        case displayName = "display_name"
+        case replyTo = "reply_to"
+        case replyText = "reply_text"
+        case replyFrom = "reply_from"
+        case replySender = "reply_sender"
+        case videoId = "video_id"
+        case thumbnailHD = "thumbnail_hd"
+        case isMine = "is_mine"
+        case mine, own
+        case fromMe = "from_me"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+            ?? c.decodeIfPresent(String.self, forKey: .sender)
+            ?? c.decodeIfPresent(String.self, forKey: .handle) ?? ""
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+            ?? c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        // ts arrives as an ISO string today; tolerate epoch numbers too.
+        if let s = (try? c.decodeIfPresent(String.self, forKey: .ts)) ?? nil
+            ?? (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? nil {
+            ts = s
+        } else if let n = (try? c.decodeIfPresent(Double.self, forKey: .ts)) ?? nil {
+            ts = String(Int(n))
+        } else {
+            ts = ""
+        }
+        to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? nil
+            ?? (try? c.decodeIfPresent(String.self, forKey: .toHandle)) ?? nil
+            ?? (try? c.decodeIfPresent(String.self, forKey: .recipient)) ?? nil
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        picture = try c.decodeIfPresent(String.self, forKey: .picture)
+            ?? c.decodeIfPresent(String.self, forKey: .avatar)
+        // reply_to is a ts string, or an embedded {ts,from,text} object.
+        let replyObj = (try? c.decodeIfPresent(ReplyPayload.self, forKey: .replyTo)) ?? nil
+        replyTo = (try? c.decodeIfPresent(String.self, forKey: .replyTo)) ?? replyObj?.ts
+        replyText = try c.decodeIfPresent(String.self, forKey: .replyText) ?? replyObj?.text
+        replyFrom = try c.decodeIfPresent(String.self, forKey: .replyFrom)
+            ?? c.decodeIfPresent(String.self, forKey: .replySender) ?? replyObj?.from
+        let nested = ((try? c.decodeIfPresent(SongPayload.self, forKey: .song)) ?? nil)
+            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .track)) ?? nil)
+        songTitle = nested?.title ?? c.decodeIfPresent(String.self, forKey: .title)
+        songArtist = nested?.artist ?? c.decodeIfPresent(String.self, forKey: .artist)
+        songVideoId = nested?.videoId ?? c.decodeIfPresent(String.self, forKey: .videoId)
+        songThumbnail = nested?.thumbnail
+            ?? c.decodeIfPresent(String.self, forKey: .thumbnail)
+            ?? c.decodeIfPresent(String.self, forKey: .thumbnailHD)
+            ?? c.decodeIfPresent(String.self, forKey: .cover)
+        mineFlag = (try? c.decodeIfPresent(Bool.self, forKey: .isMine)) ?? nil
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .mine)) ?? nil
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .own)) ?? nil
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .fromMe)) ?? nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(from, forKey: .from)
+        try c.encode(text, forKey: .text)
+        try c.encode(ts, forKey: .ts)
+        try c.encodeIfPresent(to, forKey: .to)
+        try c.encodeIfPresent(replyTo, forKey: .replyTo)
+        try c.encodeIfPresent(replyText, forKey: .replyText)
+        try c.encodeIfPresent(replyFrom, forKey: .replyFrom)
+    }
+
+    var date: Date? { ChatTime.parse(ts) }
+    var hasSong: Bool { !(songTitle ?? "").isEmpty || !(songVideoId ?? "").isEmpty }
+    var hasReply: Bool { !(replyText ?? "").isEmpty }
+
+    /// Mine when the server says so, when `from` is one of my
+    /// handles/names, or when a directed message is addressed to
+    /// somebody who is not me (it can only be in my list if I sent it).
+    func isMine(myKeys: Set<String>) -> Bool {
+        if let mineFlag { return mineFlag }
+        if myKeys.contains(from.lowercased()) { return true }
+        if let to, !to.isEmpty, !myKeys.contains(to.lowercased()) { return true }
+        return false
+    }
+
+    /// The other party's handle, or nil for an unattributable legacy
+    /// own message (no `to`): no client could file that under a person.
+    func otherHandle(myKeys: Set<String>) -> String? {
+        if isMine(myKeys: myKeys) {
+            guard let to, !to.isEmpty else { return nil }
+            return to
+        }
+        return from.isEmpty ? nil : from
+    }
+
+    var previewText: String {
+        if !text.isEmpty { return text }
+        if hasSong { return "♪ \(songTitle ?? "Song")" }
+        return ""
+    }
+
+    var songTrack: Track? {
+        guard hasSong else { return nil }
+        return Track(id: songVideoId ?? songTitle ?? "song",
+                     videoId: songVideoId,
+                     title: songTitle ?? "Song",
+                     artist: songArtist ?? "",
+                     thumbnail: songThumbnail)
+    }
 }
 
-/// Inbox. Top is the Instagram-style notes tray: your bubble first
-/// (tap to set your song/line), then mutuals' bubbles over their
-/// avatars. The same tray shows on the profile once social is
-/// revealed; the profile's own bubble stays Now Playing only.
+/// Timestamp parsing/labels for chat. ts may be ISO-8601, a plain
+/// "yyyy-MM-dd HH:mm:ss", or epoch seconds/millis as a string.
+enum ChatTime {
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let iso = ISO8601DateFormatter()
+    private static let plain: [DateFormatter] = [
+        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ssXXXXX", "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm", "yyyy-MM-dd",
+    ].map { format in
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = format
+        return f
+    }
+
+    static func parse(_ ts: String) -> Date? {
+        let s = ts.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return nil }
+        if let n = Double(s), s.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) {
+            return Date(timeIntervalSince1970: n > 1e11 ? n / 1000 : n)
+        }
+        if let d = isoFractional.date(from: s) ?? iso.date(from: s) { return d }
+        for f in plain { if let d = f.date(from: s) { return d } }
+        return nil
+    }
+
+    /// Bubble/inbox clock label, mock style: "4:11".
+    static func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "h:mm"
+        return f.string(from: date)
+    }
+
+    /// Inbox row time: today "4:11", else "Yesterday", else "12 Dec".
+    static func rowLabel(_ date: Date?) -> String {
+        guard let date else { return "" }
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return clock(date) }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = cal.isDate(date, equalTo: Date(), toGranularity: .year)
+            ? "d MMM" : "d MMM yyyy"
+        return f.string(from: date)
+    }
+
+    /// Thread day pill: "Today" / "Yesterday" / "12 Dec 2026".
+    static func dayLabel(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "d MMM yyyy"
+        return f.string(from: date)
+    }
+
+    static func sorted(_ messages: [ChatMessage]) -> [ChatMessage] {
+        messages.sorted {
+            ($0.date ?? .distantPast, $0.ts) < ($1.date ?? .distantPast, $1.ts)
+        }
+    }
+}
+
+/// Display name + picture for a handle, from notes, message payloads
+/// or /social/users/<handle> — whichever answered first.
+struct ChatPerson: Equatable {
+    var name: String = ""
+    var picture: String = ""
+}
+
+/// Circle avatar with letter fallback, shared by rows and thread header.
+struct ChatAvatar: View {
+    let name: String
+    var picture: String = ""
+    var size: CGFloat = 56
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.surfaceHi).frame(width: size, height: size)
+            if !picture.isEmpty, let url = API.mediaURL(picture) {
+                Artwork(url: url).frame(width: size, height: size).clipShape(Circle())
+            } else {
+                Text(String(name.prefix(1)).uppercased())
+                    .font(.system(size: size * 0.4, weight: .bold))
+                    .foregroundStyle(Theme.text)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Inbox: notes tray on top (yours first, then mutuals), then one
+/// conversation row per other handle — avatar, display name, last
+/// preview ("You: …" when mine), time and the white per-sender
+/// unread badge captured before markRead clears it. Tapping a row
+/// opens that thread. Opened from a profile (toHandle) it is the
+/// thread directly, no inbox in between.
 struct ChatView: View {
-    /// Set when opened from another profile's Message button: sends are
-    /// directed to them (revealing their inbox, not the sender's).
     var toHandle: String? = nil
     @State private var messages: [ChatMessage] = []
-    @State private var draft = ""
-    @State private var loading = true
     @State private var notes: [FriendNote] = []
+    @State private var people: [String: ChatPerson] = [:]
     @State private var me: SocialProfile?
+    @State private var loading = true
+    @State private var didLoad = false
+    @State private var openedThreads: Set<String> = []
     @State private var session = Session.shared
     @State private var player = Player.shared
+    @State private var badges = MessageBadges.shared
     @State private var showComposer = false
     @State private var noteDraft = ""
 
@@ -31,14 +308,92 @@ struct ChatView: View {
         session.me?.displayName ?? me?.displayName ?? session.me?.username ?? "You"
     }
     private var myPicture: String { session.me?.picture ?? me?.picture ?? "" }
+    /// Lowercased handles/names that mean "me" in a message's from/to.
+    private var myKeys: Set<String> {
+        var keys: Set<String> = []
+        for value in [me?.handle, session.me?.username,
+                      session.me?.displayName, me?.displayName] {
+            if let value, !value.isEmpty { keys.insert(value.lowercased()) }
+        }
+        return keys
+    }
+
+    private struct Conversation: Identifiable {
+        let handle: String
+        let last: ChatMessage
+        var id: String { handle.lowercased() }
+    }
+
+    private var conversations: [Conversation] {
+        var byHandle: [String: (handle: String, last: ChatMessage)] = [:]
+        for m in ChatTime.sorted(messages) {
+            guard let other = m.otherHandle(myKeys: myKeys) else { continue }
+            byHandle[other.lowercased()] = (other, m)
+        }
+        return byHandle.values
+            .map { Conversation(handle: $0.handle, last: $0.last) }
+            .sorted {
+                ($0.last.date ?? .distantPast) > ($1.last.date ?? .distantPast)
+            }
+    }
+
+    private func person(for handle: String) -> ChatPerson {
+        if let p = people[handle.lowercased()], !p.name.isEmpty { return p }
+        if let note = notes.first(where: { $0.handle.lowercased() == handle.lowercased() }) {
+            return ChatPerson(name: note.displayName, picture: note.picture)
+        }
+        return people[handle.lowercased()] ?? ChatPerson(name: handle)
+    }
+
+    private func unreadCount(for handle: String) -> Int {
+        if openedThreads.contains(handle.lowercased()) { return 0 }
+        for (sender, count) in badges.capturedBySender
+        where sender.lowercased() == handle.lowercased() {
+            return count
+        }
+        return 0
+    }
 
     var body: some View {
+        Group {
+            if let toHandle {
+                ChatThreadView(handle: toHandle,
+                               displayName: person(for: toHandle).name,
+                               picture: person(for: toHandle).picture)
+            } else {
+                inbox
+            }
+        }
+        .task {
+            // Capture per-sender unread BEFORE markRead clears it:
+            // the pill/app badges clear on open, the row badges are
+            // this snapshot. MainTabs may race us to markRead on tab
+            // change; it captures into the same snapshot first.
+            badges.noteInboxOpened()
+            if let state = try? await API.shared.unread(), !state.bySender.isEmpty {
+                badges.captureBySender(state.bySender)
+            } else if !badges.bySender.isEmpty {
+                badges.captureBySender(badges.bySender)
+            }
+            await badges.markRead()
+            await load()
+            didLoad = true
+        }
+        .onAppear {
+            // Back from a thread / tab: refresh previews quietly.
+            // No markRead here — the snapshot must survive the visit.
+            if didLoad, toHandle == nil { Task { await load() } }
+        }
+        .sheet(isPresented: $showComposer) { composer }
+    }
+
+    private var inbox: some View {
         VStack(spacing: 0) {
             notesTray
             Divider().overlay(Theme.hairline)
             if loading {
                 Spacer(); WavyLoader(); Spacer()
-            } else if messages.isEmpty {
+            } else if conversations.isEmpty {
                 Spacer()
                 VStack(spacing: 8) {
                     WebIcon(name: .chatbubble_outline, size: 36).foregroundStyle(Theme.dim)
@@ -47,48 +402,70 @@ struct ChatView: View {
                 }
                 Spacer()
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(messages) { m in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(m.from).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.dim)
-                                    Text(m.text).font(.system(size: 15)).foregroundStyle(Theme.text)
-                                        .padding(10)
-                                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                                }.id(m.id)
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        Task { _ = try? await API.shared.block(user: m.from, unblock: false); await load() }
-                                    } label: { Text("Block \(m.from)") }
-                                }
-                            }
-                        }.padding(16)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(conversations) { convo in
+                            conversationRow(convo)
+                        }
                     }
-                    .onChange(of: messages.count) { _, _ in
-                        if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    .padding(.vertical, 6)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        // The floating tab pill (and mini player) overlay the bottom.
+        .padding(.bottom, player.hasTrack ? 140 : 80)
+        .screenBackground()
+        .navigationTitle("Inbox")
+    }
+
+    private func conversationRow(_ convo: Conversation) -> some View {
+        let person = person(for: convo.handle)
+        let mine = convo.last.isMine(myKeys: myKeys)
+        let preview = (mine ? "You: " : "") + convo.last.previewText
+        let unread = unreadCount(for: convo.handle)
+        return NavigationLink {
+            ChatThreadView(handle: convo.handle,
+                           displayName: person.name,
+                           picture: person.picture,
+                           onOpen: { openedThreads.insert(convo.handle.lowercased()) })
+        } label: {
+            HStack(spacing: 14) {
+                ChatAvatar(name: person.name, picture: person.picture, size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(person.name)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(preview)
+                        .font(.system(size: 15))
+                        .foregroundStyle(unread > 0 ? Theme.text : Theme.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(ChatTime.rowLabel(convo.last.date))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                    if unread > 0 {
+                        Text(unread > 99 ? "99+" : "\(unread)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(Color.white, in: Capsule())
+                            .accessibilityIdentifier("inbox_badge_\(convo.handle)")
                     }
                 }
             }
-            HStack(spacing: 10) {
-                TextField("Message", text: $draft)
-                    .textFieldStyle(.roundedBorder)
-                Button("Send") { Task { await send() } }
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-            }.padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
-        // The floating tab pill (and mini player) overlay the bottom:
-        // keep the message field clear of both.
-        .padding(.bottom, player.hasTrack ? 140 : 80)
-        .navigationTitle("Inbox")
-        .task {
-            // Opening the inbox/chat marks everything read and
-            // clears the pill + app-icon badges.
-            MessageBadges.shared.noteInboxOpened()
-            await MessageBadges.shared.markRead()
-            await load()
-        }
-        .sheet(isPresented: $showComposer) { composer }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier("inbox_row_\(convo.handle)")
+        .accessibilityLabel("\(person.name), \(preview)"
+            + (unread > 0 ? ", \(unread) unread" : ""))
     }
 
     private var notesTray: some View {
@@ -187,16 +564,463 @@ struct ChatView: View {
     }
 
     private func load() async {
-        messages = (try? await API.shared.chatMessages()) ?? []
-        notes = (try? await API.shared.friendNotes()) ?? []
-        me = try? await API.shared.socialMe()
+        messages = (try? await API.shared.chatMessages()) ?? messages
+        notes = (try? await API.shared.friendNotes()) ?? notes
+        me = (try? await API.shared.socialMe()) ?? me
+        // Seed people from notes + sender fields on the messages.
+        for note in notes where note.isSelf != true {
+            people[note.handle.lowercased()] =
+                ChatPerson(name: note.displayName, picture: note.picture)
+        }
+        for m in messages where !m.isMine(myKeys: myKeys) {
+            let key = m.from.lowercased()
+            guard !key.isEmpty else { continue }
+            var p = people[key] ?? ChatPerson()
+            if p.name.isEmpty, let name = m.displayName, !name.isEmpty { p.name = name }
+            if p.picture.isEmpty, let pic = m.picture, !pic.isEmpty { p.picture = pic }
+            people[key] = p
+        }
+        loading = false
+        await resolvePeople()
+    }
+
+    /// Fill in display name/picture for row handles still showing the
+    /// bare handle. Rows render first; this refines them in place.
+    private func resolvePeople() async {
+        let missing = conversations.map(\.handle).filter { handle in
+            let p = person(for: handle)
+            return p.name == handle || p.picture.isEmpty
+        }
+        guard !missing.isEmpty else { return }
+        await withTaskGroup(of: (String, SocialProfile?).self) { group in
+            for handle in missing {
+                group.addTask { (handle, try? await API.shared.socialUser(handle)) }
+            }
+            for await (handle, profile) in group {
+                guard let profile else { continue }
+                people[handle.lowercased()] = ChatPerson(
+                    name: profile.displayName, picture: profile.picture)
+            }
+        }
+    }
+}
+
+/// One conversation: header (avatar, name, @handle, … menu with
+/// profile/block), day pills, bubbles (own white right, other grey
+/// left, time under each), reply quotes inside bubbles, song-card
+/// bubbles, and the pill composer with the white up-arrow send.
+/// Text only — no call/video/voice/mic/camera anywhere.
+struct ChatThreadView: View {
+    let handle: String
+    var displayName: String = ""
+    var picture: String = ""
+    var onOpen: (() -> Void)? = nil
+
+    @State private var messages: [ChatMessage] = []
+    @State private var me: SocialProfile?
+    @State private var profile: SocialProfile?
+    @State private var loading = true
+    @State private var draft = ""
+    @State private var replyingTo: ChatMessage?
+    @State private var showProfile = false
+    @State private var session = Session.shared
+    @State private var player = Player.shared
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var composerFocused: Bool
+
+    private var name: String {
+        if let profile, !profile.displayName.isEmpty { return profile.displayName }
+        return displayName.isEmpty ? handle : displayName
+    }
+    private var avatarPicture: String {
+        if let profile, !profile.picture.isEmpty { return profile.picture }
+        return picture
+    }
+    private var myKeys: Set<String> {
+        var keys: Set<String> = []
+        for value in [me?.handle, session.me?.username,
+                      session.me?.displayName, me?.displayName] {
+            if let value, !value.isEmpty { keys.insert(value.lowercased()) }
+        }
+        return keys
+    }
+    private var threadMessages: [ChatMessage] {
+        ChatTime.sorted(messages.filter {
+            $0.otherHandle(myKeys: myKeys)?.lowercased() == handle.lowercased()
+        })
+    }
+    /// Messages grouped under their day pill, oldest day first.
+    private var days: [(day: Date, messages: [ChatMessage])] {
+        var grouped: [(Date, [ChatMessage])] = []
+        for m in threadMessages {
+            let day = Calendar.current.startOfDay(for: m.date ?? Date())
+            if grouped.last?.0 == day {
+                grouped[grouped.count - 1].1.append(m)
+            } else {
+                grouped.append((day, [m]))
+            }
+        }
+        return grouped.map { (day: $0.0, messages: $0.1) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if loading {
+                Spacer(); WavyLoader(); Spacer()
+            } else if threadMessages.isEmpty {
+                Spacer()
+                VStack(spacing: 8) {
+                    WebIcon(name: .chatbubble_outline, size: 36).foregroundStyle(Theme.dim)
+                    Text("No messages yet").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Say something to start the conversation.").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(days, id: \.day) { group in
+                                Text(ChatTime.dayLabel(group.day))
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Theme.dim)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(Theme.surfaceHi, in: Capsule())
+                                    .padding(.vertical, 10)
+                                    .accessibilityIdentifier("chat_day_pill")
+                                ForEach(group.messages) { m in
+                                    ChatBubble(
+                                        message: m,
+                                        mine: m.isMine(myKeys: myKeys),
+                                        replyName: replyName(for: m),
+                                        onReply: { setReply(m) })
+                                        .id(m.id)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: threadMessages.count) { _, _ in
+                        if let last = threadMessages.last {
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .onAppear {
+                        if let last = threadMessages.last {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+            composerBar
+        }
+        // Tab pill hides in a thread; only the mini player may sit
+        // under the composer.
+        .padding(.bottom, player.hasTrack ? 84 : 10)
+        .screenBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 10) {
+                    Button { dismiss() } label: {
+                        WebIcon(name: .chevron_back, size: 22)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 32, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Back")
+                    .accessibilityIdentifier("thread_back")
+                    ChatAvatar(name: name, picture: avatarPicture, size: 38)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(name)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text("@\(handle)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityIdentifier("thread_header")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { showProfile = true } label: {
+                        Text("View profile")
+                    }
+                    Button(role: .destructive) {
+                        Task {
+                            _ = try? await API.shared.block(user: handle, unblock: false)
+                            dismiss()
+                        }
+                    } label: {
+                        Text("Block @\(handle)")
+                    }
+                } label: {
+                    WebIcon(name: .ellipsis_horizontal, size: 22)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Conversation options")
+                .accessibilityIdentifier("thread_menu")
+            }
+        }
+        .navigationDestination(isPresented: $showProfile) {
+            OtherProfileView(handle: handle)
+        }
+        .onAppear { Navigation.shared.chatPushed = true }
+        .onDisappear { Navigation.shared.chatPushed = false }
+        .task {
+            onOpen?()
+            await load()
+        }
+    }
+
+    private var composerBar: some View {
+        VStack(spacing: 8) {
+            if let replyingTo {
+                HStack(spacing: 10) {
+                    Rectangle().fill(Color.white).frame(width: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(replyName(for: replyingTo, quoting: true))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text(replyingTo.previewText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button { self.replyingTo = nil } label: {
+                        WebIcon(name: .close, size: 16)
+                            .foregroundStyle(Theme.dim)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Cancel reply")
+                    .accessibilityIdentifier("chat_quote_close")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("chat_quote_bar")
+            }
+            HStack(spacing: 10) {
+                TextField("Message...", text: $draft, axis: .vertical)
+                    .lineLimit(1...4)
+                    .focused($composerFocused)
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 13)
+                    .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .accessibilityIdentifier("chat_composer")
+                Button {
+                    Task { await send() }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 48, height: 48)
+                        .background(
+                            draft.trimmingCharacters(in: .whitespaces).isEmpty
+                                ? Color.white.opacity(0.35) : Color.white,
+                            in: Circle())
+                }
+                .buttonStyle(PlainHit())
+                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("chat_send")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+    }
+
+    private func setReply(_ message: ChatMessage) {
+        withAnimation { replyingTo = message }
+        composerFocused = true
+    }
+
+    /// Name over a reply quote: "You" for mine, their display name
+    /// for theirs, the raw handle when nothing better is known.
+    private func replyName(for message: ChatMessage, quoting: Bool = false) -> String {
+        let from = quoting ? message.from : (message.replyFrom ?? "")
+        if from.isEmpty {
+            return message.isMine(myKeys: myKeys) ? name : "You"
+        }
+        if myKeys.contains(from.lowercased()) { return "You" }
+        if from.lowercased() == handle.lowercased() { return name }
+        return from
+    }
+
+    private func load() async {
+        messages = (try? await API.shared.chatMessages()) ?? messages
+        me = (try? await API.shared.socialMe()) ?? me
+        if profile == nil {
+            profile = try? await API.shared.socialUser(handle)
+        }
         loading = false
     }
+
     private func send() async {
-        let text = draft.trimmingCharacters(in: .whitespaces)
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let reply = replyingTo
         draft = ""
-        try? await API.shared.sendChat(text, to: toHandle)
+        replyingTo = nil
+        do {
+            try await API.shared.sendChat(text, to: handle, reply: reply)
+        } catch {
+            // A server that rejects the reply keys still gets the text.
+            if reply != nil {
+                try? await API.shared.sendChat(text, to: handle)
+            }
+        }
         await load()
+    }
+}
+
+/// One bubble + its time underneath. Own: white, right, black text.
+/// Other: grey, left, white text. Reply quote sits inside the top
+/// of the bubble; a song message renders as a tappable song card.
+/// Long-press or swipe sideways to reply.
+struct ChatBubble: View {
+    let message: ChatMessage
+    let mine: Bool
+    let replyName: String
+    var onReply: () -> Void = {}
+    @State private var dragX: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if mine { Spacer(minLength: 56) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                bubble
+                if let date = message.date {
+                    Text(ChatTime.clock(date))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 4)
+                }
+            }
+            if !mine { Spacer(minLength: 56) }
+        }
+        .offset(x: dragX)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) {
+                        dragX = min(max(value.translation.width, -72), 72)
+                    }
+                }
+                .onEnded { value in
+                    if abs(value.translation.width) > 56 { onReply() }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        dragX = 0
+                    }
+                }
+        )
+        .contextMenu {
+            Button { onReply() } label: { Text("Reply") }
+        }
+        .accessibilityIdentifier("thread_bubble")
+    }
+
+    @ViewBuilder
+    private var bubble: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if message.hasReply {
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(mine ? Color.black : Color.white)
+                        .frame(width: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(replyName)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(mine ? .black : Theme.text)
+                            .lineLimit(1)
+                        Text(message.replyText ?? "")
+                            .font(.system(size: 13))
+                            .foregroundStyle(mine ? Color.black.opacity(0.6) : Theme.dim)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    mine ? Color.black.opacity(0.08) : Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if message.hasSong {
+                songCard
+            }
+            if !message.text.isEmpty {
+                Text(message.text)
+                    .font(.system(size: 16))
+                    .foregroundStyle(mine ? .black : Theme.text)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            mine ? Color.white : Theme.surfaceHi,
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private var songCard: some View {
+        Button {
+            if let track = message.songTrack, track.isPlayable {
+                Player.shared.playSingle(track)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(mine ? Color.black.opacity(0.08) : Color.white.opacity(0.12))
+                        .frame(width: 52, height: 52)
+                    if let thumb = message.songThumbnail, !thumb.isEmpty,
+                       let url = API.mediaURL(thumb) {
+                        Artwork(url: url)
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else if let videoId = message.songVideoId, !videoId.isEmpty,
+                              let url = API.artURL(videoId: videoId, size: 256) {
+                        Artwork(url: url)
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else {
+                        WebIcon(name: .musical_notes, size: 24)
+                            .foregroundStyle(mine ? .black : Theme.text)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(message.songTitle ?? "Song")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(mine ? .black : Theme.text)
+                        .lineLimit(1)
+                    if let artist = message.songArtist, !artist.isEmpty {
+                        Text(artist)
+                            .font(.system(size: 14))
+                            .foregroundStyle(mine ? Color.black.opacity(0.6) : Theme.dim)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(width: 248)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier("thread_song_card")
+        .accessibilityLabel("\(message.songTitle ?? "Song") by \(message.songArtist ?? "")")
     }
 }

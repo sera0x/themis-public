@@ -169,12 +169,26 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Artists"].exists,"Artists count must be merged into Following, not shown separately")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
         XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
-        // CHAT LOOK: unread badge on pill before opening, then thread.
+        // CHAT LOOK: unread badge on pill before opening, then the
+        // inbox conversation list (notes tray + grouped rows with
+        // per-sender badges), then tap the first row into its thread
+        // (bubbles + composer), then back to the list.
         tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
-        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
-        // Other profile via a notes-tray avatar when mutuals show.
-        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
-        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
+        tapTab("Inbox"); sleep(4); shot("11j-inbox-list")
+        let firstRow = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "inbox_row_")).firstMatch
+        print("[THEMIS-TEST] inbox rows present: \(firstRow.exists)")
+        if firstRow.waitForExistence(timeout: 10), firstRow.isHittable {
+            firstRow.tap(); sleep(4); shot("11j2-chat-thread")
+            let bubble = app.descendants(matching: .any)["thread_bubble"].firstMatch
+            print("[THEMIS-TEST] thread bubble present: \(bubble.exists)")
+            XCTAssertTrue(app.textFields["chat_composer"].exists
+                          || app.descendants(matching: .any)["chat_composer"].exists,
+                          "Thread composer must show")
+            XCTAssertTrue(app.buttons["chat_send"].exists,
+                          "Thread send button must show")
+            goBack(); sleep(2); shot("11j3-inbox-after-thread")
+        }
         // FOLLOWING LIST: tap the count, list page opens (people +
         // artists), tap the first row if there is one (person ->
         // their profile, artist -> artist sheet), then come back.

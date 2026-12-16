@@ -79,7 +79,11 @@ struct MainTabs: View {
                     MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                CustomTabBar()
+                // A chat thread owns the bottom (composer + send);
+                // the tab pill returns when the thread pops.
+                if !nav.chatPushed {
+                    CustomTabBar()
+                }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 15)
@@ -276,6 +280,11 @@ struct MainTabs: View {
                     badges.noteInboxOpened()
                     await badges.markRead()
                 } else {
+                    // Leaving the inbox ends the row-badge snapshot;
+                    // a thread left pushed on another tab must not
+                    // keep the pill hidden either.
+                    badges.clearCapturedBySender()
+                    nav.chatPushed = false
                     await badges.refresh()
                 }
             }

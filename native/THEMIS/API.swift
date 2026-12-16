@@ -537,9 +537,17 @@ final class API: @unchecked Sendable {
     }
     /// Directed when `to` is a handle: reveals the recipient's inbox,
     /// never the sender's. No local gate change on send.
-    func sendChat(_ text: String, to: String? = nil) async throws {
+    func sendChat(_ text: String, to: String? = nil,
+                  reply: ChatMessage? = nil) async throws {
         var body: [String: Any] = ["text": text]
         if let to, !to.isEmpty { body["to"] = to }
+        // Reply quote: extra keys a server that does not know them
+        // yet may reject — the caller retries without on failure.
+        if let reply {
+            body["reply_to"] = reply.ts
+            body["reply_from"] = reply.from
+            body["reply_text"] = reply.previewText
+        }
         let _: EmptyReply = try await post("chat/messages", body: body)
     }
     /// GET /social/unread {unread, by_sender, latest}: badge counts.

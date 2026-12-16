@@ -26,6 +26,10 @@ final class Navigation {
     /// A playlist (or other detail) is pushed on top of the Library tab.
     /// Set by the pushed page itself, on appear and disappear.
     var libraryPushed = false
+    /// A chat thread is pushed (from the inbox rows or a profile's
+    /// Message button). Set by the thread itself, like libraryPushed:
+    /// the floating top bar and tab pill hide, composer owns the bottom.
+    var chatPushed = false
     /// True when the current tab has a page pushed on top of it, so the
     /// floating top bar's gear would sit on the navigation back button.
     var isPushed: Bool {
@@ -33,6 +37,7 @@ final class Navigation {
         case .home: return !homePath.isEmpty
         case .search: return !searchPath.isEmpty
         case .library: return libraryPushed
+        case .inbox, .you: return chatPushed
         default: return false
         }
     }
