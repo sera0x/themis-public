@@ -113,6 +113,12 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Artists"].exists,"Artists count must be merged into Following, not shown separately")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
         XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
+        // CHAT LOOK: unread badge on pill before opening, then thread.
+        tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
+        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
+        // Other profile via a notes-tray avatar when mutuals show.
+        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
+        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
         // FOLLOWING LIST: tap the count, list page opens (people +
         // artists), tap the first row if there is one (person ->
         // their profile, artist -> artist sheet), then come back.
@@ -143,12 +149,6 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable,
                           "Must return to the profile after the following list")
         }
-        // CHAT LOOK: unread badge on pill before opening, then thread.
-        tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
-        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
-        // Other profile via a notes-tray avatar when mutuals show.
-        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
-        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
