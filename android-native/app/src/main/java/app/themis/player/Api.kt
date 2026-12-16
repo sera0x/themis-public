@@ -70,8 +70,13 @@ data class Track(
                 artist = o.optString("artist").ifBlank { o.optString("artist_name") }
                     .ifBlank { "Unknown Artist" },
                 album = o.optString("album").ifBlank { null },
-                durationMs = if (o.has("duration_ms") && !o.isNull("duration_ms"))
-                    o.optLong("duration_ms").takeIf { it > 0 } else null,
+                durationMs = when {
+                    o.has("duration_ms") && !o.isNull("duration_ms") ->
+                        o.optLong("duration_ms").takeIf { it > 0 }
+                    o.has("duration_s") && !o.isNull("duration_s") ->
+                        (o.optDouble("duration_s") * 1000).toLong().takeIf { it > 0 }
+                    else -> null
+                },
                 thumbnail = o.optString("thumbnail").ifBlank { null },
                 thumbnailHd = o.optString("thumbnail_hd").ifBlank { null },
                 reason = o.optString("reason").ifBlank { null },
@@ -92,6 +97,30 @@ data class Shelf(
     val kind: String?, val artist: String?,
     val items: List<Track>, val artists: List<Pair<String, String?>>,
 )
+
+/** GET /trending?limit=20 {items:[{video_id,title,artist,thumbnail,
+ *  duration_s,rank,delta,plays_24h,likes_24h}]}. delta = rank movement
+ *  vs previous window (positive = climbed); may be null for new entries. */
+data class TrendingItem(
+    val track: Track, val rank: Int, val delta: Int?,
+    val plays24h: Long, val likes24h: Long,
+) {
+    companion object {
+        fun from(o: JSONObject, index: Int): TrendingItem? {
+            val track = Track.from(o)
+            if (!track.playable) return null
+            val delta = if (o.has("delta") && !o.isNull("delta"))
+                o.optInt("delta") else null
+            return TrendingItem(
+                track = track,
+                rank = o.optInt("rank").takeIf { it > 0 } ?: (index + 1),
+                delta = delta,
+                plays24h = o.optLong("plays_24h").coerceAtLeast(0),
+                likes24h = o.optLong("likes_24h").coerceAtLeast(0),
+            )
+        }
+    }
+}
 
 data class PlaylistSummary(
     val id: String, val name: String, val count: Int,
@@ -364,7 +393,7 @@ object Api {
 
     fun hasSession() = jar.sessionToken() != null
     fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null; prefetchMediaToken() }
-    fun clearSession() { jar.clear() }
+    fun clearSession() { jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0 }
     fun onUnauthorized() { sessionExpired.value = true }
 
     fun mediaUrl(path: String?): String? {
@@ -554,6 +583,28 @@ object Api {
             )
         }
         return out
+    }
+
+    // Trending is shared by Home (row) and Discover (rank badge);
+    // a short in-memory cache keeps both on the same chart with one
+    // request. Failures are the caller's to swallow (row/badge hide).
+    @Volatile private var trendingCache: List<TrendingItem> = emptyList()
+    @Volatile private var trendingCacheAt: Long = 0
+
+    suspend fun trending(limit: Int = 20): List<TrendingItem> {
+        val now = System.currentTimeMillis()
+        if (trendingCache.isNotEmpty() && now - trendingCacheAt < 5 * 60_000) {
+            return trendingCache
+        }
+        val arr = get("trending", mapOf("limit" to limit.toString()))
+            .optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<TrendingItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { TrendingItem.from(it, i)?.let(out::add) }
+        }
+        val sorted = out.sortedBy { it.rank }
+        if (sorted.isNotEmpty()) { trendingCache = sorted; trendingCacheAt = now }
+        return sorted
     }
 
     suspend fun flow(seedVideoId: String, userId: String, exclude: List<String>): List<Track> =

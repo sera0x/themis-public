@@ -909,6 +909,18 @@ fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
     )
     .build()
 
+/** Compact play counts for the trending row: 950, 1.2K, 3.4M. */
+fun fmtCount(n: Long): String = when {
+    n >= 1_000_000 -> trimCount(n / 1_000_000.0) + "M"
+    n >= 1_000 -> trimCount(n / 1_000.0) + "K"
+    else -> n.toString()
+}
+
+private fun trimCount(v: Double): String {
+    val s = String.format(java.util.Locale.US, "%.1f", v)
+    return if (s.endsWith(".0")) s.dropLast(2) else s
+}
+
 fun fmtTime(ms: Long): String {
     if (ms <= 0) return "0:00"
     val s = ms / 1000
@@ -1484,6 +1496,7 @@ fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
 @Composable
 fun HomeScreen(me: JSONObject, actions: Actions) {
     var shelves by remember { mutableStateOf<List<Shelf>>(emptyList()) }
+    var trending by remember { mutableStateOf<List<TrendingItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(3) }
@@ -1503,7 +1516,13 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             loading = false
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) {
+        load()
+        // Trending is additive: a failure hides the row, never Home.
+        scope.launch {
+            runCatching { Api.trending() }.onSuccess { trending = it }
+        }
+    }
 
     val quick = shelves.flatMap { it.items }.distinctBy { it.videoId }.take(6)
 
@@ -1572,6 +1591,85 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+        }
+        if (trending.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(bottom = 24.dp).testTag("trending_row")) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Trending now", color = Color.White, fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("trending_title"))
+                            Text("Most played in the last 24 hours", color = Dim,
+                                fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        Box(Modifier.size(36.dp).clip(CircleShape)
+                            .background(Color.White)
+                            .clickable {
+                                actions.playQueue(trending.map { it.track }, 0)
+                            },
+                            Alignment.Center) {
+                            Icon(Icons.Filled.PlayArrow, "Play trending",
+                                tint = Color.Black, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(trending) { i, item ->
+                            val t = item.track
+                            Column(
+                                Modifier.width(140.dp)
+                                    .clickable {
+                                        actions.playQueue(trending.map { it.track }, i)
+                                    }
+                                    .testTag("trending_${t.videoId ?: t.id}"),
+                            ) {
+                                Box {
+                                    Cover(t.art(480), Modifier.size(140.dp),
+                                        radius = 12, desc = t.title, shadowDp = 12)
+                                    Box(Modifier.padding(8.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                        Text("#${item.rank}", color = Color.Black,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1)
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(t.title, color = Color.White, maxLines = 1,
+                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(t.artist, color = Dim, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val delta = item.delta
+                                val movement = when {
+                                    delta == null -> "New"
+                                    delta > 0 -> "\u2191$delta"
+                                    delta < 0 -> "\u2193${-delta}"
+                                    else -> null
+                                }
+                                val meta = listOfNotNull(
+                                    movement,
+                                    if (item.plays24h > 0)
+                                        "${fmtCount(item.plays24h)} plays" else null,
+                                ).joinToString(" \u00b7 ")
+                                if (meta.isNotBlank()) {
+                                    Text(meta, color = Dim, fontSize = 12.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         itemsIndexed(shelves, key = { _, shelf -> shelf.id }) { shelfIdx, shelf ->
@@ -1678,6 +1776,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var error by remember { mutableStateOf("") }
     var friendsMode by remember { mutableStateOf(false) }
     var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var trendingRanks by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var likedFriends by remember { mutableStateOf<Map<String, List<SongBubble>>>(emptyMap()) }
     val scope = rememberCoroutineScope()
 
@@ -1702,6 +1801,14 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         }
         if (socialRevealed) scope.launch {
             runCatching { Api.friendNotes() }.onSuccess { notes = it }
+        }
+        // Rank badge is additive: a failure just shows no badge.
+        scope.launch {
+            runCatching { Api.trending() }.onSuccess { items ->
+                trendingRanks = items.mapNotNull { item ->
+                    item.track.videoId?.let { it to item.rank }
+                }.toMap()
+            }
         }
     }
     LaunchedEffect(Unit) { load() }
@@ -1889,6 +1996,17 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                    }
+                    t.videoId?.let { trendingRanks[it] }?.let { rank ->
+                        Box(Modifier.padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("discover_trending_badge")) {
+                            Text("Trending now #$rank", color = Color.Black,
+                                fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1)
                         }
                     }
                     Row(Modifier.padding(end = 76.dp),
@@ -3629,6 +3747,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var panel by remember { mutableStateOf("none") } // none | queue | lyrics
     var scrubbing by remember { mutableStateOf<Float?>(null) }
     var motionFailed by remember(track?.videoId) { mutableStateOf(false) }
+    var motionReady by remember(track?.videoId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     val wash = rememberCoverColor(track?.art(240))
@@ -3713,7 +3832,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 } else {
                     // Tall animated art like iPhone, static cover underneath
                     Box(
-                        Modifier.fillMaxWidth().height(330.dp)
+                        Modifier.fillMaxWidth().height(268.dp)
                             .shadow(24.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp)).background(Card),
                     ) {
@@ -3726,7 +3845,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                         setVideoURI(Uri.parse(Api.motionArtUrl(track)))
                                         setOnPreparedListener { mp ->
                                             mp.setVolume(0f, 0f)
-                                            mp.isLooping = true
+                                            mp.isLooping = true; motionReady = true
                                             start()
                                         }
                                         setOnErrorListener { _, _, _ ->
@@ -3740,7 +3859,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                         view.tag = uri.toString()
                                         view.setVideoURI(uri)
                                         view.setOnPreparedListener { mp ->
-                                            mp.setVolume(0f, 0f); mp.isLooping = true
+                                            mp.setVolume(0f, 0f); mp.isLooping = true; motionReady = true
                                             view.start()
                                         }
                                         view.setOnErrorListener { _, _, _ ->
@@ -3748,9 +3867,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().then(
+                                    if (motionReady) Modifier else Modifier.height(1.dp)),
                             )
-                            Box(Modifier.align(Alignment.BottomStart)
+                            if (motionReady) Box(Modifier.align(Alignment.BottomStart)
                                 .padding(14.dp).clip(RoundedCornerShape(99.dp))
                                 .background(Color.Black.copy(alpha = 0.72f))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -3882,7 +4002,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         thumbColor = Color.White,
                         activeTrackColor = Color.White,
                         inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth().testTag("np_seek"),
+                    modifier = Modifier.fillMaxWidth().height(26.dp).testTag("np_seek"),
                 )
                 Row(Modifier.fillMaxWidth()) {
                     Text(fmtTime(pos), color = Dim, fontSize = 13.sp,
