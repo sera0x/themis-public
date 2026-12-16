@@ -108,16 +108,16 @@ struct DiscoverView: View {
                 }
                 Spacer()
             }.padding(.horizontal, 18).padding(.trailing, 76).padding(.bottom, 84)
-        }
             // Right side rail: Play + Like with Share/More, like the others.
-            VStack(spacing: 18) {
+            VStack(spacing: 14) {
                 railButton(icon: "play.fill", label: "Play", active: true, id: "discover-play") { playFromStart(track) }
                 railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
                 railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            .padding(.trailing, 16).padding(.bottom, 150)
+            .padding(.trailing, 16).padding(.bottom, 170)
+        }
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
         .trackMenu(track)
