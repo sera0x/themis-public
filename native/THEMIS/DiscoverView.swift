@@ -36,6 +36,7 @@ struct DiscoverView: View {
                     }
                     .scrollTargetBehavior(.paging)
                     .scrollPosition(id: $currentId)
+                    .contentMargins(0, for: .scrollContent)
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
@@ -59,11 +60,14 @@ struct DiscoverView: View {
                         Text("Discover").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.55), radius: 8, x: 0, y: 2)
                         Spacer()
-                    }.padding(.horizontal, 18).padding(.top, 54)
+                    }.padding(.horizontal, 18).padding(.top, 92)
                     Spacer()
                 }
             }
         }
+        // Full-screen pages: geo must be screen height, not safe-area
+        // height, or the next cover peeks under the dock.
+        .ignoresSafeArea()
         .onAppear {
             if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } }
             Task { await trending.refresh() }
@@ -139,7 +143,7 @@ struct DiscoverView: View {
                     }
                 }
                 Spacer()
-            }.padding(.horizontal, 18).padding(.trailing, 68).padding(.bottom, 84)
+            }.padding(.horizontal, 18).padding(.trailing, 68).padding(.bottom, 118)
             // Right side rail: Play + Like with Share/More, like the others.
             // Bottom-anchored in the thumb zone (IG position): More sits
             // just above the friends row, same 118pt/dp as Android.
@@ -150,7 +154,7 @@ struct DiscoverView: View {
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .padding(.trailing, 16).padding(.bottom, 118)
+            .padding(.trailing, 16).padding(.bottom, 152)
         }
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
