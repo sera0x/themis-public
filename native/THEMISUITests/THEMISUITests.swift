@@ -280,7 +280,8 @@ final class THEMISUITests: XCTestCase {
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
-        // SETTINGS from profile gear if present
+        // SETTINGS gear lives on Home alone.
+        tapTab("Home"); sleep(2)
         if app.buttons["Settings"].exists {
             app.buttons["Settings"].tap(); sleep(3); shot("12-settings")
             XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
