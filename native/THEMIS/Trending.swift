@@ -70,9 +70,9 @@ struct TrendingItem: Identifiable, Decodable {
             .replacingOccurrences(of: " - Topic", with: "")
         // /charts/home calls the cover `artwork`; /trending and the
         // shared track payload call it `thumbnail`. Accept both.
-        thumbnail = Self.absoluteArtwork(
-            (try c.decodeIfPresent(String.self, forKey: .thumbnail))
-                ?? (try c.decodeIfPresent(String.self, forKey: .artwork)))
+        let rawThumb = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+        let rawArtwork = try c.decodeIfPresent(String.self, forKey: .artwork)
+        thumbnail = Self.absoluteArtwork(rawThumb ?? rawArtwork)
         searchQuery = try c.decodeIfPresent(String.self, forKey: .searchQuery)
         thumbnailHD = try c.decodeIfPresent(String.self, forKey: .thumbnailHD)
         album = try c.decodeIfPresent(String.self, forKey: .album)
