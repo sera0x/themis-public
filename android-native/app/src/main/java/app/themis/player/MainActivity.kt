@@ -543,11 +543,7 @@ fun ThemisApp(
 
             when {
                 checking -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("THEMIS", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold)
-                        Spacer(Modifier.height(16.dp))
-                        WavyLoader()
-                    }
+WavyLoader()
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
@@ -559,7 +555,7 @@ fun ThemisApp(
         // Opening animation overlays the app while it loads underneath;
         // it never gates session checks, first paint, or playback.
         if (showSplash) {
-            OpeningSplashOverlay(Inter, splashProofProgress, splashProofReduced)
+            OpeningSplashOverlay(splashProofProgress, splashProofReduced)
         }
         }
         }
