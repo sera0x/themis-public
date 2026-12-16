@@ -77,6 +77,25 @@ adb install -r "$TEST_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
 adb shell pm grant app.themis.player android.permission.POST_NOTIFICATIONS
 adb logcat -c
 
+# --- Launcher icon proof: adaptive icon render + launcher screens ---
+log "launcher icon proof"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.IconProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-icon.log" 2>&1
+log "instrument_icon_exit=$?"
+grep -E "PROOF_ICON|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-icon.log" | tee -a "$SUMMARY"
+mkdir -p "$OUT/launcher"
+adb shell input keyevent HOME
+sleep 3
+adb exec-out screencap -p > "$OUT/launcher/launcher-home.png"
+adb shell input swipe 540 1900 540 700 300
+sleep 3
+adb exec-out screencap -p > "$OUT/launcher/launcher-drawer.png"
+log "launcher_home bytes=$(stat -c%s "$OUT/launcher/launcher-home.png" 2>/dev/null) drawer bytes=$(stat -c%s "$OUT/launcher/launcher-drawer.png" 2>/dev/null)"
+adb shell input keyevent HOME
+sleep 1
+
 # --- Opening animation proof: frozen start/mid/end + reduced-motion
 # frames for visual check, then the tap-skip / reduced-fade test.
 # Animator scale back to 0 afterwards so the main proof is unchanged.
