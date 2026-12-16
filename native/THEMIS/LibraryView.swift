@@ -69,7 +69,7 @@ struct LibraryView: View {
             .refreshable { await load() }
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 145, for: .scrollContent)
+            .contentMargins(.bottom, 190, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $opened) { playlist in
                 PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)

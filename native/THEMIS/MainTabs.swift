@@ -72,6 +72,18 @@ struct MainTabs: View {
 
             // The web's bottom is a floating glass capsule tab bar with the
             // mini player sitting directly on top of it (8px gap).
+            // Bottom scrim: history/list rows used to bleed through
+            // the glass mini-player + tab pill and read as overlap.
+            // Fade content out behind the stack instead.
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 190)
+                    .allowsHitTesting(false)
+            }
+            .ignoresSafeArea(edges: .bottom)
+
             VStack(spacing: 8) {
                 // Discover is full-screen paging with its own rail:
                 // no mini-player there (it covered the song title).

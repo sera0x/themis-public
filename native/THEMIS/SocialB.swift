@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Display names must never show an email: anything from the first "@"
 /// onward is dropped (handles/display names only).
-private func displayNameOnly(_ name: String) -> String {
+func displayNameOnly(_ name: String) -> String {
     name.firstIndex(of: "@").map { String(name[..<$0]) } ?? name
 }
 
@@ -46,7 +46,15 @@ struct RecItem: Decodable, Identifiable {
 struct PersonHit: Decodable, Identifiable {
     let username: String
     let name: String
+    let picture: String?
     var id: String { username }
+    enum CodingKeys: String, CodingKey { case username, name, picture }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        username = try c.decode(String.self, forKey: .username)
+        name = (try? c.decode(String.self, forKey: .name)) ?? username
+        picture = try? c.decodeIfPresent(String.self, forKey: .picture)
+    }
 }
 
 /// "Followed by

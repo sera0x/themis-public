@@ -260,6 +260,21 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
         // SETTINGS from profile gear if present
         if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
+        // PEOPLE-FIRST SEARCH: an @handle finds the person, above songs.
+        tapTab("Search"); sleep(2)
+        if app.textFields.firstMatch.waitForExistence(timeout: 10) {
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText("@themisdemo1")
+            sleep(6); shot("03b-search-people-first")
+            XCTAssertTrue(app.staticTexts["People"].exists
+                          || app.buttons["search-person-themisdemo1"].exists,
+                          "@handle search must show People first")
+            if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap(); sleep(1) }
+        }
+        // PROFILE BOTTOM: history must clear the mini-player/tab pill.
+        tapTab("You"); sleep(3)
+        app.swipeUp(); sleep(1); app.swipeUp(); sleep(2)
+        shot("11f-profile-history-bottom")
         // SEARCH + PLAYBACK last: a playback failure must not lose tab shots
         tapTab("Search"); searchForTemsIfPossible(); dismissAlerts()
         openPlayerIfPossible()

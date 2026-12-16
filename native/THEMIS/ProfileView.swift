@@ -18,6 +18,10 @@ struct ProfileView: View {
     @State private var avatarBusy = false
     @State private var avatarNotice: String?
 
+    static func cachedCount(_ key: String) -> Int? {
+        let v = UserDefaults.standard.integer(forKey: "themis.profileCount.\(key)")
+        return UserDefaults.standard.object(forKey: "themis.profileCount.\(key)") == nil ? nil : v
+    }
     private var displayName: String { session.me?.displayName ?? session.me?.username ?? "Listener" }
     private var initial: String { String(displayName.prefix(1)).uppercased() }
 
@@ -79,7 +83,7 @@ struct ProfileView: View {
                                 .font(.system(size: 27, weight: .semibold))
                                 .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text(social.map { "@\($0.handle)" } ?? "SIGNED IN")
+                            Text(social.map { "@\($0.handle)" } ?? session.me?.username.map { "@\($0)" } ?? "SIGNED IN")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
@@ -88,11 +92,11 @@ struct ProfileView: View {
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {
-                        SocialStatLink(title: "Followers", count: social?.followersCount,
+                        SocialStatLink(title: "Followers", count: social?.followersCount ?? Self.cachedCount("followers"),
                                        items: social?.followersList ?? [],
                                        emptyText: "No followers yet.",
                                        identifier: "profile-followers")
-                        SocialStatLink(title: "Following", count: social?.followingCount,
+                        SocialStatLink(title: "Following", count: social?.followingCount ?? Self.cachedCount("following"),
                                        items: social?.followingList ?? [],
                                        emptyText: "Not following anyone yet.",
                                        identifier: "profile-following")
@@ -146,7 +150,7 @@ struct ProfileView: View {
                                         ActionCenter.shared.openArtist(artist.name)
                                     } label: {
                                         VStack(spacing: 6) {
-                                            Artwork(url: URL(string: artist.thumbnail ?? ""))
+                                            Artwork(url: URL(string: artist.thumbnail ?? ""), fallbacks: [API.artURL(src: artist.thumbnail ?? "", size: 160)])
                                             .frame(width: 64, height: 64)
                                             .clipShape(Circle())
                                             Text(artist.name)
@@ -179,7 +183,7 @@ struct ProfileView: View {
                                         player.play([entry.track])
                                     } label: {
                                         HStack(spacing: 12) {
-                                            Artwork(url: entry.track.artURL(size: 160))
+                                            Artwork(url: entry.track.artURL(size: 160), fallbacks: entry.track.artFallbacks)
                                             .frame(width: 44, height: 44)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                             VStack(alignment: .leading, spacing: 2) {
@@ -227,7 +231,7 @@ struct ProfileView: View {
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 145, for: .scrollContent)
+            .contentMargins(.bottom, 190, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
         }
@@ -252,10 +256,20 @@ struct ProfileView: View {
         loading = true
         async let w = API.shared.wrapped(days: 1)
         async let h = API.shared.history()
-        async let s = API.shared.socialMe()
         wrapped = try? await w
         history = (try? await h) ?? []
-        social = try? await s
+        // Counts must never sit as dashes: one slow/failed social
+        // fetch used to leave Followers/Following as "—" for the
+        // whole visit. Retry, and keep the last good profile.
+        for attempt in 0..<3 {
+            if let s = try? await API.shared.socialMe() {
+                social = s
+                UserDefaults.standard.set(s.followersCount, forKey: "themis.profileCount.followers")
+                UserDefaults.standard.set(s.followingCount, forKey: "themis.profileCount.following")
+                break
+            }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: 800_000_000) }
+        }
         gate.apply(social)
         loading = false
     }

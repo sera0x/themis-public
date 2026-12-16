@@ -20,6 +20,7 @@ struct SearchView: View {
     /// response that lands after a newer query must not overwrite it.
     @State private var searchSeq = 0
     @State private var genres: [GenreBrowseItem] = []
+    @State private var people: [PersonHit] = []
     @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "themis.recentSearches") ?? []
 
     private var artistName: String? {
@@ -34,15 +35,15 @@ struct SearchView: View {
                     // (dt/150) Suggestions collapse once results arrive
                     // for the current query — the page is results, not
                     // suggestions + results.
-                    if !nav.query.isEmpty, !suggestionRows.isEmpty, results.isEmpty {
+                    if !nav.query.isEmpty, !suggestionRows.isEmpty, results.isEmpty, people.isEmpty {
                         suggestionList
                     }
-                    if searching && results.isEmpty {
+                    if searching && results.isEmpty && people.isEmpty {
                         SkeletonTracks(count: 8)
                             .padding(.top, 4)
                     } else if let error {
                         ErrorNote(message: error) { run(nav.query) }
-                    } else if results.isEmpty, !nav.query.isEmpty {
+                    } else if results.isEmpty, people.isEmpty, !nav.query.isEmpty {
                         // A finished search with no hits must say so.
                         // Showing the generic empty state here made it
                         // look like the search never ran at all.
@@ -56,9 +57,10 @@ struct SearchView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
-                    } else if results.isEmpty {
+                    } else if results.isEmpty && people.isEmpty {
                         emptyState
                     } else {
+                        if !people.isEmpty { peopleSection }
                         if let seed, let artistName, artistMatch {
                             ArtistCard(name: artistName, artURL: seed.artURL(size: 480),
                                        count: artistTracks.count + 1)
@@ -81,7 +83,7 @@ struct SearchView: View {
             .screenBackground()
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 145, for: .scrollContent)
+            .contentMargins(.bottom, 190, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
             // results list. Nothing repeats the field or eats a nav bar.
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
@@ -92,6 +94,49 @@ struct SearchView: View {
             }
             .navigationDestination(for: GenreRoute.self) { route in
                 GenreStationView(genre: route.genre)
+            }
+        }
+    }
+
+    /// People come first, always: an @handle (or a name) is a person
+    /// lookup, and burying them under song matches made listeners
+    /// unfindable. Tap opens their profile.
+    private var peopleSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("People")
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(1.1)
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+            ForEach(people) { person in
+                NavigationLink { OtherProfileView(handle: person.username) } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi).frame(width: 44, height: 44)
+                            if let pic = person.picture, !pic.isEmpty, let url = API.mediaURL(pic) {
+                                Artwork(url: url).frame(width: 44, height: 44).clipShape(Circle())
+                            } else {
+                                Text(String(displayNameOnly(person.name).prefix(1)).uppercased())
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(Theme.text)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(displayNameOnly(person.name))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text).lineLimit(1)
+                            Text("@\(person.username)")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim).lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("search-person-\(person.username)")
             }
         }
     }
@@ -369,6 +414,7 @@ struct SearchView: View {
             artistTracks = []
             artistMatch = false
             seed = nil
+            people = []
             searching = false
             return
         }
@@ -382,6 +428,7 @@ struct SearchView: View {
         artistTracks = []
         artistMatch = false
         seed = nil
+        people = []
         searchSeq += 1
         let seq = searchSeq
         task = Task {
@@ -413,6 +460,7 @@ struct SearchView: View {
         artistTracks = []
         artistMatch = false
         seed = nil
+        people = []
         searchSeq += 1
         let seq = searchSeq
         task = Task { await fetch(trimmed, seq: seq) }
@@ -421,11 +469,23 @@ struct SearchView: View {
     private func fetch(_ text: String, seq: Int) async {
         searching = true
         defer { searching = false }
+        // People first: fire alongside the song search so the People
+        // section is there when songs land, not after them.
+        let peopleQuery = text.hasPrefix("@") ? String(text.dropFirst()) : text
+        Task {
+            let hits = (try? await API.shared.peopleSearch(peopleQuery)) ?? []
+            guard seq == searchSeq else { return }
+            // Exact handle first, then the server's order.
+            people = hits.sorted {
+                ($0.username.lowercased() == peopleQuery.lowercased() ? 0 : 1)
+                    < ($1.username.lowercased() == peopleQuery.lowercased() ? 0 : 1)
+            }
+        }
         do {
             // (dt/150) Two-step: the main search passes similar=0 so
             // results arrive fast (~0.66s); "Because of this" is fetched
             // separately for the seed and fills in after.
-            let payload = try await API.shared.search(text, similar: false)
+            let payload = try await API.shared.search(peopleQuery, similar: false)
             guard !Task.isCancelled else { return }
             // (du/151) A newer query has already been issued: this
             // response is stale. Drop it instead of overwriting the
@@ -557,7 +617,7 @@ struct GenreStationView: View {
         }
         .screenBackground()
         .contentMargins(.top, 58, for: .scrollContent)
-        .contentMargins(.bottom, 145, for: .scrollContent)
+        .contentMargins(.bottom, 190, for: .scrollContent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)

@@ -123,7 +123,7 @@ final class ImageStore: @unchecked Sendable {
         guard let url else { return nil }
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
-        if let data = try? Data(contentsOf: file), let raw = UIImage(data: data) {
+        if let data = try? Data(contentsOf: file), let raw = UIImage(data: data), !Self.isFlatPlaceholder(raw) {
             // An old disk copy may be the raw letterboxed thumbnail: repair
             // it once and re-save the bar-trimmed copy.
             let image = Self.barTrimmed(raw)
@@ -149,6 +149,11 @@ final class ImageStore: @unchecked Sendable {
         guard let (data, response) = fetched,
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let raw = UIImage(data: data) else { return nil }
+        // A near-solid image is a placeholder, not a cover (the flat
+        // red squares on profile history/top artists). Reject it so
+        // the caller falls through to the next candidate / real art
+        // instead of caching the placeholder forever.
+        if Self.isFlatPlaceholder(raw) { return nil }
         let image = Self.barTrimmed(raw)
         memory.setObject(image, forKey: url as NSURL)
         if let fixed = image.jpegData(compressionQuality: 0.92) {
@@ -157,6 +162,29 @@ final class ImageStore: @unchecked Sendable {
             try? data.write(to: file, options: .atomic)
         }
         return image
+    }
+
+    /// True when (almost) every sampled pixel is the same colour:
+    /// a generated placeholder, not artwork. Real covers, even
+    /// minimal ones, vary across the frame.
+    nonisolated static func isFlatPlaceholder(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage, cg.width > 8, cg.height > 8 else { return false }
+        let w = 16, h = 16
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let raw = ctx.data else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = raw.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        var lo = [255, 255, 255], hi = [0, 0, 0]
+        for i in 0..<(w * h) {
+            for c in 0..<3 {
+                let v = Int(bytes[i * 4 + c])
+                lo[c] = min(lo[c], v); hi[c] = max(hi[c], v)
+            }
+        }
+        return (0..<3).allSatisfy { hi[$0] - lo[$0] <= 12 }
     }
 
     private static func key(_ url: URL) -> String {

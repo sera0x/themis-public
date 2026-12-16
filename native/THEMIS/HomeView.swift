@@ -170,7 +170,7 @@ struct HomeView: View {
             // ending the page (see homeEndlessTrigger below).
             .homeEndlessTrigger { await loadMore() }
             .contentMargins(.top, 100, for: .scrollContent)
-            .contentMargins(.bottom, 145, for: .scrollContent)
+            .contentMargins(.bottom, 190, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the
             // brand.

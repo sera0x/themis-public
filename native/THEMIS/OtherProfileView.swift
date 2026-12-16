@@ -167,7 +167,7 @@ struct SocialListView: View {
             .padding(.vertical, 12)
         }
         .screenBackground()
-        .contentMargins(.bottom, 145, for: .scrollContent)
+        .contentMargins(.bottom, 190, for: .scrollContent)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
