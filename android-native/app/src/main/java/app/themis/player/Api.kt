@@ -113,6 +113,59 @@ fun JSONArray?.playlists(): List<PlaylistSummary> {
     return out
 }
 
+/** /social/me. social_revealed is the server truth (follow or any
+ *  interaction with another user); until it ships, following someone
+ *  is the fallback signal. Hidden until revealed. */
+data class SocialMe(
+    val handle: String, val displayName: String, val picture: String?,
+    val followersCount: Int, val followingCount: Int, val revealed: Boolean,
+) {
+    companion object {
+        fun from(o: JSONObject): SocialMe {
+            val following = o.optInt("following_count")
+            return SocialMe(
+                handle = o.optString("handle"),
+                displayName = o.optString("display_name").ifBlank { o.optString("handle") },
+                picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+                followersCount = o.optInt("followers_count"),
+                followingCount = following,
+                revealed = if (o.has("social_revealed") && !o.isNull("social_revealed"))
+                    o.optBoolean("social_revealed") else following > 0,
+            )
+        }
+    }
+}
+
+/** One inbox note bubble (GET /social/notes, yours first server-side). */
+data class FriendNote(
+    val handle: String, val displayName: String, val picture: String?,
+    val text: String, val title: String, val artist: String,
+    val videoId: String, val isSelf: Boolean,
+) {
+    val bubble: String get() = text.ifBlank {
+        if (title.isNotBlank() && artist.isNotBlank()) "$title \u00b7 $artist" else title
+    }
+    companion object {
+        fun from(o: JSONObject) = FriendNote(
+            handle = o.optString("handle"),
+            displayName = o.optString("display_name").ifBlank { o.optString("handle") },
+            picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+            text = o.optString("text"), title = o.optString("title"),
+            artist = o.optString("artist"), videoId = o.optString("video_id"),
+            isSelf = o.optBoolean("is_self"),
+        )
+    }
+}
+
+data class ChatMessage(val from: String, val text: String, val ts: String) {
+    companion object {
+        fun from(o: JSONObject) = ChatMessage(
+            from = o.optString("from"), text = o.optString("text"),
+            ts = o.optString("ts"),
+        )
+    }
+}
+
 /** Cookie jar persisted in SharedPreferences so the session survives
  *  process death and reboot. This is THE client: API calls and
  *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
@@ -422,6 +475,35 @@ object Api {
 
     suspend fun toggleFollow(name: String): Boolean =
         post("follows/toggle", JSONObject().put("name", name)).optBoolean("following")
+
+    suspend fun socialMe(): SocialMe = SocialMe.from(get("social/me"))
+
+    suspend fun friendNotes(): List<FriendNote> {
+        val arr = get("social/notes").optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<FriendNote>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += FriendNote.from(it) }
+        // Server already sorts yours first; keep that guarantee client-side too.
+        return out.sortedByDescending { it.isSelf }
+    }
+
+    /** POST /social/notes {text,title,artist,video_id} — 24h note. */
+    suspend fun setNote(text: String, title: String = "", artist: String = "",
+                        videoId: String = ""): JSONObject =
+        post("social/notes", JSONObject().apply {
+            put("text", text.trim().take(80)); put("title", title)
+            put("artist", artist); put("video_id", videoId)
+        })
+
+    suspend fun chatMessages(k: Int = 50): List<ChatMessage> {
+        val arr = get("chat/messages", mapOf("k" to k.toString()))
+            .optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<ChatMessage>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += ChatMessage.from(it) }
+        return out
+    }
+
+    suspend fun sendChat(text: String): JSONObject =
+        post("chat/messages", JSONObject().put("text", text.trim().take(500)))
 
     fun logProof(msg: String) { Log.i("THEMIS_PROOF", msg) }
 }

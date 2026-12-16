@@ -65,6 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -178,15 +180,22 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
 }
 
 class MainActivity : ComponentActivity() {
+    // Proof hook: force the social layer hidden (before-shot) even for
+    // an account that already follows someone. Normal launches omit it.
+    private var forceSocialHidden by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(this)
+        forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         handleAuthIntent(intent)
-        setContent { ThemisApp() }
+        setContent { ThemisApp(forceSocialHidden) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
         if (handleAuthIntent(intent)) recreate()
     }
 
@@ -202,7 +211,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ThemisApp() {
+fun ThemisApp(forceSocialHidden: Boolean = false) {
     // THEMIS identity: black and white only. No Material You dynamic color.
     val scheme = darkColorScheme(
         primary = Color.White, onPrimary = Color.Black,
@@ -254,7 +263,7 @@ fun ThemisApp() {
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
-                else -> MainScreen(me!!) {
+                else -> MainScreen(me!!, forceSocialHidden) {
                     Api.clearSession(); me = null
                 }
             }
@@ -645,11 +654,26 @@ fun fmtTime(ms: Long): String {
 }
 
 @Composable
-fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
+fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val userId = me.optString("username").ifBlank { "personal" }
-    var tab by remember { mutableIntStateOf(0) }
+    // Explicit tab ids, never positions: Inbox appears between Library
+    // and You only once social is revealed, shifting every index.
+    var tab by remember { mutableStateOf("home") }
+    var social by remember { mutableStateOf<SocialMe?>(null) }
+    val socialRevealed = !forceSocialHidden && social?.revealed == true
+    LaunchedEffect(Unit) {
+        // Reveal check, refreshed so following/interacting elsewhere
+        // surfaces Inbox without an app restart. Hidden until proven.
+        while (true) {
+            runCatching { Api.socialMe() }.onSuccess { social = it }
+            delay(30_000)
+        }
+    }
+    LaunchedEffect(socialRevealed) {
+        if (!socialRevealed && tab == "inbox") tab = "home"
+    }
     var dest by remember { mutableStateOf<Dest?>(null) }
     var showPlayer by remember { mutableStateOf(false) }
     val player = remember { PlayerUi() }
@@ -853,19 +877,23 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
                 Column(Modifier.fillMaxWidth().background(Color.Black)) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) {
-                        val tabs = listOf(
-                            Triple("Home", Icons.Filled.Home, "tab_home"),
-                            Triple("Discover", Icons.Filled.Explore, "tab_discover"),
-                            Triple("Search", Icons.Filled.Search, "tab_search"),
-                            Triple("Library", Icons.Filled.LibraryMusic, "tab_library"),
-                            Triple("You", Icons.Filled.Person, "tab_you"),
-                        )
-                        tabs.forEachIndexed { i, (label, icon, tag) ->
-                            val selected = tab == i && dest == null
+                        // id, label, icon, testTag. Inbox only when revealed.
+                        val tabs = buildList {
+                            add(arrayOf("home", "Home", "tab_home") to Icons.Filled.Home)
+                            add(arrayOf("discover", "Discover", "tab_discover") to Icons.Filled.Explore)
+                            add(arrayOf("search", "Search", "tab_search") to Icons.Filled.Search)
+                            add(arrayOf("library", "Library", "tab_library") to Icons.Filled.LibraryMusic)
+                            if (socialRevealed)
+                                add(arrayOf("inbox", "Inbox", "tab_inbox") to Icons.Filled.Email)
+                            add(arrayOf("you", "You", "tab_you") to Icons.Filled.Person)
+                        }
+                        tabs.forEach { (meta, icon) ->
+                            val (id, label, tag) = meta
+                            val selected = tab == id && dest == null
                             val tint = if (selected) Color.White else Dim
                             Column(
                                 Modifier.weight(1f).testTag(tag)
-                                    .clickable { tab = i; dest = null }
+                                    .clickable { tab = id; dest = null }
                                     .padding(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
@@ -890,11 +918,12 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
                 d is Dest.Smart -> SmartScreen(d.key, d.name, actions) { dest = null }
                 d is Dest.Recap -> RecapScreen(actions) { dest = null }
                 d is Dest.Import -> ImportScreen(actions) { dest = null }
-                tab == 0 -> HomeScreen(me, actions)
-                tab == 1 -> DiscoverScreen(actions)
-                tab == 2 -> SearchScreen(actions)
-                tab == 3 -> LibraryScreen(actions)
-                else -> YouScreen(me, actions, onSignOut)
+                tab == "home" -> HomeScreen(me, actions)
+                tab == "discover" -> DiscoverScreen(actions)
+                tab == "search" -> SearchScreen(actions)
+                tab == "library" -> LibraryScreen(actions)
+                tab == "inbox" && socialRevealed -> InboxScreen(social, actions)
+                else -> YouScreen(me, actions, social, socialRevealed, onSignOut)
             }
         }
     }
@@ -1908,10 +1937,262 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     }
 }
 
+
+// ---------------------------------------------------------------- inbox / notes
+
+@Composable
+fun NoteAvatar(picture: String?, name: String, size: Int = 56) {
+    if (!picture.isNullOrBlank()) {
+        AsyncImage(picture, null,
+            Modifier.size(size.dp).clip(CircleShape).background(Card),
+            contentScale = ContentScale.Crop)
+    } else {
+        Box(Modifier.size(size.dp).clip(CircleShape).background(Card)
+            .border(1.dp, Color(0xFF2A2A2E), CircleShape), Alignment.Center) {
+            Text(name.trim().firstOrNull()?.uppercase() ?: "?",
+                color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = (size / 2.6).sp)
+        }
+    }
+}
+
+/** Notes tray: avatar + bubble (their line, or song title · artist),
+ *  yours first. Shared by Inbox and the profile. Tapping your bubble
+ *  sets/clears your 24h note. */
+@Composable
+fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
+              onChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    val mine = notes.firstOrNull { it.isSelf }
+    // Always show your slot first, even before you have a note.
+    val shown = if (mine != null) notes else listOf(
+        FriendNote(social?.handle ?: "", "Your note", social?.picture,
+            "", "", "", "", true)
+    ) + notes
+
+    if (editing) {
+        AlertDialog(containerColor = Card, titleContentColor = Color.White,
+            textContentColor = Dim, onDismissRequest = { editing = false },
+            title = { Text("Your note") },
+            text = {
+                Column {
+                    Text("Shows above your profile for 24 hours.", color = Dim, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(draft, { draft = it.take(80) }, singleLine = true,
+                        placeholder = { Text("Share a thought…") },
+                        modifier = Modifier.testTag("note_field"))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    editing = false
+                    scope.launch {
+                        runCatching { Api.setNote(draft) }.onSuccess { onChanged() }
+                    }
+                }) { Text("Share") }
+            },
+            dismissButton = {
+                Row {
+                    if (mine != null) TextButton(onClick = {
+                        editing = false
+                        scope.launch {
+                            runCatching {
+                                Api.post("social/notes",
+                                    JSONObject().put("clear", true))
+                            }.onSuccess { onChanged() }
+                        }
+                    }) { Text("Clear", color = Dim) }
+                    TextButton(onClick = { editing = false }) { Text("Cancel", color = Dim) }
+                }
+            })
+    }
+
+    if (loading && notes.isEmpty()) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), Alignment.Center) {
+            WavyLoader()
+        }
+        return
+    }
+    LazyRow(
+        Modifier.fillMaxWidth().testTag("notes_tray"),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(shown, key = { it.handle + it.isSelf }) { note ->
+            Column(
+                Modifier.width(78.dp)
+                    .then(if (note.isSelf) Modifier.clickable {
+                        draft = mine?.text ?: ""; editing = true
+                    } else Modifier)
+                    .testTag("note_${note.handle}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Bubble above the avatar, Instagram-notes style, B/W.
+                Box(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
+                        .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        note.bubble.ifBlank {
+                            if (note.isSelf) "Share a thought…" else "♪"
+                        },
+                        color = if (note.bubble.isBlank()) Dim else Color.White,
+                        fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(7.dp))
+                NoteAvatar(note.picture, note.displayName)
+                Spacer(Modifier.height(5.dp))
+                Text(if (note.isSelf) "Your note" else note.displayName,
+                    color = Dim, fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+fun InboxScreen(social: SocialMe?, actions: Actions) {
+    val scope = rememberCoroutineScope()
+    var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
+    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    fun loadNotes() {
+        scope.launch {
+            runCatching { Api.friendNotes() }.onSuccess { notes = it }
+        }
+    }
+    LaunchedEffect(Unit) {
+        runCatching {
+            notes = Api.friendNotes()
+            messages = Api.chatMessages()
+        }.onFailure { error = "Could not load your inbox." }
+        loading = false
+        // Keep the room fresh while the tab is open.
+        while (true) {
+            delay(20_000)
+            runCatching { Api.chatMessages() }.onSuccess { messages = it }
+        }
+    }
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty())
+            runCatching { listState.animateScrollToItem(messages.size - 1) }
+    }
+
+    fun send() {
+        val text = draft.trim()
+        if (text.isEmpty() || sending) return
+        sending = true; draft = ""
+        messages = messages + ChatMessage(social?.handle ?: "you", text, "")
+        scope.launch {
+            runCatching { Api.sendChat(text) }
+                .onSuccess {
+                    runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
+                }
+                .onFailure { actions.toast("Message did not send") }
+            sending = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize().testTag("inbox_screen")) {
+        Box(Modifier.testTag("inbox_title")) {
+            ScreenTitle("Inbox", "Notes from people you follow")
+        }
+        NotesTray(notes, loading, social) { loadNotes() }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
+        when {
+            loading -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                WavyLoader()
+            }
+            error.isNotBlank() && messages.isEmpty() ->
+                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                    Text(error, color = Dim, fontSize = 14.sp)
+                }
+            messages.isEmpty() ->
+                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                    Text("No messages yet. Say hello.", color = Dim, fontSize = 14.sp)
+                }
+            else -> LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().testTag("inbox_messages"),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(messages) { msg ->
+                    val isSelf = social != null && msg.from == social.handle
+                    Row(verticalAlignment = Alignment.Top) {
+                        NoteAvatar(
+                            if (isSelf) social?.picture else null,
+                            msg.from.ifBlank { "?" }, size = 36)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (isSelf) "You" else "@${msg.from}",
+                                    color = Color.White, fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                if (msg.ts.length >= 16) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(msg.ts.substring(11, 16), color = Dim, fontSize = 11.sp)
+                                }
+                            }
+                            Text(msg.text, color = Color.White, fontSize = 14.sp,
+                                lineHeight = 19.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Color.Black)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(Card)
+                    .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (draft.isEmpty())
+                    Text("Message…", color = Dim, fontSize = 14.sp)
+                BasicTextField(
+                    value = draft, onValueChange = { draft = it.take(500) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp,
+                        fontFamily = Inter),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.fillMaxWidth().testTag("inbox_field"),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier.size(44.dp).clip(CircleShape)
+                    .background(if (draft.isBlank()) Card else Color.White)
+                    .clickable { send() }.testTag("inbox_send"),
+                Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Send, "Send",
+                    tint = if (draft.isBlank() || sending) Dim else Color.Black,
+                    modifier = Modifier.size(19.dp))
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- you / settings
 
 @Composable
-fun YouScreen(me: JSONObject, actions: Actions, onSignOut: () -> Unit) {
+fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
+              socialRevealed: Boolean = false, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var displayName by remember { mutableStateOf(me.optString("display_name")) }
@@ -1920,6 +2201,17 @@ fun YouScreen(me: JSONObject, actions: Actions, onSignOut: () -> Unit) {
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
     var history by remember { mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
+    var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
+    var notesLoading by remember { mutableStateOf(false) }
+    fun loadNotes() {
+        if (!socialRevealed) return
+        notesLoading = notes.isEmpty()
+        scope.launch {
+            runCatching { Api.friendNotes() }.onSuccess { notes = it }
+            notesLoading = false
+        }
+    }
+    LaunchedEffect(socialRevealed) { loadNotes() }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -1979,6 +2271,19 @@ fun YouScreen(me: JSONObject, actions: Actions, onSignOut: () -> Unit) {
                 }
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
             }
+        }
+        if (socialRevealed && social != null) {
+            item {
+                Text(
+                    "@${social.handle}  ·  ${social.followersCount} followers  ·  " +
+                        "${social.followingCount} following",
+                    color = Dim, fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                        .testTag("profile_social_counts"),
+                )
+            }
+            item { SectionHeader("Notes") }
+            item { NotesTray(notes, notesLoading, social) { loadNotes() } }
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),

@@ -150,6 +150,56 @@ class ProofTest {
         }
         Thread.sleep(4000)
         dismissYtPrompt(); shot("03-home")
+
+        // Social reveal gate, before/after. Before: force_social_hidden
+        // extra (singleTop -> onNewIntent) must hide Inbox + profile
+        // notes even though themis-test already follows someone.
+        fun relaunchSocial(forceHidden: Boolean) {
+            val ctx2 = InstrumentationRegistry.getInstrumentation().targetContext
+            ctx2.startActivity(
+                Intent(ctx2, MainActivity::class.java)
+                    .putExtra("force_social_hidden", forceHidden)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(3500)
+        }
+        dismissYtPrompt(); relaunchSocial(true); dismissYtPrompt()
+        val inboxHidden = compose.onAllNodesWithTag("tab_inbox")
+            .fetchSemanticsNodes().isEmpty()
+        println("PROOF_SOCIAL_HIDDEN inbox_absent=$inboxHidden")
+        shot("03a-social-hidden")
+        assertTrue("tab_inbox shown while social hidden", inboxHidden)
+        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        Thread.sleep(3000); dismissYtPrompt()
+        val trayHidden = compose.onAllNodesWithTag("notes_tray")
+            .fetchSemanticsNodes().isEmpty()
+        println("PROOF_SOCIAL_HIDDEN profile_tray_absent=$trayHidden")
+        shot("03a2-social-hidden-you")
+        assertTrue("notes tray shown on profile while social hidden", trayHidden)
+
+        // After: normal launch. themis-test follows someone, so
+        // social/me reveals Inbox between Library and You.
+        relaunchSocial(false); dismissYtPrompt()
+        val inboxShown = waitTag("tab_inbox", 60_000)
+        println("PROOF_SOCIAL_REVEALED inbox_present=$inboxShown")
+        assertTrue("tab_inbox never revealed (social/me)", inboxShown)
+        dismissYtPrompt(); compose.onNodeWithTag("tab_inbox").performClick()
+        assertTrue("inbox screen missing", waitTag("inbox_title", 30_000))
+        Thread.sleep(5000); dismissYtPrompt()
+        val trayShown = compose.onAllNodesWithTag("notes_tray")
+            .fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_SOCIAL_REVEALED inbox_notes_tray=$trayShown")
+        shot("03f-inbox")
+        assertTrue("notes tray missing in inbox", trayShown)
+        dismissYtPrompt(); compose.onNodeWithTag("tab_you").performClick()
+        Thread.sleep(5000); dismissYtPrompt()
+        val profileTray = compose.onAllNodesWithTag("notes_tray")
+            .fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_SOCIAL_REVEALED profile_notes_tray=$profileTray")
+        shot("03g-you-notes")
+        assertTrue("notes tray missing on profile", profileTray)
+        dismissYtPrompt(); compose.onNodeWithTag("tab_home").performClick()
+        Thread.sleep(2000)
+
         dismissYtPrompt(); compose.onNodeWithTag("tab_discover").performClick()
         var discoverSongs = false
         val dDeadline = System.currentTimeMillis() + 90_000
