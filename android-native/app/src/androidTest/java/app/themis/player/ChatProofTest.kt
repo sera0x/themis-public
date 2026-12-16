@@ -58,14 +58,17 @@ class ChatProofTest {
     private fun waitTag(tag: String, timeoutMs: Long = 30_000): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
-            if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) return true
+            // Unmerged: badge/tag nodes inside clickable tabs merge
+            // into the tab semantics and vanish from the merged tree.
+            if (compose.onAllNodesWithTag(tag, useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()) return true
             Thread.sleep(500)
         }
         return false
     }
 
     private fun clickTag(tag: String) {
-        compose.onNodeWithTag(tag)
+        compose.onNodeWithTag(tag, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.OnClick) { it() }
     }
 
