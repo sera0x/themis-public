@@ -30,7 +30,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.palette.graphics.Palette
 import coil.request.ImageRequest
@@ -178,6 +180,13 @@ private val Highlight = Color(0xFF222224)
 private val Hairline = Color.White.copy(alpha = 0.08f)
 private val Dim = Color(0xFF9A9AA3)
 
+// Legibility over light cover art (Discover full-bleed cards): white
+// text carries a soft black shadow on top of the scrim gradient.
+private val ArtTextShadow = Shadow(
+    color = Color.Black.copy(alpha = 0.6f),
+    offset = Offset(0f, 2f), blurRadius = 8f)
+private val ArtTextStyle = TextStyle(shadow = ArtTextShadow)
+
 // Inter (OFL, rsms/inter) — closest free match to SF/Circular.
 // Bundled TTFs in res/font, no downloadable-font provider needed.
 private val Inter = FontFamily(
@@ -271,9 +280,10 @@ fun rememberCoverColor(url: String?): Color {
 }
 
 @Composable
-fun Eyebrow(text: String, color: Color = Dim) {
+fun Eyebrow(text: String, color: Color = Dim, overArt: Boolean = false) {
     Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = 1.6.sp, maxLines = 1)
+        letterSpacing = 1.6.sp, maxLines = 1,
+        style = if (overArt) ArtTextStyle else TextStyle.Default)
 }
 
 /** Solid highlight circle button: white when active, charcoal otherwise.
@@ -2060,8 +2070,13 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             Box(Modifier.fillMaxSize().testTag("discover_card")) {
                 Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent,
-                        Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.96f)))))
+                    colorStops = arrayOf(
+                        0f to Color.Black.copy(alpha = 0.55f),
+                        0.18f to Color.Black.copy(alpha = 0.12f),
+                        0.45f to Color.Transparent,
+                        0.62f to Color.Black.copy(alpha = 0.45f),
+                        0.78f to Color.Black.copy(alpha = 0.78f),
+                        1f to Color.Black.copy(alpha = 0.94f)))))
                 // Top bar
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -2069,11 +2084,13 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Text("Discover",
                             color = if (friendsMode) Dim else Color.White,
                             fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                            style = ArtTextStyle,
                             modifier = Modifier.clickable { friendsMode = false })
                         Spacer(Modifier.width(16.dp))
                         Text("Friends",
                             color = if (friendsMode) Color.White else Dim,
                             fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                            style = ArtTextStyle,
                             modifier = Modifier.clickable { friendsMode = true })
                         Spacer(Modifier.width(10.dp))
                         Box {
@@ -2086,10 +2103,11 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                     } else {
                         Column {
-                            Eyebrow("FOR YOU", Color.White.copy(alpha = 0.85f))
+                            Eyebrow("FOR YOU", Color.White.copy(alpha = 0.85f),
+                                overArt = true)
                             Text("Discover", color = Color.White, fontSize = 34.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.6).sp,
+                                letterSpacing = (-0.6).sp, style = ArtTextStyle,
                                 modifier = Modifier.testTag("discover_title"))
                         }
                     }
@@ -2121,7 +2139,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Play", color = Color.White, fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(
@@ -2132,7 +2150,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Like", color = Color.White, fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
@@ -2141,7 +2159,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Share", color = Color.White, fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Box {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2149,7 +2167,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 size = 44, iconSize = 24) { menu = true }
                             Spacer(Modifier.height(3.dp))
                             Text("More", color = Color.White, fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold)
+                                fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = CardRaised,
@@ -2220,7 +2238,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Spacer(Modifier.width(10.dp))
                         Text(t.artist, color = Color.White, fontSize = 16.sp,
                             lineHeight = 20.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            fontWeight = FontWeight.Bold, maxLines = 1,
+                            style = ArtTextStyle,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                                 .clickable { actions.openArtist(t.artist) })
@@ -2249,6 +2268,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Text(t.title, color = Color.White, fontSize = 28.sp,
                         lineHeight = 32.sp, fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp, maxLines = 2,
+                        style = ArtTextStyle,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 20.dp)
                             .testTag("discover_song_title"))
@@ -2256,6 +2276,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Text(t.reason ?: "Because you play ${t.artist}",
                         color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        style = ArtTextStyle,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 20.dp))
                     Spacer(Modifier.height(14.dp))
@@ -2286,7 +2307,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             Text("Your friends also liked this",
                                 color = Color.White.copy(alpha = 0.9f),
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1)
+                                maxLines = 1, style = ArtTextStyle)
                         }
                     }
                     Spacer(Modifier.height(14.dp))
