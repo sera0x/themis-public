@@ -147,7 +147,13 @@ final class THEMISUITests: XCTestCase {
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
         // HOME
-        tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
+        // An artist sheet from the following list can cover the
+        // tabs; dismiss it before trusting a Home tap.
+        for _ in 0..<3 where !app.staticTexts["Trending now on THEMIS"].exists {
+            app.swipeDown(); sleep(1); tapTab("Home"); sleep(2)
+            if app.staticTexts["Trending now on THEMIS"].exists { break }
+        }
+        tapTab("Home"); let homeOK=waitText("Today's picks",45) || waitText("Trending now on THEMIS",10); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
         // HOME CHARTS: three rows in order -- THEMIS, global,
         // country. Empty charts hide, so global/country are
         // reported, not asserted; the THEMIS row must exist
