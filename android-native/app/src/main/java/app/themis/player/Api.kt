@@ -122,6 +122,56 @@ data class TrendingItem(
     }
 }
 
+/** One chart entry from GET /charts/home. Unlike /trending, global
+ *  and country chart items may carry no video_id (external chart
+ *  data): those stay unplayable here and the UI resolves them via
+ *  search on tap. Cover/artist keys vary by chart source, so parse
+ *  the common spellings defensively. */
+data class ChartItem(
+    val track: Track, val rank: Int, val delta: Int?,
+    val plays24h: Long, val likes24h: Long,
+) {
+    companion object {
+        fun from(o: JSONObject, index: Int): ChartItem? {
+            var track = Track.from(o)
+            if (track.title == "Unknown") {
+                val name = o.optString("name").ifBlank { o.optString("song") }
+                if (name.isNotBlank()) track = track.copy(title = name)
+            }
+            if (track.title == "Unknown") return null
+            if (track.artist == "Unknown Artist") {
+                val arr = o.optJSONArray("artists")
+                val first = arr?.optJSONObject(0)?.optString("name")
+                    ?: arr?.optString(0)
+                if (!first.isNullOrBlank()) track = track.copy(artist = first)
+            }
+            if (track.thumbnail.isNullOrBlank() && track.thumbnailHd.isNullOrBlank()) {
+                val cover = listOf("cover", "image", "artwork", "album_art",
+                    "cover_url", "image_url")
+                    .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+                if (cover != null) track = track.copy(thumbnail = cover)
+            }
+            val delta = if (o.has("delta") && !o.isNull("delta"))
+                o.optInt("delta") else null
+            return ChartItem(
+                track = track,
+                rank = o.optInt("rank").takeIf { it > 0 } ?: (index + 1),
+                delta = delta,
+                plays24h = o.optLong("plays_24h").coerceAtLeast(0),
+                likes24h = o.optLong("likes_24h").coerceAtLeast(0),
+            )
+        }
+    }
+}
+
+/** One Home chart row. [key] is themis / global / country; [title]
+ *  is the server title, never invented client-side when present. */
+data class ChartRow(val key: String, val title: String, val items: List<ChartItem>)
+
+data class ChartsHome(
+    val country: String, val countryName: String, val rows: List<ChartRow>,
+)
+
 data class PlaylistSummary(
     val id: String, val name: String, val count: Int,
     val cover: String?, val collab: Boolean, val owner: Boolean,
@@ -393,7 +443,10 @@ object Api {
 
     fun hasSession() = jar.sessionToken() != null
     fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null; prefetchMediaToken() }
-    fun clearSession() { jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0 }
+    fun clearSession() {
+        jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0
+        chartsCache = null; chartsCacheAt = 0
+    }
     fun onUnauthorized() { sessionExpired.value = true }
 
     fun mediaUrl(path: String?): String? {
@@ -605,6 +658,56 @@ object Api {
         val sorted = out.sortedBy { it.rank }
         if (sorted.isNotEmpty()) { trendingCache = sorted; trendingCacheAt = now }
         return sorted
+    }
+
+    // Home charts: GET /charts/home?limit=20 ->
+    // {country, country_name, themis:{title,items}, global:{title,items},
+    //  country_chart:{title,items}}. Row order is fixed: THEMIS chart,
+    // global chart, country chart. Empty rows are dropped here so the
+    // UI simply renders what it gets. 60s cache like trending; a
+    // country override change invalidates it.
+    @Volatile private var chartsCache: ChartsHome? = null
+    @Volatile private var chartsCacheAt: Long = 0
+
+    suspend fun chartsHome(limit: Int = 20): ChartsHome {
+        val now = System.currentTimeMillis()
+        chartsCache?.let {
+            if (now - chartsCacheAt < 60_000) return it
+        }
+        val o = get("charts/home", mapOf("limit" to limit.toString()))
+        val country = o.optString("country")
+        val countryName = o.optString("country_name").ifBlank { country }
+        fun row(key: String, field: String, fallbackTitle: String): ChartRow? {
+            val section = o.optJSONObject(field) ?: return null
+            val arr = section.optJSONArray("items") ?: return null
+            val items = ArrayList<ChartItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { ChartItem.from(it, i)?.let(items::add) }
+            }
+            if (items.isEmpty()) return null
+            return ChartRow(
+                key = key,
+                title = section.optString("title").ifBlank { fallbackTitle },
+                items = items.sortedBy { it.rank },
+            )
+        }
+        val rows = listOfNotNull(
+            row("themis", "themis", "Trending now on THEMIS"),
+            row("global", "global", "Trending now"),
+            row("country", "country_chart",
+                if (countryName.isNotBlank()) "Top $countryName hits" else "Top hits"),
+        )
+        val out = ChartsHome(country, countryName, rows)
+        if (rows.isNotEmpty()) { chartsCache = out; chartsCacheAt = now }
+        return out
+    }
+
+    /** Country override for the country chart. Empty code = back to
+     *  auto-detect. Invalidates the charts cache either way. */
+    suspend fun setCountry(code: String): JSONObject {
+        val out = patch("account", JSONObject().put("country", code))
+        chartsCache = null; chartsCacheAt = 0
+        return out
     }
 
     suspend fun flow(seedVideoId: String, userId: String, exclude: List<String>): List<Track> =

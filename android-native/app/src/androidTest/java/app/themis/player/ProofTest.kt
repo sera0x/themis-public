@@ -150,6 +150,44 @@ class ProofTest {
         }
         Thread.sleep(4000)
         dismissYtPrompt(); shot("03-home")
+
+        // Home chart rows in order: THEMIS, global, country.
+        // Empty rows are hidden by design; THEMIS + global must show.
+        fun chartTitle(key: String): String =
+            compose.onAllNodesWithTag("chart_title_$key")
+                .fetchSemanticsNodes().firstOrNull()
+                ?.config?.getOrNull(SemanticsProperties.Text)
+                ?.firstOrNull()?.text ?: ""
+        fun swipeHomeUp() {
+            val w = device.displayWidth; val h = device.displayHeight
+            device.swipe(w / 2, (h * 0.78).toInt(), w / 2, (h * 0.30).toInt(), 24)
+            Thread.sleep(1800); dismissYtPrompt()
+        }
+        var themisTitle = ""; var globalTitle = ""; var countryTitle = ""
+        val chartDeadline = System.currentTimeMillis() + 90_000
+        while (System.currentTimeMillis() < chartDeadline &&
+            (themisTitle.isBlank() || globalTitle.isBlank())) {
+            if (themisTitle.isBlank()) themisTitle = chartTitle("themis")
+            if (globalTitle.isBlank()) globalTitle = chartTitle("global")
+            if (countryTitle.isBlank()) countryTitle = chartTitle("country")
+            if (themisTitle.isBlank() || globalTitle.isBlank()) swipeHomeUp()
+        }
+        shot("03-home-charts-1")
+        swipeHomeUp(); shot("03-home-charts-2")
+        if (countryTitle.isBlank()) countryTitle = chartTitle("country")
+        swipeHomeUp(); shot("03-home-charts-3")
+        if (countryTitle.isBlank()) countryTitle = chartTitle("country")
+        println("PROOF_CHARTS themis='$themisTitle' global='$globalTitle' " +
+            "country='$countryTitle'")
+        assertTrue("THEMIS chart row missing on Home", themisTitle.isNotBlank())
+        assertTrue("global chart row missing on Home", globalTitle.isNotBlank())
+        // Back to the top for the player proof below.
+        repeat(4) {
+            val w = device.displayWidth; val h = device.displayHeight
+            device.swipe(w / 2, (h * 0.30).toInt(), w / 2, (h * 0.82).toInt(), 24)
+            Thread.sleep(900)
+        }
+        dismissYtPrompt()
         fun clickTag(tag: String) {
             // Semantics OnClick: dock sits over full-screen Discover pager;
             // coordinate clicks flake when ExoPlayer error-retries hammer
@@ -201,6 +239,31 @@ class ProofTest {
         Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); clickTag("tab_you")
         Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
+        // Chart country override lives in You > Settings. Open the
+        // picker for the screenshot, cancel without saving (never
+        // PATCH the test account from proof).
+        runCatching {
+            var changeShown = false
+            repeat(5) {
+                if (!changeShown) {
+                    changeShown = compose.onAllNodesWithText("Change")
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!changeShown) {
+                        val w = device.displayWidth; val h = device.displayHeight
+                        device.swipe(w / 2, (h * 0.78).toInt(),
+                            w / 2, (h * 0.35).toInt(), 24)
+                        Thread.sleep(1500); dismissYtPrompt()
+                    }
+                }
+            }
+            println("PROOF_COUNTRY change_shown=$changeShown")
+            if (changeShown) {
+                shot("03d2-you-settings")
+                compose.onNodeWithText("Change").performClick()
+                Thread.sleep(2000); shot("03d3-country-picker")
+                device.pressBack(); Thread.sleep(1200)
+            }
+        }
         dismissYtPrompt(); clickTag("tab_search")
         if (!waitTag("search_field", 15_000)) {
             if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {

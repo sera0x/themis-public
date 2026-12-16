@@ -1493,12 +1493,130 @@ fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
     }
 }
 
+
+/** One Home chart row (THEMIS / global / country). Square covers,
+ *  white rank badge, B/W revamp style. Tap plays the row queue from
+ *  that song; chart items without a video_id resolve through search
+ *  first and play the top match. Empty rows never reach here:
+ *  Api.chartsHome drops them. */
+@Composable
+fun ChartRowSection(row: ChartRow, actions: Actions) {
+    val scope = rememberCoroutineScope()
+    var resolving by remember { mutableStateOf<String?>(null) }
+    val playable = row.items.filter { it.track.playable }
+    fun tap(item: ChartItem) {
+        val t = item.track
+        if (t.playable) {
+            val idx = playable.indexOfFirst { it.track.videoId == t.videoId }
+            actions.playQueue(playable.map { it.track }, idx.coerceAtLeast(0))
+            return
+        }
+        if (resolving != null) return
+        resolving = "${row.key}:${item.rank}"
+        actions.toast("Finding ${t.title}\u2026")
+        scope.launch {
+            val found = runCatching {
+                Api.search("${t.title} ${t.artist}")
+                    .optJSONArray("results").tracks()
+            }.getOrNull().orEmpty()
+            resolving = null
+            if (found.isNotEmpty()) actions.playQueue(found, 0)
+            else actions.toast("Could not find ${t.title} on THEMIS")
+        }
+    }
+    val subtitle = when (row.key) {
+        "themis" -> "Most played on THEMIS in the last 24 hours"
+        "global" -> "The biggest songs worldwide right now"
+        else -> "The biggest songs in your country right now"
+    }
+    Column(Modifier.padding(bottom = 24.dp).testTag("chart_row_${row.key}")) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(row.title, color = Color.White, fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("chart_title_${row.key}"))
+                Text(subtitle, color = Dim, fontSize = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (playable.isNotEmpty()) {
+                Box(Modifier.size(36.dp).clip(CircleShape)
+                    .background(Color.White)
+                    .clickable { actions.playQueue(playable.map { it.track }, 0) },
+                    Alignment.Center) {
+                    Icon(Icons.Filled.PlayArrow, "Play ${row.title}",
+                        tint = Color.Black, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(row.items) { _, item ->
+                val t = item.track
+                Column(
+                    Modifier.width(140.dp)
+                        .clickable { tap(item) }
+                        .testTag("chart_${row.key}_${t.videoId ?: item.rank}"),
+                ) {
+                    Box {
+                        Cover(t.art(480), Modifier.size(140.dp),
+                            radius = 12, desc = t.title, shadowDp = 12)
+                        Box(Modifier.padding(8.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            Text("#${item.rank}", color = Color.Black,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1)
+                        }
+                        if (resolving == "${row.key}:${item.rank}") {
+                            Box(Modifier.size(140.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                                Alignment.Center) {
+                                WavyLoader()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(t.title, color = Color.White, maxLines = 1,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(t.artist, color = Dim, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val delta = item.delta
+                    val movement = when {
+                        delta == null -> if (row.key == "themis") "New" else null
+                        delta > 0 -> "\u2191$delta"
+                        delta < 0 -> "\u2193${-delta}"
+                        else -> null
+                    }
+                    val meta = listOfNotNull(
+                        movement,
+                        if (item.plays24h > 0)
+                            "${fmtCount(item.plays24h)} plays" else null,
+                    ).joinToString(" \u00b7 ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = Dim, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- home
 
 @Composable
 fun HomeScreen(me: JSONObject, actions: Actions) {
     var shelves by remember { mutableStateOf<List<Shelf>>(emptyList()) }
-    var trending by remember { mutableStateOf<List<TrendingItem>>(emptyList()) }
+    var charts by remember { mutableStateOf<List<ChartRow>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(3) }
@@ -1520,9 +1638,9 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     }
     LaunchedEffect(Unit) {
         load()
-        // Trending is additive: a failure hides the row, never Home.
+        // Charts are additive: a failure hides the rows, never Home.
         scope.launch {
-            runCatching { Api.trending() }.onSuccess { trending = it }
+            runCatching { Api.chartsHome() }.onSuccess { charts = it.rows }
         }
     }
 
@@ -1594,84 +1712,10 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 Spacer(Modifier.height(14.dp))
             }
         }
-        if (trending.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(bottom = 24.dp).testTag("trending_row")) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Trending now", color = Color.White, fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("trending_title"))
-                            Text("Most played in the last 24 hours", color = Dim,
-                                fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                        Box(Modifier.size(36.dp).clip(CircleShape)
-                            .background(Color.White)
-                            .clickable {
-                                actions.playQueue(trending.map { it.track }, 0)
-                            },
-                            Alignment.Center) {
-                            Icon(Icons.Filled.PlayArrow, "Play trending",
-                                tint = Color.Black, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        itemsIndexed(trending) { i, item ->
-                            val t = item.track
-                            Column(
-                                Modifier.width(140.dp)
-                                    .clickable {
-                                        actions.playQueue(trending.map { it.track }, i)
-                                    }
-                                    .testTag("trending_${t.videoId ?: t.id}"),
-                            ) {
-                                Box {
-                                    Cover(t.art(480), Modifier.size(140.dp),
-                                        radius = 12, desc = t.title, shadowDp = 12)
-                                    Box(Modifier.padding(8.dp)
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(Color.White)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)) {
-                                        Text("#${item.rank}", color = Color.Black,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1)
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(t.title, color = Color.White, maxLines = 1,
-                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text(t.artist, color = Dim, fontSize = 13.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val delta = item.delta
-                                val movement = when {
-                                    delta == null -> "New"
-                                    delta > 0 -> "\u2191$delta"
-                                    delta < 0 -> "\u2193${-delta}"
-                                    else -> null
-                                }
-                                val meta = listOfNotNull(
-                                    movement,
-                                    if (item.plays24h > 0)
-                                        "${fmtCount(item.plays24h)} plays" else null,
-                                ).joinToString(" \u00b7 ")
-                                if (meta.isNotBlank()) {
-                                    Text(meta, color = Dim, fontSize = 12.sp,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        // Chart rows in server order: THEMIS, global, country.
+        // Empty charts are already dropped by Api.chartsHome.
+        items(charts, key = { it.key }) { row ->
+            ChartRowSection(row, actions)
         }
         itemsIndexed(shelves, key = { _, shelf -> shelf.id }) { shelfIdx, shelf ->
             val hero = shelfIdx == 0 && shelf.items.isNotEmpty()
@@ -3053,6 +3097,21 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var nameDraft by remember { mutableStateOf(displayName) }
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
+    // Chart country: server override if set on the account, else the
+    // auto-detected country from /charts/home.
+    var countryLabel by remember {
+        mutableStateOf(me.optString("country_name")
+            .ifBlank { me.optString("country") })
+    }
+    var pickingCountry by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (countryLabel.isBlank()) {
+            runCatching { Api.chartsHome() }.onSuccess {
+                if (it.countryName.isNotBlank())
+                    countryLabel = "${it.countryName} (auto)"
+            }
+        }
+    }
     var history by remember { mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
     LaunchedEffect(Unit) {
         runCatching {
@@ -3092,6 +3151,59 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editingName = false }) { Text("Cancel") } },
+        )
+    }
+
+
+    if (pickingCountry) {
+        val countries = listOf(
+            "" to "Auto (detect my country)",
+            "NG" to "Nigeria", "GH" to "Ghana", "KE" to "Kenya",
+            "ZA" to "South Africa", "US" to "United States",
+            "GB" to "United Kingdom", "CA" to "Canada",
+            "AU" to "Australia", "DE" to "Germany", "FR" to "France",
+            "BR" to "Brazil", "IN" to "India", "JM" to "Jamaica",
+        )
+        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+            titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { pickingCountry = false },
+            title = { Text("Chart country") },
+            text = {
+                LazyColumn(Modifier.height(380.dp)) {
+                    items(countries) { (code, name) ->
+                        Row(Modifier.fillMaxWidth()
+                            .clickable {
+                                pickingCountry = false
+                                scope.launch {
+                                    runCatching { Api.setCountry(code) }
+                                        .onSuccess {
+                                            countryLabel = if (code.isEmpty())
+                                                "Auto" else name
+                                            actions.toast(
+                                                "Chart country set to " +
+                                                    if (code.isEmpty()) "auto" else name)
+                                        }
+                                        .onFailure {
+                                            actions.toast("Could not save country")
+                                        }
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 13.dp)
+                            .testTag("country_${code.ifEmpty { "auto" }}"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(name, color = Color.White, fontSize = 16.sp,
+                                modifier = Modifier.weight(1f))
+                            if (code.isNotEmpty())
+                                Text(code, color = Dim, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickingCountry = false }) { Text("Cancel") }
+            },
         )
     }
 
@@ -3237,7 +3349,18 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedBorderColor = Color.Transparent))
                 }
                 Spacer(Modifier.height(20.dp))
-                                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Chart country", color = Color.White,
+                            fontWeight = FontWeight.SemiBold)
+                        Text(countryLabel.ifBlank { "Auto" }, color = Dim,
+                            fontSize = 13.sp,
+                            modifier = Modifier.testTag("country_label"))
+                    }
+                    PillBtn("Change") { pickingCountry = true }
+                }
+                Spacer(Modifier.height(20.dp))
+                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
                 }
                 Spacer(Modifier.height(10.dp))
