@@ -36,6 +36,10 @@ enum OnDeviceResolver {
         var title: String = ""
         var author: String = ""
         var durationSec: Int = 0
+        /// Chosen AAC rendition, for the playback diag / kbps proof:
+        /// 139 ~48 kbps (low), 140 ~128 kbps (high), 141 ~256 kbps.
+        var itag: Int = 0
+        var bitrateKbps: Int = 0
     }
 
     private static let vrVersion = "1.65.10"
@@ -379,11 +383,22 @@ enum OnDeviceResolver {
         }
         // AAC only: AVPlayer cannot play Opus-in-WebM.
         let audio = formats.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") }
-        let pick = audio.first { ($0["itag"] as? Int) == wantItag }
-            ?? audio.first { ($0["itag"] as? Int) == 140 }
-            ?? audio.first { ($0["itag"] as? Int) == 139 }
-            ?? audio.first { ($0["itag"] as? Int) == 141 }
-            ?? audio.first
+        // High = best AAC by bitrate (141 256k > 140 128k > 139 48k);
+        // the old order tried 139 before 141. Low = 139, else the
+        // smallest AAC at/under 96 kbps, else 140.
+        func kbps(_ f: [String: Any]) -> Int {
+            ((f["averageBitrate"] as? Int) ?? (f["bitrate"] as? Int) ?? 0) / 1000
+        }
+        let pick: [String: Any]?
+        if wantItag == 139 {
+            pick = audio.first { ($0["itag"] as? Int) == 139 }
+                ?? audio.filter { kbps($0) > 0 && kbps($0) <= 96 }.min { kbps($0) < kbps($1) }
+                ?? audio.first { ($0["itag"] as? Int) == 140 }
+                ?? audio.first
+        } else {
+            pick = audio.max { kbps($0) < kbps($1) }
+                ?? audio.first { ($0["itag"] as? Int) == 140 }
+        }
         guard let chosen = pick else {
             PlaybackDiag.noteResolve(tag, "no AAC format")
             return nil
@@ -392,7 +407,7 @@ enum OnDeviceResolver {
             PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
             return nil
         }
-        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0)" + (auth.2 ? " auth" : ""))
+        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps" + (auth.2 ? " auth" : ""))
         // The CDN checks these against the client that asked for the URL.
         let headers = [
             "User-Agent": userAgent,
@@ -404,7 +419,9 @@ enum OnDeviceResolver {
             url: streamURL, headers: headers,
             title: details["title"] as? String ?? "",
             author: details["author"] as? String ?? "",
-            durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0)
+            durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0,
+            itag: chosen["itag"] as? Int ?? 0,
+            bitrateKbps: kbps(chosen))
     }
 
     /// ShadeTube's probe: 1 KB from the middle of the stream. YouTube

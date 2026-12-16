@@ -153,10 +153,16 @@ final class Player {
     /// track starts, the queue re-seeds from it and this moves to it.
     private var radioSeedId: String?
 
-    /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. Auto is High on
-    /// Wi-Fi and Data saver on mobile data (an expensive network).
+    /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. DEFAULT IS
+    /// HIGH (build 87): unset used to read 0 = Auto, and Auto on mobile
+    /// data silently picked the low itag 139 (~48 kbps AAC) -- that is
+    /// why playback sounded dull on 3G. Auto/Data saver are now only
+    /// ever an explicit Settings choice.
     var audioQuality: Int {
-        get { UserDefaults.standard.integer(forKey: "themis.audioQuality") }
+        get {
+            if UserDefaults.standard.object(forKey: "themis.audioQuality") == nil { return 1 }
+            return UserDefaults.standard.integer(forKey: "themis.audioQuality")
+        }
         set {
             let old = UserDefaults.standard.integer(forKey: "themis.audioQuality")
             UserDefaults.standard.set(newValue, forKey: "themis.audioQuality")
@@ -681,7 +687,14 @@ final class Player {
         dataSaverObserver = NotificationCenter.default.addObserver(
             forName: .themisDataSaverChanged, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshMotionForGateChange() }
+            Task { @MainActor in
+                // A prefetched/cached URL may be the low rendition from
+                // before the switch; never serve it after quality rises.
+                self?.prefetchedURLs.removeAll()
+                self?.cachedPlayURL = nil
+                self?.cachedPlayVideoId = nil
+                self?.refreshMotionForGateChange()
+            }
         }
         lowDataObserver = NotificationCenter.default.addObserver(
             forName: .themisLowDataChanged, object: nil, queue: .main
@@ -1808,7 +1821,7 @@ final class Player {
         // still counts when the catalogue swapped the id), then by
         // video id.
         let localFile = DownloadStore.shared.localURL(for: track)
-            ?? StreamCache.shared.localURL(for: track)
+            ?? StreamCache.shared.localURL(for: track, wantHigh: !isDataSaver)
         let serverURL = localFile == nil ? API.audioURL(videoId: videoId, quality: isDataSaver ? "low" : "high") : nil
         guard localFile != nil || serverURL != nil else {
             // No playable URL can be built for this track at all: move on

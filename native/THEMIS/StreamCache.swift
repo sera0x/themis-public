@@ -5,7 +5,10 @@ import Foundation
 /// Explicit downloads (DownloadStore) are separate and never evicted;
 /// this cache is automatic and LRU-evicted under a size cap. Audio
 /// quality is untouched -- it stores the exact file the player
-/// streamed.
+/// streamed. Files are quality-keyed (build 87): a low rendition
+/// cached on mobile data must never serve a High play. Legacy
+/// unkeyed files are unknown-rendition, so they only serve Data
+/// saver, never High.
 final class StreamCache: @unchecked Sendable {
     static let shared = StreamCache()
 
@@ -36,24 +39,48 @@ final class StreamCache: @unchecked Sendable {
         loadIndex()
     }
 
-    private static func filename(_ videoId: String) -> String {
-        videoId + ".m4a"
+    private static func filename(_ key: String) -> String {
+        key + ".m4a"
+    }
+
+    private static func key(_ videoId: String, quality: String) -> String {
+        videoId + "-" + quality
     }
 
     /// A cached file for a track, by the track itself first (a stream
     /// cached under an older video id still counts when the catalogue
     /// swapped the id), then by video id. Touching the access time
     /// keeps a replayed song from being evicted.
-    func localURL(for track: Track) -> URL? {
+    func localURL(for track: Track, wantHigh: Bool = true) -> URL? {
         lock.withLock {
-            if let videoId = index.first(where: { $0.value.trackId == track.id })?.key,
-               let url = fileIfExists(videoId) {
-                touch(videoId: videoId)
-                return url
+            // High file serves any play (already on disk, no data cost);
+            // low/legacy files serve Data saver only.
+            let qualities = wantHigh ? ["high"] : ["high", "low"]
+            for quality in qualities {
+                if let key = index.first(where: {
+                    $0.value.trackId == track.id && $0.key.hasSuffix("-" + quality)
+                })?.key, let url = fileIfExists(key) {
+                    touch(videoId: key)
+                    return url
+                }
+                if let videoId = track.videoId,
+                   let url = fileIfExists(Self.key(videoId, quality: quality)) {
+                    touch(videoId: Self.key(videoId, quality: quality))
+                    return url
+                }
             }
-            if let videoId = track.videoId, let url = fileIfExists(videoId) {
-                touch(videoId: videoId)
-                return url
+            if !wantHigh {
+                if let key = index.first(where: {
+                    $0.value.trackId == track.id
+                        && !$0.key.hasSuffix("-high") && !$0.key.hasSuffix("-low")
+                })?.key, let url = fileIfExists(key) {
+                    touch(videoId: key)
+                    return url
+                }
+                if let videoId = track.videoId, let url = fileIfExists(videoId) {
+                    touch(videoId: videoId)
+                    return url
+                }
             }
             return nil
         }
@@ -70,25 +97,28 @@ final class StreamCache: @unchecked Sendable {
     /// cached or already fetching.
     func store(track: Track, sourceURL: URL) async {
         guard let videoId = track.videoId, !videoId.isEmpty else { return }
+        let quality = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "quality" }?.value == "low" ? "low" : "high"
+        let key = Self.key(videoId, quality: quality)
         let already: Bool = lock.withLock {
-            if fileIfExists(videoId) != nil || inFlight.contains(videoId) {
+            if fileIfExists(key) != nil || inFlight.contains(key) {
                 return true
             }
-            inFlight.insert(videoId)
+            inFlight.insert(key)
             return false
         }
         guard !already else { return }
-        defer { lock.withLock { inFlight.remove(videoId) } }
+        defer { lock.withLock { inFlight.remove(key) } }
         var request = URLRequest(url: sourceURL)
         request.setValue("bytes=0-", forHTTPHeaderField: "Range")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode) || http.statusCode == 206,
               !data.isEmpty else { return }
-        let dest = directory.appendingPathComponent(Self.filename(videoId))
+        let dest = directory.appendingPathComponent(Self.filename(key))
         try? data.write(to: dest, options: .atomic)
         lock.withLock {
-            index[videoId] = IndexRow(trackId: track.id, lastAccess: Date())
+            index[key] = IndexRow(trackId: track.id, lastAccess: Date())
             saveIndex()
             evictIfNeeded()
         }

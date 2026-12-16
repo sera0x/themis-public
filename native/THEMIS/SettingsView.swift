@@ -498,7 +498,7 @@ struct SettingsView: View {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text("Auto is high quality on Wi-Fi, data saver on mobile data")
+                    Text("High is AAC 128 kbps. Auto drops to data saver on mobile data")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                     Picker("Audio quality", selection: Binding(get: { player.audioQuality }, set: { player.audioQuality = $0 })) {
