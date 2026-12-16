@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Discover: true TikTok paging — full-screen, one song per swipe,
-/// snap paging, swipe plays the song you land on.
+/// snap paging. Browsing never touches Now Playing: only the
+/// Play button starts a song (swipe/tap used to hijack playback).
 struct DiscoverView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
@@ -39,8 +40,9 @@ struct DiscoverView: View {
                     .contentMargins(0, for: .scrollContent)
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
+                        // Swipe = browse only. Now Playing changes
+                        // solely when Play is tapped.
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
-                        if player.current?.id != track.id { playFromHook(track) }
                         Task { await loadBubbles(track) }
                     }
                 }
@@ -148,7 +150,9 @@ struct DiscoverView: View {
             // Bottom-anchored in the thumb zone (IG position): More sits
             // just above the friends row, same 118pt/dp as Android.
             VStack(spacing: 12) {
-                railButton(icon: "play.fill", label: "Play", active: true, id: "discover-play") { playFromStart(track) }
+                railButton(icon: player.current?.id == track.id && player.isPlaying ? "pause.fill" : "play.fill",
+                           label: player.current?.id == track.id && player.isPlaying ? "Pause" : "Play",
+                           active: true, id: "discover-play") { playFromStart(track) }
                 railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
                 railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
@@ -157,7 +161,6 @@ struct DiscoverView: View {
             .padding(.trailing, 16).padding(.bottom, 152)
         }
         .contentShape(Rectangle())
-        .onTapGesture { playFromHook(track) }
         .trackMenu(track)
     }
 
@@ -173,9 +176,6 @@ struct DiscoverView: View {
             }
         }.accessibilityIdentifier(id)
     }
-    /// Land on the hook (~30% in, 20-60s) instead of the intro,
-    /// automatically -- no label, progress is the normal position.
-    /// Short tracks start at 0.
     private func loadBubbles(_ track: Track) async {
         guard likedFriends[track.id] == nil, let vid = track.videoId else { return }
         let bubbles = (try? await API.shared.songBubbles(videoId: vid)) ?? []
@@ -187,16 +187,10 @@ struct DiscoverView: View {
     /// Play button: the track normally, from 0:00.
     private func playFromStart(_ track: Track) {
         if player.current?.id == track.id {
-            player.seek(0)
-            if !player.isPlaying { player.resume() }
+            if player.isPlaying { player.pause() } else { player.resume() }
         } else {
             player.playSingle(track, startAt: 0)
         }
-    }
-    private func playFromHook(_ track: Track) {
-        let dur = Double(track.durationMs ?? 0) / 1000.0
-        let start = dur > 90 ? min(max(dur * 0.3, 20), 60) : 0
-        player.playSingle(track, startAt: start)
     }
     private func load() async {
         loading = feed.isEmpty

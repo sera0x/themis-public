@@ -284,6 +284,15 @@ struct TrackMenuModifier: ViewModifier {
                 ActionCenter.shared.openArtist(track.artist)
             } label: { Label("Go to artist", systemImage: "person") }
             Button {
+                if let videoId = track.videoId {
+                    UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
+                } else {
+                    let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
+                }
+                ToastCenter.shared.show("Link copied.")
+            } label: { Label("Copy link", systemImage: "link") }
+            Button {
                 ActionCenter.shared.present(track)
             } label: { Label("More…", systemImage: "ellipsis") }
         }
@@ -421,7 +430,7 @@ struct TrackRow: View {
         // a List, and every screen here is a ScrollView, so the swipe
         // has to be a gesture: simultaneous with the ScrollView so
         // vertical scrolling is untouched. The row slides with the
-        // finger and a Queue pill fades in; past 80pt it queues and
+        // finger and a Queue pill fades in; past 56pt (or a flick) it queues and
         // snaps back.
         .offset(x: dragX)
         .overlay(alignment: .leading) {
@@ -439,54 +448,34 @@ struct TrackRow: View {
                 .offset(x: -dragX + 8)
             }
         }
+        .accessibilityIdentifier("track-row-\(track.id)")
+        .accessibilityAction(named: "Add to queue") {
+            Player.shared.addToQueue(track)
+            ToastCenter.shared.show("Added to queue.")
+        }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 12)
                 .onChanged { value in
-                    // Only a rightward, mostly horizontal drag moves the row.
-                    if value.translation.width > 0,
-                       abs(value.translation.height) < 50 {
-                        dragX = min(110, value.translation.width)
-                        // The swipe is recognised mid-drag, before the
-                        // finger lifts -- the Button guard needs the
-                        // flag set by then, not only at onEnded.
-                        if value.translation.width > 24 { swipeQueued = true }
+                    let w = value.translation.width, h = value.translation.height
+                    if w > 0, abs(h) < abs(w) * 0.7 {
+                        dragX = min(110, w)
+                        if w > 16 { swipeQueued = true }
                     }
                 }
                 .onEnded { value in
-                    if value.translation.width > 80,
-                       abs(value.translation.height) < 50 {
+                    let w = value.translation.width, h = value.translation.height
+                    if abs(h) < abs(w) * 0.7 + 24,
+                       w > 56 || value.predictedEndTranslation.width > 120 {
                         Player.shared.addToQueue(track)
                         ToastCenter.shared.show("Added to queue.")
                     }
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
-                    // The Button action consumes swipeQueued when it
-                    // fires; if it never fires (lift outside the
-                    // button), clear it shortly after so the next tap
-                    // still plays.
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 400_000_000)
                         swipeQueued = false
                     }
                 }
         )
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button {
-                // A track with no video id used to do nothing at all
-                // (the guard returned silently), so Copy felt broken
-                // half the time. Fall back to a YouTube Music search
-                // for the song, and always confirm with a toast.
-                if let videoId = track.videoId {
-                    UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
-                } else {
-                    let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                    UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
-                }
-                ToastCenter.shared.show("Link copied.")
-            } label: {
-                Label("Copy link", systemImage: "link")
-            }
-            .tint(Theme.accent)
-        }
         .onAppear { API.shared.warm(track) }
     }
 

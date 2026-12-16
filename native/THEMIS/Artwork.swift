@@ -182,11 +182,22 @@ final class ImageStore: @unchecked Sendable {
         // instead of caching the placeholder forever.
         if Self.isFlatPlaceholder(raw) { return nil }
         let image = Self.barTrimmed(raw)
-        memory.setObject(image, forKey: url as NSURL)
-        if let fixed = image.jpegData(compressionQuality: 0.92) {
-            try? fixed.write(to: file, options: .atomic)
-        } else {
-            try? data.write(to: file, options: .atomic)
+        // Cold /artwork misses redirect to a small CDN frame while
+        // the square hi-res fills in the background. Caching that
+        // frame under the hi-res URL froze Discover art blurry
+        // forever. Show it, but do not persist an undersized copy:
+        // the next load gets the processed hi-res sleeve.
+        let want = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "size" })?.value
+            .flatMap(Int.init) ?? 0
+        let undersized = want > 0 && min(image.size.width, image.size.height) < CGFloat(want) * 0.75
+        if !undersized {
+            memory.setObject(image, forKey: url as NSURL)
+            if let fixed = image.jpegData(compressionQuality: 0.92) {
+                try? fixed.write(to: file, options: .atomic)
+            } else {
+                try? data.write(to: file, options: .atomic)
+            }
         }
         return image
     }
@@ -218,7 +229,7 @@ final class ImageStore: @unchecked Sendable {
         // (du/155) v2: pre-v2 entries were saved square-cropped by
         // squareTrimmed, and the cropped edges are unrecoverable from the
         // file. Bump the version so they re-download full-frame once.
-        let raw = "v3:" + url.absoluteString
+        let raw = "v4:" + url.absoluteString
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in raw.utf8 {
             hash ^= UInt64(byte)
