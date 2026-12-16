@@ -708,6 +708,14 @@ final class API: @unchecked Sendable {
             countryName: payload.countryName)
     }
 
+    /// GET /automix/meta?video_id=: BPM + key (+ structure when the
+    /// server has measured it) for the AutoMix DJ transition.
+    func automixMeta(videoId: String) async throws -> AutoMix.Meta {
+        try await get("automix/meta", query: [
+            URLQueryItem(name: "video_id", value: videoId),
+        ])
+    }
+
     /// Dedupe (by video id, else by song), keep the server's rank
     /// order, and fill any missing rank from position so a card
     /// never shows "#0".

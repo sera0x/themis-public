@@ -478,21 +478,17 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                // Audio effects: crossfeed only. Sing (vocal removal)
-                // and reverb were removed in 1.17du — the vocal pull-out
-                // was too weak on chopped/screwed vocals and the reverb
-                // bled into every track. They run through an
-                // MTAudioProcessingTap on each track, so a toggle applies
-                // to the next song, not the one playing.
+                // Crossfeed here; Sing (vocal level) lives in
+                // Now Playing, live mid-song.
                 toggleRow(icon: .swap_horizontal, title: "Crossfeed",
                           subtitle: "Blend the channels a little so headphones sound less hard-panned",
                           isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                 toggleRow(icon: .musical_notes, title: "AutoMix",
-                          subtitle: "Beat-blend into the next song with a long crossfade",
-                          isOn: Binding(get: { player.crossfadeSeconds >= 8 },
-                                        set: { player.crossfadeSeconds = $0 ? 8 : 0 }))
+                          subtitle: "DJ blend into the next song: beat-matched tempo, key-aware length, filter sweep",
+                          isOn: Binding(get: { player.autoMixOn },
+                                        set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } }))
                 }
                 divider
                 VStack(alignment: .leading, spacing: 6) {

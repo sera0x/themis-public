@@ -469,6 +469,23 @@ final class THEMISUITests: XCTestCase {
             return
         }
         shot("05-player")
+        // SING + AUTOMIX pills in Now Playing extra row.
+        XCTAssertTrue(app.buttons["Sing"].waitForExistence(timeout: 10), "Sing pill must show in Now Playing")
+        XCTAssertTrue(app.buttons["AutoMix"].exists, "AutoMix pill must show in Now Playing")
+        shot("05f-sing-automix-pills")
+        if app.buttons["Sing"].exists {
+            app.buttons["Sing"].tap(); sleep(2); shot("05g-sing-sheet")
+            XCTAssertTrue(app.staticTexts["Vocals 100%"].exists || app.navigationBars["Sing"].exists,
+                          "Sing sheet must open with vocal level")
+            if app.buttons["30%"].exists { app.buttons["30%"].tap(); sleep(1); shot("05h-sing-30") }
+            if app.buttons["Off"].exists { app.buttons["Off"].tap(); sleep(1) }
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+        }
+        if app.buttons["AutoMix"].exists {
+            app.buttons["AutoMix"].tap(); sleep(3); shot("05i-automix-sheet")
+            XCTAssertTrue(app.navigationBars["AutoMix"].exists, "AutoMix sheet must open")
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+        }
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
         XCUIDevice.shared.orientation = .portrait; sleep(2)
