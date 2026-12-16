@@ -139,16 +139,18 @@ struct DiscoverView: View {
                     }
                 }
                 Spacer()
-            }.padding(.horizontal, 18).padding(.trailing, 76).padding(.bottom, 84)
+            }.padding(.horizontal, 18).padding(.trailing, 68).padding(.bottom, 84)
             // Right side rail: Play + Like with Share/More, like the others.
-            VStack(spacing: 14) {
+            // Bottom-anchored in the thumb zone (IG position): More sits
+            // just above the friends row, same 118pt/dp as Android.
+            VStack(spacing: 12) {
                 railButton(icon: "play.fill", label: "Play", active: true, id: "discover-play") { playFromStart(track) }
                 railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
                 railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            .padding(.trailing, 16).padding(.bottom, 170)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.trailing, 16).padding(.bottom, 118)
         }
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
@@ -157,12 +159,12 @@ struct DiscoverView: View {
 
     private func railButton(icon: String, label: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 22, weight: .bold))
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 20, weight: .bold))
                     .foregroundStyle(active ? .black : .white)
-                    .frame(width: 56, height: 56)
+                    .frame(width: 44, height: 44)
                     .background(active ? Color.white : Color.white.opacity(0.18), in: Circle())
-                Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
             }
         }.accessibilityIdentifier(id)
