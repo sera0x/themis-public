@@ -44,33 +44,50 @@ final class Player {
     private var isCrossfading = false
     private var crossfadeTask: Task<Void, Never>?
 
-    var crossfadeSeconds: Double {
-        get {
-            // Default is 6s, not 0: UserDefaults.double returns 0 for a
-            // key that was never set, which made crossfade look broken
-            // out of the box (it was simply off). An explicit Off (0)
-            // still works.
-            if UserDefaults.standard.object(forKey: "themis.crossfade") == nil {
-                return 6.0
-            }
-            return UserDefaults.standard.double(forKey: "themis.crossfade")
+    /// Picker crossfade (0/2/4/6s), stored so @Observable tracks it and
+    /// Settings re-renders. Default 6s, not 0: UserDefaults.double
+    /// returns 0 for a never-set key, which made crossfade look broken
+    /// out of the box. A legacy stored 8 was the old AutoMix toggle
+    /// overwriting this key; it migrates to autoMixOn (below) and the
+    /// picker falls back to the 6s default instead of showing no
+    /// selection (the picker has no 8s segment).
+    var crossfadeSeconds: Double = Player.storedCrossfadeSeconds() {
+        didSet {
+            let clamped = [0.0, 2.0, 4.0, 6.0].contains(crossfadeSeconds) ? crossfadeSeconds : 6.0
+            if clamped != crossfadeSeconds { crossfadeSeconds = clamped; return }
+            UserDefaults.standard.set(crossfadeSeconds, forKey: "themis.crossfade")
+            // Changing the transition the listener hears cancels a fade
+            // already running on the old setting; it then ends naturally.
+            if !autoMixOn, oldValue != crossfadeSeconds { cancelCrossfade() }
         }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
+    }
+    private static func storedCrossfadeSeconds() -> Double {
+        guard let raw = UserDefaults.standard.object(forKey: "themis.crossfade") as? Double else { return 6.0 }
+        return [0.0, 2.0, 4.0, 6.0].contains(raw) ? raw : 6.0
+    }
+    private static func storedAutoMixOn() -> Bool {
+        if let raw = UserDefaults.standard.object(forKey: "themis.autoMix") as? Bool { return raw }
+        // Default on (ordered before freeze); only an explicit legacy
+        // crossfade Off (0) keeps it off. Legacy AutoMix-on was stored
+        // as crossfade == 8, which is > 0, so it stays on.
+        if UserDefaults.standard.object(forKey: "themis.crossfade") != nil {
+            return (UserDefaults.standard.object(forKey: "themis.crossfade") as? Double ?? 0) > 0
+        }
+        return true
     }
     /// AutoMix DJ transition (SimpMusic math in AutoMix.swift):
     /// long beat-quantised blend, tempo ramp, DJ filter sweep.
     /// Legacy: the old Settings toggle stored crossfade >= 8.
-    var autoMixOn: Bool {
-        get {
-            if let v = UserDefaults.standard.object(forKey: "themis.autoMix") as? Bool { return v }
-            // Default on (ordered before freeze); only an explicit
-            // legacy crossfade Off (0) keeps it off.
-            if UserDefaults.standard.object(forKey: "themis.crossfade") != nil {
-                return crossfadeSeconds > 0
-            }
-            return true
+    // Stored so @Observable tracks it (the computed UserDefaults
+    // version never re-rendered Settings/Now Playing on toggle) and
+    // toggling it cancels a transition already running on the old
+    // setting. Turning it off restores the crossfade picker value:
+    // effectiveFadeSeconds reads crossfadeSeconds again, untouched.
+    var autoMixOn: Bool = Player.storedAutoMixOn() {
+        didSet {
+            UserDefaults.standard.set(autoMixOn, forKey: "themis.autoMix")
+            if oldValue != autoMixOn { cancelCrossfade() }
         }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.autoMix") }
     }
     private(set) var autoMixMeta: [String: AutoMix.Meta] = [:]
     private var autoMixMetaWanted: Set<String> = []
@@ -504,6 +521,10 @@ final class Player {
     /// fades out, or "at the end of this track".
     private(set) var sleepUntil: Date?
     private(set) var sleepAtTrackEnd = false
+    /// The countdown the listener picked (15/30/45/60). Settings used to
+    /// infer it from time remaining, so the checkmark vanished ~45s in
+    /// while the timer was still armed.
+    private(set) var sleepChoiceMinutes: Int?
     private var sleepTask: Task<Void, Never>?
 
     private(set) var queue: [Track] = []
@@ -1070,6 +1091,10 @@ final class Player {
     }
 
     func pause() {
+        // Pausing during the sleep fade is the listener taking control:
+        // kill the fade and clear the (expired) timer, or the fade loop
+        // bailed on userStopped leaving "Pausing in 0:00" armed forever.
+        if fadeTask != nil { cancelSleep() }
         cancelCrossfade()
         userStopped = true
         resumeAfterInterruption = false
@@ -1148,9 +1173,11 @@ final class Player {
         resetStallClock()
         userStopped = false
         resumeAfterInterruption = false
-        fadeTask?.cancel(); fadeTask = nil
+        // Resuming during the sleep fade cancels the sleep stop, not
+        // just the ramp: the expired timer must not stay armed.
+        if fadeTask != nil { cancelSleep() }
         activateSession()
-        player.volume = loudnessFactor
+        player.volume = Float(manualVolume ?? loudnessFactor)
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1189,7 +1216,7 @@ final class Player {
         // away, and a stale lastAdvanceAt would fire a false mid-song
         // retry on the first tick back.
         resetStallClock()
-        player.volume = loudnessFactor
+        player.volume = Float(manualVolume ?? loudnessFactor)
         player.play()
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
@@ -1385,6 +1412,12 @@ final class Player {
     }
 
     func seek(_ seconds: Double) {
+        // A scrub is explicit navigation: a crossfade already running
+        // would still advance to the next track seconds later, and a
+        // sleep fade in flight means the listener is awake and in
+        // control, so the sleep stop is cancelled too.
+        cancelCrossfade()
+        if fadeTask != nil { cancelSleep() }
         let limit = catalogueDuration > 5 ? catalogueDuration : duration
         let clamped = max(0, min(seconds, limit > 0 ? limit : seconds))
         position = clamped
@@ -1496,6 +1529,7 @@ final class Player {
         LiveAudio.shared.djActive = false
         player.rate = isPlaying ? Float(playbackRate) : player.rate
         idlePlayer.pause()
+        idlePlayer.volume = 0
         player.volume = Float(manualVolume ?? loudnessFactor)
     }
 
@@ -1509,7 +1543,12 @@ final class Player {
         // Repeat-one never crossfades: the track must replay at its end,
         // not hand over to the next track. The tick also guards this, but
         // the fade must not be startable from anywhere with repeat-one on.
-        guard !isCrossfading, repeatMode != .one, index + 1 < queue.count else { return }
+        // Sleep-at-track-end wins over the transition: crossfading would
+        // start the next track and finishCrossfade never checked the
+        // sleep flag, so "End of this track" played on. Repeat-one is
+        // already guarded the same way.
+        guard !isCrossfading, repeatMode != .one, !sleepAtTrackEnd,
+              index + 1 < queue.count else { return }
         let nextTrack = queue[index + 1]
         guard let vid = nextTrack.videoId else { return }
         // The dur-30 prefetch already resolved the next track's direct
@@ -1609,12 +1648,16 @@ final class Player {
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
                 if Task.isCancelled { break }
                 let k = Double(i) / Double(steps)
+                // Live target, not the captured startVolume: a volume
+                // or mute change mid-fade used to be overwritten when
+                // the fade finished and restored the stale level.
+                let target = self.manualVolume ?? self.loudnessFactor
                 if dj {
                     // SimpMusic DJ sigmoid: both near full at the
                     // ends, steep swap in the middle.
                     let curve = AutoMix.sigmoid(Float(k))
-                    outgoing.volume = startVolume * (1 - curve)
-                    incoming.volume = startVolume * curve
+                    outgoing.volume = target * (1 - curve)
+                    incoming.volume = target * curve
                     LiveAudio.shared.lpfCutoffHz = AutoMix.exponentialInterpolate(
                         start: AutoMix.lpfStartHz, end: AutoMix.lpfEndHz, t: curve)
                     LiveAudio.shared.hpfCutoffHz = AutoMix.exponentialInterpolate(
@@ -1626,12 +1669,12 @@ final class Player {
                     outgoing.rate = Float(self.playbackRate)
                         * AutoMix.rampedRatio(target: speedTarget, progress: Float(k))
                 } else {
-                    outgoing.volume = startVolume * Float(1 - k)
-                    incoming.volume = startVolume * Float(k)
+                    outgoing.volume = target * Float(1 - k)
+                    incoming.volume = target * Float(k)
                 }
             }
             if Task.isCancelled { return }
-            self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
+            self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: self.manualVolume ?? self.loudnessFactor)
         }
     }
 
@@ -1647,10 +1690,11 @@ final class Player {
         // naturally and advanceAfterEnd's repeat-one branch replays it.
         // (The fade's volume ramp already ran, so without the restore
         // the replay would come back quiet.)
-        if repeatMode == .one {
+        if repeatMode == .one || sleepAtTrackEnd {
             isCrossfading = false
             outgoing.volume = Float(startVolume)
             incoming.pause()
+            incoming.volume = 0
             player.volume = Float(startVolume)
             return
         }
@@ -1867,8 +1911,14 @@ final class Player {
         // cached rows are not refetched wholesale, so Library stays fast.
         refreshDurationFromServer(for: track)
         loudnessFactor = 1
-        fadeTask?.cancel(); fadeTask = nil
-        player.volume = 1
+        // Loading a new track by hand during the sleep fade cancels
+        // the sleep stop (and clears the expired timer); a bare
+        // fadeTask.cancel() left it armed at 0:00 forever.
+        if fadeTask != nil { cancelSleep() }
+        // Manual volume / mute survives a hard-cut track change: this
+        // used to reset to 1, and applyLoudness never restores a
+        // manual level, so mute only lasted one song.
+        player.volume = Float(manualVolume ?? loudnessFactor)
         // The item needs a URL. A downloaded file plays at once. Otherwise
         // resolve on the phone first (SimpMusic-style: the link belongs to
         // the phone, so Google accepts it) and fall back to the server
@@ -2402,7 +2452,7 @@ final class Player {
         // effect on -- the visualizer needs it on every track.
         AudioTap.attach(to: item, on: player)
         player.defaultRate = Float(playbackRate)
-        player.volume = 1
+        player.volume = Float(manualVolume ?? loudnessFactor)
         player.replaceCurrentItem(with: item)
         // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
         // previous() set it and only advanceAfterEnd's repeat-one branch
@@ -2588,7 +2638,10 @@ final class Player {
     func setVolume(_ value: Double) {
         manualVolume = Float(max(0, min(1, value)))
         loudnessFactor = manualVolume ?? 1
-        player.volume = loudnessFactor
+        // Mid-crossfade the ramp reads manualVolume live each step;
+        // writing the outgoing player directly here would blast it to
+        // full for up to a step and fight the fade.
+        if !isCrossfading, fadeTask == nil { player.volume = loudnessFactor }
     }
 
     var volume: Double { Double(player.volume) }
@@ -2642,13 +2695,18 @@ final class Player {
     func sleep(minutes: Int) {
         cancelSleep()
         sleepAtTrackEnd = false
+        sleepChoiceMinutes = minutes
         sleepUntil = Date().addingTimeInterval(TimeInterval(minutes * 60))
         startSleepCountdown()
     }
 
     func sleepAtEndOfTrack() {
         cancelSleep()
+        // Arming this mid-crossfade must stop the transition, or the
+        // next track is already playing when this one "ends".
+        cancelCrossfade()
         sleepUntil = nil
+        sleepChoiceMinutes = nil
         sleepAtTrackEnd = true
         publishNowPlaying()
     }
@@ -2657,7 +2715,22 @@ final class Player {
         sleepTask?.cancel()
         sleepTask = nil
         sleepUntil = nil
+        sleepChoiceMinutes = nil
         sleepAtTrackEnd = false
+        // Cancelling during the fade-out must actually cancel it: the
+        // old cancelSleep left fadeTask running, so tapping Off (or
+        // picking a new timer) still paused seconds later, and the
+        // fade's completion then wiped the new timer via cancelSleep.
+        if fadeTask != nil {
+            fadeGeneration += 1
+            fadeTask?.cancel()
+            fadeTask = nil
+            LiveAudio.shared.djActive = false
+            if isPlaying { player.rate = Float(playbackRate) }
+            idlePlayer.pause()
+            idlePlayer.volume = 0
+            player.volume = Float(manualVolume ?? loudnessFactor)
+        }
     }
 
     private func startSleepCountdown() {
@@ -2674,39 +2747,71 @@ final class Player {
         }
     }
 
-    /// Bumped on every sleep-timer fade start, so a fading Task that
-    /// finishes late can only clear fadeTask when it is still the
-    /// current fade. Without this the tick's volume restore (which
-    /// requires fadeTask == nil) stayed disabled forever after one
-    /// sleep-timer fade, and a track left at volume 0 by an
+    /// Bumped on every sleep-timer fade start/cancel, so a fading Task
+    /// that finishes late can only clear fadeTask / sleep state when it
+    /// is still the current fade. Without this the tick's volume
+    /// restore (which requires fadeTask == nil) stayed disabled forever
+    /// after one sleep-timer fade, and a track left at volume 0 by an
     /// interrupted fade never came back -- "stays mute".
     private var fadeGeneration = 0
 
     private func fadeOutAndPause() {
-        let startVolume = player.volume
+        // Already paused (listener paused before the deadline): nothing
+        // to fade, and the timer must clear instead of sitting expired
+        // at "Pausing in 0:00" with no task left to fire it.
+        guard isPlaying, !userStopped else { cancelSleep(); return }
+        // Fade BOTH players: expiring mid-crossfade used to fade only
+        // the outgoing player while the incoming ramped up and
+        // finishCrossfade restored full volume on the next track.
+        let outgoing = player
+        let incoming = idlePlayer
+        let wasCrossfading = isCrossfading
+        let outStart = outgoing.volume
+        let inStart = wasCrossfading ? incoming.volume : 0
+        let trackId = current?.id
+        if wasCrossfading {
+            crossfadeTask?.cancel()
+            crossfadeTask = nil
+            isCrossfading = false
+            LiveAudio.shared.djActive = false
+        }
         fadeTask?.cancel()
         fadeGeneration += 1
         let generation = fadeGeneration
         fadeTask = Task { [weak self] in
             defer {
-                // The fade is over (finished, cancelled or stopped
-                // early): clear the flag, but only when this Task is
-                // still the current fade -- a newer fade must not be
-                // wiped by an older Task finishing late.
                 if self?.fadeGeneration == generation { self?.fadeTask = nil }
             }
-            for step in 1...8 {
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                guard let self, !Task.isCancelled else { self?.player.volume = startVolume; return }
-                guard !self.userStopped else { self.player.volume = startVolume; return }
-                self.player.volume = startVolume * Float(1 - Double(step) / 8)
+            // ~2.5s fade: the old 8x120ms (~1s) read as an abrupt cut.
+            let steps = 25
+            for step in 1...steps {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled, self.fadeGeneration == generation else { return }
+                // The track moved on under the fade (manual skip, end
+                // advance): the listener is in control, do not pause
+                // whatever is playing now.
+                guard self.current?.id == trackId else { return }
+                let k = Float(1 - Double(step) / Double(steps))
+                outgoing.volume = outStart * k
+                if wasCrossfading { incoming.volume = inStart * k }
             }
-            guard let self else { return }
+            guard let self, self.fadeGeneration == generation else { return }
             self.userStopped = true
-            self.player.pause()
+            outgoing.pause()
+            incoming.pause()
             self.isPlaying = false
-            self.player.volume = startVolume
-            self.cancelSleep()
+            self.isLoading = false
+            // Restore levels so the next explicit play is not mute;
+            // idle goes back to its pre-buffer silence.
+            outgoing.volume = Float(self.manualVolume ?? self.loudnessFactor)
+            outgoing.rate = Float(self.playbackRate)
+            incoming.volume = 0
+            // Clear directly, not via cancelSleep(): that would cancel
+            // this very task and bump the generation, leaving fadeTask
+            // non-nil and the tick's volume restore disabled.
+            self.sleepUntil = nil
+            self.sleepChoiceMinutes = nil
+            self.sleepAtTrackEnd = false
             self.publishNowPlaying(reloadWidget: true)
         }
     }
@@ -2764,7 +2869,10 @@ final class Player {
         // skip two tracks at once and land on a cold resolve.
         if let id = current?.id, advancingFor == id { return }
         advancingFor = current?.id
-        if sleepAtTrackEnd {
+        // Sleep countdown fade already running and the track ended
+        // under it: stop here instead of advancing into the next track
+        // at full volume while the fade task bails on the track change.
+        if sleepAtTrackEnd || fadeTask != nil {
             pause()
             cancelSleep()
             return
@@ -2869,7 +2977,13 @@ final class Player {
             // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
             // full range without adding clipping risk.
             self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
-            if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
+            // A loudness result landing mid-crossfade / mid-sleep-fade
+            // must not slam the outgoing player back to full volume;
+            // the ramp reads loudnessFactor live, and finish/cancel
+            // restore from it.
+            if self.manualVolume == nil, !self.isCrossfading, self.fadeTask == nil {
+                self.player.volume = self.loudnessFactor
+            }
         }
     }
 
@@ -3391,10 +3505,17 @@ final class Player {
                 let fadeSecs = self.effectiveFadeSeconds(audioEnd: audioEnd)
                 let planStart = self.autoMixOn ? self.autoMixPlan.map { Double($0.outgoingStartMs) / 1000 } : nil
                 let fadeTrigger = planStart ?? (audioEnd - fadeSecs)
+                // Raw playhead, not the catalogue-capped position: when
+                // the catalogue length is shorter than the audio, the
+                // capped position never reaches the trigger and the
+                // crossfade silently never fired for that track.
+                // Sleep-at-track-end also blocks the trigger here, not
+                // only in beginCrossfade, so the plan/meta work stops.
+                let rawPosition = seconds.isFinite ? max(self.position, seconds) : self.position
                 if !self.isCrossfading, fadeSecs > 0, audioEnd > 5,
                    audioEnd > fadeSecs + 5,
-                   self.position >= fadeTrigger, self.isPlaying,
-                   self.repeatMode != .one,
+                   rawPosition >= fadeTrigger, self.isPlaying,
+                   self.repeatMode != .one, !self.sleepAtTrackEnd,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()
                 }

@@ -195,6 +195,56 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.state == .runningForeground)
     }
 
+    /// Sleep timer + crossfade/AutoMix settings proof: arm 15 minutes
+    /// (remaining label + checkmark state), cancel to Off, arm
+    /// end-of-track, cancel, and screenshot the Playback section.
+    /// Defensive like the rest: no Settings reachable = shot + return.
+    func testSleepTimerAndCrossfadeSettings() {
+        guard app.buttons["Search"].waitForExistence(timeout: 20) else {
+            shot("44-sleep-crossfade-skipped-login"); return
+        }
+        tapTab("You"); sleep(3)
+        guard app.buttons["Settings"].waitForExistence(timeout: 10) else {
+            shot("44-sleep-crossfade-no-settings"); return
+        }
+        app.buttons["Settings"].tap(); sleep(3)
+        // Scroll until the Sleep timer section is on screen.
+        for _ in 0..<8 where !app.staticTexts["Sleep timer"].isHittable {
+            app.swipeUp(); sleep(1)
+        }
+        shot("44-settings-playback-sleep")
+        XCTAssertTrue(app.staticTexts["Sleep timer"].exists, "Sleep timer section must show")
+        XCTAssertTrue(app.staticTexts["Crossfade"].exists || app.segmentedControls["crossfade-picker"].exists,
+                      "Crossfade control must show")
+        let fifteen = app.buttons["sleep-row-15 minutes"]
+        if fifteen.exists && fifteen.isHittable {
+            fifteen.tap(); sleep(2)
+            shot("44b-sleep-15-armed")
+            XCTAssertTrue(app.staticTexts["sleep-remaining"].exists,
+                          "Arming 15 minutes must show the remaining countdown")
+            // Remaining must tick down, not freeze at the armed value.
+            let first = app.staticTexts["sleep-remaining"].label
+            sleep(3)
+            let second = app.staticTexts["sleep-remaining"].label
+            print("[THEMIS-TEST] sleep remaining \(first) -> \(second)")
+            XCTAssertNotEqual(first, second, "Sleep remaining must count down")
+            let off = app.buttons["sleep-row-Off"]
+            if off.exists && off.isHittable { off.tap(); sleep(1) }
+            XCTAssertFalse(app.staticTexts["sleep-remaining"].exists,
+                           "Off must clear the sleep countdown")
+        }
+        let endOfTrack = app.buttons["sleep-row-End of this track"]
+        if endOfTrack.exists && endOfTrack.isHittable {
+            endOfTrack.tap(); sleep(2)
+            shot("44c-sleep-end-of-track")
+            XCTAssertTrue(app.staticTexts["Pausing at the end of this track"].exists,
+                          "End-of-track sleep must say so")
+            let off = app.buttons["sleep-row-Off"]
+            if off.exists && off.isHittable { off.tap(); sleep(1) }
+        }
+        shot("44d-sleep-crossfade-done")
+    }
+
     /// Unread badge proof: a forced count shows the red bubble on the
     /// Inbox pill tab, 150 caps at 99+, and opening Inbox clears it.
     /// Needs the signed-in session from testScreenshotsAndPlayback

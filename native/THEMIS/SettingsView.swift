@@ -486,7 +486,9 @@ struct SettingsView: View {
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                 toggleRow(icon: .musical_notes, title: "AutoMix",
-                          subtitle: "DJ blend into the next song: beat-matched tempo, key-aware length, filter sweep",
+                          subtitle: player.autoMixOn
+                            ? "DJ blend on. The crossfade picker applies again when AutoMix is off"
+                            : "DJ blend into the next song: beat-matched tempo, key-aware length, filter sweep",
                           isOn: Binding(get: { player.autoMixOn },
                                         set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } }))
                 }
@@ -520,6 +522,10 @@ struct SettingsView: View {
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             sectionTitle("Sleep timer")
+            // Ticking timeline: sleepRemaining is computed from Date, so
+            // without this the "Pausing in" label froze at whatever it
+            // said when Settings opened.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
             VStack(spacing: 0) {
                 sleepRow("Off", selected: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
                     player.cancelSleep()
@@ -540,6 +546,13 @@ struct SettingsView: View {
                 Text("Pausing in \(TrackRow.clock(remaining))")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
+                    .accessibilityIdentifier("sleep-remaining")
+            } else if player.sleepAtTrackEnd {
+                Text("Pausing at the end of this track")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                    .accessibilityIdentifier("sleep-remaining")
+            }
             }
         }
         .sheet(isPresented: $showEqualiser) { EqualiserView() }
@@ -554,7 +567,7 @@ struct SettingsView: View {
                 Text("Crossfade")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Theme.text)
-                Text("Blend into the next track")
+                Text(player.autoMixOn ? "AutoMix DJ blend is on; this applies when it is off" : "Blend into the next track")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
             }
@@ -567,6 +580,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .frame(width: 170)
+            .accessibilityIdentifier("crossfade-picker")
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 58)
@@ -639,8 +653,9 @@ struct SettingsView: View {
     }
 
     private func isSleeping(_ minutes: Int) -> Bool {
-        guard let until = player.sleepUntil else { return false }
-        return abs(until.timeIntervalSinceNow - Double(minutes * 60)) < 45
+        // The picked duration, not time remaining: inferring from
+        // remaining dropped the checkmark ~45s after arming.
+        player.sleepChoiceMinutes == minutes && player.sleepUntil != nil
     }
 
     private func sleepRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -660,6 +675,7 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("sleep-row-\(title)")
     }
 
     private var musicSection: some View {
