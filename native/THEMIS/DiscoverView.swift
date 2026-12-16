@@ -63,7 +63,7 @@ struct DiscoverView: View {
             Artwork(url: track.artURL(size: 1280))
                 .frame(width: UIScreen.main.bounds.width, height: height)
                 .clipped()
-            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.clear, .black.opacity(0.95)], startPoint: .center, endPoint: .bottom)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
                     Button { ActionCenter.shared.openArtist(track.artist) } label: {
