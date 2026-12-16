@@ -37,8 +37,14 @@ struct OtherProfileView: View {
                         } label: { WebIcon(name: .ellipsis_horizontal, size: 22).foregroundStyle(Theme.text) }
                     }
                     HStack(spacing: 24) {
-                        VStack(alignment: .leading) { Text("\(p.followersCount)").bold().foregroundStyle(Theme.text); Text("Followers").foregroundStyle(Theme.dim) }
-                        VStack(alignment: .leading) { Text("\(p.followingCount)").bold().foregroundStyle(Theme.text); Text("Following").foregroundStyle(Theme.dim) }
+                        SocialStatLink(title: "Followers", count: p.followersCount,
+                                       items: p.followersList,
+                                       emptyText: "No followers yet.",
+                                       identifier: "profile-followers")
+                        SocialStatLink(title: "Following", count: p.followingCount,
+                                       items: p.followingList,
+                                       emptyText: "Not following anyone yet.",
+                                       identifier: "profile-following")
                     }
                     HStack(spacing: 12) {
                         Button(state.isEmpty ? (p.isFollowing ? "Following" : "Follow") : state) {
@@ -48,7 +54,7 @@ struct OtherProfileView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                        NavigationLink { ChatView() } label: { Text("Message") }
+                        NavigationLink { ChatView(toHandle: handle) } label: { Text("Message") }
                             .buttonStyle(.bordered)
                     }
                     if !p.artists.isEmpty {
@@ -91,5 +97,134 @@ struct OtherProfileView: View {
                 }
             }
         }
+    }
+}
+
+/// A tappable Followers/Following count on a profile (yours or someone
+/// else's). Following includes followed artists, so there is no
+/// separate Artists count. With no count yet (profile still loading)
+/// it renders as a plain stat instead of a link to an empty list.
+struct SocialStatLink: View {
+    let title: String
+    let count: Int?
+    let items: [SocialListItem]
+    let emptyText: String
+    let identifier: String
+
+    var body: some View {
+        if let count {
+            NavigationLink {
+                SocialListView(title: title, items: items, count: count, emptyText: emptyText)
+            } label: {
+                statLabel
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier(identifier)
+            .accessibilityLabel("\(title), \(count)")
+        } else {
+            statLabel
+        }
+    }
+
+    private var statLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(count.map { "\($0)" } ?? "—")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Theme.text)
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// The list behind a Followers/Following count. People open their
+/// profile; artists (Following only) open the artist page. Items are
+/// empty when the account hides its lists — the count still showed,
+/// so say the list is private instead of claiming nobody is there.
+struct SocialListView: View {
+    let title: String
+    let items: [SocialListItem]
+    let count: Int
+    let emptyText: String
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                if items.isEmpty {
+                    Text(count > 0 ? "This list is private." : emptyText)
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 24)
+                } else {
+                    ForEach(items) { item in
+                        row(item)
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .screenBackground()
+        .contentMargins(.bottom, 145, for: .scrollContent)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func row(_ item: SocialListItem) -> some View {
+        if item.isArtist {
+            Button {
+                ActionCenter.shared.openArtist(item.artistName)
+            } label: {
+                rowLabel(item)
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("social-list-row")
+            .accessibilityLabel("\(item.title), Artist")
+        } else if let handle = item.handle, !handle.isEmpty {
+            NavigationLink {
+                OtherProfileView(handle: handle)
+            } label: {
+                rowLabel(item)
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("social-list-row")
+            .accessibilityLabel("\(item.title), @\(handle)")
+        } else {
+            rowLabel(item)
+        }
+    }
+
+    private func rowLabel(_ item: SocialListItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Theme.surfaceHi).frame(width: 44, height: 44)
+                if !item.picture.isEmpty, let url = API.mediaURL(item.picture) {
+                    Artwork(url: url).frame(width: 44, height: 44).clipShape(Circle())
+                } else {
+                    Text(String(item.title.prefix(1)).uppercased())
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text(item.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+                    .lineLimit(1)
+            }
+            Spacer()
+            WebIcon(name: .chevron_forward, size: 14)
+                .foregroundStyle(Theme.dim)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
     }
 }

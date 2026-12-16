@@ -1,9 +1,10 @@
 import SwiftUI
 import Observation
 
-/// The social reveal gate. The Inbox tab and the profile notes tray stay
-/// hidden until the user follows another user or interacts with one
-/// (chat sent, rec sent/received, co-sign). The server latches the flag
+/// The social reveal gate. The Inbox tab stays hidden until ONLY one
+/// of: the user follows someone new, or receives their first incoming
+/// message. Sending a message / co-sign / rec never reveals it. The
+/// server latches the flag
 /// (`social_revealed` in /social/me) so once revealed it never hides
 /// again, unfollow included; this mirrors that latch locally.
 ///
@@ -40,13 +41,16 @@ final class SocialGate {
     func apply(_ profile: SocialProfile?) {
         if let override { revealed = override; return }
         guard let profile else { return }
-        // Older servers omit the flag: following someone still reveals.
-        revealed = revealed || (profile.socialRevealed ?? (profile.followingCount > 0))
+        // Server is truth, never a local latch: a false from the
+        // server hides Inbox again (wrong legacy reveal, empty
+        // followers/following). No followingCount fallback — that
+        // count includes followed artists, who do not reveal.
+        revealed = profile.socialRevealed ?? false
     }
 
-    /// A follow/chat/rec/co-sign just succeeded: reveal at once instead
-    /// of waiting for the next refresh.
-    func noteInteraction() {
+    /// A follow just succeeded: reveal at once instead of waiting for
+    /// the next refresh. (Incoming-message reveal arrives via refresh.)
+    func noteFollowed() {
         if override == nil { revealed = true }
     }
 }

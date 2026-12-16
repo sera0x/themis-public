@@ -12,6 +12,9 @@ struct ChatMessage: Codable, Identifiable {
 /// avatars. The same tray shows on the profile once social is
 /// revealed; the profile's own bubble stays Now Playing only.
 struct ChatView: View {
+    /// Set when opened from another profile's Message button: sends are
+    /// directed to them (revealing their inbox, not the sender's).
+    var toHandle: String? = nil
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
     @State private var loading = true
@@ -187,7 +190,7 @@ struct ChatView: View {
         let text = draft.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         draft = ""
-        try? await API.shared.sendChat(text)
+        try? await API.shared.sendChat(text, to: toHandle)
         await load()
     }
 }

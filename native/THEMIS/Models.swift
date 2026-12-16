@@ -325,34 +325,143 @@ struct NowPlayingInfo: Codable {
     }
 }
 
+/// One row of a followers/following list. The server mixes people and
+/// followed artists in Following (`type` tells them apart); Followers
+/// are people only. Artists carry their name in both `name` and
+/// `handle`, people carry `display_name` + `handle`.
+struct SocialListItem: Codable, Identifiable, Hashable {
+    let type: String
+    let handle: String?
+    let displayName: String?
+    let name: String?
+    let picture: String
+
+    var id: String { "\(type):\(handle ?? name ?? displayName ?? "")" }
+    var isArtist: Bool { type == "artist" }
+    /// Row title: the artist's name, or the person's display name.
+    var title: String {
+        let candidates = isArtist ? [name, displayName, handle]
+                                  : [displayName, handle, name]
+        return candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+    /// Row subtitle: "Artist" for artists, "@handle" for people.
+    var subtitle: String {
+        if isArtist { return "Artist" }
+        if let handle, !handle.isEmpty { return "@\(handle)" }
+        return ""
+    }
+    /// Name to open the artist page with.
+    var artistName: String { title }
+
+    init(type: String, handle: String? = nil, displayName: String? = nil,
+         name: String? = nil, picture: String = "") {
+        self.type = type
+        self.handle = handle
+        self.displayName = displayName
+        self.name = name
+        self.picture = picture
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, handle, name, picture
+        case displayName = "display_name"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = (try c.decodeIfPresent(String.self, forKey: .type)) ?? "user"
+        handle = try c.decodeIfPresent(String.self, forKey: .handle)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        picture = (try c.decodeIfPresent(String.self, forKey: .picture)) ?? ""
+    }
+}
+
 struct SocialProfile: Codable, Identifiable {
     var id: String { handle }
     let handle: String
     let displayName: String
     let picture: String
     let followersCount: Int
+    /// People + followed artists (the server merges artists in here;
+    /// there is no separate Artists count any more).
     let followingCount: Int
     let followers: [String]
     let following: [String]
+    /// Tappable list rows. Optional on the wire for back-compat with
+    /// older servers: missing decodes as [], and `followersList` /
+    /// `followingList` then fall back to the handle arrays above.
+    /// Also [] when the account hides its lists (counts still show).
+    let followersItems: [SocialListItem]
+    let followingItems: [SocialListItem]
     let isFollowing: Bool
     let followsYou: Bool
     let privateAccount: Bool
+    /// Top/seed artists (the "TOP ARTISTS" line), NOT followed artists.
     let artists: [String]
     /// Live bubble: what they are playing right now, nil when stopped.
     let nowPlaying: NowPlayingInfo?
-    /// /social/me only: inbox + profile notes revealed (followed or
-    /// interacted with another user). Nil on other profiles / old servers.
+    /// /social/me only: inbox revealed (followed someone new, or
+    /// received a first incoming message). Nil on other profiles.
     let socialRevealed: Bool?
+
+    /// Rows for the Followers list page.
+    var followersList: [SocialListItem] {
+        if !followersItems.isEmpty { return Self.deduped(followersItems) }
+        return Self.deduped(followers.map { SocialListItem(type: "user", handle: $0, displayName: $0) })
+    }
+    /// Rows for the Following list page (people + artists, as sent).
+    var followingList: [SocialListItem] {
+        if !followingItems.isEmpty { return Self.deduped(followingItems) }
+        return Self.deduped(following.map { SocialListItem(type: "user", handle: $0, displayName: $0) })
+    }
+
+    private static func deduped(_ items: [SocialListItem]) -> [SocialListItem] {
+        var seen = Set<String>()
+        var out: [SocialListItem] = []
+        for item in items where seen.insert(item.id).inserted {
+            out.append(item)
+        }
+        return out
+    }
+
     enum CodingKeys: String, CodingKey {
         case handle, picture, followers, following, artists
         case nowPlaying = "now_playing"
         case displayName = "display_name"
         case followersCount = "followers_count"
         case followingCount = "following_count"
+        case followersItems = "followers_items"
+        case followingItems = "following_items"
         case isFollowing = "is_following"
         case followsYou = "follows_you"
         case privateAccount = "private_account"
         case socialRevealed = "social_revealed"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handle = (try c.decodeIfPresent(String.self, forKey: .handle)) ?? ""
+        displayName = (try c.decodeIfPresent(String.self, forKey: .displayName)) ?? handle
+        picture = (try c.decodeIfPresent(String.self, forKey: .picture)) ?? ""
+        let decodedFollowers = (try c.decodeIfPresent([String].self, forKey: .followers)) ?? []
+        let decodedFollowing = (try c.decodeIfPresent([String].self, forKey: .following)) ?? []
+        let decodedFollowersItems = ((try? c.decodeIfPresent([SocialListItem].self, forKey: .followersItems)) ?? nil) ?? []
+        let decodedFollowingItems = ((try? c.decodeIfPresent([SocialListItem].self, forKey: .followingItems)) ?? nil) ?? []
+        followers = decodedFollowers
+        following = decodedFollowing
+        followersItems = decodedFollowersItems
+        followingItems = decodedFollowingItems
+        followersCount = (try c.decodeIfPresent(Int.self, forKey: .followersCount))
+            ?? max(decodedFollowers.count, decodedFollowersItems.count)
+        followingCount = (try c.decodeIfPresent(Int.self, forKey: .followingCount))
+            ?? max(decodedFollowing.count, decodedFollowingItems.count)
+        isFollowing = (try c.decodeIfPresent(Bool.self, forKey: .isFollowing)) ?? false
+        followsYou = (try c.decodeIfPresent(Bool.self, forKey: .followsYou)) ?? false
+        privateAccount = (try c.decodeIfPresent(Bool.self, forKey: .privateAccount)) ?? false
+        artists = (try c.decodeIfPresent([String].self, forKey: .artists)) ?? []
+        nowPlaying = (try? c.decodeIfPresent(NowPlayingInfo.self, forKey: .nowPlaying)) ?? nil
+        socialRevealed = try c.decodeIfPresent(Bool.self, forKey: .socialRevealed)
     }
 }
 

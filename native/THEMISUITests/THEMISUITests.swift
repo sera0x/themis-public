@@ -72,10 +72,46 @@ final class THEMISUITests: XCTestCase {
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11-profile")
-        XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
-        XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
+        // Followers/Following counts are tappable list links now;
+        // followed artists are merged into Following, so there is no
+        // separate Artists count (or Following-artists chip row).
+        let followersStat = app.buttons["profile-followers"]
+        let followingStat = app.buttons["profile-following"]
+        XCTAssertTrue(followersStat.waitForExistence(timeout: 20),"Profile Followers count must load as a tappable stat")
+        XCTAssertTrue(followingStat.exists,"Profile Following count must load as a tappable stat")
+        XCTAssertFalse(app.staticTexts["Artists"].exists,"Artists count must be merged into Following, not shown separately")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
         XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
+        // FOLLOWING LIST: tap the count, list page opens (people +
+        // artists), tap the first row if there is one (person ->
+        // their profile, artist -> artist sheet), then come back.
+        if followingStat.exists && followingStat.isHittable {
+            followingStat.tap(); sleep(3); shot("11c-following-list")
+            let rows = app.buttons.matching(identifier: "social-list-row")
+            print("[THEMIS-TEST] following list rows: \(rows.count)")
+            let listOpened = app.navigationBars["Following"].exists
+                || rows.count > 0
+                || app.staticTexts["Not following anyone yet."].exists
+                || app.staticTexts["This list is private."].exists
+            XCTAssertTrue(listOpened,"Tapping Following must open the following list")
+            if rows.count > 0 && rows.element(boundBy: 0).isHittable {
+                rows.element(boundBy: 0).tap(); sleep(3); shot("11d-following-row-open")
+            }
+            // Back out to the profile: Back pops person/list pages,
+            // swipe-down dismisses the artist sheet.
+            for _ in 0..<3 {
+                if app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable { break }
+                if app.buttons["Back"].exists && app.buttons["Back"].isHittable {
+                    app.buttons["Back"].tap()
+                } else {
+                    app.swipeDown()
+                }
+                sleep(2)
+            }
+            shot("11e-profile-after-following-list")
+            XCTAssertTrue(app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable,
+                          "Must return to the profile after the following list")
+        }
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")

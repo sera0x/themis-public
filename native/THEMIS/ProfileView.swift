@@ -1,14 +1,14 @@
 import SwiftUI
 import PhotosUI
 
-/// Your profile, the way the web does it: avatar, Recap card, stats, top
-/// artists, following, listening history, sign out.
+/// Your profile, the way the web does it: avatar, Recap card, stats
+/// (Followers/Following counts open their lists; Following includes
+/// followed artists), top artists, listening history, sign out.
 struct ProfileView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
     @State private var wrapped: WrappedPayload?
     @State private var history: [HistoryDay] = []
-    @State private var follows: [FollowSummary] = []
     @State private var social: SocialProfile?
     @State private var gate = SocialGate.shared
     @State private var nav = Navigation.shared
@@ -88,9 +88,14 @@ struct ProfileView: View {
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {
-                        VStack(alignment:.leading){ Text(social.map { "\($0.followersCount)" } ?? "—").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Followers").font(.system(size:12)).foregroundStyle(Theme.dim) }
-                        VStack(alignment:.leading){ Text(social.map { "\($0.followingCount)" } ?? "—").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Following").font(.system(size:12)).foregroundStyle(Theme.dim) }
-                        VStack(alignment:.leading){ Text("\(follows.count)").font(.system(size:16,weight:.bold)).foregroundStyle(Theme.text); Text("Artists").font(.system(size:12)).foregroundStyle(Theme.dim) }
+                        SocialStatLink(title: "Followers", count: social?.followersCount,
+                                       items: social?.followersList ?? [],
+                                       emptyText: "No followers yet.",
+                                       identifier: "profile-followers")
+                        SocialStatLink(title: "Following", count: social?.followingCount,
+                                       items: social?.followingList ?? [],
+                                       emptyText: "Not following anyone yet.",
+                                       identifier: "profile-following")
                     }.padding(.horizontal,16)
                     HStack(spacing: 10) {
                         NavigationLink { RecsView() } label: {
@@ -160,29 +165,6 @@ struct ProfileView: View {
                             .padding(.horizontal, 16)
                         }
                     }
-
-                    if !follows.isEmpty {
-                        sectionTitle("Following")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(follows, id: \.name) { follow in
-                                    Button {
-                                        ActionCenter.shared.openArtist(follow.name)
-                                    } label: {
-                                        Text(follow.name)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(Theme.text)
-                                            .padding(.horizontal, 14)
-                                            .frame(height: 36)
-                                            .background(Theme.surface, in: Capsule())
-                                    }
-                                    .buttonStyle(PlainHit())
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-                    }
-
 
                     if !history.isEmpty {
                         sectionTitle("Listening history")
@@ -270,11 +252,9 @@ struct ProfileView: View {
         loading = true
         async let w = API.shared.wrapped(days: 1)
         async let h = API.shared.history()
-        async let l = API.shared.library()
         async let s = API.shared.socialMe()
         wrapped = try? await w
         history = (try? await h) ?? []
-        follows = (try? await l)?.follows ?? []
         social = try? await s
         gate.apply(social)
         loading = false

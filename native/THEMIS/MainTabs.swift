@@ -234,6 +234,15 @@ struct MainTabs: View {
             .preferredColorScheme(.dark)
         }
         .task { await library.refresh(); await gate.refresh() }
+        // Poll the gate so a first incoming message reveals the Inbox
+        // tab live, without waiting for a tab change (Android: 30s too).
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                if Task.isCancelled { break }
+                await gate.refresh()  // both ways: reveal on first message, hide if server says false
+            }
+        }
         .onChange(of: nav.tab) { _, _ in
             Task { await gate.refresh() }
         }
@@ -409,8 +418,8 @@ struct CustomTabBar: View {
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
             tab(.search, "Search", filled: .search_outline, outline: .search_outline)
             tab(.library, "Library", filled: .library, outline: .library_outline)
-            // Inbox joins the pill only once social is revealed (followed
-            // or interacted with another user); hidden before that.
+            // Inbox joins the pill only once revealed: followed someone
+            // new, or received a first incoming message. Hidden before.
             if gate.revealed {
                 tab(.inbox, "Inbox", filled: .chatbubble_outline, outline: .chatbubble_outline)
             }
