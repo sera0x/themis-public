@@ -53,14 +53,15 @@ struct LoginView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 48)
 
-                // The web brand block: TH mark + "THEMIS · personal radio",
-                // then "Your taste. Your frequency."
+                // The web brand block: the real THEMIS wave mark (the same
+                // LaunchLogo asset as the splash / web themis-logo.png) +
+                // "THEMIS · personal radio", then "Your taste. Your frequency."
                 HStack(spacing: 10) {
-                    Text("TH")
-                        .font(.system(size: 13, weight: .heavy))
-                        .foregroundStyle(Color.black)
+                    Image("LaunchLogo")
+                        .resizable()
+                        .scaledToFit()
                         .frame(width: 34, height: 34)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .accessibilityLabel("THEMIS")
                     Text("THEMIS · PERSONAL RADIO")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .tracking(2)
@@ -121,7 +122,10 @@ struct LoginView: View {
                                 .padding(.bottom, 16)
                         }
 
-                        if config?.google == true {
+                        // Show Google unless the server explicitly says it is
+                        // off: a slow/failed /auth/config fetch must not hide
+                        // the button (the server errors gracefully if unset).
+                        if config?.google != false {
                             googleButton
                                 .padding(.bottom, 4)
                             orDivider
