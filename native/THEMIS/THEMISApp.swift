@@ -125,6 +125,7 @@ final class Session {
 
 struct RootView: View {
     @State private var session = Session.shared
+    @State private var openingDone = OpeningAnimationView.shouldSkip
 
     var body: some View {
         ZStack {
@@ -164,6 +165,20 @@ struct RootView: View {
                 .transition(.opacity)
             } else {
                 LoginView()
+            }
+
+            // Opening A (Draw-On waveform): an overlay only. The tabs /
+            // login above and the session restore in .task run from the
+            // first frame underneath it, so it never blocks loading and
+            // never starts playback. Tap skips; it removes itself at
+            // ~1.2s. See OpeningAnimation.swift.
+            if !openingDone {
+                OpeningAnimationView(
+                    frozenProgress: OpeningAnimationView.frozenStageProgress
+                ) {
+                    openingDone = true
+                }
+                .zIndex(10)
             }
         }
         .task {

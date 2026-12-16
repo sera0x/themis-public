@@ -20,6 +20,9 @@ final class THEMISUITests: XCTestCase {
         super.setUp()
         continueAfterFailure = true // shots first, asserts after: one failure must not lose later screenshots
         app = XCUIApplication()
+        // Screenshot tests bypass the opening animation so their taps
+        // land on the real screen; testOpeningAnimation opts back in.
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
         app.launch()
     }
 
@@ -76,6 +79,54 @@ final class THEMISUITests: XCTestCase {
         shot("01c-onboarding-picked")
     }
 
+    /// Opening A (Draw-On waveform): frozen start/mid/end frames for
+    /// the screenshot artifact, tap-to-skip on the held end frame, a
+    /// live launch that must dismiss itself, and the Reduce Motion
+    /// static path. The overlay must never linger over the app.
+    func testOpeningAnimation() {
+        let opening = app.descendants(matching: .any)["opening-animation"].firstMatch
+        func waitGone(_ seconds: Int) -> Bool {
+            for _ in 0..<(seconds * 2) {
+                if !opening.exists { return true }
+                usleep(500_000)
+            }
+            return !opening.exists
+        }
+        for (stage, name) in [("start", "00a-opening-start"),
+                              ("mid", "00b-opening-mid"),
+                              ("end", "00c-opening-end")] {
+            app.terminate()
+            app.launchArguments = ["-THEMIS_OPENING_STAGE=\(stage)"]
+            app.launch()
+            XCTAssertTrue(opening.waitForExistence(timeout: 15),
+                          "opening (\(stage)) must show")
+            sleep(1)
+            shot(name)
+        }
+        // Tap skips, even from the held end frame.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitGone(3), "tap must skip the opening")
+        shot("00d-opening-after-tap-skip")
+        // Live launch: draws and dismisses itself (~1.2s), no tap.
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(opening.waitForExistence(timeout: 15),
+                      "live opening must show")
+        shot("00e-opening-live")
+        XCTAssertTrue(waitGone(5), "opening must dismiss itself")
+        shot("00f-opening-after-auto-dismiss")
+        // Reduce Motion: static mark, short hold, gone on its own.
+        app.terminate()
+        app.launchArguments = ["-THEMIS_OPENING_REDUCE_MOTION"]
+        app.launch()
+        XCTAssertTrue(opening.waitForExistence(timeout: 15),
+                      "reduce-motion opening must show")
+        shot("00g-opening-reduce-motion")
+        XCTAssertTrue(waitGone(5), "reduce-motion opening must dismiss itself")
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
+    }
+
     func testScreenshotsAndPlayback() {
         shot("01-launch")
         signInIfNeeded()
@@ -99,7 +150,7 @@ final class THEMISUITests: XCTestCase {
         // follows someone, so the real server flag reveals the Inbox
         // tab in the pill. Profile shows ONLY Now Playing, no notes.
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11-profile")
@@ -201,7 +252,7 @@ final class THEMISUITests: XCTestCase {
         tapTab("Inbox"); sleep(2); shot("11h-inbox-badge-cleared")
         XCTAssertNotEqual(app.buttons["tab-inbox"].value as? String, "150 unread messages",
                           "Opening Inbox must clear the badge")
-        app.launchArguments = []
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
     }
 
     private func dismissAlerts() {
