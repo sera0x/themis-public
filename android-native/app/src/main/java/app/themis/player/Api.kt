@@ -272,17 +272,69 @@ data class FriendNote(
     }
 }
 
+/**
+ * One chat message. Server truth today is {from, text, ts} (+ directed
+ * sends carry "to"); reply/song/display fields are parsed defensively
+ * under every plausible key so the thread UI lights up the moment the
+ * server sends them, and stays correct until then.
+ */
 data class ChatMessage(
     val from: String, val text: String, val ts: String,
-    val picture: String? = null, val displayName: String = "",
+    val to: String = "",
+    val displayName: String = "", val picture: String? = null,
+    val replyToText: String = "", val replyToFrom: String = "",
+    val replyToDisplayName: String = "",
+    val songTitle: String = "", val songArtist: String = "",
+    val songVideoId: String = "", val songThumbnail: String? = null,
 ) {
+    val isSong: Boolean get() = songTitle.isNotBlank() || songVideoId.isNotBlank()
     companion object {
-        fun from(o: JSONObject) = ChatMessage(
-            from = o.optString("from"), text = o.optString("text"),
-            ts = o.optString("ts"),
-            picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
-            displayName = o.optString("display_name"),
-        )
+        /** First non-blank string value among [keys] (objects/arrays
+         *  under a key are ignored, never stringified). */
+        private fun str(o: JSONObject?, vararg keys: String): String {
+            if (o == null) return ""
+            for (k in keys) {
+                val v = o.opt(k)
+                if (v is String && v.isNotBlank()) return v
+            }
+            return ""
+        }
+        fun from(o: JSONObject): ChatMessage {
+            val song = o.optJSONObject("song") ?: o.optJSONObject("track")
+            val reply = o.optJSONObject("reply_to") ?: o.optJSONObject("reply")
+                ?: o.optJSONObject("quoted")
+            val videoId = str(song, "video_id", "videoId", "id")
+                .ifBlank { str(o, "song_video_id", "track_video_id", "video_id") }
+            return ChatMessage(
+                from = str(o, "from", "from_handle", "sender_handle", "sender"),
+                text = str(o, "text", "body", "message"),
+                ts = str(o, "ts", "created_at", "timestamp", "time"),
+                to = str(o, "to", "to_handle", "recipient", "recipient_handle"),
+                displayName = str(o, "display_name", "from_display_name",
+                    "sender_display_name"),
+                picture = Api.mediaUrl(str(o, "picture", "from_picture",
+                    "sender_picture", "avatar").ifBlank { null }),
+                replyToText = str(reply, "text", "body")
+                    .ifBlank { str(o, "reply_to_text", "reply_text", "quoted_text") },
+                replyToFrom = str(reply, "from", "handle", "from_handle")
+                    .ifBlank { str(o, "reply_to_from", "reply_from", "quoted_from") },
+                replyToDisplayName = str(reply, "display_name", "name")
+                    .ifBlank { str(o, "reply_to_display_name",
+                        "reply_display_name") },
+                songTitle = str(song, "title", "name")
+                    .ifBlank { str(o, "song_title", "track_title") }
+                    .ifBlank { if (videoId.isNotBlank()) str(o, "title") else "" },
+                songArtist = str(song, "artist")
+                    .ifBlank { str(o, "song_artist", "track_artist") }
+                    .ifBlank { if (videoId.isNotBlank()) str(o, "artist") else "" },
+                songVideoId = videoId,
+                songThumbnail = Api.mediaUrl(
+                    str(song, "thumbnail", "thumbnail_hd", "cover", "artwork")
+                        .ifBlank { str(o, "song_thumbnail", "track_thumbnail",
+                            "thumbnail", "cover") }
+                        .ifBlank { null }),
+            )
+        }
     }
 }
 
@@ -798,11 +850,27 @@ object Api {
     }
 
     /** Directed when [toHandle] set: reveals recipient's inbox only,
-     *  never the sender's. */
-    suspend fun sendChat(text: String, toHandle: String? = null): JSONObject =
+     *  never the sender's. Reply context rides as extra keys (flat +
+     *  nested aliases); a server that doesn't know them ignores them. */
+    suspend fun sendChat(text: String, toHandle: String? = null,
+                         replyTo: ChatMessage? = null): JSONObject =
         post("chat/messages", JSONObject().apply {
             put("text", text.trim().take(500))
             if (!toHandle.isNullOrBlank()) put("to", toHandle)
+            if (replyTo != null) {
+                put("reply_to_text", replyTo.text.take(500))
+                put("reply_text", replyTo.text.take(500))
+                put("reply_to_from", replyTo.from)
+                put("reply_from", replyTo.from)
+                if (replyTo.displayName.isNotBlank())
+                    put("reply_to_display_name", replyTo.displayName)
+                put("reply_to", JSONObject().apply {
+                    put("text", replyTo.text.take(500))
+                    put("from", replyTo.from)
+                    if (replyTo.displayName.isNotBlank())
+                        put("display_name", replyTo.displayName)
+                })
+            }
         })
 
     /** Unread inbox count for the tab badge + local notification. */

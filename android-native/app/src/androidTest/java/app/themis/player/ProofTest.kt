@@ -343,6 +343,42 @@ class ProofTest {
             shot("03f-inbox")
             assertTrue("notes tray missing in inbox", trayShown)
         }
+        // Chat redesign proof: demo conversations (chat_proof_demo
+        // extra, labelled (demo) in-app) guarantee inbox rows + a
+        // thread with reply quote and song card for screenshots,
+        // whatever the test account's real chats look like.
+        run {
+            val ctx3 = InstrumentationRegistry.getInstrumentation().targetContext
+            ctx3.startActivity(
+                Intent(ctx3, MainActivity::class.java)
+                    .putExtra("chat_proof_demo", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(3500); dismissYtPrompt()
+            val rowsShown = waitTag("conversation_themisdemo1", 30_000)
+            println("PROOF_CHAT_DEMO inbox_rows=$rowsShown")
+            Thread.sleep(1500); shot("03f2-inbox-demo")
+            assertTrue("demo conversation rows missing", rowsShown)
+            clickTag("conversation_themisdemo1")
+            val threadShown = waitTag("thread_screen", 15_000)
+            println("PROOF_CHAT_DEMO thread=$threadShown")
+            Thread.sleep(2000); dismissYtPrompt(); shot("03f3-thread-demo")
+            assertTrue("demo thread missing", threadShown)
+            val songCard = compose.onAllNodesWithTag("song_card")
+                .fetchSemanticsNodes().isNotEmpty()
+            val replyQuote = compose.onAllNodesWithTag("reply_quote")
+                .fetchSemanticsNodes().isNotEmpty()
+            val composer = compose.onAllNodesWithTag("thread_field")
+                .fetchSemanticsNodes().isNotEmpty()
+            println("PROOF_CHAT_DEMO song_card=$songCard reply_quote=$replyQuote composer=$composer")
+            assertTrue("song card missing in thread", songCard)
+            assertTrue("reply quote missing in thread", replyQuote)
+            assertTrue("thread composer missing", composer)
+            device.pressBack(); Thread.sleep(1500)
+            val backToInbox = waitTag("inbox_conversations", 10_000)
+            println("PROOF_CHAT_DEMO back_to_inbox=$backToInbox")
+            assertTrue("back from thread did not return to inbox", backToInbox)
+            relaunchSocial(false); dismissYtPrompt()
+        }
         if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
             device.pressBack(); Thread.sleep(1500)
         }

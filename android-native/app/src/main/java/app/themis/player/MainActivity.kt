@@ -64,8 +64,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,10 +75,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,14 +101,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -141,7 +150,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -429,6 +440,8 @@ class MainActivity : ComponentActivity() {
     // Proof hook: force the social layer hidden (before-shot) even for
     // an account that already follows someone. Normal launches omit it.
     private var forceSocialHidden by mutableStateOf(false)
+    // Proof hook: demo conversations for inbox/thread screenshots.
+    private var chatProofDemo by mutableStateOf(false)
     // Bumped when a message notification is tapped (open_inbox extra).
     private var openInboxSignal by mutableIntStateOf(0)
     // Share deep link (themis://… or https://themis.dkit.name.ng/s/…),
@@ -447,6 +460,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Api.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
+        chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
         val authReturn = handleAuthIntent(intent)
         ShareLinks.parse(intent?.data)?.let { deepLink = it; deepLinkSignal = 1 }
@@ -459,7 +473,7 @@ class MainActivity : ComponentActivity() {
             splashProofProgress != null || splashProofReduced
         setContent {
             ThemisApp(
-                forceSocialHidden, openInboxSignal,
+                forceSocialHidden, openInboxSignal, chatProofDemo,
                 showSplash, splashProofProgress, splashProofReduced,
                 splashSession, deepLink, deepLinkSignal,
             )
@@ -470,6 +484,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
+        chatProofDemo = intent.getBooleanExtra("chat_proof_demo", false)
         if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
         ShareLinks.parse(intent.data)?.let { deepLink = it; deepLinkSignal++ }
         // Proof launches reuse this singleTop activity: refresh the
@@ -503,6 +518,7 @@ class MainActivity : ComponentActivity() {
 fun ThemisApp(
     forceSocialHidden: Boolean = false,
     openInboxSignal: Int = 0,
+    chatProofDemo: Boolean = false,
     showSplash: Boolean = false,
     splashProofProgress: Float? = null,
     splashProofReduced: Boolean = false,
@@ -573,7 +589,8 @@ fun ThemisApp(
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
-                else -> MainScreen(me!!, forceSocialHidden, openInboxSignal, deepLink, deepLinkSignal) {
+                else -> MainScreen(me!!, forceSocialHidden, openInboxSignal,
+                    chatProofDemo, deepLink, deepLinkSignal) {
                     Api.clearSession(); me = null
                 }
             }
@@ -1061,7 +1078,7 @@ fun fmtTime(ms: Long): String {
 
 @Composable
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
-               openInboxSignal: Int = 0,
+               openInboxSignal: Int = 0, chatProofDemo: Boolean = false,
                deepLink: ShareLinks.DeepLink? = null,
                deepLinkSignal: Int = 0, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
@@ -1072,7 +1089,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     var tab by remember { mutableStateOf("home") }
     var social by remember { mutableStateOf<SocialMe?>(null) }
     var unread by remember { mutableIntStateOf(0) }
-    val socialRevealed = !forceSocialHidden && social?.revealed == true
+    // Per-sender unread captured BEFORE markRead so inbox rows can
+    // badge each conversation; opening the inbox clears the tab badge.
+    var inboxUnreadBySender by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var inboxThreadOpen by remember { mutableStateOf(false) }
+    val socialRevealed = chatProofDemo ||
+        (!forceSocialHidden && social?.revealed == true)
+    LaunchedEffect(chatProofDemo) {
+        if (chatProofDemo) { tab = "inbox"; unread = 4 }
+    }
+    LaunchedEffect(tab) { if (tab != "inbox") inboxThreadOpen = false }
+    val chatProofDemoNow by rememberUpdatedState(chatProofDemo)
     LaunchedEffect(Unit) {
         // Reveal check, refreshed so following/interacting elsewhere
         // surfaces Inbox without an app restart. Hidden until proven.
@@ -1083,11 +1110,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // dependency in the build, so this only runs while the
             // app process is alive. A 404 (server not yet deployed)
             // just leaves the badge at its last value.
-            val info = runCatching { Api.unread() }.getOrNull()
+            val info = if (chatProofDemoNow) null
+                else runCatching { Api.unread() }.getOrNull()
             if (info != null) {
                 // Read fresh state, not the composition-time val:
                 // this effect outlives many recompositions.
-                val revealedNow = !forceSocialHidden && social?.revealed == true
+                val revealedNow = chatProofDemoNow ||
+                    (!forceSocialHidden && social?.revealed == true)
                 val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                 when {
                     tab == "inbox" && revealedNow -> {
@@ -1117,7 +1146,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // notification. If markRead fails, the next poll restores the
     // server-truth count (and re-marks while the tab stays open).
     LaunchedEffect(tab, socialRevealed) {
-        if (tab == "inbox" && socialRevealed) {
+        if (tab == "inbox" && socialRevealed && !chatProofDemo) {
+            // Snapshot per-sender counts before marking read, or the
+            // conversation badges would always read zero.
+            runCatching { Api.unread() }.onSuccess {
+                inboxUnreadBySender = it.bySender
+            }
             unread = 0
             clearInboxNotification(ctx)
             ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
@@ -1371,7 +1405,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         val d = dest
         val onDiscover = d == null && tab == "discover"
         val bottomPad = when {
-            onDiscover -> 0.dp
+            onDiscover || inboxThreadOpen -> 0.dp
             player.current != null -> 176.dp
             else -> 108.dp
         }
@@ -1390,7 +1424,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
                 tab == "library" -> LibraryScreen(actions)
-                tab == "inbox" && socialRevealed -> InboxScreen(social, actions)
+                tab == "inbox" && socialRevealed -> key(chatProofDemo) {
+                    InboxScreen(
+                        social, actions, inboxUnreadBySender, chatProofDemo,
+                    ) { inboxThreadOpen = it }
+                }
                 else -> YouScreen(me, actions, social, socialRevealed, player, onSignOut)
             }
         }
@@ -1412,8 +1450,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 Spacer(Modifier.height(8.dp))
                 LaunchedEffect(toast) { delay(3500); toast = "" }
             }
-            // No mini-player over full-screen Discover (design v5).
-            if (!onDiscover) player.current?.let { t ->
+            // No mini-player over full-screen Discover (design v5) or
+            // inside a chat thread (mockup: composer owns the bottom).
+            if (!onDiscover && !inboxThreadOpen) player.current?.let { t ->
                 MiniPlayer(t, player.playing,
                     liked = t.videoId in likedIds,
                     progress = if (player.duration > 0)
@@ -1428,7 +1467,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 Spacer(Modifier.height(8.dp))
             }
             // Floating dock, tab-pill highlight, outlined/filled icons.
-            Row(
+            // Hidden inside a chat thread; back returns to the inbox.
+            if (!inboxThreadOpen) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                     .padding(bottom = 12.dp)
                     .shadow(18.dp, RoundedCornerShape(36.dp))
@@ -3056,6 +3096,7 @@ Cover(picture, Modifier.size(size.dp), radius = 99)
  *  sets/clears your 24h note. */
 @Composable
 fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
+              onNoteClick: ((String) -> Unit)? = null,
               onChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
@@ -3118,9 +3159,14 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
         items(shown, key = { it.handle + it.isSelf }) { note ->
             Column(
                 Modifier.width(78.dp)
-                    .then(if (note.isSelf) Modifier.clickable {
-                        draft = mine?.text ?: ""; editing = true
-                    } else Modifier)
+                    .then(when {
+                        note.isSelf -> Modifier.clickable {
+                            draft = mine?.text ?: ""; editing = true
+                        }
+                        onNoteClick != null && note.handle.isNotBlank() ->
+                            Modifier.clickable { onNoteClick(note.handle) }
+                        else -> Modifier
+                    })
                     .testTag("note_${note.handle}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -3150,23 +3196,161 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     }
 }
 
+// ---------------------------------------------------------------- inbox / chat
+// Approved mockup (mock-inbox/thread-iphone-android.png): notes tray,
+// conversation rows grouped by the other handle with per-sender unread
+// badges, tap into a thread — white own bubbles right, grey theirs
+// left, reply quotes, song cards, pill composer + white up-arrow send.
+// Text only: no call/video/voice/mic/camera anywhere.
+
+private data class ChatConversation(
+    val handle: String, val name: String, val picture: String?,
+    val messages: List<ChatMessage>, val unread: Int,
+) {
+    val last: ChatMessage get() = messages.last()
+}
+
+private fun chatDate(ts: String): String =
+    ts.take(10).takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: ""
+
+/** "16:11" in the raw ts -> "4:11" like the mockup (no AM/PM). */
+private fun chatTime(ts: String): String {
+    if (ts.length < 16) return ""
+    val h = ts.substring(11, 13).toIntOrNull() ?: return ""
+    val m = ts.substring(14, 16)
+    val h12 = if (h % 12 == 0) 12 else h % 12
+    return "$h12:$m"
+}
+
+private fun chatDayLabel(date: String): String {
+    if (date.isBlank()) return ""
+    val today = java.time.LocalDate.now()
+    return when (date) {
+        today.toString() -> "Today"
+        today.minusDays(1).toString() -> "Yesterday"
+        else -> {
+            val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+            val y = date.substring(0, 4); val mo = date.substring(5, 7).toIntOrNull() ?: 1
+            val d = date.substring(8, 10).toIntOrNull() ?: 1
+            if (y == today.year.toString()) "$d ${months[(mo - 1).coerceIn(0, 11)]}"
+            else "$d ${months[(mo - 1).coerceIn(0, 11)]} $y"
+        }
+    }
+}
+
+private fun chatRowTime(ts: String): String = when (chatDayLabel(chatDate(ts))) {
+    "Today" -> chatTime(ts)
+    else -> chatDayLabel(chatDate(ts))
+}
+
+private fun chatPreview(msg: ChatMessage, isSelf: Boolean): String {
+    val body = msg.text.ifBlank {
+        if (msg.isSong) "\u266A ${msg.songTitle}" +
+            if (msg.songArtist.isNotBlank()) " \u00B7 ${msg.songArtist}" else ""
+        else ""
+    }
+    return if (isSelf) "You: $body" else body
+}
+
+/** Proof-only demo thread (chat_proof_demo intent extra, same pattern
+ *  as splash_proof_progress / force_social_hidden): the approved
+ *  mockup's conversations, labelled (demo), so CI screenshots show
+ *  inbox + thread even when the test account has no directed chats.
+ *  Normal launches never set the extra and never see this data. */
+private fun demoChatMessages(): List<ChatMessage> {
+    val today = java.time.LocalDate.now().toString()
+    val yday = java.time.LocalDate.now().minusDays(1).toString()
+    fun m(from: String, to: String, text: String, ts: String,
+          name: String = "", replyText: String = "", replyFrom: String = "",
+          replyName: String = "", songTitle: String = "",
+          songArtist: String = "") = ChatMessage(
+        from = from, text = text, ts = ts, to = to, displayName = name,
+        replyToText = replyText, replyToFrom = replyFrom,
+        replyToDisplayName = replyName,
+        songTitle = songTitle, songArtist = songArtist)
+    return listOf(
+        m("themisdemo3", "you", "Beautiful", "${yday}T18:02:00", "Zainab (demo)"),
+        m("you", "themisdemo3", "that run at the end", "${yday}T18:04:00"),
+        m("themisdemo4", "you", "Mine on repeat", "${yday}T17:40:00", "Kelechi (demo)"),
+        m("themisdemo2", "you", "first text", "${today}T16:09:00", "Tunde (demo)"),
+        m("themisdemo2", "you", "second text", "${today}T16:10:00", "Tunde (demo)"),
+        m("themisdemo1", "you", "hey, this is Amara \u2014 chat look test",
+            "${today}T16:11:00", "Amara (demo)"),
+        m("themisdemo1", "you", "new text, badge check", "${today}T16:11:00",
+            "Amara (demo)"),
+        m("you", "themisdemo1", "looks clean now", "${today}T16:12:00",
+            replyText = "new text, badge check", replyFrom = "themisdemo1",
+            replyName = "Amara"),
+        m("themisdemo1", "you", "send me that Tems song", "${today}T16:12:00",
+            "Amara (demo)"),
+        m("themisdemo1", "you", "", "${today}T16:12:00", "Amara (demo)",
+            songTitle = "Mine", songArtist = "Tems"),
+        m("you", "themisdemo1", "on repeat", "${today}T16:13:00"),
+    )
+}
+
+private fun demoChatNotes(social: SocialMe?): List<FriendNote> = listOf(
+    FriendNote(social?.handle ?: "you", "Your note", social?.picture,
+        "Share a song", "", "", "", true),
+    FriendNote("themisdemo1", "Amara", null, "this part", "", "", "", false),
+    FriendNote("themisdemo2", "Tunde", null, "on repeat", "", "", "", false),
+    FriendNote("themisdemo3", "Zainab", null, "Beautiful", "", "", "", false),
+    FriendNote("themisdemo4", "Kelechi", null, "that run", "", "", "", false),
+)
+
 @Composable
-fun InboxScreen(social: SocialMe?, actions: Actions) {
+fun InboxScreen(social: SocialMe?, actions: Actions,
+                initialUnreadBySender: Map<String, Int> = emptyMap(),
+                demo: Boolean = false,
+                onThreadOpenChanged: (Boolean) -> Unit = {}) {
     val scope = rememberCoroutineScope()
+    val me = if (demo) "you" else social?.handle ?: ""
     var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var openHandle by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
+    var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
     var sending by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    // Per-sender unread snapshot captured before markRead (parent
+    // captures it, then marks read). Opening a thread clears its badge.
+    var unreadBySender by remember {
+        mutableStateOf(
+            if (demo) mapOf("themisdemo1" to 2, "themisdemo2" to 2)
+            else initialUnreadBySender)
+    }
+    LaunchedEffect(initialUnreadBySender) {
+        if (!demo && initialUnreadBySender.isNotEmpty())
+            unreadBySender = initialUnreadBySender
+    }
+    LaunchedEffect(openHandle) { onThreadOpenChanged(openHandle != null) }
+    BackHandler(enabled = openHandle != null) {
+        openHandle = null; replyingTo = null
+    }
 
     fun loadNotes() {
+        if (demo) return
         scope.launch {
             runCatching { Api.friendNotes() }.onSuccess { notes = it }
         }
     }
     LaunchedEffect(Unit) {
+        if (demo) {
+            notes = demoChatNotes(social)
+            messages = demoChatMessages()
+            loading = false
+            return@LaunchedEffect
+        }
+        // Fallback capture if the parent's pre-markRead snapshot came
+        // back empty (e.g. its fetch flaked): only fills an empty map.
+        if (unreadBySender.isEmpty()) {
+            runCatching { Api.unread() }.onSuccess {
+                if (it.bySender.isNotEmpty() && unreadBySender.isEmpty())
+                    unreadBySender = it.bySender
+            }
+        }
         runCatching {
             notes = Api.friendNotes()
             messages = Api.chatMessages()
@@ -3178,31 +3362,92 @@ fun InboxScreen(social: SocialMe?, actions: Actions) {
             runCatching { Api.chatMessages() }.onSuccess { messages = it }
         }
     }
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty())
-            runCatching { listState.animateScrollToItem(messages.size - 1) }
+
+    fun openThread(handle: String) {
+        openHandle = handle
+        unreadBySender = unreadBySender - handle
+        draft = ""; replyingTo = null
     }
 
     fun send() {
+        val handle = openHandle ?: return
         val text = draft.trim()
         if (text.isEmpty() || sending) return
-        sending = true; draft = ""
-        messages = messages + ChatMessage(social?.handle ?: "you", text, "")
+        val reply = replyingTo
+        sending = true; draft = ""; replyingTo = null
+        messages = messages + ChatMessage(
+            from = me, text = text, ts = "", to = handle,
+            replyToText = reply?.text ?: "",
+            replyToFrom = reply?.from ?: "",
+            replyToDisplayName = reply?.displayName ?: "")
+        if (demo) { sending = false; return }
         scope.launch {
-            runCatching { Api.sendChat(text) }
-                .onSuccess {
-                    runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
-                }
-                .onFailure { actions.toast("Message did not send") }
+            runCatching {
+                Api.sendChat(text, handle.takeIf { it != "you" }, reply)
+            }.onSuccess {
+                runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
+            }.onFailure { actions.toast("Message did not send") }
             sending = false
         }
     }
 
-    Column(Modifier.fillMaxSize().testTag("inbox_screen")) {
-        Box(Modifier.testTag("inbox_title")) {
-            ScreenTitle("Inbox", "Notes from people you follow")
+    // Group by the other handle. Own legacy messages with no recipient
+    // (pre-directed room posts) group under "you" rather than vanishing.
+    val conversations = remember(messages, notes, social, unreadBySender) {
+        val groups = linkedMapOf<String, MutableList<ChatMessage>>()
+        for (msg in messages) {
+            val other = when {
+                msg.from == me -> msg.to.ifBlank { "you" }
+                msg.from.isNotBlank() -> msg.from
+                else -> "unknown"
+            }
+            groups.getOrPut(other) { mutableListOf() } += msg
         }
-        NotesTray(notes, loading, social) { loadNotes() }
+        groups.entries.map { (handle, msgs) ->
+            val incoming = msgs.lastOrNull { it.from == handle }
+            val note = notes.firstOrNull { it.handle == handle }
+            val person = social?.followingItems?.firstOrNull { it.handle == handle }
+            ChatConversation(
+                handle = handle,
+                name = when {
+                    handle == "you" -> "You"
+                    !incoming?.displayName.isNullOrBlank() -> incoming!!.displayName
+                    note != null -> note.displayName
+                    person != null -> person.name
+                    else -> handle
+                },
+                picture = incoming?.picture ?: note?.picture ?: person?.picture
+                    ?: if (handle == "you") social?.picture else null,
+                messages = msgs,
+                unread = unreadBySender[handle] ?: 0,
+            )
+        }.sortedByDescending { it.last.ts }
+    }
+
+    val open = conversations.firstOrNull { it.handle == openHandle }
+        ?: openHandle?.let { handle ->
+            // Thread opened from a note before any message exists.
+            val note = notes.firstOrNull { it.handle == handle }
+            ChatConversation(handle, note?.displayName ?: handle,
+                note?.picture, emptyList(), 0)
+        }
+    if (open != null) {
+        ChatThread(
+            conversation = open, me = me, actions = actions,
+            draft = draft, onDraft = { draft = it.take(500) },
+            replyingTo = replyingTo,
+            onReply = { replyingTo = it },
+            onClearReply = { replyingTo = null },
+            sending = sending, onSend = { send() },
+            onBack = { openHandle = null; replyingTo = null },
+        )
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Black).testTag("inbox_screen")) {
+        Box(Modifier.testTag("inbox_title")) { ScreenTitle("Inbox") }
+        NotesTray(notes, loading, social,
+            onNoteClick = { openThread(it) }) { loadNotes() }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
         when {
@@ -3213,76 +3458,359 @@ fun InboxScreen(social: SocialMe?, actions: Actions) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
                     Text(error, color = Dim, fontSize = 14.sp)
                 }
-            messages.isEmpty() ->
+            conversations.isEmpty() ->
                 Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
-                    Text("No messages yet. Say hello.", color = Dim, fontSize = 14.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No messages yet.", color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Tap someone's note above to start a chat.",
+                            color = Dim, fontSize = 13.sp)
+                    }
                 }
             else -> LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().testTag("inbox_messages"),
-                state = listState,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.weight(1f).fillMaxWidth().testTag("inbox_conversations"),
+                contentPadding = PaddingValues(vertical = 6.dp),
             ) {
-                items(messages) { msg ->
-                    val isSelf = social != null && msg.from == social.handle
-                    Row(verticalAlignment = Alignment.Top) {
-                        NoteAvatar(
-                            if (isSelf) social?.picture else msg.picture,
-                            msg.displayName.ifBlank { msg.from }.ifBlank { "?" },
-                            size = 36)
-                        Spacer(Modifier.width(10.dp))
+                items(conversations, key = { it.handle }) { conv ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { openThread(conv.handle) }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .testTag("conversation_${conv.handle}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NoteAvatar(conv.picture, conv.name, size = 56)
+                        Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (isSelf) "You" else "@${msg.from}",
-                                    color = Color.White, fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold)
-                                if (msg.ts.length >= 16) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(msg.ts.substring(11, 16), color = Dim, fontSize = 11.sp)
+                            Text(conv.name, color = Color.White, fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                chatPreview(conv.last, conv.last.from == me),
+                                color = if (conv.unread > 0) Color.White else Dim,
+                                fontSize = 14.sp, maxLines = 1,
+                                fontWeight = if (conv.unread > 0)
+                                    FontWeight.SemiBold else FontWeight.Normal,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(chatRowTime(conv.last.ts), color = Dim,
+                                fontSize = 13.sp, maxLines = 1)
+                            if (conv.unread > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    Modifier.defaultMinSize(minWidth = 22.dp,
+                                        minHeight = 22.dp)
+                                        .clip(CircleShape).background(Color.White)
+                                        .padding(horizontal = 6.dp)
+                                        .testTag("unread_badge_${conv.handle}"),
+                                    Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (conv.unread > 99) "99+"
+                                        else conv.unread.toString(),
+                                        color = Color.Black, fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
-                            Text(msg.text, color = Color.White, fontSize = 14.sp,
-                                lineHeight = 19.sp)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChatThread(
+    conversation: ChatConversation, me: String, actions: Actions,
+    draft: String, onDraft: (String) -> Unit,
+    replyingTo: ChatMessage?, onReply: (ChatMessage) -> Unit,
+    onClearReply: () -> Unit, sending: Boolean, onSend: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val msgs = conversation.messages
+    LaunchedEffect(msgs.size) {
+        if (msgs.isNotEmpty())
+            runCatching { listState.scrollToItem(msgs.size - 1) }
+    }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().background(Color.Black)
+            .imePadding().testTag("thread_screen")
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, Modifier.testTag("thread_back")) {
+                Icon(Icons.Filled.KeyboardArrowLeft, "Back", tint = Color.White,
+                    modifier = Modifier.size(30.dp))
+            }
+            NoteAvatar(conversation.picture, conversation.name, size = 42)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(conversation.name, color = Color.White, fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text("@${conversation.handle}", color = Dim, fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true },
+                    Modifier.testTag("thread_menu")) {
+                    Icon(Icons.Filled.MoreHoriz, "More", tint = Color.White,
+                        modifier = Modifier.size(26.dp))
+                }
+                // No block endpoint exists in the client API yet; the
+                // menu carries View profile only, never a dead Block.
+                DropdownMenu(expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("View profile") },
+                        onClick = {
+                            menuOpen = false
+                            actions.openDest(Dest.UserProfile(conversation.handle))
+                        })
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
+
+        if (msgs.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                Text("No messages yet. Say hello.", color = Dim, fontSize = 14.sp)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().testTag("thread_messages"),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(msgs) { index, msg ->
+                    Column {
+                        val date = chatDate(msg.ts)
+                        val prevDate = if (index > 0) chatDate(msgs[index - 1].ts) else ""
+                        if (date.isNotBlank() && date != prevDate) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center) {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp))
+                                        .background(Card)
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .testTag("thread_day_pill"),
+                                ) {
+                                    Text(chatDayLabel(date),
+                                        color = Color(0xFFC9C9CE), fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                        ChatBubble(msg, isSelf = msg.from == me,
+                            otherName = conversation.name, me = me,
+                            actions = actions, onReply = onReply)
+                    }
+                }
+            }
+        }
+
+        if (replyingTo != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(Card)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("reply_quote_bar"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(3.dp).height(34.dp)
+                    .clip(RoundedCornerShape(2.dp)).background(Color.White))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Replying to " + when {
+                            replyingTo.from == me -> "yourself"
+                            replyingTo.displayName.isNotBlank() ->
+                                replyingTo.displayName
+                            else -> conversation.name
+                        },
+                        color = Color.White, fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        replyingTo.text.ifBlank {
+                            if (replyingTo.isSong) "\u266A ${replyingTo.songTitle}"
+                            else ""
+                        },
+                        color = Dim, fontSize = 13.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onClearReply, Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Close, "Cancel reply", tint = Dim,
+                        modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().background(Color.Black)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(Card)
-                    .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(Card)
+                    .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
             ) {
                 if (draft.isEmpty())
-                    Text("Message…", color = Dim, fontSize = 14.sp)
+                    Text("Message\u2026", color = Dim, fontSize = 15.sp)
                 BasicTextField(
-                    value = draft, onValueChange = { draft = it.take(500) },
+                    value = draft, onValueChange = onDraft,
                     singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp,
                         fontFamily = Inter),
                     cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth().testTag("inbox_field"),
+                    modifier = Modifier.fillMaxWidth().testTag("thread_field"),
                 )
             }
             Spacer(Modifier.width(10.dp))
             Box(
-                Modifier.size(44.dp).clip(CircleShape)
-                    .background(if (draft.isBlank()) Card else Color.White)
-                    .clickable { send() }.testTag("inbox_send"),
+                Modifier.size(52.dp).clip(CircleShape).background(Color.White)
+                    .clickable { onSend() }.testTag("thread_send"),
                 Alignment.Center,
             ) {
-                Icon(Icons.Filled.Send, "Send",
-                    tint = if (draft.isBlank() || sending) Dim else Color.Black,
-                    modifier = Modifier.size(19.dp))
+                Icon(Icons.Filled.ArrowUpward, "Send",
+                    tint = if (sending) Dim else Color.Black,
+                    modifier = Modifier.size(24.dp))
             }
         }
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
+                       me: String, actions: Actions,
+                       onReply: (ChatMessage) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val bubbleColor = if (isSelf) Color.White else CardRaised
+    val textColor = if (isSelf) Color.Black else Color.White
+    val subColor = if (isSelf) Color(0xFF55555C) else Dim
+    val shape = if (isSelf) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
+        else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
+
+    Row(Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start) {
+        Column(horizontalAlignment = if (isSelf) Alignment.End else Alignment.Start) {
+            Box {
+                Column(
+                    Modifier.widthIn(max = 320.dp).clip(shape).background(bubbleColor)
+                        .combinedClickable(
+                            onClick = {
+                                if (msg.isSong && msg.songVideoId.isNotBlank()) {
+                                    actions.playQueue(
+                                        listOf(Track(
+                                            id = msg.songVideoId,
+                                            videoId = msg.songVideoId,
+                                            title = msg.songTitle,
+                                            artist = msg.songArtist,
+                                            thumbnail = msg.songThumbnail)),
+                                        0)
+                                }
+                            },
+                            onLongClick = { menuOpen = true },
+                        )
+                        .padding(horizontal = 15.dp, vertical = 10.dp)
+                        .testTag(if (msg.isSong) "song_card" else "chat_bubble"),
+                ) {
+                    if (msg.replyToText.isNotBlank()) {
+                        Row(
+                            Modifier.height(IntrinsicSize.Min)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelf) Color(0xFFE8E8EA)
+                                    else Color(0xFF151517))
+                                .testTag("reply_quote"),
+                        ) {
+                            Box(Modifier.width(3.dp).fillMaxHeight()
+                                .background(textColor))
+                            Column(Modifier.padding(horizontal = 10.dp,
+                                vertical = 8.dp)) {
+                                Text(
+                                    when {
+                                        msg.replyToDisplayName.isNotBlank() ->
+                                            msg.replyToDisplayName
+                                        msg.replyToFrom == me -> "You"
+                                        msg.replyToFrom.isNotBlank() -> otherName
+                                        else -> otherName
+                                    },
+                                    color = textColor, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(msg.replyToText, color = subColor,
+                                    fontSize = 13.sp, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (msg.isSong) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!msg.songThumbnail.isNullOrBlank()) {
+                                Cover(msg.songThumbnail, Modifier.size(56.dp),
+                                    radius = 12)
+                            } else {
+                                Box(
+                                    Modifier.size(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelf) Color(0xFFE8E8EA)
+                                            else Highlight),
+                                    Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.MusicNote, null,
+                                        tint = textColor,
+                                        modifier = Modifier.size(26.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.widthIn(min = 150.dp)) {
+                                Text(msg.songTitle.ifBlank { "Song" },
+                                    color = textColor, fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                if (msg.songArtist.isNotBlank())
+                                    Text(msg.songArtist, color = subColor,
+                                        fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (msg.text.isNotBlank()) {
+                        if (msg.isSong) Spacer(Modifier.height(8.dp))
+                        Text(msg.text, color = textColor, fontSize = 15.sp,
+                            lineHeight = 20.sp)
+                    }
+                }
+                DropdownMenu(expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Reply") },
+                        onClick = { menuOpen = false; onReply(msg) })
+                }
+            }
+            val time = chatTime(msg.ts)
+            if (time.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(time, color = Dim, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
 
 // ---------------------------------------------------------------- you / settings
 
