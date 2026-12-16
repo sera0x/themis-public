@@ -11,7 +11,32 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.graphics.drawable.BitmapDrawable
 import android.widget.VideoView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.palette.graphics.Palette
+import coil.request.ImageRequest
+import coil.ImageLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,7 +95,6 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -144,8 +168,14 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Bg = Color(0xFF121212) // Spotify-style dark base, THEMIS B/W
-private val Card = Color(0xFF1F1F1F)
+// Option B Depth Dock tokens. Pure B/W, no Material You dynamic color,
+// no glass. Layered charcoal gives the depth; white is the highlight.
+private val Bg = Color(0xFF0A0A0A)
+private val Card = Color(0xFF1C1C1E)
+private val CardRaised = Color(0xFF26262A)
+private val Dock = Color(0xFF1C1C1E)
+private val Highlight = Color(0xFF2C2C2E)
+private val Hairline = Color.White.copy(alpha = 0.08f)
 private val Dim = Color(0xFF9A9AA3)
 
 // Inter (OFL, rsms/inter) — closest free match to SF/Circular.
@@ -158,13 +188,13 @@ private val Inter = FontFamily(
     Font(R.font.inter_extrabold, FontWeight.ExtraBold),
 )
 private val ThemisType = Typography(
-    displayLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, letterSpacing = (-0.8).sp),
-    headlineLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, letterSpacing = (-0.6).sp),
-    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.4).sp),
+    displayLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-0.8).sp),
+    headlineLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.6).sp),
+    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = (-0.4).sp),
     titleLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp),
-    titleMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+    titleMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp),
     bodyLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 16.sp),
-    bodyMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 14.sp),
+    bodyMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp),
     bodySmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 12.sp),
     labelLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
     labelMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp),
@@ -184,6 +214,138 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
         }
     }
 }
+
+
+/** Cover with Coil crossfade, hairline separation, one radius system. */
+@Composable
+fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
+          desc: String? = null, shadowDp: Int = 0) {
+    val ctx = LocalContext.current
+    val req = remember(url) {
+        ImageRequest.Builder(ctx).data(url).crossfade(200).build()
+    }
+    val shape = RoundedCornerShape(radius.dp)
+    AsyncImage(req, desc,
+        modifier
+            .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
+            .clip(shape).background(Card)
+            .border(1.dp, Hairline, shape),
+        contentScale = ContentScale.Crop)
+}
+
+/** Palette ambient colour from a cover, desaturated toward grey so the
+ *  B/W identity survives. Fallback is raised charcoal. */
+@Composable
+fun rememberCoverColor(url: String?): Color {
+    val ctx = LocalContext.current
+    var target by remember(url) { mutableStateOf(CardRaised) }
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val loader = ImageLoader.Builder(ctx).build()
+                val res = loader.execute(
+                    ImageRequest.Builder(ctx).data(url)
+                        .allowHardware(false).size(128).build())
+                val bmp = (res.drawable as? BitmapDrawable)?.bitmap
+                if (bmp != null) {
+                    val pal = Palette.from(bmp).generate()
+                    val rgb = pal.darkMutedSwatch?.rgb ?: pal.mutedSwatch?.rgb
+                        ?: pal.dominantSwatch?.rgb
+                    if (rgb != null) {
+                        val c = Color(rgb)
+                        val grey = (c.red + c.green + c.blue) / 3f
+                        target = Color(
+                            grey + (c.red - grey) * 0.45f,
+                            grey + (c.green - grey) * 0.45f,
+                            grey + (c.blue - grey) * 0.45f)
+                    }
+                }
+            }
+        }
+    }
+    val animated by animateColorAsState(target, tween(600), label = "coverColor")
+    return animated
+}
+
+@Composable
+fun Eyebrow(text: String, color: Color = Dim) {
+    Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        letterSpacing = 1.6.sp, maxLines = 1)
+}
+
+/** Solid highlight circle button: white when active, charcoal otherwise.
+ *  No glass, no black border. */
+@Composable
+fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
+                      size: Int = 52, iconSize: Int = 24,
+                      modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.size(size.dp).clip(CircleShape)
+            .background(if (active) Color.White else Highlight.copy(alpha = 0.94f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = if (active) Color.Black else Color.White,
+            modifier = Modifier.size(iconSize.dp))
+    }
+}
+
+@Composable
+fun PillBtn(text: String, active: Boolean = false,
+            modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(99.dp))
+            .background(if (active) Color.White else Highlight.copy(alpha = 0.94f))
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center) {
+        Text(text, color = if (active) Color.Black else Color.White,
+            fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ShimmerBox(modifier: Modifier) {
+    val t = rememberInfiniteTransition(label = "shimmer")
+    val a by t.animateFloat(0.35f, 0.75f,
+        infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "shimmerA")
+    Box(modifier.clip(RoundedCornerShape(12.dp))
+        .background(CardRaised.copy(alpha = a)))
+}
+
+@Composable
+fun ShelfSkeleton() {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        ShimmerBox(Modifier.width(160.dp).height(22.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) {
+                Column {
+                    ShimmerBox(Modifier.size(140.dp))
+                    Spacer(Modifier.height(8.dp))
+                    ShimmerBox(Modifier.width(110.dp).height(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RowSkeleton() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        ShimmerBox(Modifier.size(48.dp))
+        Spacer(Modifier.width(14.dp))
+        Column {
+            ShimmerBox(Modifier.width(170.dp).height(15.dp))
+            Spacer(Modifier.height(7.dp))
+            ShimmerBox(Modifier.width(110.dp).height(12.dp))
+        }
+    }
+}
+
+data class TabDef(val id: String, val label: String, val tag: String,
+                  val filled: ImageVector, val outlined: ImageVector)
 
 // ---- Inbox badge / local notification ----
 // No FCM/push exists: this notification is posted by the in-app 30s
@@ -283,18 +445,33 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
     // THEMIS identity: black and white only. No Material You dynamic color.
+    // Every slot filled B/W so no stock Material colour (mauve chip,
+    // tinted switch/slider/menu) can leak through. Dynamic color OFF.
     val scheme = darkColorScheme(
         primary = Color.White, onPrimary = Color.Black,
+        primaryContainer = Color.White, onPrimaryContainer = Color.Black,
         secondary = Color.White, onSecondary = Color.Black,
+        secondaryContainer = Color.White, onSecondaryContainer = Color.Black,
+        tertiary = Color.White, onTertiary = Color.Black,
+        tertiaryContainer = Highlight, onTertiaryContainer = Color.White,
         background = Bg, onBackground = Color.White,
-        surface = Color(0xFF181818), onSurface = Color.White,
-        surfaceVariant = Color(0xFF232323), onSurfaceVariant = Color(0xFFAAAAAA),
-        outline = Color.Transparent, outlineVariant = Color.Transparent,
+        surface = Card, onSurface = Color.White,
+        surfaceVariant = CardRaised, onSurfaceVariant = Dim,
+        surfaceTint = Color.Transparent,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Bg, surfaceContainer = Card,
+        surfaceContainerHigh = CardRaised, surfaceContainerHighest = Highlight,
+        outline = Color(0xFF2C2C2E), outlineVariant = Color(0xFF232327),
+        inverseSurface = Color.White, inverseOnSurface = Color.Black,
+        inversePrimary = Color.Black,
+        error = Color.White, onError = Color.Black,
+        errorContainer = Highlight, onErrorContainer = Color.White,
+        scrim = Color.Black,
     )
     MaterialTheme(colorScheme = scheme, typography = ThemisType, shapes = Shapes(
-        extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(8.dp),
-        medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(12.dp),
-        extraLarge = RoundedCornerShape(12.dp))) {
+        extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp),
+        extraLarge = RoundedCornerShape(28.dp))) {
         CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = Inter)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
@@ -326,7 +503,7 @@ fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
             when {
                 checking -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("THEMIS", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black)
+                        Text("THEMIS", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(16.dp))
                         WavyLoader()
                     }
@@ -415,7 +592,7 @@ fun LoginScreen(onDone: () -> Unit) {
             Box(
                 Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color.White),
                 contentAlignment = Alignment.Center,
-            ) { Text("TH", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Black) }
+            ) { Text("TH", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold) }
             Spacer(Modifier.width(10.dp))
             Text("THEMIS · PERSONAL RADIO", color = Dim, fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
@@ -478,7 +655,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("G", color = Color(0xFF4285F4), fontSize = 18.sp,
+                    Text("G", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(11.dp))
                     Text("Continue with Google", color = Color.Black, fontSize = 14.sp,
@@ -625,11 +802,23 @@ fun OnboardingScreen(onDone: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Spacer(Modifier.height(24.dp))
-        Text("Pick your artists", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Black)
+        Text("Pick your artists", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
         Text("Pick at least three. Your home is built from these.", color = Dim)
         Spacer(Modifier.height(16.dp))
-        OutlinedTextField(query, { query = it }, label = { Text("Search artists") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(99.dp)).background(Card)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Search, null, tint = Dim, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Search artists", color = Dim, fontSize = 16.sp)
+                BasicTextField(query, { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp,
+                        fontFamily = Inter),
+                    cursorBrush = SolidColor(Color.White))
+            }
+        }
         Spacer(Modifier.height(12.dp))
         if (status.isNotBlank()) Text(status, color = Dim)
         LazyVerticalGrid(
@@ -646,11 +835,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box {
-                        AsyncImage(
-                            Api.mediaUrl(image), name,
-                            Modifier.size(96.dp).clip(CircleShape).background(Card),
-                            contentScale = ContentScale.Crop,
-                        )
+Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
                         if (selected) {
                             Box(
                                 Modifier.size(96.dp).clip(CircleShape)
@@ -819,8 +1004,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
     if (showYtPrompt) {
         Dialog(onDismissRequest = { showYtPrompt = false }) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card)
-                .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(12.dp)).padding(22.dp)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardRaised).padding(0.dp).padding(22.dp)) {
                 Text("Connect YouTube", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text("Sign in to YouTube so playback works smoothly on your account.",
@@ -1001,84 +1185,18 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         currentVideoId = player.current?.videoId,
     )
 
-    Scaffold(
-        containerColor = Bg,
-        bottomBar = {
-            Column {
-                if (toast.isNotBlank()) {
-                    Row(
-                        Modifier.fillMaxWidth().background(Card).padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(toast, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
-                        IconButton(onClick = { toast = "" }, Modifier.size(28.dp)) {
-                            Icon(Icons.Filled.Close, "Dismiss", tint = Dim, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    LaunchedEffect(toast) { delay(3500); toast = "" }
-                }
-                player.current?.let { t ->
-                    MiniPlayer(t, player.playing,
-                        onOpen = { showPlayer = true },
-                        onToggle = {
-                            if (player.playing) player.controller?.pause()
-                            else player.controller?.play()
-                        },
-                        onNext = { player.controller?.seekToNextMediaItem() })
-                }
-                Column(Modifier.fillMaxWidth().background(Color.Black)) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) {
-                        // id, label, icon, testTag. Inbox only when revealed.
-                        val tabs = buildList {
-                            add(arrayOf("home", "Home", "tab_home") to Icons.Filled.Home)
-                            add(arrayOf("discover", "Discover", "tab_discover") to Icons.Filled.Explore)
-                            add(arrayOf("search", "Search", "tab_search") to Icons.Filled.Search)
-                            add(arrayOf("library", "Library", "tab_library") to Icons.Filled.LibraryMusic)
-                            if (socialRevealed)
-                                add(arrayOf("inbox", "Inbox", "tab_inbox") to Icons.Filled.Email)
-                            add(arrayOf("you", "You", "tab_you") to Icons.Filled.Person)
-                        }
-                        tabs.forEach { (meta, icon) ->
-                            val (id, label, tag) = meta
-                            val selected = tab == id && dest == null
-                            val tint = if (selected) Color.White else Dim
-                            Column(
-                                Modifier.weight(1f).testTag(tag)
-                                    .clickable { tab = id; destStack = emptyList() }
-                                    .padding(vertical = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box {
-                                    Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
-                                    if (id == "inbox" && unread > 0) {
-                                        Box(
-                                            Modifier.align(Alignment.TopEnd)
-                                                .offset(x = 10.dp, y = (-5).dp)
-                                                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color.White)
-                                                .padding(horizontal = 4.dp)
-                                                .testTag("inbox_badge"),
-                                            contentAlignment = Alignment.Center) {
-                                            Text(if (unread > 99) "99+" else unread.toString(),
-                                                color = Color.Black, fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold, maxLines = 1)
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(3.dp))
-                                Text(label, color = tint, fontSize = 10.sp, maxLines = 1,
-                                    softWrap = false, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            val d = dest
+    // Floating Depth Dock overlay: content scrolls under it, Discover
+    // art runs full-bleed behind it. Solid dock (Haze fallback) so it
+    // reads the same on API 26 and 35.
+    Box(Modifier.fillMaxSize().background(Bg)) {
+        val d = dest
+        val onDiscover = d == null && tab == "discover"
+        val bottomPad = when {
+            onDiscover -> 0.dp
+            player.current != null -> 176.dp
+            else -> 108.dp
+        }
+        Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
             when {
                 d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
                 d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { popDest() }
@@ -1090,11 +1208,105 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.Recap -> RecapScreen(actions) { popDest() }
                 d is Dest.Import -> ImportScreen(actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
-                tab == "discover" -> DiscoverScreen(actions)
+                tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
                 tab == "library" -> LibraryScreen(actions)
                 tab == "inbox" && socialRevealed -> InboxScreen(social, actions)
                 else -> YouScreen(me, actions, social, socialRevealed, player, onSignOut)
+            }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            if (toast.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(99.dp)).background(CardRaised)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(toast, color = Color.White, modifier = Modifier.weight(1f),
+                        maxLines = 1, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { toast = "" }, Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, "Dismiss", tint = Dim,
+                            modifier = Modifier.size(16.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LaunchedEffect(toast) { delay(3500); toast = "" }
+            }
+            // No mini-player over full-screen Discover (design v5).
+            if (!onDiscover) player.current?.let { t ->
+                MiniPlayer(t, player.playing,
+                    liked = t.videoId in likedIds,
+                    progress = if (player.duration > 0)
+                        (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
+                    onOpen = { showPlayer = true },
+                    onToggle = {
+                        if (player.playing) player.controller?.pause()
+                        else player.controller?.play()
+                    },
+                    onNext = { player.controller?.seekToNextMediaItem() },
+                    onLike = { toggleLike(t) })
+                Spacer(Modifier.height(8.dp))
+            }
+            // Floating dock, tab-pill highlight, outlined/filled icons.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp)
+                    .shadow(18.dp, RoundedCornerShape(36.dp))
+                    .clip(RoundedCornerShape(36.dp))
+                    .background(Dock.copy(alpha = 0.97f))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val tabs = buildList {
+                    add(TabDef("home", "Home", "tab_home",
+                        Icons.Filled.Home, Icons.Outlined.Home))
+                    add(TabDef("discover", "Discover", "tab_discover",
+                        Icons.Filled.Explore, Icons.Outlined.Explore))
+                    add(TabDef("search", "Search", "tab_search",
+                        Icons.Filled.Search, Icons.Outlined.Search))
+                    add(TabDef("library", "Library", "tab_library",
+                        Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic))
+                    if (socialRevealed) add(TabDef("inbox", "Inbox", "tab_inbox",
+                        Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline))
+                    add(TabDef("you", "You", "tab_you",
+                        Icons.Filled.Person, Icons.Outlined.Person))
+                }
+                tabs.forEach { def ->
+                    val selected = tab == def.id && dest == null
+                    val tint = if (selected) Color.White else Dim
+                    Column(
+                        Modifier.weight(1f).testTag(def.tag)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (selected) Highlight else Color.Transparent)
+                            .clickable { tab = def.id; destStack = emptyList() }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box {
+                            Icon(if (selected) def.filled else def.outlined, def.label,
+                                tint = tint, modifier = Modifier.size(23.dp))
+                            if (def.id == "inbox" && unread > 0) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd)
+                                        .offset(x = 11.dp, y = (-6).dp)
+                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("inbox_badge"),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(if (unread > 99) "99+" else unread.toString(),
+                                        color = Color.Black, fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(def.label, color = tint, fontSize = 10.sp, maxLines = 1,
+                            softWrap = false, overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                    }
+                }
             }
         }
     }
@@ -1120,24 +1332,46 @@ class Actions(
 )
 
 @Composable
-fun MiniPlayer(t: Track, playing: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Card).clickable { onOpen() }
-            .padding(horizontal = 12.dp, vertical = 8.dp).testTag("mini_player"),
-        verticalAlignment = Alignment.CenterVertically,
+fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
+               onOpen: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit,
+               onLike: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .shadow(16.dp, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardRaised.copy(alpha = 0.97f))
+            .clickable { onOpen() }
+            .testTag("mini_player"),
     ) {
-        AsyncImage(t.art(240), null, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Bg),
-            contentScale = ContentScale.Crop)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(t.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(t.artist, color = Dim, maxLines = 1, fontSize = 13.sp, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxWidth().height(2.dp)
+            .background(Color.White.copy(alpha = 0.16f))) {
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp)
+                .background(Color.White))
         }
-        IconButton(onClick = onToggle, Modifier.testTag("mini_toggle")) {
-            Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/Pause", tint = Color.White)
-        }
-        IconButton(onClick = onNext, Modifier.testTag("mini_next")) {
-            Icon(Icons.Filled.SkipNext, "Next", tint = Color.White)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Cover(t.art(240), Modifier.size(46.dp), radius = 10)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(t.title, color = Color.White, maxLines = 1,
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    overflow = TextOverflow.Ellipsis)
+                Text(t.artist, color = Dim, maxLines = 1, fontSize = 13.sp,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (playing) WavyLoader(Modifier.padding(end = 2.dp))
+            IconButton(onClick = onLike, Modifier.size(40.dp)) {
+                Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    "Like", tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+            IconButton(onClick = onToggle, Modifier.size(44.dp).testTag("mini_toggle")) {
+                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    "Play/Pause", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            IconButton(onClick = onNext, Modifier.size(40.dp).testTag("mini_next")) {
+                Icon(Icons.Filled.SkipNext, "Next", tint = Color.White,
+                    modifier = Modifier.size(25.dp))
+            }
         }
     }
 }
@@ -1152,40 +1386,49 @@ fun TrackRow(
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
     Row(
         Modifier.fillMaxWidth().clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp)
             .testTag("track_${t.videoId ?: t.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(t.art(240), null,
-            Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Card),
-            contentScale = ContentScale.Crop)
+        Cover(t.art(240), Modifier.size(48.dp), radius = 8)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.title, color = if (isCurrent) Color(0xFF7EE2A0) else Color.White,
-                maxLines = 1, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCurrent) {
+                    WavyLoader(Modifier.padding(end = 7.dp))
+                }
+                Text(t.title, color = Color.White,
+                    maxLines = 1, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    overflow = TextOverflow.Ellipsis)
+            }
             Text(subtitle ?: t.artist, color = Dim, maxLines = 1, fontSize = 13.sp,
                 overflow = TextOverflow.Ellipsis)
         }
         if (t.videoId in actions.likedIds) {
-            Icon(Icons.Filled.Favorite, "Liked", tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Favorite, "Liked", tint = Color.White,
+                modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, "More", tint = Dim)
+                Icon(Icons.Filled.MoreVert, "More", tint = Dim.copy(alpha = 0.6f))
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; actions.playNext(t) })
-                DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; actions.addToQueue(t) })
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                containerColor = CardRaised, shape = RoundedCornerShape(16.dp)) {
+                DropdownMenuItem(text = { Text("Play next", color = Color.White) },
+                    onClick = { menu = false; actions.playNext(t) })
+                DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
+                    onClick = { menu = false; actions.addToQueue(t) })
                 DropdownMenuItem(
-                    text = { Text(if (t.videoId in actions.likedIds) "Unlike" else "Like") },
+                    text = { Text(if (t.videoId in actions.likedIds) "Unlike" else "Like",
+                        color = Color.White) },
                     onClick = { menu = false; actions.toggleLike(t) },
                 )
-                DropdownMenuItem(text = { Text("Go to artist") },
+                DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                     onClick = { menu = false; actions.openArtist(t.artist) })
-                DropdownMenuItem(text = { Text("Share") }, onClick = {
+                DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
                     menu = false
-                    shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
+                    shareText(ctx, "${t.title} \u2014 ${t.artist}\n$BASE")
                 })
             }
         }
@@ -1207,12 +1450,13 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
-            }
+            SolidCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back",
+                size = 42, iconSize = 20) { onBack() }
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black,
+            Text(title, color = Color.White, fontSize = 32.sp,
+                fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = Dim, fontSize = 14.sp)
         }
@@ -1222,14 +1466,16 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
 @Composable
 fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
     if (loading) {
-        Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) {
-            WavyLoader()
+        Column {
+            ShelfSkeleton()
+            RowSkeleton(); RowSkeleton(); RowSkeleton()
         }
     } else if (error.isNotBlank()) {
-        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
             Text(error, color = Dim)
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = retry) { Text("Retry") }
+            PillBtn("Retry", active = true) { retry() }
         }
     }
 }
@@ -1246,6 +1492,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     var loadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val name = me.optString("display_name").ifBlank { me.optString("username") }
+    val wash = rememberCoverColor(
+        shelves.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.art(240))
 
     fun load() {
         loading = true; error = ""
@@ -1258,33 +1506,103 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     }
     LaunchedEffect(Unit) { load() }
 
+    val quick = shelves.flatMap { it.items }.distinctBy { it.videoId }.take(6)
+
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text("Home", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black,
-                    modifier = Modifier.testTag("home_title"))
-                if (name.isNotBlank()) Text("For $name", color = Dim)
+            // Palette wash header: ambient cover colour fading into Bg.
+            Box(Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(
+                    listOf(wash.copy(alpha = 0.55f), Bg)))) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(Highlight.copy(alpha = 0.85f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Eyebrow("PERSONAL RADIO", Color.White)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                        if (pic != null) {
+                            Cover(pic, Modifier.size(40.dp), radius = 99)
+                        } else {
+                            Box(Modifier.size(40.dp).clip(CircleShape)
+                                .background(Highlight), Alignment.Center) {
+                                Text(name.take(1).uppercase().ifBlank { "T" },
+                                    color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("Home", color = Color.White, fontSize = 32.sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp,
+                        modifier = Modifier.testTag("home_title"))
+                    Text("Made from what you actually play." +
+                        if (name.isNotBlank()) " For $name." else "",
+                        color = Dim, fontSize = 14.sp)
+                }
             }
         }
-        item { LoadingOrError(loading, error) { load() } }
-        items(shelves, key = { it.id }) { shelf ->
-            Column(Modifier.padding(bottom = 22.dp)) {
+        if (loading && shelves.isEmpty()) {
+            item { ShelfSkeleton(); ShelfSkeleton() }
+        }
+        item { LoadingOrError(false, if (shelves.isEmpty()) error else "") { load() } }
+        if (quick.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    quick.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { t ->
+                                Row(
+                                    Modifier.weight(1f).height(56.dp)
+                                        .clip(RoundedCornerShape(12.dp)).background(Card)
+                                        .clickable {
+                                            actions.playQueue(quick, quick.indexOf(t))
+                                        }.padding(end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Cover(t.art(240), Modifier.size(56.dp), radius = 12)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(t.title, color = Color.White, fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+        itemsIndexed(shelves, key = { _, shelf -> shelf.id }) { shelfIdx, shelf ->
+            val hero = shelfIdx == 0 && shelf.items.isNotEmpty()
+            val cardSize = if (hero) 168 else 140
+            Column(Modifier.padding(bottom = 24.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(shelf.title, color = Color.White, fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        shelf.subtitle?.let { Text(it, color = Dim, fontSize = 13.sp, maxLines = 1) }
+                        Text(shelf.title, color = Color.White, fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        shelf.subtitle?.let {
+                            Text(it, color = Dim, fontSize = 13.sp, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (shelf.items.isNotEmpty()) {
-                        IconButton(onClick = { actions.playQueue(shelf.items, 0) }) {
-                            Icon(Icons.Filled.PlayArrow, "Play shelf", tint = Color.White)
+                        Box(Modifier.size(36.dp).clip(CircleShape)
+                            .background(Color.White)
+                            .clickable { actions.playQueue(shelf.items, 0) },
+                            Alignment.Center) {
+                            Icon(Icons.Filled.PlayArrow, "Play shelf",
+                                tint = Color.Black, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 if (shelf.artists.isNotEmpty() && shelf.items.isEmpty()) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1293,31 +1611,30 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                                 Modifier.width(96.dp).clickable { actions.openArtist(artistName) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                AsyncImage(
-                                    vid?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }, artistName,
-                                    Modifier.size(88.dp).clip(CircleShape).background(Card),
-                                    contentScale = ContentScale.Crop,
-                                )
+                                Cover(vid?.let { Api.mediaUrl("artwork?video_id=$it&size=240") },
+                                    Modifier.size(88.dp), radius = 99, desc = artistName)
                                 Spacer(Modifier.height(6.dp))
-                                Text(artistName, color = Color.White, fontSize = 13.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
+                                Text(artistName, color = Color.White, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 } else {
                     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(shelf.items) { i, t ->
                             Column(
-                                Modifier.width(150.dp).clickable { actions.playQueue(shelf.items, i) }
+                                Modifier.width(cardSize.dp)
+                                    .clickable { actions.playQueue(shelf.items, i) }
                                     .testTag("track_${t.videoId ?: t.id}"),
                             ) {
-                                AsyncImage(t.art(480), t.title,
-                                    Modifier.size(150.dp).clip(RoundedCornerShape(14.dp)).background(Card),
-                                    contentScale = ContentScale.Crop)
+                                Cover(t.art(480), Modifier.size(cardSize.dp),
+                                    radius = if (hero) 16 else 12, desc = t.title,
+                                    shadowDp = 12)
                                 Spacer(Modifier.height(8.dp))
                                 Text(t.title, color = Color.White, maxLines = 1,
-                                    fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    overflow = TextOverflow.Ellipsis)
                                 Text(t.artist, color = Dim, fontSize = 13.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
@@ -1329,47 +1646,44 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         if (shelves.isNotEmpty() && hasMore) {
             item {
                 Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
-                    OutlinedButton(
-                        onClick = {
-                            if (loadingMore) return@OutlinedButton
-                            loadingMore = true
-                            scope.launch {
-                                runCatching { Api.homeMore(actions.userId, offset) }
-                                    .onSuccess { (more, hm) ->
-                                        shelves = shelves + more
-                                        hasMore = hm
-                                        offset += 3
-                                    }
-                                    .onFailure { hasMore = false }
-                                loadingMore = false
-                            }
-                        },
-                    ) { Text(if (loadingMore) "Loading…" else "More for you") }
+                    PillBtn(if (loadingMore) "Loading…" else "More for you") {
+                        if (loadingMore) return@PillBtn
+                        loadingMore = true
+                        scope.launch {
+                            runCatching { Api.homeMore(actions.userId, offset) }
+                                .onSuccess { (more, hm) ->
+                                    shelves = shelves + more
+                                    hasMore = hm
+                                    offset += 3
+                                }
+                                .onFailure { hasMore = false }
+                            loadingMore = false
+                        }
+                    }
                 }
             }
         }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
 // ---------------------------------------------------------------- discover
 
 @Composable
-fun DiscoverScreen(actions: Actions) {
+fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
+                   socialRevealed: Boolean, me: JSONObject) {
+    val ctx = LocalContext.current
     var songs by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var genres by remember { mutableStateOf<List<Triple<String, Int, String?>>>(emptyList()) }
-    var smart by remember { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
-    var artists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var friendsMode by remember { mutableStateOf(false) }
+    var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
 
     fun load() {
         loading = true; error = ""
-        // Songs first and independently: one slow section (genres/smart/
-        // artists) must never leave Discover on the loader with no songs.
         scope.launch {
-            // Retry once, then home feed fallback: Discover must show
-            // songs, never a dead error card, on a cold/slow feed build.
             var lastError: Throwable? = null
             for (section in listOf("discover", "discover", "home")) {
                 val r = runCatching {
@@ -1381,161 +1695,277 @@ fun DiscoverScreen(actions: Actions) {
                     songs = r.getOrThrow(); lastError = null; break
                 }
                 lastError = r.exceptionOrNull()
-                android.util.Log.w("THEMIS", "discover feed  failed", lastError)
+                android.util.Log.w("THEMIS", "discover feed failed", lastError)
             }
             if (songs.isEmpty()) error = "Could not load Discover songs."
             loading = false
         }
-        scope.launch {
-            runCatching {
-                val g = Api.get("genres").optJSONArray("items")
-                val gl = mutableListOf<Triple<String, Int, String?>>()
-                if (g != null) for (i in 0 until g.length()) {
-                    val o = g.optJSONObject(i) ?: continue
-                    val name = o.optString("genre")
-                    if (name.isNotBlank()) gl += Triple(name, o.optInt("count"),
-                        Api.mediaUrl(o.optString("cover").ifBlank { null }))
-                }
-                genres = gl
-            }
-        }
-        scope.launch {
-            runCatching {
-                val s = Api.get("smart").optJSONArray("lists")
-                val sl = mutableListOf<PlaylistSummary>()
-                if (s != null) for (i in 0 until s.length()) {
-                    val o = s.optJSONObject(i) ?: continue
-                    sl += PlaylistSummary(o.optString("key"), o.optString("name"),
-                        o.optInt("count"), Api.mediaUrl(o.optString("cover").ifBlank { null }),
-                        false, true)
-                }
-                smart = sl
-            }
-        }
-        scope.launch {
-            runCatching {
-                val a = Api.get("explore/artists", mapOf("limit" to "20")).optJSONArray("items")
-                val al = mutableListOf<Pair<String, String>>()
-                if (a != null) for (i in 0 until a.length()) {
-                    val o = a.optJSONObject(i) ?: continue
-                    val n = o.optString("name")
-                    if (n.isNotBlank()) al += n to o.optString("image")
-                }
-                artists = al
-            }
+        if (socialRevealed) scope.launch {
+            runCatching { Api.friendNotes() }.onSuccess { notes = it }
         }
     }
     LaunchedEffect(Unit) { load() }
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { ScreenTitle("Discover") }
-        item { LoadingOrError(loading && songs.isEmpty(), if (songs.isEmpty()) error else "") { load() } }
-        if (songs.isNotEmpty()) {
-            item {
-                Text("Songs for you", color = Color.White, fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold, fontFamily = Inter,
-                    modifier = Modifier.padding(horizontal = 20.dp))
-                Spacer(Modifier.height(10.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(songs.take(12)) { t ->
-                        Column(Modifier.width(150.dp).clickable {
-                            actions.playDiscover(songs, songs.indexOf(t))
-                        }) {
-                            AsyncImage(t.art(480), t.title,
-                                Modifier.size(150.dp).clip(RoundedCornerShape(10.dp)).background(Card),
-                                contentScale = ContentScale.Crop)
-                            Spacer(Modifier.height(8.dp))
-                            Text(t.title, color = Color.White, fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold, fontFamily = Inter,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(t.artist, color = Dim, fontSize = 13.sp, fontFamily = Inter,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Friends feed = songs friends put in their notes. Real data only;
+    // no notes, no Friends toggle, plain For You.
+    val noteTracks = notes.filter { it.videoId.isNotBlank() && !it.isSelf }
+        .distinctBy { it.videoId }
+        .map { Track(id = it.videoId, videoId = it.videoId,
+            title = it.title.ifBlank { "Unknown" }, artist = it.artist) }
+    val pages = if (friendsMode && noteTracks.isNotEmpty()) noteTracks else songs
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+
+    // Auto-play the settled page from its hook. No label anywhere.
+    var lastPlayed by remember { mutableStateOf("") }
+    LaunchedEffect(pagerState.currentPage, pages, friendsMode) {
+        val t = pages.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+        val key = (if (friendsMode) "f:" else "d:") + (t.videoId ?: t.id)
+        if (key != lastPlayed) {
+            lastPlayed = key
+            actions.playDiscover(pages, pagerState.currentPage)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).testTag("discover_screen")) {
+        if (pages.isEmpty()) {
+            if (loading) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Eyebrow("FOR YOU")
+                        Spacer(Modifier.height(10.dp))
+                        Text("Discover", color = Color.White, fontSize = 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.testTag("discover_title"))
+                        Spacer(Modifier.height(20.dp))
+                        WavyLoader()
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error.ifBlank { "Nothing to discover yet." }, color = Dim)
+                        Spacer(Modifier.height(14.dp))
+                        PillBtn("Retry", active = true) { load() }
+                    }
+                }
+            }
+            return@Box
+        }
+        VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            val t = pages[page]
+            val isCurrent = t.videoId != null && t.videoId == player.current?.videoId
+            val dur = if (isCurrent && player.duration > 0) player.duration
+                else (t.durationMs ?: 0L)
+            val hookMs = if (dur > 90_000) (dur * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
+            val pos = if (isCurrent) player.position else hookMs
+            val liked = t.videoId in actions.likedIds
+            val matching = notes.filter { it.videoId == t.videoId && !it.isSelf }
+            var menu by remember(t.videoId) { mutableStateOf(false) }
+            Box(Modifier.fillMaxSize().testTag("discover_card")) {
+                Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent,
+                        Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                // Top bar
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (socialRevealed && noteTracks.isNotEmpty()) {
+                        Text("Discover",
+                            color = if (friendsMode) Dim else Color.White,
+                            fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.clickable { friendsMode = false })
+                        Spacer(Modifier.width(16.dp))
+                        Text("Friends",
+                            color = if (friendsMode) Color.White else Dim,
+                            fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.clickable { friendsMode = true })
+                        Spacer(Modifier.width(10.dp))
+                        Box {
+                            notes.filter { !it.isSelf }.distinctBy { it.handle }
+                                .take(3).forEachIndexed { i, n ->
+                                Cover(n.picture,
+                                    Modifier.offset(x = (i * 18).dp).size(28.dp),
+                                    radius = 99, desc = n.displayName)
+                            }
+                        }
+                    } else {
+                        Column {
+                            Eyebrow("FOR YOU", Color.White.copy(alpha = 0.85f))
+                            Text("Discover", color = Color.White, fontSize = 34.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.6).sp,
+                                modifier = Modifier.testTag("discover_title"))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                    if (pic != null) {
+                        Cover(pic, Modifier.size(44.dp), radius = 99)
+                    } else {
+                        Box(Modifier.size(44.dp).clip(CircleShape)
+                            .background(Highlight.copy(alpha = 0.94f)), Alignment.Center) {
+                            Text(me.optString("display_name")
+                                .ifBlank { me.optString("username") }
+                                .take(1).uppercase().ifBlank { "T" },
+                                color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
-                Spacer(Modifier.height(24.dp))
-            }
-            items(songs.drop(12).withIndex().toList()) { (i, t) ->
-                TrackRow(t, actions, onClick = { actions.playDiscover(songs, i + 12) })
-            }
-            item { Spacer(Modifier.height(24.dp)) }
-        }
-        if (artists.isNotEmpty()) {
-            item {
-                Text("Artists for you", color = Color.White, fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
-                Spacer(Modifier.height(10.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(artists) { (name, image) ->
-                        Column(Modifier.width(96.dp).clickable { actions.openArtist(name) },
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            AsyncImage(Api.mediaUrl(image), name,
-                                Modifier.size(88.dp).clip(CircleShape).background(Card),
-                                contentScale = ContentScale.Crop)
-                            Spacer(Modifier.height(6.dp))
-                            Text(name, color = Color.White, fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                // Right rail
+                Column(
+                    Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
+                        .offset(y = 30.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SolidCircleButton(
+                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            "Like", active = liked, size = 56, iconSize = 26) {
+                            actions.toggleLike(t)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text("Like", color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SolidCircleButton(Icons.Filled.Share, "Share",
+                            size = 56, iconSize = 24) {
+                            shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text("Share", color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    Box {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            SolidCircleButton(Icons.Filled.MoreHoriz, "More",
+                                size = 56, iconSize = 26) { menu = true }
+                            Spacer(Modifier.height(5.dp))
+                            Text("More", color = Color.White, fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                            containerColor = CardRaised,
+                            shape = RoundedCornerShape(16.dp)) {
+                            DropdownMenuItem(text = { Text("Play next", color = Color.White) },
+                                onClick = { menu = false; actions.playNext(t) })
+                            DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
+                                onClick = { menu = false; actions.addToQueue(t) })
+                            DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
+                                onClick = { menu = false; actions.openArtist(t.artist) })
+                            DropdownMenuItem(text = { Text("Don't recommend", color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    scope.launch {
+                                        runCatching {
+                                            Api.post("events", JSONObject()
+                                                .put("video_id", t.videoId)
+                                                .put("kind", "dont_recommend"))
+                                        }
+                                    }
+                                    actions.toast("Won't recommend this")
+                                })
                         }
                     }
                 }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-        if (smart.isNotEmpty()) {
-            item {
-                Text("Made for you", color = Color.White, fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
-                Spacer(Modifier.height(10.dp))
-            }
-            items(smart) { p ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { actions.openDest(Dest.Smart(p.id, p.name)) }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(p.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Card),
-                        contentScale = ContentScale.Crop)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(p.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("${p.count} songs", color = Dim, fontSize = 13.sp)
-                    }
-                    Icon(Icons.Filled.PlayArrow, null, tint = Dim)
-                }
-            }
-            item { Spacer(Modifier.height(24.dp)) }
-        }
-        if (genres.isNotEmpty()) {
-            item {
-                Text("Genres", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp))
-                Spacer(Modifier.height(12.dp))
-            }
-            // Two-column rows inside the LazyColumn (nested grids scroll badly).
-            items(genres.chunked(2)) { pair ->
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for ((name, count, cover) in pair) {
-                        Box(
-                            Modifier.weight(1f).aspectRatio(1.6f).clip(RoundedCornerShape(14.dp))
-                                .background(Card).clickable { actions.openDest(Dest.Genre(name)) },
-                        ) {
-                            AsyncImage(cover, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                                Text(name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Text("$count songs", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                // Bottom block above the floating dock
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .padding(horizontal = 20.dp).padding(bottom = 104.dp)) {
+                    // Friend bubbles on this song
+                    matching.take(2).forEach { n ->
+                        Row(Modifier.padding(bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                Cover(n.picture, Modifier.size(38.dp), radius = 99,
+                                    desc = n.displayName)
+                                Box(Modifier.align(Alignment.BottomEnd).size(16.dp)
+                                    .clip(CircleShape).background(Color.White),
+                                    Alignment.Center) {
+                                    Icon(Icons.Filled.Favorite, null, tint = Color.Black,
+                                        modifier = Modifier.size(10.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Box(Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(Highlight.copy(alpha = 0.92f))
+                                .padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                Text(n.bubble, color = Color.White, fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    Row(Modifier.padding(end = 84.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Cover(t.art(240), Modifier.size(40.dp), radius = 99,
+                            desc = t.artist)
+                        Spacer(Modifier.width(10.dp))
+                        Text(t.artist, color = Color.White, fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { actions.openArtist(t.artist) })
+                        Spacer(Modifier.width(12.dp))
+                        val isFollowing = t.artist in followingArtists
+                        PillBtn(if (isFollowing) "Following" else "Follow",
+                            active = !isFollowing) {
+                            followingArtists = if (isFollowing)
+                                followingArtists - t.artist else followingArtists + t.artist
+                            scope.launch {
+                                runCatching { Api.toggleFollow(t.artist) }
+                                    .onSuccess { now ->
+                                        followingArtists = if (now)
+                                            followingArtists + t.artist
+                                        else followingArtists - t.artist
+                                    }
+                                    .onFailure {
+                                        followingArtists = if (isFollowing)
+                                            followingArtists + t.artist
+                                        else followingArtists - t.artist
+                                    }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(t.title, color = Color.White, fontSize = 40.sp,
+                        lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 84.dp)
+                            .testTag("discover_song_title"))
+                    Spacer(Modifier.height(6.dp))
+                    Text(t.reason ?: "Because you play ${t.artist}",
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 84.dp))
+                    if (matching.isNotEmpty()) {
+                        Text("${matching.first().displayName}" +
+                            if (matching.size > 1) " + ${matching.size - 1} friends liked this"
+                            else " liked this",
+                            color = Dim, fontSize = 13.sp, maxLines = 1)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(fmtTime(pos), color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Text(fmtTime(dur), color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.28f))) {
+                        Box(Modifier.fillMaxWidth(
+                            if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f)
+                            .height(3.dp).background(Color.White))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("SWIPE UP FOR NEXT ↑", color = Dim, fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -1550,6 +1980,7 @@ fun SearchScreen(actions: Actions) {
     var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var versions by remember { mutableStateOf<List<Track>>(emptyList()) }
     var seedArtist by remember { mutableStateOf<String?>(null) }
+    var genres by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -1574,6 +2005,19 @@ fun SearchScreen(actions: Actions) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        runCatching {
+            val g = Api.get("genres").optJSONArray("items")
+            val gl = mutableListOf<Pair<String, String?>>()
+            if (g != null) for (i in 0 until g.length()) {
+                val o = g.optJSONObject(i) ?: continue
+                val name = o.optString("genre")
+                if (name.isNotBlank()) gl += name to
+                    Api.mediaUrl(o.optString("cover").ifBlank { null })
+            }
+            genres = gl
+        }
+    }
     LaunchedEffect(query) {
         if (query.length < 2) { suggestions = emptyList(); return@LaunchedEffect }
         delay(300)
@@ -1583,17 +2027,67 @@ fun SearchScreen(actions: Actions) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle("Search") }
         item {
-            OutlinedTextField(
-                query, { query = it }, label = { Text("Songs, artists…") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("search_field"),
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = { runSearch(query.trim()) }, Modifier.testTag("search_go")) {
-                        Icon(Icons.Filled.Search, "Search")
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(99.dp)).background(Card)
+                    .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Search, null, tint = Dim,
+                    modifier = Modifier.size(21.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Songs, artists…", color = Dim,
+                        fontSize = 16.sp)
+                    BasicTextField(
+                        query, { query = it },
+                        modifier = Modifier.fillMaxWidth().testTag("search_field"),
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 16.sp,
+                            fontFamily = Inter),
+                        cursorBrush = SolidColor(Color.White),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { runSearch(query.trim()) }),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, Modifier.size(38.dp)) {
+                        Icon(Icons.Filled.Close, "Clear", tint = Dim,
+                            modifier = Modifier.size(18.dp))
                     }
-                },
-            )
-            Spacer(Modifier.height(12.dp))
+                }
+                Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White)
+                    .clickable { runSearch(query.trim()) }.testTag("search_go"),
+                    Alignment.Center) {
+                    Icon(Icons.Filled.Search, "Search", tint = Color.Black,
+                        modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        if (!searched && query.isBlank() && genres.isNotEmpty()) {
+            item { SectionHeader("Browse genres") }
+            items(genres.chunked(2)) { pair ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for ((name, cover) in pair) {
+                        Box(Modifier.weight(1f).aspectRatio(1.6f)
+                            .clip(RoundedCornerShape(16.dp)).background(Card)
+                            .clickable { actions.openDest(Dest.Genre(name)) }) {
+                            Cover(cover, Modifier.fillMaxSize(), radius = 16, desc = name)
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                listOf(Color.Transparent,
+                                    Color.Black.copy(alpha = 0.65f)))))
+                            Text(name, color = Color.White, fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp, maxLines = 1,
+                                modifier = Modifier.align(Alignment.BottomStart)
+                                    .padding(14.dp))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
         if (searching) item { LoadingOrError(true, "") {} }
         if (error.isNotBlank()) item { LoadingOrError(false, error) { runSearch(query.trim()) } }
@@ -1614,13 +2108,11 @@ fun SearchScreen(actions: Actions) {
             item {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(14.dp)).background(Card)
+                        .clip(RoundedCornerShape(16.dp)).background(Card)
                         .clickable { actions.openArtist(artist) }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AsyncImage(results.firstOrNull()?.art(240), artist,
-                        Modifier.size(64.dp).clip(CircleShape).background(Bg),
-                        contentScale = ContentScale.Crop)
+                    Cover(results.firstOrNull()?.art(240), Modifier.size(64.dp), radius = 99, desc = artist)
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(artist, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1666,7 +2158,8 @@ fun SearchScreen(actions: Actions) {
 
 @Composable
 fun SectionHeader(text: String) {
-    Text(text, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+    Text(text, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.4).sp,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
 }
 
@@ -1712,7 +2205,7 @@ fun LibraryScreen(actions: Actions) {
     LaunchedEffect(Unit) { load() }
 
     if (showCreate) {
-        AlertDialog(containerColor = Card, titleContentColor = Color.White, textContentColor = Dim,
+        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp), titleContentColor = Color.White, textContentColor = Dim,
             onDismissRequest = { showCreate = false },
             title = { Text("New playlist") },
             text = {
@@ -1754,7 +2247,7 @@ fun LibraryScreen(actions: Actions) {
                 }.padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color.White),
+                Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
                     Alignment.Center) {
                     Icon(Icons.Filled.Favorite, null, tint = Color.Black)
                 }
@@ -1762,6 +2255,25 @@ fun LibraryScreen(actions: Actions) {
                 Column(Modifier.weight(1f)) {
                     Text("Liked Songs", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text("$likedCount songs", color = Dim, fontSize = 13.sp)
+                }
+            }
+        }
+        if (!loading && playlists.isEmpty() && shared.isEmpty() && follows.isEmpty()
+            && likedCount == 0) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(72.dp).clip(CircleShape).background(Card),
+                        Alignment.Center) {
+                        Icon(Icons.Outlined.LibraryMusic, null, tint = Dim,
+                            modifier = Modifier.size(32.dp))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Songs you like live here", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Tap the heart on any song and it lands in your library.",
+                        color = Dim, fontSize = 14.sp)
                 }
             }
         }
@@ -1781,9 +2293,7 @@ fun LibraryScreen(actions: Actions) {
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AsyncImage(Api.mediaUrl(image), name,
-                        Modifier.size(54.dp).clip(CircleShape).background(Card),
-                        contentScale = ContentScale.Crop)
+Cover(Api.mediaUrl(image), Modifier.size(54.dp), radius = 99, desc = name)
                     Spacer(Modifier.width(14.dp))
                     Text(name, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
@@ -1800,7 +2310,7 @@ fun PlaylistRow(p: PlaylistSummary, onClick: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(p.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Card),
+        Cover(p.cover, Modifier.size(54.dp), radius = 12)
             contentScale = ContentScale.Crop)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -2025,12 +2535,12 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(Modifier.fillMaxWidth().aspectRatio(1.4f).background(Card)) {
-                AsyncImage(image, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Cover(image, Modifier.fillMaxSize(), radius = 0, desc = name)
                 IconButton(onClick = onBack, Modifier.padding(12.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-                    Text(name, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
+                    Text(name, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
                     Text("${tracks.size} songs", color = Color.White.copy(alpha = 0.85f))
                 }
             }
@@ -2103,8 +2613,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     items(similar) { (n, img) ->
                         Column(Modifier.width(96.dp).clickable { actions.openArtist(n) },
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            AsyncImage(img, n, Modifier.size(88.dp).clip(CircleShape).background(Card),
-                                contentScale = ContentScale.Crop)
+                            Cover(img, Modifier.size(88.dp), radius = 99, desc = n)
                             Spacer(Modifier.height(6.dp))
                             Text(n, color = Color.White, fontSize = 13.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
@@ -2124,12 +2633,10 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
 @Composable
 fun NoteAvatar(picture: String?, name: String, size: Int = 56) {
     if (!picture.isNullOrBlank()) {
-        AsyncImage(picture, null,
-            Modifier.size(size.dp).clip(CircleShape).background(Card),
-            contentScale = ContentScale.Crop)
+Cover(picture, Modifier.size(size.dp), radius = 99)
     } else {
         Box(Modifier.size(size.dp).clip(CircleShape).background(Card)
-            .border(1.dp, Color(0xFF2A2A2E), CircleShape), Alignment.Center) {
+            , Alignment.Center) {
             Text(name.trim().firstOrNull()?.uppercase() ?: "?",
                 color = Color.White, fontWeight = FontWeight.Bold,
                 fontSize = (size / 2.6).sp)
@@ -2154,7 +2661,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     ) + notes
 
     if (editing) {
-        AlertDialog(containerColor = Card, titleContentColor = Color.White,
+        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp), titleContentColor = Color.White,
             textContentColor = Dim, onDismissRequest = { editing = false },
             title = { Text("Your note") },
             text = {
@@ -2405,7 +2912,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     }
 
     if (editingName) {
-        AlertDialog(containerColor = Card, titleContentColor = Color.White, textContentColor = Dim,
+        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp), titleContentColor = Color.White, textContentColor = Dim,
             onDismissRequest = { editingName = false },
             title = { Text("Display name") },
             text = { OutlinedTextField(nameDraft, { nameDraft = it }, singleLine = true) },
@@ -2433,8 +2940,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             item {
                 Column(
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(Card)
-                        .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp)).background(Card)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("profile_now_playing"),
                 ) {
@@ -2449,15 +2955,25 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(Api.mediaUrl(me.optString("picture").ifBlank { null }), null,
-                    Modifier.size(64.dp).clip(CircleShape).background(Card),
-                    contentScale = ContentScale.Crop)
+                val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                if (pic != null) {
+                    Cover(pic, Modifier.size(64.dp), radius = 99)
+                } else {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(Highlight),
+                        Alignment.Center) {
+                        Text(displayName.ifBlank { me.optString("username") }
+                            .take(1).uppercase().ifBlank { "T" },
+                            color = Color.White, fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(displayName.ifBlank { me.optString("username") }, color = Color.White,
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(me.optString("email").ifBlank { me.optString("username") },
-                        color = Dim, fontSize = 13.sp)
+                    Text(displayName.ifBlank { me.optString("username") },
+                        color = Color.White, fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text("@" + (social?.handle?.ifBlank { null }
+                        ?: me.optString("username")), color = Dim, fontSize = 13.sp)
                 }
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
             }
@@ -2482,13 +2998,32 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             }
         }
         item {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { actions.openDest(Dest.Recap) },
-                    Modifier.fillMaxWidth().height(52.dp)) { Text("Your Recap") }
-                OutlinedButton(onClick = { actions.openDest(Dest.Import) },
-                    Modifier.fillMaxWidth().height(52.dp)) { Text("Import music") }
-                OutlinedButton(onClick = {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                .clip(RoundedCornerShape(16.dp)).background(Card)) {
+                @Composable
+                fun GroupRow(label: String, sub: String, onClick: () -> Unit) {
+                    Row(Modifier.fillMaxWidth().clickable { onClick() }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = Color.White, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text(sub, color = Dim, fontSize = 13.sp)
+                        }
+                        Text("›", color = Dim, fontSize = 22.sp)
+                    }
+                }
+                GroupRow("Your Recap", "Your listening, wrapped") {
+                    actions.openDest(Dest.Recap)
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
+                    .background(Hairline))
+                GroupRow("Import music", "Spotify or Apple Music link") {
+                    actions.openDest(Dest.Import)
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
+                    .background(Hairline))
+                GroupRow("Share taste match", "Compare taste with a friend") {
                     scope.launch {
                         runCatching { Api.post("taste/link") }
                             .onSuccess {
@@ -2497,12 +3032,14 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             }
                             .onFailure { actions.toast("Taste link is not available right now") }
                     }
-                }, Modifier.fillMaxWidth().height(52.dp)) { Text("Share taste match") }
+                }
             }
         }
         item { SectionHeader("Settings") }
         item {
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(16.dp)).background(Card)
+                .padding(18.dp)) {
                 Text("Audio quality", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2511,6 +3048,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             selected = quality == value,
                             onClick = { quality = value; Api.quality = value },
                             label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color.White,
+                                selectedLabelColor = Color.Black,
+                                containerColor = Highlight,
+                                labelColor = Color.White),
+                            border = null,
                         )
                     }
                 }
@@ -2522,26 +3065,31 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     }
                     Switch(checked = animated, onCheckedChange = {
                         animated = it; Api.animatedArt = it
-                    })
+                    }, colors = SwitchDefaults.colors(
+                        checkedTrackColor = Color.White,
+                        checkedThumbColor = Color.Black,
+                        uncheckedTrackColor = Highlight,
+                        uncheckedThumbColor = Dim,
+                        uncheckedBorderColor = Color.Transparent))
                 }
                 Spacer(Modifier.height(20.dp))
-                                OutlinedButton(onClick = {
+                                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
-                }, Modifier.fillMaxWidth().height(52.dp)) { Text("Connect YouTube") }
+                }
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = {
+                PillBtn("Check for update", modifier = Modifier.fillMaxWidth()) {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$BASE/static/themis.apk")))
-                }, Modifier.fillMaxWidth().height(52.dp)) { Text("Check for update") }
+                }
                 Spacer(Modifier.height(10.dp))
                 Text("THEMIS Android · Your chief music officer", color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = {
+                PillBtn("Reset recommendations") {
                     scope.launch {
                         runCatching { Api.post("algorithm/reset") }
                             .onSuccess { actions.toast("Recommendations reset") }
                             .onFailure { actions.toast("Could not reset recommendations") }
                     }
-                }) { Text("Reset recommendations") }
+                }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "If playback stops in the background, allow THEMIS to run " +
@@ -2565,10 +3113,10 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         }
         item {
             Spacer(Modifier.height(28.dp))
-            OutlinedButton(
-                onClick = onSignOut,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(52.dp),
-            ) { Text("Sign out") }
+            PillBtn("Sign out",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                onSignOut()
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -2652,9 +3200,7 @@ fun PeopleListScreen(dest: Dest.People, actions: Actions, onBack: () -> Unit) {
                     .testTag("person_${person.type}_${person.handle}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AsyncImage(person.picture, person.name,
-                    Modifier.size(54.dp).clip(CircleShape).background(Card),
-                    contentScale = ContentScale.Crop)
+                Cover(person.picture, Modifier.size(54.dp), radius = 99, desc = person.name)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(person.name, color = Color.White,
@@ -2705,9 +3251,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AsyncImage(pic, name,
-                        Modifier.size(96.dp).clip(CircleShape).background(Card),
-                        contentScale = ContentScale.Crop)
+                    Cover(pic, Modifier.size(96.dp), radius = 99, desc = name)
                     Spacer(Modifier.height(12.dp))
                     Text(name, color = Color.White, fontSize = 22.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1,
@@ -2786,6 +3330,11 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (d in listOf(30, 90, 365)) {
                     FilterChip(selected = days == d, onClick = { days = d },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color.White,
+                            selectedLabelColor = Color.Black,
+                            containerColor = Highlight, labelColor = Color.White),
+                        border = null,
                         label = { Text(if (d == 365) "Year" else "${d}d") })
                 }
             }
@@ -2815,7 +3364,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                             0 -> {
                                 Text("You listened for", color = Dim, fontSize = 16.sp)
                                 Text("${o.optInt("minutes")} minutes", color = Color.White,
-                                    fontSize = 42.sp, fontWeight = FontWeight.Black)
+                                    fontSize = 42.sp, fontWeight = FontWeight.ExtraBold)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
                                     "${o.optInt("plays")} plays · ${o.optInt("unique_tracks")} songs · " +
@@ -2827,12 +3376,10 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                                 Text("Top artist", color = Dim, fontSize = 16.sp)
                                 topArtists.firstOrNull()?.let { (name, plays, img) ->
                                     Spacer(Modifier.height(16.dp))
-                                    AsyncImage(img, name,
-                                        Modifier.size(140.dp).clip(CircleShape).background(Bg),
-                                        contentScale = ContentScale.Crop)
+                                    Cover(img, Modifier.size(140.dp), radius = 99, desc = name)
                                     Spacer(Modifier.height(16.dp))
                                     Text(name, color = Color.White, fontSize = 34.sp,
-                                        fontWeight = FontWeight.Black)
+                                        fontWeight = FontWeight.ExtraBold)
                                     Text("$plays plays", color = Dim)
                                 } ?: Text("No plays yet", color = Color.White, fontSize = 28.sp)
                             }
@@ -2840,12 +3387,10 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                                 Text("Top song", color = Dim, fontSize = 16.sp)
                                 topTracks.firstOrNull()?.let { t ->
                                     Spacer(Modifier.height(16.dp))
-                                    AsyncImage(t.art(720), t.title,
-                                        Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Bg),
-                                        contentScale = ContentScale.Crop)
+Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp = 16)
                                     Spacer(Modifier.height(16.dp))
                                     Text(t.title, color = Color.White, fontSize = 30.sp,
-                                        fontWeight = FontWeight.Black, maxLines = 2)
+                                        fontWeight = FontWeight.ExtraBold, maxLines = 2)
                                     Text(t.artist, color = Dim, fontSize = 16.sp)
                                 } ?: Text("No plays yet", color = Color.White, fontSize = 28.sp)
                             }
@@ -2874,8 +3419,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AsyncImage(img, name, Modifier.size(54.dp).clip(CircleShape).background(Card),
-                            contentScale = ContentScale.Crop)
+                        Cover(img, Modifier.size(54.dp), radius = 99, desc = name)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(name, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -2995,9 +3539,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AsyncImage(Api.mediaUrl(o.optString("art").ifBlank { null }), null,
-                    Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Card),
-                    contentScale = ContentScale.Crop)
+Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), radius = 12)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(o.optString("title"), color = Color.White, fontWeight = FontWeight.SemiBold,
@@ -3034,271 +3576,332 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var panel by remember { mutableStateOf("none") } // none | queue | lyrics
     var scrubbing by remember { mutableStateOf<Float?>(null) }
     var motionFailed by remember(track?.videoId) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(1f) }
+    val wash = rememberCoverColor(track?.art(240))
 
-    Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Bg) {
+    Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Color.Black) {
         if (track == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Nothing playing", color = Dim)
-                    TextButton(onClick = onClose) { Text("Close") }
+                    TextButton(onClick = onClose) { Text("Close", color = Color.White) }
                 }
             }
             return@Surface
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close", tint = Color.White)
+        val dur = player.duration.takeIf { it > 0 } ?: (track.durationMs ?: 0L)
+        val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
+        val liked = track.videoId in actions.likedIds
+
+        Box(Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(
+                listOf(wash.copy(alpha = 0.45f), Color.Black, Color.Black)))) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+                Spacer(Modifier.height(14.dp))
+                // iPhone layout top row, solid buttons, no black borders
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SolidCircleButton(Icons.Filled.KeyboardArrowDown, "Close",
+                        size = 48, iconSize = 28) { onClose() }
+                    Spacer(Modifier.weight(1f))
+                    SolidCircleButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue",
+                        active = panel == "queue", size = 48, iconSize = 22,
+                        modifier = Modifier.testTag("np_queue_btn")) {
+                        panel = if (panel == "queue") "none" else "queue"
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("NOW PLAYING", color = Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        track.album?.let {
-                            Text(it, color = Color.White, fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(10.dp))
+                    Box {
+                        SolidCircleButton(Icons.Filled.MoreHoriz, "More",
+                            size = 48, iconSize = 24) { menu = true }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                            containerColor = CardRaised,
+                            shape = RoundedCornerShape(16.dp)) {
+                            DropdownMenuItem(text = { Text("Play next", color = Color.White) },
+                                onClick = { menu = false; actions.playNext(track) })
+                            DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
+                                onClick = { menu = false; actions.addToQueue(track) })
+                            DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
+                                onClick = {
+                                    menu = false; onClose(); actions.openArtist(track.artist)
+                                })
+                            DropdownMenuItem(text = { Text("Share", color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    shareText(ctx, "${track.title} — ${track.artist}\n$BASE")
+                                })
                         }
                     }
-                    IconButton(onClick = {
-                        shareText(ctx, "${track.title} — ${track.artist}\n$BASE")
-                    }) { Icon(Icons.Filled.Share, "Share", tint = Color.White) }
                 }
-            }
-            item {
-                Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp).aspectRatio(3f / 4f)
-                        .clip(RoundedCornerShape(8.dp)).background(Card),
-                ) {
-                    AsyncImage(track.art(720), track.title, Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop)
-                    if (Api.animatedArt && !motionFailed) {
-                        // Animated (Apple motion) cover, muted loop over the still.
-                        AndroidView(
-                            factory = { c ->
-                                VideoView(c).apply {
-                                    setVideoURI(Uri.parse(Api.motionArtUrl(track)))
-                                    setOnPreparedListener { mp ->
-                                        mp.setVolume(0f, 0f)
-                                        mp.isLooping = true
-                                        start()
+                Spacer(Modifier.height(16.dp))
+
+                if (panel == "lyrics") {
+                    // Lyrics mode: compact header, synced lines take the space
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cover(track.art(240), Modifier.size(56.dp), radius = 12,
+                            desc = track.title)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = Color.White, fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("np_title"))
+                            Text(track.artist, color = Dim, fontSize = 14.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SolidCircleButton(
+                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            "Like", active = liked, size = 46, iconSize = 21,
+                            modifier = Modifier.testTag("np_like")) {
+                            actions.toggleLike(track)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.weight(1f)) { LyricsPanel(track, player.position) }
+                } else {
+                    // Tall animated art like iPhone, static cover underneath
+                    Box(
+                        Modifier.fillMaxWidth().height(330.dp)
+                            .shadow(24.dp, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp)).background(Card),
+                    ) {
+                        Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
+                            desc = track.title)
+                        if (Api.animatedArt && !motionFailed) {
+                            AndroidView(
+                                factory = { c ->
+                                    VideoView(c).apply {
+                                        setVideoURI(Uri.parse(Api.motionArtUrl(track)))
+                                        setOnPreparedListener { mp ->
+                                            mp.setVolume(0f, 0f)
+                                            mp.isLooping = true
+                                            start()
+                                        }
+                                        setOnErrorListener { _, _, _ ->
+                                            motionFailed = true; true
+                                        }
                                     }
-                                    setOnErrorListener { _, _, _ -> motionFailed = true; true }
-                                }
-                            },
-                            update = { view ->
-                                val uri = Uri.parse(Api.motionArtUrl(track))
-                                if (view.tag != uri.toString()) {
-                                    view.tag = uri.toString()
-                                    view.setVideoURI(uri)
-                                    view.setOnPreparedListener { mp ->
-                                        mp.setVolume(0f, 0f); mp.isLooping = true; view.start()
+                                },
+                                update = { view ->
+                                    val uri = Uri.parse(Api.motionArtUrl(track))
+                                    if (view.tag != uri.toString()) {
+                                        view.tag = uri.toString()
+                                        view.setVideoURI(uri)
+                                        view.setOnPreparedListener { mp ->
+                                            mp.setVolume(0f, 0f); mp.isLooping = true
+                                            view.start()
+                                        }
+                                        view.setOnErrorListener { _, _, _ ->
+                                            motionFailed = true; true
+                                        }
                                     }
-                                    view.setOnErrorListener { _, _, _ -> motionFailed = true; true }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(Modifier.align(Alignment.BottomStart)
+                                .padding(14.dp).clip(RoundedCornerShape(99.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text("✦ ANIMATED ART", color = Color.White,
+                                    fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.4.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Row(Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = Color.White, fontSize = 28.sp,
+                                lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("np_title"))
+                            Text(track.artist + " ›", color = Dim, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable {
+                                    onClose(); actions.openArtist(track.artist)
+                                })
+                        }
+                        Box(Modifier.size(48.dp).clip(CircleShape)
+                            .background(Highlight.copy(alpha = 0.94f))
+                            .clickable {
+                                speed = when (speed) {
+                                    1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                                player.controller?.setPlaybackSpeed(speed)
+                            }, Alignment.Center) {
+                            Text(if (speed == 1f) "1x" else "${speed}x",
+                                color = Color.White, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        SolidCircleButton(
+                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            "Like", active = liked, size = 48, iconSize = 22,
+                            modifier = Modifier.testTag("np_like")) {
+                            actions.toggleLike(track)
+                        }
                     }
-                }
-                Spacer(Modifier.height(22.dp))
-            }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(track.title, color = Color.White, fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("np_title"))
-                        Text(track.artist, color = Dim, fontSize = 16.sp, maxLines = 1,
-                            modifier = Modifier.clickable {
-                                onClose(); actions.openArtist(track.artist)
-                            })
-                    }
-                    IconButton(onClick = { actions.toggleLike(track) },
-                        Modifier.testTag("np_like")) {
-                        Icon(
-                            if (track.videoId in actions.likedIds) Icons.Filled.Favorite
-                            else Icons.Filled.FavoriteBorder,
-                            "Like", tint = Color.White,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-            item {
-                val dur = player.duration.takeIf { it > 0 } ?: (track.durationMs ?: 0L)
-                val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
-                Column(Modifier.padding(horizontal = 24.dp)) {
-                    Slider(
-                        value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                        onValueChange = { scrubbing = it },
-                        onValueChangeFinished = {
-                            val target = ((scrubbing ?: 0f) * dur).toLong()
-                            player.controller?.seekTo(target)
-                            Api.logProof("seek to=$target dur=$dur")
-                            scrubbing = null
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("np_seek"),
-                    )
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(fmtTime(pos), color = Dim, fontSize = 13.sp,
-                            modifier = Modifier.testTag("np_position"))
+                    if (panel == "queue") {
+                        Spacer(Modifier.height(14.dp))
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            .background(Card.copy(alpha = 0.92f)).padding(vertical = 8.dp)) {
+                            Text("Queue", color = Color.White, fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp,
+                                    vertical = 8.dp))
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                itemsIndexed(player.queue) { i, t ->
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clickable {
+                                                player.controller?.seekTo(i, 0L)
+                                                player.controller?.play()
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .testTag("queue_$i"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Cover(t.art(240), Modifier.size(44.dp), radius = 8)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(t.title, color = Color.White,
+                                                maxLines = 1, fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                overflow = TextOverflow.Ellipsis)
+                                            Text((if (i == player.index)
+                                                "Now playing · " else "") + t.artist,
+                                                color = Dim, fontSize = 13.sp, maxLines = 1)
+                                        }
+                                        if (i == player.index) WavyLoader()
+                                        else IconButton(onClick = {
+                                            player.queue = player.queue.toMutableList()
+                                                .apply { removeAt(i) }
+                                            player.controller?.removeMediaItem(i)
+                                        }) {
+                                            Icon(Icons.Filled.Close, "Remove", tint = Dim,
+                                                modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val next = player.queue.getOrNull(player.index + 1)
+                        if (next != null) {
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp)).background(Card)
+                                    .clickable { player.controller?.seekToNextMediaItem() }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Cover(next.art(240), Modifier.size(44.dp), radius = 8)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Next up", color = Dim, fontSize = 12.sp)
+                                    Text("${next.title} — ${next.artist}",
+                                        color = Color.White, maxLines = 1,
+                                        fontWeight = FontWeight.SemiBold,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Filled.SkipNext, null, tint = Color.White)
+                            }
+                        }
                         Spacer(Modifier.weight(1f))
-                        Text("-" + fmtTime((dur - pos).coerceAtLeast(0)), color = Dim, fontSize = 13.sp)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-            }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    IconButton(onClick = {
-                        val c = player.controller ?: return@IconButton
+
+                // Progress
+                Spacer(Modifier.height(10.dp))
+                Slider(
+                    value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+                    onValueChange = { scrubbing = it },
+                    onValueChangeFinished = {
+                        val target = ((scrubbing ?: 0f) * dur).toLong()
+                        player.controller?.seekTo(target)
+                        Api.logProof("seek to=$target dur=$dur")
+                        scrubbing = null
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth().testTag("np_seek"),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Text(fmtTime(pos), color = Dim, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("np_position"))
+                    Spacer(Modifier.weight(1f))
+                    Text(fmtTime(dur), color = Dim, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(8.dp))
+                // Transport: highlight buttons like the tab pill
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    SolidCircleButton(Icons.Filled.Shuffle, "Shuffle",
+                        active = player.shuffle, size = 52, iconSize = 22) {
+                        val c = player.controller ?: return@SolidCircleButton
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
-                    }) {
-                        Icon(Icons.Filled.Shuffle, "Shuffle",
-                            tint = if (player.shuffle) Color.White else Dim)
                     }
                     IconButton(onClick = {
                         val c = player.controller ?: return@IconButton
-                        if (c.currentPosition > 3000) c.seekTo(0) else c.seekToPreviousMediaItem()
+                        if (c.currentPosition > 3000) c.seekTo(0)
+                        else c.seekToPreviousMediaItem()
                     }, Modifier.size(56.dp).testTag("np_prev")) {
                         Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White,
-                            modifier = Modifier.size(36.dp))
+                            modifier = Modifier.size(38.dp))
                     }
-                    Button(
-                        onClick = {
+                    Box(Modifier.size(76.dp).shadow(20.dp, CircleShape)
+                        .clip(CircleShape).background(Color.White)
+                        .clickable {
                             if (player.playing) player.controller?.pause()
                             else player.controller?.play()
-                        },
-                        modifier = Modifier.size(72.dp).testTag("np_play"),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Icon(
-                            if (player.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            "Play/Pause", modifier = Modifier.size(36.dp),
-                        )
+                        }.testTag("np_play"), Alignment.Center) {
+                        Icon(if (player.playing) Icons.Filled.Pause
+                            else Icons.Filled.PlayArrow,
+                            "Play/Pause", tint = Color.Black,
+                            modifier = Modifier.size(38.dp))
                     }
                     IconButton(onClick = { player.controller?.seekToNextMediaItem() },
                         Modifier.size(56.dp).testTag("np_next")) {
                         Icon(Icons.Filled.SkipNext, "Next", tint = Color.White,
-                            modifier = Modifier.size(36.dp))
+                            modifier = Modifier.size(38.dp))
                     }
-                    IconButton(onClick = {
-                        val c = player.controller ?: return@IconButton
+                    SolidCircleButton(
+                        if (player.repeat == Player.REPEAT_MODE_ONE)
+                            Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        "Repeat", active = player.repeat != Player.REPEAT_MODE_OFF,
+                        size = 52, iconSize = 22) {
+                        val c = player.controller ?: return@SolidCircleButton
                         c.repeatMode = when (c.repeatMode) {
                             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                             else -> Player.REPEAT_MODE_OFF
                         }
-                    }) {
-                        Icon(
-                            if (player.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne
-                            else Icons.Filled.Repeat,
-                            "Repeat",
-                            tint = if (player.repeat == Player.REPEAT_MODE_OFF) Dim else Color.White,
-                        )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-            }
-            item {
-                val next = player.queue.getOrNull(player.index + 1)
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    FilterChip(
-                        selected = panel == "queue",
-                        onClick = { panel = if (panel == "queue") "none" else "queue" },
-                        label = { Text("Queue") },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(16.dp))
-                        },
-                        modifier = Modifier.testTag("np_queue_btn"),
-                    )
-                    FilterChip(
-                        selected = panel == "lyrics",
-                        onClick = { panel = if (panel == "lyrics") "none" else "lyrics" },
-                        label = { Text("Lyrics") },
-                        modifier = Modifier.testTag("np_lyrics_btn"),
-                    )
-                }
-                if (next != null && panel == "none") {
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                            .clip(RoundedCornerShape(14.dp)).background(Card)
-                            .clickable { player.controller?.seekToNextMediaItem() }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AsyncImage(next.art(240), null,
-                            Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Bg),
-                            contentScale = ContentScale.Crop)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Next up", color = Dim, fontSize = 12.sp)
-                            Text("${next.title} — ${next.artist}", color = Color.White,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(Icons.Filled.SkipNext, null, tint = Color.White)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    SolidCircleButton(Icons.Filled.Lyrics, "Lyrics",
+                        active = panel == "lyrics", size = 52, iconSize = 23,
+                        modifier = Modifier.testTag("np_lyrics_btn")) {
+                        panel = if (panel == "lyrics") "none" else "lyrics"
+                    }
+                    PillBtn("Sing") { actions.toast("Sing is coming to Android") }
+                    PillBtn("AutoMix") { actions.toast("AutoMix is coming to Android") }
+                    SolidCircleButton(Icons.Filled.Share, "Share",
+                        size = 52, iconSize = 22) {
+                        shareText(ctx, "${track.title} — ${track.artist}\n$BASE")
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(22.dp))
             }
-            when (panel) {
-                "queue" -> {
-                    item { SectionHeader("Queue") }
-                    itemsIndexed(player.queue) { i, t ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable { player.controller?.seekTo(i, 0L); player.controller?.play() }
-                                .padding(horizontal = 20.dp, vertical = 8.dp)
-                                .testTag("queue_$i"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncImage(t.art(240), null,
-                                Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Card),
-                                contentScale = ContentScale.Crop)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(t.title,
-                                    color = if (i == player.index) Color(0xFF7EE2A0) else Color.White,
-                                    maxLines = 1, fontWeight = FontWeight.SemiBold,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    (if (i == player.index) "Now playing · " else "") + t.artist,
-                                    color = Dim, fontSize = 13.sp, maxLines = 1,
-                                )
-                            }
-                            if (i != player.index) {
-                                IconButton(onClick = {
-                                    player.queue = player.queue.toMutableList()
-                                        .apply { removeAt(i) }
-                                    player.controller?.removeMediaItem(i)
-                                }) {
-                                    Icon(Icons.Filled.Close, "Remove", tint = Dim,
-                                        modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-                "lyrics" -> {
-                    item { LyricsPanel(track, player.position) }
-                }
-            }
-            item { Spacer(Modifier.height(32.dp)) }
         }
     }
 }
@@ -3342,17 +3945,18 @@ fun LyricsPanel(track: Track, positionMs: Long) {
         if (active > 2) runCatching { listState.animateScrollToItem(active - 2) }
     }
 
-    Column(Modifier.padding(horizontal = 24.dp)) {
-        SectionHeader("Lyrics")
+    Column(Modifier.fillMaxSize()) {
         if (status.isNotBlank()) Text(status, color = Dim)
         if (lines.isNotEmpty()) {
-            LazyColumn(state = listState, modifier = Modifier.height(420.dp)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(lines) { i, (_, text) ->
                     Text(
                         text,
                         color = if (i == active) Color.White else Dim.copy(alpha = 0.55f),
-                        fontSize = if (i == active) 22.sp else 19.sp,
-                        fontWeight = if (i == active) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = if (i == active) 24.sp else 20.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = if (i == active) FontWeight.ExtraBold
+                            else FontWeight.SemiBold,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
                     )
                 }

@@ -157,7 +157,7 @@ class ProofTest {
         while (System.currentTimeMillis() < dDeadline) {
             dismissYtPrompt()
             val nodes = compose.onAllNodes(
-                androidx.compose.ui.test.hasText("Songs for you")
+                androidx.compose.ui.test.hasTestTag("discover_card")
             ).fetchSemanticsNodes()
             if (nodes.isNotEmpty()) { discoverSongs = true; break }
             Thread.sleep(2000)
