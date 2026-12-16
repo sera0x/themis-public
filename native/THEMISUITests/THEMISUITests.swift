@@ -53,6 +53,13 @@ final class THEMISUITests: XCTestCase {
         guard waitFor(app.buttons["Search"], timeout: 30) else {
             shot("01d-stuck-after-login"); XCTFail("never reached Home"); return
         }
+        // PROFILE
+        tapTab("You"); sleep(3); shot("11-profile")
+        XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
+        XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
+        XCTAssertFalse(app.staticTexts["Friends notes"].exists,"Profile must not show notes; bubble is Now Playing only")
+        // INBOX: notes tray, yours first
+        if app.buttons["Messages"].exists { app.buttons["Messages"].tap(); sleep(3); shot("11b-inbox-notes"); XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first"); goBack() }
         // HOME
         tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
         app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
@@ -67,13 +74,6 @@ final class THEMISUITests: XCTestCase {
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
-        // PROFILE
-        tapTab("You"); sleep(3); shot("11-profile")
-        XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
-        XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
-        XCTAssertFalse(app.staticTexts["Friends notes"].exists,"Profile must not show notes; bubble is Now Playing only")
-        // INBOX: notes tray, yours first
-        if app.buttons["Messages"].exists { app.buttons["Messages"].tap(); sleep(3); shot("11b-inbox-notes"); XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first"); goBack() }
         // SETTINGS from profile gear if present
         if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
         // SEARCH + PLAYBACK last: a playback failure must not lose tab shots
