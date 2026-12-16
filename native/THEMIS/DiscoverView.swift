@@ -11,6 +11,9 @@ struct DiscoverView: View {
     @State private var currentId: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var likedFriends: [String: [SongBubble]] = [:]
+    /// The shared trending chart (Home row + this badge), so a rank
+    /// here always matches the rank on Home.
+    @State private var trending = TrendingStore.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -49,7 +52,10 @@ struct DiscoverView: View {
                 }
             }
         }
-        .onAppear { if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } } }
+        .onAppear {
+            if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } }
+            Task { await trending.refresh() }
+        }
     }
 
     private func page(_ track: Track, height: CGFloat) -> some View {
@@ -66,6 +72,11 @@ struct DiscoverView: View {
                                 .frame(width: 36, height: 36).clipShape(Circle())
                             Text(track.artist).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                         }
+                    }
+                    // Trending now #n, only when this song is on the
+                    // chart. White badge, black text, no border.
+                    if let rank = trending.rank(for: track) {
+                        TrendingBadge(rank: rank)
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                     FollowedByText(artist: track.artist)
