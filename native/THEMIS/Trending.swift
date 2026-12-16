@@ -141,7 +141,7 @@ final class TrendingStore {
     func refresh(force: Bool = false) async {
         guard !loading else { return }
         if !force, let last = lastLoadAt,
-           Date().timeIntervalSince(last) < 300 {
+           Date().timeIntervalSince(last) < 60 {
             return
         }
         loading = true
