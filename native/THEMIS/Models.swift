@@ -1203,3 +1203,18 @@ struct ArtistDetail: Decodable {
 
     private struct Skip: Decodable {}
 }
+
+/// One friend bubble on a track from /song/bubbles
+/// (kind: like / cosign / now_playing).
+struct SongBubble: Codable, Identifiable {
+    var id: String { handle + kind }
+    let handle: String
+    let displayName: String
+    let picture: String
+    let kind: String
+    let text: String
+    enum CodingKeys: String, CodingKey {
+        case handle, picture, kind, text
+        case displayName = "display_name"
+    }
+}

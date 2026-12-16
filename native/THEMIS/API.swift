@@ -553,6 +553,12 @@ final class API: @unchecked Sendable {
         if !unfollow, r.state == "following" { await SocialGate.shared.noteFollowed() }
         return r.state
     }
+    func songBubbles(videoId: String) async throws -> [SongBubble] {
+        struct Response: Decodable { let bubbles: [SongBubble] }
+        let r: Response = try await get("song/bubbles",
+            query: [URLQueryItem(name: "video_id", value: videoId)])
+        return r.bubbles
+    }
     func friendNotes() async throws -> [FriendNote] {
         struct Response: Decodable { let items: [FriendNote] }
         let r: Response = try await get("social/notes"); return r.items

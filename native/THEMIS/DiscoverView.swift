@@ -10,6 +10,7 @@ struct DiscoverView: View {
     @State private var error: String?
     @State private var currentId: String?
     @State private var loadTask: Task<Void, Never>?
+    @State private var likedFriends: [String: [SongBubble]] = [:]
 
     var body: some View {
         GeometryReader { geo in
@@ -36,6 +37,7 @@ struct DiscoverView: View {
                     .onChange(of: currentId) { _, id in
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
                         if player.current?.id != track.id { playFromHook(track) }
+                        Task { await loadBubbles(track) }
                     }
                 }
                 VStack {
@@ -92,6 +94,31 @@ struct DiscoverView: View {
                         .accessibilityIdentifier("discover-like")
                     }
                     .padding(.top, 8)
+                    if let friends = likedFriends[track.id], !friends.isEmpty {
+                        HStack(spacing: 8) {
+                            HStack(spacing: -8) {
+                                ForEach(Array(friends.prefix(3))) { f in
+                                    ZStack {
+                                        Circle().fill(Color.white.opacity(0.2))
+                                        if !f.picture.isEmpty, let url = API.mediaURL(f.picture) {
+                                            Artwork(url: url).clipShape(Circle())
+                                        } else {
+                                            Text(String(f.displayName.prefix(1)).uppercased())
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(width: 26, height: 26)
+                                    .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+                                }
+                            }
+                            Text("Your friends also liked this")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+                        .padding(.top, 10)
+                        .accessibilityIdentifier("discover-friends-liked")
+                    }
                 }
                 Spacer()
             }.padding(.horizontal, 18).padding(.bottom, 98)
@@ -104,6 +131,14 @@ struct DiscoverView: View {
     /// Land on the hook (~30% in, 20-60s) instead of the intro,
     /// automatically -- no label, progress is the normal position.
     /// Short tracks start at 0.
+    private func loadBubbles(_ track: Track) async {
+        guard likedFriends[track.id] == nil, let vid = track.videoId else { return }
+        let bubbles = (try? await API.shared.songBubbles(videoId: vid)) ?? []
+        var seen = Set<String>()
+        likedFriends[track.id] = bubbles.filter {
+            $0.kind == "like" && seen.insert($0.handle).inserted
+        }
+    }
     /// Play button: the track normally, from 0:00.
     private func playFromStart(_ track: Track) {
         if player.current?.id == track.id {
@@ -125,6 +160,7 @@ struct DiscoverView: View {
             do {
                 feed = try await API.shared.feed(userId: session.userId, section: "discover")
                 if currentId == nil { currentId = feed.first?.id }
+                if let first = feed.first { Task { await loadBubbles(first) } }
                 error = nil; break
             } catch {
                 if attempt == 2, feed.isEmpty { self.error = error.localizedDescription }
