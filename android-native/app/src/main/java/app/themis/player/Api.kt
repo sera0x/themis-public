@@ -593,7 +593,7 @@ object Api {
 
     suspend fun trending(limit: Int = 20): List<TrendingItem> {
         val now = System.currentTimeMillis()
-        if (trendingCache.isNotEmpty() && now - trendingCacheAt < 5 * 60_000) {
+        if (trendingCache.isNotEmpty() && now - trendingCacheAt < 60_000) {
             return trendingCache
         }
         val arr = get("trending", mapOf("limit" to limit.toString()))
