@@ -1931,6 +1931,27 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SolidCircleButton(Icons.Filled.PlayArrow, "Play",
+                            active = true, size = 56, iconSize = 26,
+                            modifier = Modifier.testTag("discover_play")) {
+                            actions.playQueue(pages, page)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text("Play", color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SolidCircleButton(
+                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            "Like", active = liked, size = 56, iconSize = 24,
+                            modifier = Modifier.testTag("discover_like")) {
+                            actions.toggleLike(t)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text("Like", color = Color.White, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
                             size = 56, iconSize = 24) {
                             shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
@@ -2054,38 +2075,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 84.dp))
                     Spacer(Modifier.height(14.dp))
-                    // Like + Play under title/artist. Play = track normally
-                    // from the start; swiping still lands on the hook.
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(Color.White)
-                                .clickable { actions.playQueue(pages, page) }
-                                .padding(horizontal = 22.dp, vertical = 11.dp)
-                                .testTag("discover_play"),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.PlayArrow, "Play", tint = Color.Black,
-                                modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Play", color = Color.Black, fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold)
-                        }
-                        Row(
-                            Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(Highlight.copy(alpha = 0.92f))
-                                .clickable { actions.toggleLike(t) }
-                                .padding(horizontal = 20.dp, vertical = 11.dp)
-                                .testTag("discover_like"),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(if (liked) Icons.Filled.Favorite
-                                else Icons.Filled.FavoriteBorder,
-                                "Like", tint = Color.White,
-                                modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text("Like", color = Color.White, fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold)
-                        }
-                    }
                     val friendsLiked = t.videoId?.let { likedFriends[it] }.orEmpty()
                     if (friendsLiked.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
