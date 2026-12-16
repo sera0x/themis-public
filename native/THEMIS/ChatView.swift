@@ -95,7 +95,8 @@ struct ChatView: View {
                         bubbleSub: myNote?.bubbleSub ?? "",
                         name: "Your note",
                         picture: myPicture,
-                        dimBubble: myNote == nil)
+                        dimBubble: myNote == nil,
+                        avatarName: myName)
                 }
                 .buttonStyle(PlainHit())
                 ForEach(others) { n in
@@ -124,7 +125,8 @@ struct ChatView: View {
                         : noteDraft,
                     name: myName,
                     picture: myPicture,
-                    dimBubble: noteDraft.isEmpty && player.current == nil)
+                    dimBubble: noteDraft.isEmpty && player.current == nil,
+                    avatarName: myName)
                     .frame(maxWidth: .infinity)
                 TextField("Say it in a line…", text: $noteDraft, axis: .vertical)
                     .lineLimit(1...3)

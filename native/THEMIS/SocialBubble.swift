@@ -11,6 +11,7 @@ struct AvatarBubble: View {
     var picture: String = ""
     var avatarSize: CGFloat = 56
     var dimBubble: Bool = false
+    var avatarName: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,7 +45,7 @@ struct AvatarBubble: View {
                         .frame(width: avatarSize, height: avatarSize)
                         .clipShape(Circle())
                 } else {
-                    Text(String(name.prefix(1)).uppercased())
+                    Text(String((avatarName.isEmpty ? name : avatarName).prefix(1)).uppercased())
                         .font(.system(size: avatarSize * 0.4, weight: .bold))
                         .foregroundStyle(Theme.text)
                 }
