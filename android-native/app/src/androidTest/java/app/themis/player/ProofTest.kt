@@ -248,6 +248,26 @@ class ProofTest {
         // failure cannot hide profile/inbox proof.
         dismissYtPrompt(); clickTag("tab_library"); waitTag("tab_library",5000); Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); repeat(3){clickTag("tab_you");Thread.sleep(2500);if(compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty())return@repeat}; Thread.sleep(2000); dismissYtPrompt(); shot("03d-you")
+        // Sing + AutoMix live in Settings now (off the player).
+        runCatching {
+            var singShown = false
+            repeat(6) {
+                if (!singShown) {
+                    singShown = compose.onAllNodesWithTag("settings_sing_slider")
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!singShown) {
+                        val w = device.displayWidth; val h = device.displayHeight
+                        device.swipe(w / 2, (h * 0.78).toInt(),
+                            w / 2, (h * 0.35).toInt(), 24)
+                        Thread.sleep(1500); dismissYtPrompt()
+                    }
+                }
+            }
+            println("PROOF_SETTINGS_SING shown=$singShown automix=" +
+                compose.onAllNodesWithTag("settings_automix_switch")
+                    .fetchSemanticsNodes().isNotEmpty())
+            if (singShown) shot("03d4-settings-sing-automix")
+        }
         // Chart country override lives in You > Settings. Open the
         // picker for the screenshot, cancel without saving (never
         // PATCH the test account from proof).

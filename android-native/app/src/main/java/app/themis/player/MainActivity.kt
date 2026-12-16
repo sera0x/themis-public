@@ -191,6 +191,9 @@ private val Card = Color(0xFF101012)
 private val CardRaised = Color(0xFF1A1A1C)
 private val Dock = Color(0xFF0A0A0A)
 private val Highlight = Color(0xFF222224)
+/** ON fill for toggled controls. Never white (Excel 2026-12-16):
+ *  knob/icon/text on top is white, so white fill = one solid block. */
+private val ToggleOn = Color(0xFF5C5C66)
 private val Hairline = Color.White.copy(alpha = 0.08f)
 private val Dim = Color(0xFF9A9AA3)
 
@@ -308,10 +311,10 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier.size(size.dp).clip(CircleShape)
-            .background(if (active) Color.White else Highlight.copy(alpha = 0.94f))
+            .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
             .clickable { onClick() },
         contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = if (active) Color.Black else Color.White,
+        Icon(icon, desc, tint = Color.White,
             modifier = Modifier.size(iconSize.dp))
     }
 }
@@ -322,12 +325,12 @@ fun PillBtn(text: String, active: Boolean = false,
             onClick: () -> Unit) {
     Box(
         modifier.clip(RoundedCornerShape(99.dp))
-            .background(if (active) Color.White else Highlight.copy(alpha = 0.94f))
+            .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
             .clickable { onClick() }
             .padding(horizontal = if (compact) 12.dp else 18.dp,
                 vertical = if (compact) 6.dp else 10.dp),
         contentAlignment = Alignment.Center) {
-        Text(text, color = if (active) Color.Black else Color.White,
+        Text(text, color = Color.White,
             fontSize = if (compact) 13.sp else 14.sp,
             lineHeight = if (compact) 16.sp else 17.sp,
             fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Bold,
@@ -3832,6 +3835,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var nameDraft by remember { mutableStateOf(displayName) }
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
+    var singVocal by remember { mutableStateOf(Api.singVocalLevel) }
+    var autoMix by remember { mutableStateOf(Api.autoMixOn) }
     // Chart country: server override if set on the account, else the
     // auto-detected country from /charts/home.
     var countryLabel by remember {
@@ -4060,8 +4065,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             onClick = { quality = value; Api.quality = value },
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color.White,
-                                selectedLabelColor = Color.Black,
+                                selectedContainerColor = ToggleOn,
+                                selectedLabelColor = Color.White,
                                 containerColor = Highlight,
                                 labelColor = Color.White),
                             border = null,
@@ -4077,11 +4082,63 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     Switch(checked = animated, onCheckedChange = {
                         animated = it; Api.animatedArt = it
                     }, colors = SwitchDefaults.colors(
-                        checkedTrackColor = Color.White,
-                        checkedThumbColor = Color.Black,
+                        checkedTrackColor = ToggleOn,
+                        checkedThumbColor = Color.White,
                         uncheckedTrackColor = Highlight,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent))
+                }
+                Spacer(Modifier.height(20.dp))
+                // Sing + AutoMix live in Settings (moved off the
+                // player, Excel 2026-12-16).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Sing", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Pull the centre vocal down and sing over the track",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Text("Vocals ${(singVocal * 100).toInt()}%", color = Color.White,
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("settings_sing_level"))
+                }
+                Slider(value = singVocal, onValueChange = {
+                    singVocal = it; Api.singVocalLevel = it
+                }, valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Dim,
+                        inactiveTrackColor = Highlight),
+                    modifier = Modifier.testTag("settings_sing_slider"))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (level in listOf(0f, 0.3f, 0.6f, 1f)) {
+                        FilterChip(
+                            selected = kotlin.math.abs(singVocal - level) < 0.01f,
+                            onClick = { singVocal = level; Api.singVocalLevel = level },
+                            label = { Text(if (level == 1f) "Off" else "${(level * 100).toInt()}%") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ToggleOn,
+                                selectedLabelColor = Color.White,
+                                containerColor = Highlight,
+                                labelColor = Color.White),
+                            border = null,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("AutoMix", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("DJ blend into the next song", color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = autoMix, onCheckedChange = {
+                        autoMix = it; Api.autoMixOn = it
+                    }, colors = SwitchDefaults.colors(
+                        checkedTrackColor = ToggleOn,
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Highlight,
+                        uncheckedThumbColor = Dim,
+                        uncheckedBorderColor = Color.Transparent),
+                        modifier = Modifier.testTag("settings_automix_switch"))
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4921,8 +4978,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
-                    PillBtn("Sing") { actions.toast("Sing is coming to Android") }
-                    PillBtn("AutoMix") { actions.toast("AutoMix is coming to Android") }
                     SolidCircleButton(Icons.Filled.Share, "Share",
                         size = 52, iconSize = 22) {
                         shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")

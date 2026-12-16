@@ -484,6 +484,17 @@ object Api {
         get() = prefs.getBoolean("animatedArt", true)
         set(v) { prefs.edit().putBoolean("animatedArt", v).apply() }
 
+    /** Sing vocal level (Settings, moved off the player 2026-12-16):
+     *  1 = original vocals, lower = pulled down. */
+    var singVocalLevel: Float
+        get() = prefs.getFloat("singVocalLevel", 1f)
+        set(v) { prefs.edit().putFloat("singVocalLevel", v).apply() }
+
+    /** AutoMix preference (Settings, moved off the player). */
+    var autoMixOn: Boolean
+        get() = prefs.getBoolean("autoMixOn", false)
+        set(v) { prefs.edit().putBoolean("autoMixOn", v).apply() }
+
     fun init(context: Context) {
         if (::client.isInitialized) return
         prefs = context.getSharedPreferences("themis", Context.MODE_PRIVATE)
