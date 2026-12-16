@@ -1047,7 +1047,12 @@ final class API: @unchecked Sendable {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             if code == 401 {
-                if let text = detail(data) { throw APIError.message(text) }
+                // Always unauthorized, even with a detail body: /me
+                // returns {"detail":"not authenticated"}, and turning
+                // that into .message made Session.restore keep a dead
+                // token forever -- tabs open, profile blank "Listener",
+                // every request 401ing (Dec 16). Callers key sign-out
+                // off .unauthorized, so 401 must mean exactly that.
                 throw APIError.unauthorized
             }
             if let text = detail(data) { throw APIError.message(text) }
@@ -1084,6 +1089,17 @@ final class API: @unchecked Sendable {
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var request = request
+        // Attach the session explicitly. sessionToken() finds the
+        // cookie in the jar whatever domain it was set under, but
+        // URLSession only sends cookies matching the request host --
+        // a token minted under an older host (sslip/IP era) opened
+        // the tabs and played via ?t= while /me went out cookieless
+        // and 401ed, leaving a blank profile.
+        if request.value(forHTTPHeaderField: "Cookie") == nil,
+           let token = Self.sessionToken() {
+            request.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+        }
         do {
             return try await session.data(for: request)
         } catch {

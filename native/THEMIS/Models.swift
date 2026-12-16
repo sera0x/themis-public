@@ -681,8 +681,10 @@ struct Me: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        username = (try c.decodeIfPresent(String.self, forKey: .username)) ?? "personal"
-        displayName = (try c.decodeIfPresent(String.self, forKey: .displayName)) ?? username
+        let rawUsername = (try c.decodeIfPresent(String.self, forKey: .username)) ?? ""
+        username = rawUsername.isEmpty ? "personal" : rawUsername
+        let rawName = (try c.decodeIfPresent(String.self, forKey: .displayName)) ?? ""
+        displayName = rawName.isEmpty ? username : rawName
         onboarded = (try c.decodeIfPresent(Bool.self, forKey: .onboarded)) ?? true
         email = (try c.decodeIfPresent(String.self, forKey: .email)) ?? ""
         provider = (try c.decodeIfPresent(String.self, forKey: .provider)) ?? ""

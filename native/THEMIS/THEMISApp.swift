@@ -32,18 +32,51 @@ final class Session {
     var signedIn: Bool { me != nil }
     var userId: String { me?.username ?? "personal" }
 
+    // Last good /me, persisted so a slow/offline launch shows the
+    // real profile instead of blank "Listener" while restore runs.
+    // Cleared on sign-out and on a real 401 -- never resurrects a
+    // dead session, it only covers transport failures.
+    private static let cacheKey = "cachedMe.v1"
+
+    init() {
+        if API.sessionToken() != nil,
+           let data = UserDefaults.standard.data(forKey: Self.cacheKey) {
+            me = try? JSONDecoder().decode(Me.self, from: data)
+        }
+    }
+
+    private func setMe(_ fresh: Me?) {
+        me = fresh
+        if let fresh, let data = try? JSONEncoder().encode(fresh) {
+            UserDefaults.standard.set(data, forKey: Self.cacheKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.cacheKey)
+        }
+    }
+
+    private func sessionDied() {
+        API.clearSession()
+        setMe(nil)
+    }
+
     func restore() async {
         checking = true
         defer { checking = false }
-        guard API.sessionToken() != nil else { return }
+        guard let token = API.sessionToken() else { setMe(nil); return }
+        // Re-home the cookie under the current host in case it was
+        // minted under an older one (see API.perform).
+        API.adoptSession(token: token)
         do {
-            me = try await API.shared.me()
+            setMe(try await API.shared.me())
         } catch APIError.unauthorized {
-            API.clearSession()
-            me = nil
+            // Expired / revoked / legacy-format token: the server has
+            // signed this device out. Clear it so RootView shows the
+            // login screen instead of a signed-in-looking shell with
+            // a blank profile and every request 401ing.
+            sessionDied()
         } catch {
             // Offline or a slow server must not log the user out: keep the
-            // token and let the tabs load from cache in the meantime.
+            // token and the cached profile, tabs load from cache.
         }
     }
 
@@ -53,7 +86,7 @@ final class Session {
         defer { signingIn = false }
         do {
             try await API.shared.login(username: username, password: password)
-            me = try await API.shared.me()
+            setMe(try await API.shared.me())
         } catch APIError.unauthorized {
             error = "Wrong username or password."
         } catch {
@@ -71,7 +104,7 @@ final class Session {
         defer { signingIn = false }
         do {
             _ = try await API.shared.verifyEmailCode(email: email, code: code, purpose: purpose)
-            me = try await API.shared.me()
+            setMe(try await API.shared.me())
         } catch {
             self.error = error.localizedDescription
         }
@@ -87,7 +120,7 @@ final class Session {
         do {
             _ = try await API.shared.verifyEmailCode(email: email, code: code,
                                                      purpose: "reset", password: password)
-            me = try await API.shared.me()
+            setMe(try await API.shared.me())
         } catch {
             self.error = error.localizedDescription
         }
@@ -100,23 +133,26 @@ final class Session {
         defer { signingIn = false }
         API.adoptSession(token: token)
         do {
-            me = try await API.shared.me()
+            setMe(try await API.shared.me())
         } catch {
-            API.clearSession()
-            me = nil
+            sessionDied()
             self.error = "Google sign-in did not finish. Try again."
         }
     }
 
     func refreshMe() async {
-        if let fresh = try? await API.shared.me() {
-            me = fresh
+        do {
+            setMe(try await API.shared.me())
+        } catch APIError.unauthorized {
+            sessionDied()
+        } catch {
+            // Transient: keep the profile we have.
         }
     }
 
     func signOut() {
         API.shared.logout()
-        me = nil
+        setMe(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         NowPlayingStore.clear()
         WidgetCenter.shared.reloadAllTimelines()
