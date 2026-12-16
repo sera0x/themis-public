@@ -233,6 +233,17 @@ class ProofTest {
         Thread.sleep(3000)
         shot("03b-discover")
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
+        // Player proof while Discover playback is live: Home mini-player
+        // opens the full-screen player for the type-scale screenshot.
+        dismissYtPrompt(); clickTag("tab_home"); Thread.sleep(3000)
+        if (waitTag("mini_player", 30_000)) {
+            compose.onNodeWithTag("mini_player")
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            if (waitTag("now_playing", 30_000)) {
+                Thread.sleep(4000); shot("06-now-playing")
+                device.pressBack(); Thread.sleep(2000)
+            }
+        }
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
         dismissYtPrompt(); clickTag("tab_library"); waitTag("tab_library",5000); Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
