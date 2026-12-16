@@ -54,7 +54,7 @@ enum AudioTap {
             // warm-up items sit on the idle player and need the tap
             // BEFORE they become active via crossfade.
             guard player.currentItem === item || player.currentItem === itemAtAttach else { return }
-            install(on: item, track: assetTrack)
+            install(on: item, track: assetTrack, player: player)
             AudioVisualizer.shared.startTimer()
         }
     }
@@ -65,10 +65,11 @@ enum AudioTap {
     /// and braces. Bounded: the oldest taps belong to long-dead items.
     private static var liveTaps: [MTAudioProcessingTap] = []
 
-    private static func install(on item: AVPlayerItem, track: AVAssetTrack) {
+    private static func install(on item: AVPlayerItem, track: AVAssetTrack, player: AVPlayer) {
         // Snapshot the settings at tap creation: a change takes effect
         // on the next track, not the current one.
         let state = AudioEffects.TapState(settings: AudioEffects.shared.settings)
+        state.playerHash = ObjectIdentifier(player).hashValue
         let clientInfo = UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque())
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,

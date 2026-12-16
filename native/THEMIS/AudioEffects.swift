@@ -15,9 +15,8 @@ import CoreMedia
 /// Effects (all in one tap, in order):
 ///  1. Crossfeed: a little of the other channel mixed in at a 1ms delay,
 ///     so headphones sound less hard-panned. Amount 0.3.
-/// (du/151) Sing (vocal removal) and Reverb were REMOVED entirely: the
-/// vocal pull-out was too weak on chopped/screwed vocals and the reverb
-/// bled into every track.
+/// Sing (vocal level, mid-side) lives in Now Playing now (Excel:
+/// before freeze). Reverb stays removed.
 ///
 /// The process callback is real-time: no allocation, no locks, no ARC.
 /// State lives in a plain class allocated in the tap init, freed in the
@@ -47,10 +46,29 @@ struct AudioEffectSettings {
     var anyOn: Bool { crossfeed || vocalLevel < 0.99 }
 }
 
+/// Live values the real-time tap reads every buffer. Written on the
+/// main thread (Sing slider, AutoMix fade), read on the audio
+/// thread. Aligned Float/Bool loads/stores only -- no locks, no
+/// allocation, no UserDefaults on the render thread (the 1.17df
+/// freeze). A torn read is impossible for aligned 32-bit values on
+/// arm64; a one-buffer-stale value is inaudible.
+final class LiveAudio {
+    static let shared = LiveAudio()
+    var vocalLevel: Float = AudioEffectSettings.load().vocalLevel
+    // AutoMix DJ filter sweep (SimpMusic bounds in AutoMix.swift).
+    var djActive = false
+    var djOutgoingHash = 0
+    var lpfCutoffHz: Float = AutoMix.lpfStartHz
+    var hpfCutoffHz: Float = AutoMix.hpfEndHz
+}
+
 final class AudioEffects {
     static let shared = AudioEffects()
     var settings = AudioEffectSettings.load() {
-        didSet { settings.save() }
+        didSet {
+            settings.save()
+            LiveAudio.shared.vocalLevel = settings.vocalLevel
+        }
     }
 
     /// NOTE (1.17df): the tap installer used to live here
@@ -68,6 +86,11 @@ final class AudioEffects {
         var xfeed: [[Float]] = []
         var xfeedPos: [Int] = []
         var xfeedLen: Int = 0
+        var playerHash: Int = 0
+        // One-pole DJ filter state, per channel.
+        var lpState: [Float] = [0, 0]
+        var hpState: [Float] = [0, 0]
+        var hpPrev: [Float] = [0, 0]
 
         init(settings: AudioEffectSettings) {
             self.settings = settings
@@ -116,11 +139,32 @@ final class AudioEffects {
                     l = l * (1 - a) + dr * a
                     r = r * (1 - a) + dl * a
                 }
-                // Sing: scale the mid (center/vocals), keep the sides.
-                if settings.vocalLevel < 0.99, channels >= 2 {
+                // Sing: scale the mid (center/vocals), keep the
+                // sides. LIVE level (Now Playing slider), not the
+                // creation snapshot, so it works mid-song.
+                let vocal = LiveAudio.shared.vocalLevel
+                if vocal < 0.99, channels >= 2 {
                     let mid = (l + r) * 0.5, side = (l - r) * 0.5
-                    let m = mid * settings.vocalLevel
+                    let m = mid * vocal
                     l = m + side; r = m - side
+                }
+                // AutoMix DJ sweep: outgoing low-pass closes
+                // 20kHz -> 200Hz, incoming high-pass opens
+                // 2kHz -> 20Hz (SimpMusic IosAutoMix bounds).
+                if LiveAudio.shared.djActive {
+                    let sr = Float(sampleRate)
+                    if playerHash == LiveAudio.shared.djOutgoingHash {
+                        let fc = LiveAudio.shared.lpfCutoffHz
+                        let a = 1 - exp(-2 * Float.pi * fc / sr)
+                        lpState[0] += a * (l - lpState[0]); l = lpState[0]
+                        lpState[1] += a * (r - lpState[1]); r = lpState[1]
+                    } else {
+                        let fc = LiveAudio.shared.hpfCutoffHz
+                        let a = 1 - exp(-2 * Float.pi * fc / sr)
+                        hpState[0] += a * (l - hpState[0])
+                        hpState[1] += a * (r - hpState[1])
+                        l -= hpState[0]; r -= hpState[1]
+                    }
                 }
                 if isInterleaved {
                     p[f * 2] = l; p[f * 2 + 1] = r

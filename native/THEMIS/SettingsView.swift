@@ -21,6 +21,10 @@ struct SettingsView: View {
     @State private var showAddAccount = false
     @State private var lastfmText = "Checking…"
     @State private var showJoin = false
+    /// Country override for the Home country chart (PATCH /account).
+    @State private var countryCode: String?
+    @State private var savingCountry = false
+    @State private var countryNotice: String?
     @State private var showArtist = false
     @FocusState private var nameFocused: Bool
 
@@ -45,6 +49,7 @@ struct SettingsView: View {
                     identity
                     nameSection
                     details
+                    countrySection
                     appearanceSection
                     motionSection
                     youTubeSignInSection
@@ -80,6 +85,9 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if name.isEmpty { name = me?.displayName ?? "" }
+            if countryCode == nil {
+                countryCode = me?.country ?? TrendingStore.shared.country
+            }
         }
     }
 
@@ -187,6 +195,90 @@ struct SettingsView: View {
                 infoRow("Username", me?.username ?? "")
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        }
+    }
+
+    /// Countries the Home country chart can be pinned to. The
+    /// server detects a country by default; picking one here
+    /// overrides it on the account (PATCH /account {country}).
+    private static let chartCountries: [(code: String, name: String)] = [
+        ("NG", "Nigeria"), ("GH", "Ghana"), ("ZA", "South Africa"),
+        ("KE", "Kenya"), ("US", "United States"), ("GB", "United Kingdom"),
+        ("CA", "Canada"), ("AU", "Australia"), ("IN", "India"),
+        ("BR", "Brazil"), ("JP", "Japan"), ("DE", "Germany"),
+        ("FR", "France"),
+    ]
+
+    private var countrySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Charts")
+            Menu {
+                ForEach(Self.chartCountries, id: \.code) { country in
+                    Button {
+                        saveCountry(country.code)
+                    } label: {
+                        if countryCode == country.code {
+                            Label(country.name, systemImage: "checkmark")
+                        } else {
+                            Text(country.name)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Country chart")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("The \"Top hits\" row on Home")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    if savingCountry {
+                        EqBars(color: Theme.dim, height: 10)
+                    } else {
+                        Text(Self.chartCountries.first { $0.code == countryCode }?.name
+                             ?? TrendingStore.shared.countryName
+                             ?? "Automatic")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                        WebIcon(name: .chevron_down, size: 14)
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+                .contentShape(Rectangle())
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .accessibilityIdentifier("settings-country-chart")
+            if let countryNotice {
+                Text(countryNotice)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+    }
+
+    private func saveCountry(_ code: String) {
+        guard !savingCountry, code != countryCode else { return }
+        let previous = countryCode
+        countryCode = code
+        savingCountry = true
+        countryNotice = nil
+        Task {
+            defer { savingCountry = false }
+            do {
+                _ = try await API.shared.updateCountry(code)
+                await session.refreshMe()
+                // Home must refetch so the country row swaps over.
+                TrendingStore.shared.invalidate()
+                countryNotice = "Saved. Your Home chart updates on its next load."
+            } catch {
+                countryCode = previous
+                countryNotice = "Could not save your country. Try again."
+            }
         }
     }
 
@@ -386,21 +478,17 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                // Audio effects: crossfeed only. Sing (vocal removal)
-                // and reverb were removed in 1.17du — the vocal pull-out
-                // was too weak on chopped/screwed vocals and the reverb
-                // bled into every track. They run through an
-                // MTAudioProcessingTap on each track, so a toggle applies
-                // to the next song, not the one playing.
+                // Crossfeed here; Sing (vocal level) lives in
+                // Now Playing, live mid-song.
                 toggleRow(icon: .swap_horizontal, title: "Crossfeed",
                           subtitle: "Blend the channels a little so headphones sound less hard-panned",
                           isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                 toggleRow(icon: .musical_notes, title: "AutoMix",
-                          subtitle: "Beat-blend into the next song with a long crossfade",
-                          isOn: Binding(get: { player.crossfadeSeconds >= 8 },
-                                        set: { player.crossfadeSeconds = $0 ? 8 : 0 }))
+                          subtitle: "DJ blend into the next song: beat-matched tempo, key-aware length, filter sweep",
+                          isOn: Binding(get: { player.autoMixOn },
+                                        set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } }))
                 }
                 divider
                 VStack(alignment: .leading, spacing: 6) {

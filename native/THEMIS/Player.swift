@@ -57,6 +57,63 @@ final class Player {
         }
         set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
     }
+    /// AutoMix DJ transition (SimpMusic math in AutoMix.swift):
+    /// long beat-quantised blend, tempo ramp, DJ filter sweep.
+    /// Legacy: the old Settings toggle stored crossfade >= 8.
+    var autoMixOn: Bool {
+        get {
+            if let v = UserDefaults.standard.object(forKey: "themis.autoMix") as? Bool { return v }
+            // Default on (ordered before freeze); only an explicit
+            // legacy crossfade Off (0) keeps it off.
+            if UserDefaults.standard.object(forKey: "themis.crossfade") != nil {
+                return crossfadeSeconds > 0
+            }
+            return true
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.autoMix") }
+    }
+    private(set) var autoMixMeta: [String: AutoMix.Meta] = [:]
+    private var autoMixMetaWanted: Set<String> = []
+    var currentAutoMixMeta: AutoMix.Meta? {
+        current?.videoId.flatMap { autoMixMeta[$0] }
+    }
+    var nextAutoMixMeta: AutoMix.Meta? {
+        queue.indices.contains(index + 1) ? queue[index + 1].videoId.flatMap { autoMixMeta[$0] } : nil
+    }
+    /// Planned blend length for current -> next, seconds.
+    var autoMixFadeSeconds: Double {
+        Double(AutoMix.durationMs(cur: currentAutoMixMeta, next: nextAutoMixMeta)) / 1000
+    }
+    var autoMixPlan: AutoMix.TransitionPlan? {
+        guard let structure = currentAutoMixMeta?.structure else { return nil }
+        return AutoMix.plan(outgoing: structure, incoming: nextAutoMixMeta?.structure,
+                            durationMs: Int64(AutoMix.durationMs(cur: currentAutoMixMeta, next: nextAutoMixMeta)),
+                            outgoingSpeedRatio: AutoMix.speedRatio(cur: currentAutoMixMeta, next: nextAutoMixMeta))
+    }
+    /// Fetch BPM/key for current + next (cached per video id).
+    func refreshAutoMixMeta() {
+        for track in [current, queue.indices.contains(index + 1) ? queue[index + 1] : nil] {
+            guard let vid = track?.videoId, autoMixMeta[vid] == nil,
+                  !autoMixMetaWanted.contains(vid) else { continue }
+            autoMixMetaWanted.insert(vid)
+            Task { @MainActor in
+                if let meta = try? await API.shared.automixMeta(videoId: vid) {
+                    self.autoMixMeta[vid] = meta
+                }
+            }
+        }
+    }
+    /// Fade length that actually runs: AutoMix plan when on,
+    /// else the plain crossfade setting. Never more than half
+    /// the track (SimpMusic: tracks under 20s do not crossfade).
+    func effectiveFadeSeconds(audioEnd: Double) -> Double {
+        if autoMixOn {
+            if audioEnd < 20 { return 0 }
+            return min(autoMixFadeSeconds, audioEnd / 2)
+        }
+        return crossfadeSeconds
+    }
+
     var normaliseOn: Bool {
         get { UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "themis.normalise") }
@@ -1436,15 +1493,23 @@ final class Player {
         crossfadeTask?.cancel()
         crossfadeTask = nil
         isCrossfading = false
+        LiveAudio.shared.djActive = false
+        player.rate = isPlaying ? Float(playbackRate) : player.rate
         idlePlayer.pause()
         player.volume = Float(manualVolume ?? loudnessFactor)
+    }
+
+    private func outgoingDurationForFade() -> Double {
+        let itemDuration = player.currentItem?.duration.seconds ?? 0
+        if itemDuration.isFinite, itemDuration > 0 { return itemDuration }
+        return duration
     }
 
     private func beginCrossfade() {
         // Repeat-one never crossfades: the track must replay at its end,
         // not hand over to the next track. The tick also guards this, but
         // the fade must not be startable from anywhere with repeat-one on.
-        guard !isCrossfading, crossfadeSeconds > 0, repeatMode != .one, index + 1 < queue.count else { return }
+        guard !isCrossfading, repeatMode != .one, index + 1 < queue.count else { return }
         let nextTrack = queue[index + 1]
         guard let vid = nextTrack.videoId else { return }
         // The dur-30 prefetch already resolved the next track's direct
@@ -1454,10 +1519,15 @@ final class Player {
         let direct = prefetchedURLs[vid]
         let proxy = direct == nil ? API.audioURL(videoId: vid) : nil
         guard direct != nil || proxy != nil else { return }
+        let audioEnd = outgoingDurationForFade()
+        let fade = effectiveFadeSeconds(audioEnd: audioEnd)
+        guard fade > 0 else { return }
         isCrossfading = true
         let outgoing = player
         let incoming = idlePlayer
-        let fade = crossfadeSeconds
+        let dj = autoMixOn
+        let speedTarget = dj ? AutoMix.speedRatio(cur: currentAutoMixMeta, next: nextAutoMixMeta) : 1
+        let plan = dj ? autoMixPlan?.startingAt(Int64(position * 1000)) : nil
         let startVolume = manualVolume ?? loudnessFactor
         incoming.volume = 0
         // The dur-30 warm-up already put this track's item on the idle
@@ -1523,14 +1593,42 @@ final class Player {
                 }
                 return
             }
+            if let plan, plan.incomingStartMs > 0 {
+                await incoming.seek(to: CMTime(seconds: Double(plan.incomingStartMs) / 1000,
+                                               preferredTimescale: 600))
+            }
+            if dj {
+                LiveAudio.shared.djOutgoingHash = ObjectIdentifier(outgoing).hashValue
+                LiveAudio.shared.lpfCutoffHz = AutoMix.lpfStartHz
+                LiveAudio.shared.hpfCutoffHz = AutoMix.hpfStartHz
+                LiveAudio.shared.djActive = true
+            }
             incoming.play()
-            let steps = 20
+            let steps = max(20, Int(fade * 4))
             for i in 1...steps {
                 try? await Task.sleep(nanoseconds: UInt64(fade * 1_000_000_000 / Double(steps)))
                 if Task.isCancelled { break }
                 let k = Double(i) / Double(steps)
-                outgoing.volume = startVolume * Float(1 - k)
-                incoming.volume = startVolume * Float(k)
+                if dj {
+                    // SimpMusic DJ sigmoid: both near full at the
+                    // ends, steep swap in the middle.
+                    let curve = AutoMix.sigmoid(Float(k))
+                    outgoing.volume = startVolume * (1 - curve)
+                    incoming.volume = startVolume * curve
+                    LiveAudio.shared.lpfCutoffHz = AutoMix.exponentialInterpolate(
+                        start: AutoMix.lpfStartHz, end: AutoMix.lpfEndHz, t: curve)
+                    LiveAudio.shared.hpfCutoffHz = AutoMix.exponentialInterpolate(
+                        start: AutoMix.hpfStartHz, end: AutoMix.hpfEndHz, t: curve)
+                    // Tempo-match the outgoing track (pitch kept
+                    // by timeDomain; key pitch ratio is computed
+                    // in AutoMix but AVPlayer cannot shift pitch
+                    // independently of rate).
+                    outgoing.rate = Float(self.playbackRate)
+                        * AutoMix.rampedRatio(target: speedTarget, progress: Float(k))
+                } else {
+                    outgoing.volume = startVolume * Float(1 - k)
+                    incoming.volume = startVolume * Float(k)
+                }
             }
             if Task.isCancelled { return }
             self.finishCrossfade(outgoing: outgoing, incoming: incoming, nextTrack: nextTrack, startVolume: startVolume)
@@ -1539,6 +1637,8 @@ final class Player {
 
     private func finishCrossfade(outgoing: AVPlayer, incoming: AVPlayer, nextTrack: Track, startVolume: Float) {
         crossfadeTask = nil
+        LiveAudio.shared.djActive = false
+        outgoing.rate = Float(playbackRate)
         guard isCrossfading else { return }
         // REPEAT-ONE (1.17de): the fade was triggered before repeat-one
         // was turned on, so it must not complete the advance. Abandon it:
@@ -3285,9 +3385,15 @@ final class Player {
                 // the end observer already uses this principle. The
                 // display keeps the catalogue length.
                 let audioEnd = (itemDuration.isFinite && itemDuration > 0) ? itemDuration : self.duration
-                if !self.isCrossfading, self.crossfadeSeconds > 0, audioEnd > 5,
-                   audioEnd > self.crossfadeSeconds + 5,
-                   self.position >= audioEnd - self.crossfadeSeconds, self.isPlaying,
+                if self.autoMixOn, self.position >= audioEnd - 75 {
+                    self.refreshAutoMixMeta()
+                }
+                let fadeSecs = self.effectiveFadeSeconds(audioEnd: audioEnd)
+                let planStart = self.autoMixOn ? self.autoMixPlan.map { Double($0.outgoingStartMs) / 1000 } : nil
+                let fadeTrigger = planStart ?? (audioEnd - fadeSecs)
+                if !self.isCrossfading, fadeSecs > 0, audioEnd > 5,
+                   audioEnd > fadeSecs + 5,
+                   self.position >= fadeTrigger, self.isPlaying,
                    self.repeatMode != .one,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()

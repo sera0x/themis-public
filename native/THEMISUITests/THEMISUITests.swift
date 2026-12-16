@@ -199,12 +199,36 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable,
                           "Must return to the profile after the following list")
         }
+        // CHAT LOOK: unread badge on pill before opening, then thread.
+        tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
+        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
+        // Other profile via a notes-tray avatar when mutuals show.
+        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
+        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
         // HOME
-        tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
-        app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
+        // An artist sheet from the following list can cover the
+        // tabs; dismiss it before trusting a Home tap.
+        for _ in 0..<3 where !app.staticTexts["Trending now on THEMIS"].exists {
+            app.swipeDown(); sleep(1); tapTab("Home"); sleep(2)
+            if app.staticTexts["Trending now on THEMIS"].exists { break }
+        }
+        tapTab("Home"); let homeOK=waitText("Today's picks",45) || waitText("Trending now on THEMIS",10); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
+        // HOME CHARTS: three rows in order -- THEMIS, global,
+        // country. Empty charts hide, so global/country are
+        // reported, not asserted; the THEMIS row must exist
+        // (/charts/home, or the /trending fallback behind it).
+        _ = waitText("Trending now on THEMIS",20)
+        shot("02e-home-charts-themis")
+        XCTAssertTrue(app.staticTexts["Trending now on THEMIS"].exists,"THEMIS chart row must show on Home")
+        XCTAssertTrue(app.staticTexts["Last 24 hours · on THEMIS"].exists,"THEMIS chart subtitle must show")
+        print("[THEMIS-TEST] chart rows themis=\(app.otherElements["home-trending-row"].exists) global=\(app.otherElements["home-global-row"].exists) country=\(app.otherElements["home-country-row"].exists)")
+        app.swipeUp(); sleep(2); shot("02f-home-charts-scroll1")
+        app.swipeUp(); sleep(2); shot("02g-home-charts-scroll2")
+        app.swipeDown(); sleep(1); app.swipeDown(); sleep(1)
+        shot("02c-home-scroll")
         // DISCOVER: must show a song, not just header/loader. Retry once.
         tapTab("Discover")
         var discoverLoaded = waitDiscoverContent(45)
@@ -225,6 +249,27 @@ final class THEMISUITests: XCTestCase {
         // HOME again proves tabs still work after player
         tapTab("Home"); sleep(2); shot("13-home-final")
         XCTAssertTrue(app.state == .runningForeground)
+    }
+
+    /// Share deep links: themis://artist opens the artist sheet,
+    /// themis://track (no video id, like a copied link) resolves the
+    /// song and opens the player on it. Needs the signed-in session
+    /// from testScreenshotsAndPlayback (runs first, Sc < Sh < U); on a
+    /// fresh simulator at login it screenshots and returns.
+    func testShareDeepLinks() {
+        guard app.buttons["Search"].waitForExistence(timeout: 15) else {
+            shot("14-share-deeplink-skipped-login"); return
+        }
+        app.open(URL(string: "themis://artist?name=Tems")!)
+        sleep(6); shot("14a-deeplink-artist")
+        XCTAssertTrue(app.buttons["Share artist"].waitForExistence(timeout: 20),
+                      "themis://artist must open the artist page")
+        app.swipeDown(); sleep(2)
+        app.open(URL(string: "themis://track?title=Hold%20On&artist=Tems")!)
+        sleep(10); shot("14b-deeplink-track")
+        XCTAssertTrue(app.staticTexts["Hold On"].waitForExistence(timeout: 30),
+                      "themis://track must open the player on the shared song")
+        print("[THEMIS-TEST] share deeplinks artist+track opened")
     }
 
     /// Unread badge proof: a forced count shows the red bubble on the
@@ -501,6 +546,23 @@ final class THEMISUITests: XCTestCase {
             return
         }
         shot("05-player")
+        // SING + AUTOMIX pills in Now Playing extra row.
+        XCTAssertTrue(app.buttons["Sing"].waitForExistence(timeout: 10), "Sing pill must show in Now Playing")
+        XCTAssertTrue(app.buttons["AutoMix"].exists, "AutoMix pill must show in Now Playing")
+        shot("05f-sing-automix-pills")
+        if app.buttons["Sing"].exists {
+            app.buttons["Sing"].tap(); sleep(2); shot("05g-sing-sheet")
+            XCTAssertTrue(app.staticTexts["Vocals 100%"].exists || app.navigationBars["Sing"].exists,
+                          "Sing sheet must open with vocal level")
+            if app.buttons["30%"].exists { app.buttons["30%"].tap(); sleep(1); shot("05h-sing-30") }
+            if app.buttons["Off"].exists { app.buttons["Off"].tap(); sleep(1) }
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+        }
+        if app.buttons["AutoMix"].exists {
+            app.buttons["AutoMix"].tap(); sleep(3); shot("05i-automix-sheet")
+            XCTAssertTrue(app.navigationBars["AutoMix"].exists, "AutoMix sheet must open")
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+        }
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
         XCUIDevice.shared.orientation = .portrait; sleep(2)

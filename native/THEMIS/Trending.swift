@@ -1,22 +1,32 @@
 import Foundation
 import SwiftUI
 
-/// Trending now: GET /trending?limit=20 ->
-/// {items:[{video_id,title,artist,thumbnail,duration_s,rank,delta,
-///           plays_24h,likes_24h}], generated_at}
-/// (duration_ms / thumbnail_hd / album from the shared track
-/// payload are accepted too -- see TrendingItem.)
+/// Home charts: GET /charts/home?limit=20 ->
+/// {country, country_name,
+///  themis:{title,items}, global:{title,items},
+///  country_chart:{title,items}}
+/// Items are TrendingItem-shaped: {title,artist,artwork,
+/// video_id (nullable),rank,search_query?}. The older
+/// GET /trending?limit=20 -> {items:[...]} is the fallback when
+/// /charts/home is not up yet, so the THEMIS row never regresses.
+/// (thumbnail / duration_ms / thumbnail_hd / album from the shared
+/// track payload are accepted too -- see TrendingItem.)
 ///
-/// One shared store feeds both surfaces (the Home row and the Discover
-/// badge), so the chart is fetched once and the two can never disagree
-/// about a rank. Best-effort throughout: if the endpoint is down or
-/// empty, Home simply has no row and Discover has no badge -- trending
-/// never breaks a screen that was already working.
+/// One shared store feeds every surface (the three Home rows and the
+/// Discover badge, which stays the THEMIS chart), so the charts are
+/// fetched once and Home and Discover can never disagree about a
+/// rank. Best-effort throughout: if an endpoint is down or a chart
+/// is empty, that row simply does not show -- charts never break a
+/// screen that was already working.
 struct TrendingItem: Identifiable, Decodable {
+    /// Nullable on the global/country charts: those entries may
+    /// only carry a search_query, resolved by search on tap.
     let videoId: String
     let title: String
     let artist: String
     let thumbnail: String?
+    /// What to search for when there is no video_id to play.
+    let searchQuery: String?
     let thumbnailHD: String?
     let album: String?
     /// Catalogue length. The contract sends duration_s; the server's
@@ -35,11 +45,16 @@ struct TrendingItem: Identifiable, Decodable {
     let plays24h: Int?
     let likes24h: Int?
 
-    var id: String { videoId }
+    /// Chart entries without a video_id still need a stable,
+    /// unique identity for ForEach -- rank+song, never "".
+    var id: String {
+        videoId.isEmpty ? "chart-\(rank)-\(artist)-\(title)" : videoId
+    }
 
     enum CodingKeys: String, CodingKey {
-        case title, artist, thumbnail, album, rank, delta
+        case title, artist, thumbnail, artwork, album, rank, delta
         case videoId = "video_id"
+        case searchQuery = "search_query"
         case thumbnailHD = "thumbnail_hd"
         case durationS = "duration_s"
         case durationMs = "duration_ms"
@@ -53,7 +68,12 @@ struct TrendingItem: Identifiable, Decodable {
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Unknown"
         artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist")
             .replacingOccurrences(of: " - Topic", with: "")
-        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+        // /charts/home calls the cover `artwork`; /trending and the
+        // shared track payload call it `thumbnail`. Accept both.
+        let rawThumb = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+        let rawArtwork = try c.decodeIfPresent(String.self, forKey: .artwork)
+        thumbnail = Self.absoluteArtwork(rawThumb ?? rawArtwork)
+        searchQuery = try c.decodeIfPresent(String.self, forKey: .searchQuery)
         thumbnailHD = try c.decodeIfPresent(String.self, forKey: .thumbnailHD)
         album = try c.decodeIfPresent(String.self, forKey: .album)
         // duration_s is the catalogue length; delta/plays/likes are
@@ -65,6 +85,17 @@ struct TrendingItem: Identifiable, Decodable {
         delta = c.decodeTrendingIntIfPresent(forKey: .delta)
         plays24h = c.decodeTrendingIntIfPresent(forKey: .plays24h)
         likes24h = c.decodeTrendingIntIfPresent(forKey: .likes24h)
+    }
+
+    /// Chart artwork may arrive as a server-relative path
+    /// ("/artwork?..."); make it loadable. Absolute URLs pass
+    /// through untouched.
+    private static func absoluteArtwork(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw.hasPrefix("/") {
+            return API.base.absoluteString + String(raw.dropFirst())
+        }
+        return raw
     }
 
     /// The playable row for this chart entry. The thumbnail rides along
@@ -79,6 +110,53 @@ struct TrendingItem: Identifiable, Decodable {
     }
 
     var isPlayable: Bool { !videoId.isEmpty }
+
+    /// The search-play fallback query for an entry with no video_id.
+    var fallbackQuery: String {
+        if let q = searchQuery?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !q.isEmpty { return q }
+        return "\(artist) \(title)"
+    }
+}
+
+/// One chart of GET /charts/home: {title, items:[TrendingItem]}.
+struct ChartSection: Decodable {
+    let title: String?
+    let items: [TrendingItem]
+
+    enum CodingKeys: String, CodingKey { case title, items }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        items = (try c.decodeIfPresent([TrendingItem].self, forKey: .items)) ?? []
+    }
+}
+
+/// GET /charts/home?limit=20. Every field is optional in practice:
+/// a chart the server has nothing for arrives empty/absent and its
+/// Home row hides.
+struct ChartsHomePayload: Decodable {
+    let country: String?
+    let countryName: String?
+    let themis: ChartSection?
+    let global: ChartSection?
+    let countryChart: ChartSection?
+
+    enum CodingKeys: String, CodingKey {
+        case country, themis, global
+        case countryName = "country_name"
+        case countryChart = "country_chart"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        country = try c.decodeIfPresent(String.self, forKey: .country)
+        countryName = try c.decodeIfPresent(String.self, forKey: .countryName)
+        themis = try c.decodeIfPresent(ChartSection.self, forKey: .themis)
+        global = try c.decodeIfPresent(ChartSection.self, forKey: .global)
+        countryChart = try c.decodeIfPresent(ChartSection.self, forKey: .countryChart)
+    }
 }
 
 struct TrendingPayload: Decodable {
@@ -105,13 +183,23 @@ struct TrendingPayload: Decodable {
     }
 }
 
-/// The one trending chart, shared by Home and Discover.
+/// The Home charts, shared by Home and Discover. `items` is the
+/// THEMIS chart -- the Discover badge reads it, so the badge stays
+/// "Trending now on THEMIS" even though Home now shows three rows.
 @MainActor
 @Observable
 final class TrendingStore {
     static let shared = TrendingStore()
 
+    /// Trending now on THEMIS (last 24 hours). Discover badge chart.
     private(set) var items: [TrendingItem] = []
+    /// Trending now, around the world.
+    private(set) var globalItems: [TrendingItem] = []
+    /// The country chart (e.g. "Top Nigeria hits").
+    private(set) var countryItems: [TrendingItem] = []
+    private(set) var countryTitle: String?
+    private(set) var country: String?
+    private(set) var countryName: String?
     private var lastLoadAt: Date?
     private var loading = false
 
@@ -146,15 +234,34 @@ final class TrendingStore {
         }
         loading = true
         defer { loading = false }
-        // Best-effort: a failed fetch keeps whatever chart is already
-        // on screen (or none), never surfaces an error, and does not
-        // stamp lastLoadAt -- so the next tab visit retries, which is
-        // what lets the row appear once the endpoint lands. A
-        // successful empty chart is a real answer and clears the row.
+        // Best-effort: a failed fetch keeps whatever charts are
+        // already on screen (or none), never surfaces an error, and
+        // does not stamp lastLoadAt -- so the next tab visit retries,
+        // which is what lets a row appear once its endpoint lands. A
+        // successful empty chart is a real answer and clears its row.
+        if let charts = try? await API.shared.chartsHome(limit: 20) {
+            items = charts.themis
+            globalItems = charts.global
+            countryItems = charts.country
+            countryTitle = charts.countryTitle
+            country = charts.countryCode
+            countryName = charts.countryName
+            lastLoadAt = Date()
+            return
+        }
+        // /charts/home not up yet (or down): the old single chart
+        // still fills the THEMIS row and the Discover badge.
         guard let fetched = try? await API.shared.trending(limit: 20)
         else { return }
         items = fetched
         lastLoadAt = Date()
+    }
+
+    /// Drop the cached stamp so the next refresh really refetches --
+    /// used after the country override changes in Settings, so Home
+    /// picks up the new country chart on its next visit.
+    func invalidate() {
+        lastLoadAt = nil
     }
 }
 
@@ -181,6 +288,12 @@ struct TrendingBadge: View {
 struct TrendingCard: View {
     let item: TrendingItem
     var width: CGFloat = 148
+    /// Which Home row this card sits in, for UI tests:
+    /// "home-trending" (THEMIS), "home-global", "home-country".
+    var identifierPrefix: String = "home-trending"
+    /// True while a no-video_id entry is being search-resolved, so
+    /// the tap visibly did something.
+    var resolving: Bool = false
     var onPlay: () -> Void
 
     /// "↑3" / "↓2" when the song moved; "—" when it held its place;
@@ -225,6 +338,15 @@ struct TrendingCard: View {
                         }
                     }
                     .padding(8)
+                    if resolving {
+                        ZStack {
+                            Color.black.opacity(0.45)
+                            ProgressView()
+                                .tint(Color.white)
+                        }
+                        .frame(width: width, height: width)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
                 }
                 Text(track.title)
                     .font(.system(size: 13, weight: .medium))
@@ -239,9 +361,12 @@ struct TrendingCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
-        .trackMenu(track)
-        .onAppear { API.shared.warm(track) }
-        .accessibilityIdentifier("home-trending-\(item.rank)")
+        // The long-press menu acts on a video_id (like/download/
+        // queue); an unresolved chart entry has none yet, so it
+        // gets no menu rather than a menu of dead actions.
+        .modifier(ChartTrackMenu(track: track, enabled: item.isPlayable))
+        .onAppear { if item.isPlayable { API.shared.warm(track) } }
+        .accessibilityIdentifier("\(identifierPrefix)-\(item.rank)")
         .accessibilityLabel(
             "Trending number \(item.rank)"
             + (deltaLabel.map { ", \($0)" } ?? "")
@@ -263,4 +388,28 @@ private extension KeyedDecodingContainer {
         }
         return nil
     }
+}
+
+/// trackMenu, only for entries that already carry a video_id.
+private struct ChartTrackMenu: ViewModifier {
+    let track: Track
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.trackMenu(track)
+        } else {
+            content
+        }
+    }
+}
+
+/// The three Home charts after cleaning (deduped, ranks filled),
+/// as TrendingStore holds them.
+struct ChartsHome {
+    var themis: [TrendingItem] = []
+    var global: [TrendingItem] = []
+    var country: [TrendingItem] = []
+    var countryTitle: String?
+    var countryCode: String?
+    var countryName: String?
 }
