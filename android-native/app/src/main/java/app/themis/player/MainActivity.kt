@@ -415,14 +415,32 @@ class MainActivity : ComponentActivity() {
     private var forceSocialHidden by mutableStateOf(false)
     // Bumped when a message notification is tapped (open_inbox extra).
     private var openInboxSignal by mutableIntStateOf(0)
+    // Opening animation: cold start only (not auth return / restore).
+    // Proof hooks freeze one frame for CI screenshots; normal launches
+    // never set them.
+    private var showSplash by mutableStateOf(true)
+    private var splashProofProgress by mutableStateOf<Float?>(null)
+    private var splashProofReduced by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
-        handleAuthIntent(intent)
-        setContent { ThemisApp(forceSocialHidden, openInboxSignal) }
+        val authReturn = handleAuthIntent(intent)
+        splashProofProgress =
+            if (intent?.hasExtra("splash_proof_progress") == true)
+                intent?.getFloatExtra("splash_proof_progress", 0f) else null
+        splashProofReduced =
+            intent?.getBooleanExtra("splash_proof_reduced", false) ?: false
+        showSplash = (savedInstanceState == null && !authReturn) ||
+            splashProofProgress != null || splashProofReduced
+        setContent {
+            ThemisApp(
+                forceSocialHidden, openInboxSignal,
+                showSplash, splashProofProgress, splashProofReduced,
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -445,7 +463,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
+fun ThemisApp(
+    forceSocialHidden: Boolean = false,
+    openInboxSignal: Int = 0,
+    showSplash: Boolean = false,
+    splashProofProgress: Float? = null,
+    splashProofReduced: Boolean = false,
+) {
     // THEMIS identity: black and white only. No Material You dynamic color.
     // Every slot filled B/W so no stock Material colour (mauve chip,
     // tinted switch/slider/menu) can leak through. Dynamic color OFF.
@@ -475,6 +499,7 @@ fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
         medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp),
         extraLarge = RoundedCornerShape(28.dp))) {
         CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = Inter)) {
+        Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
             var checking by remember { mutableStateOf(true) }
@@ -516,6 +541,12 @@ fun ThemisApp(forceSocialHidden: Boolean = false, openInboxSignal: Int = 0) {
                     Api.clearSession(); me = null
                 }
             }
+        }
+        // Opening animation overlays the app while it loads underneath;
+        // it never gates session checks, first paint, or playback.
+        if (showSplash) {
+            OpeningSplashOverlay(Inter, splashProofProgress, splashProofReduced)
+        }
         }
         }
     }

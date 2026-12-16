@@ -74,6 +74,42 @@ adb install -r "$TEST_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
 adb shell pm grant app.themis.player android.permission.POST_NOTIFICATIONS
 adb logcat -c
 
+# --- Opening animation proof: frozen start/mid/end + reduced-motion
+# frames for visual check, then the tap-skip / reduced-fade test.
+# Animator scale back to 0 afterwards so the main proof is unchanged.
+log "splash proof screenshots"
+adb shell settings put global animator_duration_scale 1
+mkdir -p "$OUT/splash"
+for spec in "start 0.10" "mid 0.52" "end 0.86"; do
+  set -- $spec
+  adb shell am force-stop app.themis.player
+  sleep 1
+  adb shell am start -n app.themis.player/.MainActivity \
+    --ef splash_proof_progress "$2" > /dev/null 2>&1
+  sleep 4
+  adb exec-out screencap -p > "$OUT/splash/splash-$1.png"
+  log "splash_$1 bytes=$(stat -c%s "$OUT/splash/splash-$1.png" 2>/dev/null || stat -f%z "$OUT/splash/splash-$1.png" 2>/dev/null)"
+done
+adb shell am force-stop app.themis.player
+sleep 1
+adb shell settings put global animator_duration_scale 0
+# proof_progress holds the finished static frame reduced motion shows;
+# the auto-fade itself is asserted by SplashProofTest below.
+adb shell am start -n app.themis.player/.MainActivity \
+  --ef splash_proof_progress 1.0 --ez splash_proof_reduced true > /dev/null 2>&1
+sleep 4
+adb exec-out screencap -p > "$OUT/splash/splash-reduced.png"
+log "splash_reduced bytes=$(stat -c%s "$OUT/splash/splash-reduced.png" 2>/dev/null || stat -f%z "$OUT/splash/splash-reduced.png" 2>/dev/null)"
+adb shell am force-stop app.themis.player
+sleep 1
+log "running splash tap-skip / reduced-motion test"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.SplashProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-splash.log" 2>&1
+log "instrument_splash_exit=$?"
+grep -E "PROOF_SPLASH|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-splash.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
