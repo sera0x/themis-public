@@ -236,8 +236,7 @@ class ProofTest {
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
         dismissYtPrompt(); clickTag("tab_library"); waitTag("tab_library",5000); Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
-        dismissYtPrompt(); clickTag("tab_you")
-        Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
+        dismissYtPrompt(); repeat(3){clickTag("tab_you");Thread.sleep(2500);if(compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty())return@repeat}; Thread.sleep(2000); dismissYtPrompt(); shot("03d-you")
         // Chart country override lives in You > Settings. Open the
         // picker for the screenshot, cancel without saving (never
         // PATCH the test account from proof).
@@ -263,7 +262,7 @@ class ProofTest {
                 device.pressBack(); Thread.sleep(1200)
             }
         }
-        dismissYtPrompt(); clickTag("tab_search")
+        dismissYtPrompt(); repeat(3){clickTag("tab_search");Thread.sleep(2500);if(compose.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty())return@repeat}
         if (!waitTag("search_field", 15_000)) {
             if (compose.onAllNodesWithTag("now_playing").fetchSemanticsNodes().isNotEmpty()) {
                 device.pressBack(); Thread.sleep(1500)

@@ -2033,7 +2033,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 // Right rail
                 Column(
                     Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
-                        .offset(y = (-24).dp),
+                        .offset(y = (-64).dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2136,7 +2136,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 maxLines = 1)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(end = 60.dp),
+                    Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(t.art(240), Modifier.size(36.dp), radius = 99,
                             desc = t.artist)
