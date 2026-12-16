@@ -779,14 +779,23 @@ fun LoginScreen(onDone: () -> Unit) {
 
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
+    // Excel's rule (same as iOS): pick 2-3 artists, no import required.
+    // The picker requires 2 and allows up to 5.
+    val minPicks = 2
+    val maxPicks = 5
+    // Country from the device locale seeds the first algorithm: it goes
+    // with the artist grid request (regional charts) and the save below.
+    val country = remember { java.util.Locale.getDefault().country.uppercase() }
     var artists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var status by remember { mutableStateOf("Loading artists…") }
     var query by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     suspend fun load(q: String) {
         runCatching {
-            val params = if (q.isBlank()) mapOf("limit" to "30") else mapOf("limit" to "30", "q" to q)
+            val params = if (q.isBlank()) mapOf("limit" to "30", "country" to country)
+                else mapOf("limit" to "30", "q" to q, "country" to country)
             val items = Api.get("explore/artists", params).optJSONArray("items")
             val out = mutableListOf<Pair<String, String>>()
             if (items != null) for (i in 0 until items.length()) {
@@ -794,18 +803,46 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 val name = o.optString("name")
                 if (name.isNotBlank()) out += name to o.optString("image")
             }
-            artists = out
-            status = if (out.isEmpty()) "No artists found." else ""
-        }.onFailure { status = "Could not load artists." }
+            if (out.isEmpty() && q.isBlank()) {
+                // Never dead-end the picker (iOS parity): if the server has
+                // no artists, offer the fallback names so picks still save.
+                artists = listOf("Burna Boy", "Wizkid", "Davido", "Tems", "Asake",
+                    "Rema", "Drake", "Taylor Swift", "The Weeknd", "Beyoncé",
+                    "Ed Sheeran", "Coldplay").map { it to "" }
+                status = ""
+            } else {
+                artists = out
+                status = if (out.isEmpty()) "No artists found." else ""
+            }
+        }.onFailure {
+            if (q.isBlank() && artists.isEmpty()) {
+                artists = listOf("Burna Boy", "Wizkid", "Davido", "Tems", "Asake",
+                    "Rema", "Drake", "Taylor Swift", "The Weeknd", "Beyoncé",
+                    "Ed Sheeran", "Coldplay").map { it to "" }
+                status = ""
+            } else status = "Could not load artists."
+        }
     }
     LaunchedEffect(Unit) { load("") }
     LaunchedEffect(query) {
-        if (query.isNotBlank()) { kotlinx.coroutines.delay(350); load(query.trim()) }
+        // Clearing the search restores the default grid, not stale results.
+        kotlinx.coroutines.delay(350); load(query.trim())
     }
+    suspend fun save(skip: Boolean = false): Boolean = runCatching {
+        Api.post("auth/onboarding", JSONObject()
+            .put("artists", JSONArray(picked.toList()))
+            .put("country", country)
+            .put("locale", java.util.Locale.getDefault().toLanguageTag())
+            .put("skip", skip))
+    }.isSuccess
     Column(Modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Spacer(Modifier.height(24.dp))
         Text("Pick your artists", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Pick at least three. Your home is built from these.", color = Dim)
+        Text(
+            if (picked.size < minPicks)
+                "Pick at least $minPicks artists (${picked.size}/$minPicks). Your home is built from these."
+            else "${picked.size} selected · up to $maxPicks. Your home is built from these.",
+            color = Dim)
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(99.dp)).background(Card)
             .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -815,7 +852,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) Text("Search artists", color = Dim, fontSize = 16.sp)
                 BasicTextField(query, { query = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("onboarding_search"),
                     textStyle = TextStyle(color = Color.White, fontSize = 16.sp,
                         fontFamily = Inter),
                     cursorBrush = SolidColor(Color.White))
@@ -831,19 +868,29 @@ fun OnboardingScreen(onDone: () -> Unit) {
             gridItems(artists) { (name, image) ->
                 val selected = name in picked
                 Column(
-                    Modifier.clickable {
-                        picked = if (selected) picked - name else picked + name
+                    Modifier.testTag("onboarding_artist_$name").clickable {
+                        picked = when {
+                            selected -> picked - name
+                            picked.size >= maxPicks -> picked
+                            else -> picked + name
+                        }
                     },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box {
 Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
                         if (selected) {
+                            // White badge accent (B Depth Dock): white ring +
+                            // white check badge, no Material You colour.
+                            Box(Modifier.size(96.dp).clip(CircleShape)
+                                .border(2.dp, Color.White, CircleShape)
+                                .background(Color.White.copy(alpha = 0.25f)))
                             Box(
-                                Modifier.size(96.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.35f)),
+                                Modifier.align(Alignment.BottomEnd).size(28.dp)
+                                    .clip(CircleShape).background(Color.White),
                                 Alignment.Center,
-                            ) { Icon(Icons.Filled.Check, null, tint = Color.Black) }
+                            ) { Icon(Icons.Filled.Check, null, tint = Color.Black,
+                                modifier = Modifier.size(18.dp)) }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -855,17 +902,31 @@ Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
         Button(
             onClick = {
                 scope.launch {
-                    runCatching {
-                        Api.post("auth/onboarding",
-                            JSONObject().put("artists", JSONArray(picked.toList())))
-                    }
+                    saving = true
+                    // A failed save must not silently drop the picks: stay
+                    // here with a retry instead of landing on an unseeded
+                    // home and re-onboarding next login.
+                    if (save()) onDone()
+                    else status = "Could not save your picks. Check your connection and try again."
+                    saving = false
+                }
+            },
+            enabled = picked.size >= minPicks && !saving,
+            modifier = Modifier.fillMaxWidth().height(54.dp).testTag("onboarding_start"),
+        ) { Text(if (saving) "Saving…" else "Start listening (${picked.size})") }
+        TextButton(
+            onClick = {
+                scope.launch {
+                    // Skip still tells the server (with country, no import)
+                    // so onboarded flips and the picker does not return on
+                    // the next login; never trap the user if it fails.
+                    save(skip = picked.size < minPicks)
                     onDone()
                 }
             },
-            enabled = picked.size >= 3,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-        ) { Text("Start listening (${picked.size})") }
-        TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Skip for now") }
+            enabled = !saving,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Skip for now") }
     }
 }
 
@@ -2075,12 +2136,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 maxLines = 1)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(),
+                    Row(Modifier.fillMaxWidth().padding(end = 60.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Cover(t.art(240), Modifier.size(40.dp), radius = 99,
+                        Cover(t.art(240), Modifier.size(36.dp), radius = 99,
                             desc = t.artist)
                         Spacer(Modifier.width(10.dp))
-                        Text(t.artist, color = Color.White, fontSize = 16.sp,
+                        Text(t.artist, color = Color.White, fontSize = 15.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)

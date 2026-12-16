@@ -692,7 +692,7 @@ object Api {
             )
         }
         val rows = listOfNotNull(
-            row("themis", "themis", "Trending now on THEMIS"),
+            row("themis", "themis", "Trending now"),
             row("global", "global", "Trending now"),
             row("country", "country_chart",
                 if (countryName.isNotBlank()) "Top $countryName hits" else "Top hits"),

@@ -235,8 +235,7 @@ class ProofTest {
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
-        dismissYtPrompt(); clickTag("tab_library")
-        Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
+        dismissYtPrompt(); clickTag("tab_library"); waitTag("tab_library",5000); Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); clickTag("tab_you")
         Thread.sleep(4000); dismissYtPrompt(); shot("03d-you")
         // Chart country override lives in You > Settings. Open the
