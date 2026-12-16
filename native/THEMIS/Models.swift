@@ -670,9 +670,12 @@ struct Me: Codable {
     let picture: String
     /// Seed artists saved by onboarding (POST /auth/onboarding).
     let artists: [String]
+    /// Country override for the Home country chart, when the
+    /// account has set one (PATCH /account {country}).
+    let country: String?
 
     enum CodingKeys: String, CodingKey {
-        case username, onboarded, email, provider, picture, artists
+        case username, onboarded, email, provider, picture, artists, country
         case displayName = "display_name"
     }
 
@@ -685,6 +688,7 @@ struct Me: Codable {
         provider = (try c.decodeIfPresent(String.self, forKey: .provider)) ?? ""
         picture = (try c.decodeIfPresent(String.self, forKey: .picture)) ?? ""
         artists = (try c.decodeIfPresent([String].self, forKey: .artists)) ?? []
+        country = try c.decodeIfPresent(String.self, forKey: .country)
     }
 }
 

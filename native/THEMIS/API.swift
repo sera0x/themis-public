@@ -236,6 +236,16 @@ final class API: @unchecked Sendable {
         return reply.display_name
     }
 
+    /// Country override for the Home country chart. PATCH /account
+    /// {country: "NG"}; returns the stored code when the server
+    /// echoes one. The reply shape is not pinned down, so every
+    /// field is optional -- a 2xx with any body is success.
+    func updateCountry(_ code: String) async throws -> String? {
+        struct Reply: Decodable { let country: String? }
+        let reply: Reply = try await patch("account", body: ["country": code])
+        return reply.country
+    }
+
     /// Playlists already in the linked YouTube Music account.
     func ytmusicPlaylists() async throws -> YtPlaylistPayload {
         try await get("ytmusic/library/playlists", query: [
@@ -666,19 +676,52 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
-    /// GET /trending?limit=20: the chart behind the Home "Trending
-    /// now" row and the Discover badge. Rank order is the server's;
-    /// items without a video id can never play, so they never show.
+    /// GET /trending?limit=20: the fallback THEMIS chart (Home row
+    /// + Discover badge) when /charts/home is not up. Rank order is
+    /// the server's; items without a video id can never play from
+    /// this payload (it carries no search_query), so they never show.
     func trending(limit: Int = 20) async throws -> [TrendingItem] {
         let payload: TrendingPayload = try await get("trending", query: [
             URLQueryItem(name: "limit", value: String(limit)),
         ])
+        return Self.cleanedChart(payload.items, playableOnly: true)
+    }
+
+    /// GET /charts/home?limit=20: the three Home chart rows --
+    /// THEMIS, global, and the account's country. Global/country
+    /// entries may have no video_id; they stay, and a tap resolves
+    /// them by search (search_query, else "artist title").
+    func chartsHome(limit: Int = 20) async throws -> ChartsHome {
+        let payload: ChartsHomePayload = try await get("charts/home", query: [
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        return ChartsHome(
+            themis: Self.cleanedChart(payload.themis?.items ?? [], playableOnly: false),
+            global: Self.cleanedChart(payload.global?.items ?? [], playableOnly: false),
+            country: Self.cleanedChart(payload.countryChart?.items ?? [], playableOnly: false),
+            countryTitle: payload.countryChart?.title,
+            countryCode: payload.country,
+            countryName: payload.countryName)
+    }
+
+    /// Dedupe (by video id, else by song), keep the server's rank
+    /// order, and fill any missing rank from position so a card
+    /// never shows "#0".
+    private static func cleanedChart(_ items: [TrendingItem],
+                                     playableOnly: Bool) -> [TrendingItem] {
         var seen = Set<String>()
-        var chart = payload.items.filter {
-            $0.isPlayable
-                && seen.insert(TrendingStore.normalizedId($0.videoId) ?? $0.videoId).inserted
+        var chart = items.filter { item in
+            if playableOnly && !item.isPlayable { return false }
+            let key = TrendingStore.normalizedId(item.videoId)
+                ?? "\(item.artist.lowercased())|\(item.title.lowercased())"
+            return seen.insert(key).inserted
         }
-        chart.sort { $0.rank < $1.rank }
+        // Only reorder when every entry carries a real rank; a
+        // partially-ranked payload is already in chart order, and
+        // sorting it would drag the rank-0 entries to the front.
+        if chart.allSatisfy({ $0.rank > 0 }) {
+            chart.sort { $0.rank < $1.rank }
+        }
         for index in chart.indices where chart[index].rank <= 0 {
             chart[index].rank = index + 1
         }

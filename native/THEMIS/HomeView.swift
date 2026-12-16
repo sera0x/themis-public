@@ -5,8 +5,11 @@ struct HomeView: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
     @State private var shelves: [Shelf] = []
-    /// The shared trending chart (Home row + Discover badge).
+    /// The shared Home charts (three rows + Discover badge).
     @State private var trending = TrendingStore.shared
+    /// Chart entry being search-resolved after a tap (no video_id):
+    /// its card shows a spinner until playback starts or it fails.
+    @State private var resolvingChartId: String?
     /// Day 0: (shelfId:trackId) pairs already logged for this load.
     /// onAppear fires again on every re-render, so without this the
     /// same card would log an impression per scroll.
@@ -99,8 +102,33 @@ struct HomeView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         heroSection
+                        // The three chart rows, in order. Each hides
+                        // when its chart is empty.
                         if !trending.items.isEmpty {
-                            trendingSection
+                            chartSection(
+                                title: "Trending now on THEMIS",
+                                subtitle: "Last 24 hours · on THEMIS",
+                                items: trending.items,
+                                identifier: "home-trending-row",
+                                cardPrefix: "home-trending")
+                        }
+                        if !trending.globalItems.isEmpty {
+                            chartSection(
+                                title: "Trending now",
+                                subtitle: "Around the world",
+                                items: trending.globalItems,
+                                identifier: "home-global-row",
+                                cardPrefix: "home-global")
+                        }
+                        if !trending.countryItems.isEmpty {
+                            chartSection(
+                                title: trending.countryTitle
+                                    ?? trending.countryName.map { "Top \($0) hits" }
+                                    ?? "Top hits",
+                                subtitle: nil,
+                                items: trending.countryItems,
+                                identifier: "home-country-row",
+                                cardPrefix: "home-country")
                         }
                         ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                             if let first = section.first {
@@ -154,7 +182,7 @@ struct HomeView: View {
             }
         }
         .task { if shelves.isEmpty || shelvesStale { await load() } }
-        // Trending loads beside the shelves, never in front of them:
+        // Charts load beside the shelves, never in front of them:
         // a slow or missing chart must not delay Home.
         .task { await trending.refresh() }
     }
@@ -276,25 +304,62 @@ struct HomeView: View {
         }
     }
 
-    /// Trending now: the chart row under the hero. Square covers,
-    /// rank badge, delta arrow when the server sent one; tapping a
-    /// card plays that song, same as every other Home track card.
-    /// Hidden entirely until a chart loads (see body).
-    private var trendingSection: some View {
+    /// One chart row under the hero (THEMIS / global / country).
+    /// Square covers, white #rank badge, delta arrow when the
+    /// server sent one; tapping a card plays that song, same as
+    /// every other Home track card. Hidden entirely while its
+    /// chart is empty (see body).
+    private func chartSection(title: String, subtitle: String?,
+                              items: [TrendingItem],
+                              identifier: String,
+                              cardPrefix: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Trending now", subtitle: "Last 24 hours")
+            sectionHeader(title, subtitle: subtitle)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 13) {
-                    ForEach(trending.items) { item in
-                        TrendingCard(item: item, width: cardWidth) {
-                            player.playSingle(item.track)
+                    ForEach(items) { item in
+                        TrendingCard(item: item, width: cardWidth,
+                                     identifierPrefix: cardPrefix,
+                                     resolving: resolvingChartId == item.id) {
+                            playChartItem(item)
                         }
                     }
                 }
                 .padding(.horizontal, 16)
             }
         }
-        .accessibilityIdentifier("home-trending-row")
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// Tap a chart card: play its video_id when it has one; a
+    /// global/country entry without one is resolved by search
+    /// (search_query, else "artist title") and the best playable
+    /// match plays. A failed resolve says so -- never a dead tap.
+    private func playChartItem(_ item: TrendingItem) {
+        if item.isPlayable {
+            player.playSingle(item.track)
+            return
+        }
+        guard resolvingChartId == nil else { return }
+        resolvingChartId = item.id
+        Task {
+            defer { resolvingChartId = nil }
+            let payload = try? await API.shared.search(item.fallbackQuery,
+                                                       similar: false)
+            // Prefer a result that is actually this song (title
+            // match) over whatever search ranked first.
+            let results = (payload?.results ?? []).filter { $0.isPlayable }
+            let wanted = item.title.lowercased()
+            let match = results.first {
+                $0.title.lowercased().contains(wanted)
+                    || wanted.contains($0.displayTitle.lowercased())
+            } ?? results.first
+            if let match {
+                player.playSingle(match)
+            } else {
+                ToastCenter.shared.show("Could not find \(item.title) to play.")
+            }
+        }
     }
 
     /// A row of big cards: This Is / Radio / Daily Mix / Top Mix / Album.

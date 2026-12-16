@@ -21,6 +21,10 @@ struct SettingsView: View {
     @State private var showAddAccount = false
     @State private var lastfmText = "Checking…"
     @State private var showJoin = false
+    /// Country override for the Home country chart (PATCH /account).
+    @State private var countryCode: String?
+    @State private var savingCountry = false
+    @State private var countryNotice: String?
     @State private var showArtist = false
     @FocusState private var nameFocused: Bool
 
@@ -45,6 +49,7 @@ struct SettingsView: View {
                     identity
                     nameSection
                     details
+                    countrySection
                     appearanceSection
                     motionSection
                     youTubeSignInSection
@@ -80,6 +85,9 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if name.isEmpty { name = me?.displayName ?? "" }
+            if countryCode == nil {
+                countryCode = me?.country ?? TrendingStore.shared.country
+            }
         }
     }
 
@@ -187,6 +195,90 @@ struct SettingsView: View {
                 infoRow("Username", me?.username ?? "")
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        }
+    }
+
+    /// Countries the Home country chart can be pinned to. The
+    /// server detects a country by default; picking one here
+    /// overrides it on the account (PATCH /account {country}).
+    private static let chartCountries: [(code: String, name: String)] = [
+        ("NG", "Nigeria"), ("GH", "Ghana"), ("ZA", "South Africa"),
+        ("KE", "Kenya"), ("US", "United States"), ("GB", "United Kingdom"),
+        ("CA", "Canada"), ("AU", "Australia"), ("IN", "India"),
+        ("BR", "Brazil"), ("JP", "Japan"), ("DE", "Germany"),
+        ("FR", "France"),
+    ]
+
+    private var countrySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Charts")
+            Menu {
+                ForEach(Self.chartCountries, id: \.code) { country in
+                    Button {
+                        saveCountry(country.code)
+                    } label: {
+                        if countryCode == country.code {
+                            Label(country.name, systemImage: "checkmark")
+                        } else {
+                            Text(country.name)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Country chart")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("The \"Top hits\" row on Home")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    if savingCountry {
+                        EqBars(color: Theme.dim, height: 10)
+                    } else {
+                        Text(Self.chartCountries.first { $0.code == countryCode }?.name
+                             ?? TrendingStore.shared.countryName
+                             ?? "Automatic")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                        WebIcon(name: .chevron_down, size: 14)
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+                .contentShape(Rectangle())
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .accessibilityIdentifier("settings-country-chart")
+            if let countryNotice {
+                Text(countryNotice)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+    }
+
+    private func saveCountry(_ code: String) {
+        guard !savingCountry, code != countryCode else { return }
+        let previous = countryCode
+        countryCode = code
+        savingCountry = true
+        countryNotice = nil
+        Task {
+            defer { savingCountry = false }
+            do {
+                _ = try await API.shared.updateCountry(code)
+                await session.refreshMe()
+                // Home must refetch so the country row swaps over.
+                TrendingStore.shared.invalidate()
+                countryNotice = "Saved. Your Home chart updates on its next load."
+            } catch {
+                countryCode = previous
+                countryNotice = "Could not save your country. Try again."
+            }
         }
     }
 

@@ -117,7 +117,19 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
         // HOME
         tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
-        app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
+        // HOME CHARTS: three rows in order -- THEMIS, global,
+        // country. Empty charts hide, so global/country are
+        // reported, not asserted; the THEMIS row must exist
+        // (/charts/home, or the /trending fallback behind it).
+        _ = waitText("Trending now on THEMIS",20)
+        shot("02e-home-charts-themis")
+        XCTAssertTrue(app.staticTexts["Trending now on THEMIS"].exists,"THEMIS chart row must show on Home")
+        XCTAssertTrue(app.staticTexts["Last 24 hours · on THEMIS"].exists,"THEMIS chart subtitle must show")
+        print("[THEMIS-TEST] chart rows themis=\(app.otherElements["home-trending-row"].exists) global=\(app.otherElements["home-global-row"].exists) country=\(app.otherElements["home-country-row"].exists)")
+        app.swipeUp(); sleep(2); shot("02f-home-charts-scroll1")
+        app.swipeUp(); sleep(2); shot("02g-home-charts-scroll2")
+        app.swipeDown(); sleep(1); app.swipeDown(); sleep(1)
+        shot("02c-home-scroll")
         // DISCOVER: must show a song, not just header/loader. Retry once.
         tapTab("Discover")
         var discoverLoaded = waitDiscoverContent(45)
