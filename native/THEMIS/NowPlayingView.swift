@@ -497,7 +497,7 @@ struct NowPlayingView: View {
                 // The download status lives here, between the two times.
                 // The like is back in the title row, where it belongs.
                 if let progress = downloadProgress {
-                    Text("Downloading… \(Int(progress * 100))%")
+                    Text(progress > 0 ? "Downloading… \(Int(progress * 100))%" : "Preparing download…")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.white.opacity(0.75))
                 }

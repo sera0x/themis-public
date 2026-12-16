@@ -61,6 +61,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var retryAttempts: [String: Int] = [:]
+    private var lastProgressAt: [String: Date] = [:]
 
     private let directory: URL
     private let indexURL: URL
@@ -250,6 +251,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             // Same rendition AVPlayer decodes, and a plain full-file GET so the
             // server can keep a copy of exactly this encoding.
             request.setValue("bytes=0-", forHTTPHeaderField: "Range")
+            request.timeoutInterval = 45
             task = session.downloadTask(with: request)
         }
         items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title, artist: track.artist,
@@ -260,7 +262,24 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         // transfer it did not start in this process.
         task.taskDescription = videoId
         tasks[videoId] = task
+        lastProgressAt[videoId] = Date()
         task.resume()
+        // Stall watchdog: a cold resolve can leave the transfer with no
+        // response and no error indefinitely (background session +
+        // waitsForConnectivity), which showed as Downloading 0% forever.
+        // No bytes for 50s -> cancel; didCompleteWithError then runs the
+        // existing bounded retry (5/15/30s, resume data kept).
+        Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard let self, let live = self.tasks[videoId], live === task,
+                      let item = self.items[videoId], case .downloading = item.state else { return }
+                if Date().timeIntervalSince(self.lastProgressAt[videoId] ?? Date()) > 50 {
+                    task.cancel()
+                    return
+                }
+            }
+        }
     }
 
     /// Re-attach to transfers that outlived the app, and resume the
@@ -316,7 +335,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         let value = totalBytesExpectedToWrite > 0
             ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
         Task { @MainActor in
-            DownloadStore.shared.progress(videoId, value)
+            DownloadStore.shared.progress(videoId, value, bytes: totalBytesWritten)
         }
     }
 
@@ -366,9 +385,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func progress(_ videoId: String, _ value: Double) {
+    private func progress(_ videoId: String, _ value: Double, bytes: Int64) {
+        lastProgressAt[videoId] = Date()
         guard var item = items[videoId] else { return }
         if case .done = item.state { return }
+        item.bytes = bytes
         item.state = .downloading(min(0.99, max(0, value)))
         items[videoId] = item
     }
