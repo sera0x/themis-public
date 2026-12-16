@@ -91,12 +91,34 @@ struct Track: Identifiable, Codable, Hashable {
         // /artwork URL at the size the view actually asked for.
         for t in [thumbnailHD, thumbnail] {
             if let t, !t.contains("i.ytimg.com"), !t.contains("/artwork?"),
-               let u = URL(string: t) { return u }
+               let u = URL(string: Self.hiResExternal(t, size: size)) { return u }
         }
         guard let videoId, !videoId.isEmpty else {
             return thumbnailHD.flatMap(URL.init(string:)) ?? thumbnail.flatMap(URL.init(string:))
         }
         return API.artURL(videoId: videoId, size: size)
+    }
+
+    /// External square CDNs encode the rendition in the URL and the
+    /// payload often carries a tiny one (YTM =w120-h120, Apple
+    /// 100x100bb): returned as-is, Discover stretched 120px over a
+    /// full screen -- the blurry-art report. Rewrite to the size
+    /// the view asked for (capped at the 3000px master).
+    static func hiResExternal(_ t: String, size: Int) -> String {
+        let want = min(max(size, 64), 3000)
+        var out = t
+        // googleusercontent: =w120-h120 / =s88 / =w120-h120-l90-rj
+        out = out.replacingOccurrences(
+            of: #"=w\d+-h\d+"#, with: "=w\(want)-h\(want)",
+            options: .regularExpression)
+        out = out.replacingOccurrences(
+            of: #"=s\d+"#, with: "=s\(want)",
+            options: .regularExpression)
+        // Apple mzstatic: 100x100bb.jpg
+        out = out.replacingOccurrences(
+            of: #"/\d+x\d+bb"#, with: "/\(want)x\(want)bb",
+            options: .regularExpression)
+        return out
     }
 
     /// Covers to try when the server's /artwork has none for this video.

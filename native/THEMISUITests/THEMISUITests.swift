@@ -250,11 +250,33 @@ final class THEMISUITests: XCTestCase {
         shot("02b-discover")
         XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
         if discoverLoaded {
-            app.swipeUp(); sleep(4); shot("02d-discover-next"); dismissAlerts()
-            app.swipeUp(); sleep(4); shot("02h-discover-next2"); dismissAlerts()
-            app.swipeUp(); sleep(4); shot("02i-discover-next3"); dismissAlerts()
+            // REGRESSION: swiping Discover must not change Now
+            // Playing. Rail stays "Play" (never Pause) and no
+            // elapsed clock appears until Play is tapped.
+            app.swipeUp(); sleep(3); shot("02d-discover-next"); dismissAlerts()
+            XCTAssertTrue(app.buttons["discover-play"].exists, "Discover Play rail must exist")
+            app.swipeUp(); sleep(3); shot("02h-discover-swipe-noplay"); dismissAlerts()
+            XCTAssertFalse(app.staticTexts["Pause"].exists,
+                           "swipe must not start playback (rail flipped to Pause)")
+            app.swipeUp(); sleep(3); shot("02i-discover-hires-art"); dismissAlerts()
         }
         tapTab("Search"); sleep(2); shot("03-search")
+        // REGRESSION: swipe-right on a song row adds to queue.
+        if app.textFields.firstMatch.waitForExistence(timeout: 10) {
+            app.textFields.firstMatch.tap()
+            app.textFields.firstMatch.typeText("Asake")
+            sleep(6)
+            let row = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "track-row-")).firstMatch
+            if row.waitForExistence(timeout: 15) {
+                let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+                let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+                start.press(forDuration: 0.1, thenDragTo: end)
+                sleep(1); shot("03c-swipe-add-queue")
+                XCTAssertTrue(app.staticTexts["Added to queue."].waitForExistence(timeout: 5),
+                              "swipe-right must add to queue with toast")
+            }
+            if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        }
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
