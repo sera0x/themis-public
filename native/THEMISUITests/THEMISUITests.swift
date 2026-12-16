@@ -169,6 +169,12 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Artists"].exists,"Artists count must be merged into Following, not shown separately")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
         XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
+        // CHAT LOOK: unread badge on pill before opening, then thread.
+        tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
+        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
+        // Other profile via a notes-tray avatar when mutuals show.
+        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
+        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
         // FOLLOWING LIST: tap the count, list page opens (people +
         // artists), tap the first row if there is one (person ->
         // their profile, artist -> artist sheet), then come back.
@@ -199,12 +205,6 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable,
                           "Must return to the profile after the following list")
         }
-        // CHAT LOOK: unread badge on pill before opening, then thread.
-        tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
-        tapTab("Inbox"); sleep(4); shot("11j-chat-thread")
-        // Other profile via a notes-tray avatar when mutuals show.
-        let amara = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Amara")).firstMatch
-        if amara.exists && amara.isHittable { amara.tap(); sleep(3); shot("11k-other-profile"); goBack() }
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
@@ -549,7 +549,7 @@ final class THEMISUITests: XCTestCase {
         // SING + AUTOMIX pills in Now Playing extra row.
         XCTAssertTrue(app.buttons["Sing"].waitForExistence(timeout: 10), "Sing pill must show in Now Playing")
         XCTAssertTrue(app.buttons["AutoMix"].exists, "AutoMix pill must show in Now Playing")
-        shot("05f-sing-automix-pills")
+        dismissAlerts(); sleep(1); shot("05f-sing-automix-pills")
         if app.buttons["Sing"].exists {
             app.buttons["Sing"].tap(); sleep(2); shot("05g-sing-sheet")
             XCTAssertTrue(app.staticTexts["Vocals 100%"].exists || app.navigationBars["Sing"].exists,
@@ -558,8 +558,11 @@ final class THEMISUITests: XCTestCase {
             if app.buttons["Off"].exists { app.buttons["Off"].tap(); sleep(1) }
             if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
         }
+        dismissAlerts(); sleep(1)
         if app.buttons["AutoMix"].exists {
-            app.buttons["AutoMix"].tap(); sleep(3); shot("05i-automix-sheet")
+            app.buttons["AutoMix"].tap()
+            _ = app.navigationBars["AutoMix"].waitForExistence(timeout: 10)
+            sleep(2); shot("05i-automix-sheet")
             XCTAssertTrue(app.navigationBars["AutoMix"].exists, "AutoMix sheet must open")
             if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
         }
