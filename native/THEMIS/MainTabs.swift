@@ -73,7 +73,9 @@ struct MainTabs: View {
             // The web's bottom is a floating glass capsule tab bar with the
             // mini player sitting directly on top of it (8px gap).
             VStack(spacing: 8) {
-                if player.hasTrack && !showNowPlaying {
+                // Discover is full-screen paging with its own rail:
+                // no mini-player there (it covered the song title).
+                if player.hasTrack && !showNowPlaying && nav.tab != .discover {
                     MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
