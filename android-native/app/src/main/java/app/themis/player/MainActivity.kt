@@ -22,6 +22,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +78,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,8 +85,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -90,7 +94,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -132,6 +135,20 @@ private val Bg = Color(0xFF121212) // Spotify-style dark base, THEMIS B/W
 private val Card = Color(0xFF1F1F1F)
 private val Dim = Color(0xFF9A9AA3)
 
+/** Wavy playing-bars loader. No spinners anywhere in THEMIS. */
+@Composable
+fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
+    val t = rememberInfiniteTransition(label = "wavy")
+    Row(modifier.height(22.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        listOf(0, 120, 240, 360, 480).forEach { delayMs ->
+            val h by t.animateFloat(6f, 20f, infiniteRepeatable(
+                tween(520, delayMillis = delayMs), RepeatMode.Reverse), label = "bar")
+            Box(Modifier.width(3.dp).height(h.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -167,7 +184,10 @@ fun ThemisApp() {
         surfaceVariant = Color(0xFF232323), onSurfaceVariant = Color(0xFFAAAAAA),
         outline = Color.Transparent, outlineVariant = Color.Transparent,
     )
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(colorScheme = scheme, shapes = Shapes(
+        extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(8.dp),
+        medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(12.dp))) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
             var checking by remember { mutableStateOf(true) }
@@ -200,7 +220,7 @@ fun ThemisApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("THEMIS", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black)
                         Spacer(Modifier.height(16.dp))
-                        CircularProgressIndicator(color = Color.White)
+                        WavyLoader()
                     }
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
@@ -272,7 +292,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 .testTag(tag),
             contentAlignment = Alignment.Center,
         ) {
-            if (busy) CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp))
+            if (busy) WavyLoader(color = Color.Black)
             else Text(title, color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -615,18 +635,25 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
         }
     }
     if (showYtPrompt) {
-        AlertDialog(
-            onDismissRequest = { showYtPrompt = false },
-            title = { Text("Connect YouTube") },
-            text = { Text("Sign in to YouTube so playback works smoothly on your account.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showYtPrompt = false
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
-                }) { Text("Sign in") }
-            },
-            dismissButton = { TextButton(onClick = { showYtPrompt = false }) { Text("Later") } },
-        )
+        Dialog(onDismissRequest = { showYtPrompt = false }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card)
+                .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(12.dp)).padding(22.dp)) {
+                Text("Connect YouTube", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("Sign in to YouTube so playback works smoothly on your account.",
+                    color = Dim, fontSize = 14.sp)
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showYtPrompt = false }) { Text("Later", color = Dim) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        showYtPrompt = false
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                    }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = Color.White, contentColor = Color.Black)) { Text("Sign in") }
+                }
+            }
+        }
     }
 
     // POST_NOTIFICATIONS (Android 13+): without it the media
@@ -794,22 +821,31 @@ fun MainScreen(me: JSONObject, onSignOut: () -> Unit) {
                         },
                         onNext = { player.controller?.seekToNextMediaItem() })
                 }
-                NavigationBar(containerColor = Bg) {
-                    val tabs = listOf(
-                        Triple("Home", Icons.Filled.Home, "tab_home"),
-                        Triple("Discover", Icons.Filled.Explore, "tab_discover"),
-                        Triple("Search", Icons.Filled.Search, "tab_search"),
-                        Triple("Library", Icons.Filled.LibraryMusic, "tab_library"),
-                        Triple("You", Icons.Filled.Person, "tab_you"),
-                    )
-                    tabs.forEachIndexed { i, (label, icon, tag) ->
-                        NavigationBarItem(
-                            selected = tab == i && dest == null,
-                            onClick = { tab = i; dest = null },
-                            icon = { Icon(icon, label) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag(tag),
+                Column(Modifier.fillMaxWidth().background(Color.Black)) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) {
+                        val tabs = listOf(
+                            Triple("Home", Icons.Filled.Home, "tab_home"),
+                            Triple("Discover", Icons.Filled.Explore, "tab_discover"),
+                            Triple("Search", Icons.Filled.Search, "tab_search"),
+                            Triple("Library", Icons.Filled.LibraryMusic, "tab_library"),
+                            Triple("You", Icons.Filled.Person, "tab_you"),
                         )
+                        tabs.forEachIndexed { i, (label, icon, tag) ->
+                            val selected = tab == i && dest == null
+                            val tint = if (selected) Color.White else Dim
+                            Column(
+                                Modifier.weight(1f).testTag(tag)
+                                    .clickable { tab = i; dest = null }
+                                    .padding(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(icon, label, tint = tint, modifier = Modifier.size(23.dp))
+                                Spacer(Modifier.height(3.dp))
+                                Text(label, color = tint, fontSize = 10.sp, maxLines = 1,
+                                    softWrap = false, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
                     }
                 }
             }
@@ -957,7 +993,7 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
 fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
     if (loading) {
         Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) {
-            CircularProgressIndicator(color = Color.White)
+            WavyLoader()
         }
     } else if (error.isNotBlank()) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1386,7 +1422,7 @@ fun LibraryScreen(actions: Actions) {
     LaunchedEffect(Unit) { load() }
 
     if (showCreate) {
-        AlertDialog(
+        AlertDialog(containerColor = Card, titleContentColor = Color.White, textContentColor = Dim,
             onDismissRequest = { showCreate = false },
             title = { Text("New playlist") },
             text = {
@@ -1827,7 +1863,7 @@ fun YouScreen(me: JSONObject, actions: Actions, onSignOut: () -> Unit) {
     }
 
     if (editingName) {
-        AlertDialog(
+        AlertDialog(containerColor = Card, titleContentColor = Color.White, textContentColor = Dim,
             onDismissRequest = { editingName = false },
             title = { Text("Display name") },
             text = { OutlinedTextField(nameDraft, { nameDraft = it }, singleLine = true) },
@@ -2184,7 +2220,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                 }
                 if (busy) {
                     Spacer(Modifier.height(12.dp))
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp))
+                    WavyLoader()
                 }
             }
         }

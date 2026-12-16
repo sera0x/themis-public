@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
@@ -40,7 +41,19 @@ class ProofTest {
     private val device: UiDevice
         get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
+    /** YouTube prompt must never block proof screens: tap Later if shown. */
+    private fun dismissYtPrompt() {
+        runCatching {
+            val later = compose.onAllNodesWithText("Later").fetchSemanticsNodes()
+            if (later.isNotEmpty()) {
+                compose.onNodeWithText("Later").performClick()
+                Thread.sleep(800)
+            }
+        }
+    }
+
     private fun shot(name: String) {
+        dismissYtPrompt()
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = File(ctx.getExternalFilesDir(null), "proof").apply { mkdirs() }
         device.takeScreenshot(File(dir, "$name.png"))
@@ -137,14 +150,14 @@ class ProofTest {
         }
         Thread.sleep(4000)
         shot("03-home")
-        compose.onNodeWithTag("tab_discover").performClick()
+        dismissYtPrompt(); compose.onNodeWithTag("tab_discover").performClick()
         Thread.sleep(6000)
         shot("03b-discover")
         compose.onNodeWithTag("tab_home").performClick()
         Thread.sleep(2000)
 
         // Search a real artist and play the first result.
-        compose.onNodeWithTag("tab_search").performClick()
+        dismissYtPrompt(); compose.onNodeWithTag("tab_search").performClick()
         assertTrue("search field missing", waitTag("search_field", 60_000))
         typeInto("search_field", "tems")
         compose.onNodeWithTag("search_go").performClick()
