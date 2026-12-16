@@ -249,8 +249,17 @@ fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|l
 fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
           desc: String? = null, shadowDp: Int = 0) {
     val ctx = LocalContext.current
-    val req = remember(url) {
-        ImageRequest.Builder(ctx).data(url).crossfade(200).build()
+    // Empty-cover fallback: if the server /artwork request fails or
+    // times out in a bulk Home load, retry once from Google's CDN
+    // frame for the same video instead of staying a blank card.
+    var failed by remember(url) { mutableStateOf(false) }
+    val fallback = remember(url) {
+        url?.let { Regex("video_id=([A-Za-z0-9_-]{6,64})").find(it)?.groupValues?.get(1) }
+            ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+    }
+    val effective = if (failed && fallback != null) fallback else url
+    val req = remember(effective) {
+        ImageRequest.Builder(ctx).data(effective).crossfade(200).build()
     }
     val shape = RoundedCornerShape(radius.dp)
     AsyncImage(req, desc,
@@ -258,7 +267,8 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
             .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
             .clip(shape).background(Card)
             .border(1.dp, Hairline, shape),
-        contentScale = ContentScale.Crop)
+        contentScale = ContentScale.Crop,
+        onError = { if (!failed && fallback != null) failed = true })
 }
 
 /** Palette ambient colour from a cover, desaturated toward grey so the
