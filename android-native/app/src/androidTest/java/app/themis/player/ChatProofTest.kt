@@ -145,7 +145,10 @@ class ChatProofTest {
         // Home: white unread badge on the Inbox tab.
         val badgeShown = waitTag("inbox_badge", 90_000)
         println("PROOF_CHAT badge_shown=$badgeShown")
-        Thread.sleep(1500)
+        // Let Home shelves finish loading so the badge shot is the
+        // real Home, not skeletons.
+        waitTag("chart_title_themis", 60_000)
+        Thread.sleep(4000)
         shot("chat-01-home-badge")
         assertTrue("inbox badge never appeared on Home", badgeShown)
 
