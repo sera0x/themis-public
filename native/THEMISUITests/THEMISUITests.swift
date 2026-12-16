@@ -209,7 +209,7 @@ final class THEMISUITests: XCTestCase {
             for _ in 0..<3 {
                 if app.buttons["profile-following"].exists && app.buttons["profile-following"].isHittable { break }
                 if app.buttons["Back"].exists && app.buttons["Back"].isHittable {
-                    app.buttons["Back"].tap()
+                    app.buttons.matching(identifier: "Back").firstMatch.tap()
                 } else {
                     app.swipeDown()
                 }
@@ -394,7 +394,7 @@ final class THEMISUITests: XCTestCase {
         }; return false
     }
     private func goBack() {
-        if app.buttons["Back"].exists { app.buttons["Back"].tap() } else { app.swipeRight() }
+        if app.buttons["Back"].exists { app.buttons.matching(identifier: "Back").firstMatch.tap() } else { app.swipeRight() }
         sleep(2)
     }
     private func closePlayerIfNeeded() {
