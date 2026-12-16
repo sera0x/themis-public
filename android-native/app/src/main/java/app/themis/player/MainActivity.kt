@@ -1678,6 +1678,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var error by remember { mutableStateOf("") }
     var friendsMode by remember { mutableStateOf(false) }
     var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var likedFriends by remember { mutableStateOf<Map<String, List<SongBubble>>>(emptyMap()) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -1722,6 +1723,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         if (key != lastPlayed) {
             lastPlayed = key
             actions.playDiscover(pages, pagerState.currentPage)
+        }
+        val vid = t.videoId
+        if (vid != null && vid !in likedFriends) {
+            val bubbles = runCatching { Api.songBubbles(vid) }.getOrDefault(emptyList())
+            likedFriends = likedFriends + (vid to bubbles
+                .filter { it.kind == "like" }.distinctBy { it.handle })
         }
     }
 
@@ -1928,12 +1935,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 84.dp))
-                    if (matching.isNotEmpty()) {
-                        Text("${matching.first().displayName}" +
-                            if (matching.size > 1) " + ${matching.size - 1} friends liked this"
-                            else " liked this",
-                            color = Dim, fontSize = 13.sp, maxLines = 1)
-                    }
                     Spacer(Modifier.height(14.dp))
                     // Like + Play under title/artist. Play = track normally
                     // from the start; swiping still lands on the hook.
@@ -1965,6 +1966,36 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             Spacer(Modifier.width(7.dp))
                             Text("Like", color = Color.White, fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    val friendsLiked = t.videoId?.let { likedFriends[it] }.orEmpty()
+                    if (friendsLiked.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("discover_friends_liked")) {
+                            Box {
+                                friendsLiked.take(3).forEachIndexed { i, f ->
+                                    if (f.picture != null) {
+                                        Cover(f.picture,
+                                            Modifier.offset(x = (i * 18).dp).size(26.dp),
+                                            radius = 99, desc = f.displayName)
+                                    } else {
+                                        Box(Modifier.offset(x = (i * 18).dp).size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Highlight.copy(alpha = 0.94f)),
+                                            Alignment.Center) {
+                                            Text(f.displayName.take(1).uppercase(),
+                                                color = Color.White, fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width((18 * minOf(friendsLiked.size, 3) + 2).dp))
+                            Text("Your friends also liked this",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1)
                         }
                     }
                     Spacer(Modifier.height(14.dp))

@@ -325,6 +325,11 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     fun clear() { cookies.clear(); persist() }
 }
 
+data class SongBubble(
+    val handle: String, val displayName: String, val picture: String?,
+    val kind: String, val text: String,
+)
+
 object Api {
     private lateinit var jar: PersistentCookieJar
     lateinit var prefs: SharedPreferences
@@ -593,6 +598,21 @@ object Api {
         post("follows/toggle", JSONObject().put("name", name)).optBoolean("following")
 
     suspend fun socialMe(): SocialMe = SocialMe.from(get("social/me"))
+
+    /** Friends who liked/co-signed/are playing a track (/song/bubbles). */
+    suspend fun songBubbles(videoId: String): List<SongBubble> {
+        val arr = get("song/bubbles", mapOf("video_id" to videoId))
+            .optJSONArray("bubbles") ?: return emptyList()
+        val out = ArrayList<SongBubble>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let {
+            out += SongBubble(
+                handle = it.optString("handle"),
+                displayName = it.optString("display_name"),
+                picture = mediaUrl(it.optString("picture").ifBlank { null }),
+                kind = it.optString("kind"), text = it.optString("text"))
+        }
+        return out
+    }
 
     suspend fun friendNotes(): List<FriendNote> {
         val arr = get("social/notes").optJSONArray("items") ?: return emptyList()
