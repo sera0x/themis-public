@@ -12,16 +12,16 @@ struct PrivacySettingsView: View {
     var body: some View {
         List {
             Section("Account") {
-                Toggle("Private account", isOn: $privateAccount)
-                Toggle("Ghost listening", isOn: $ghost)
+                Toggle("Private account", isOn: $privateAccount).tint(Theme.toggleOn)
+                Toggle("Ghost listening", isOn: $ghost).tint(Theme.toggleOn)
                 Text("Ghost stays on until you turn it off. Friends see no activity.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
             }
             Section("Profile visibility") {
-                Toggle("Show recent songs", isOn: $showRecent)
-                Toggle("Show artists & people I follow", isOn: $showFollows)
-                Toggle("Show my activity to friends", isOn: $showActivity)
-                Toggle("Hide follower lists", isOn: $hideLists)
+                Toggle("Show recent songs", isOn: $showRecent).tint(Theme.toggleOn)
+                Toggle("Show artists & people I follow", isOn: $showFollows).tint(Theme.toggleOn)
+                Toggle("Show my activity to friends", isOn: $showActivity).tint(Theme.toggleOn)
+                Toggle("Hide follower lists", isOn: $hideLists).tint(Theme.toggleOn)
             }
             Section("Blocked") {
                 if blocked.isEmpty {

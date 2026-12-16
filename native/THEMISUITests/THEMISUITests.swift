@@ -259,7 +259,16 @@ final class THEMISUITests: XCTestCase {
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
         // SETTINGS from profile gear if present
-        if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
+        if app.buttons["Settings"].exists {
+            app.buttons["Settings"].tap(); sleep(3); shot("12-settings")
+            XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
+            // Sing + AutoMix controls live here now (off the player).
+            for _ in 0..<6 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
+            shot("12b-settings-sing-automix")
+            XCTAssertTrue(app.staticTexts["Sing"].exists, "Sing control must be in Settings")
+            XCTAssertTrue(app.staticTexts["AutoMix"].exists, "AutoMix control must be in Settings")
+            goBack()
+        }
         // PEOPLE-FIRST SEARCH: an @handle finds the person, above songs.
         tapTab("Search"); sleep(2)
         if app.textFields.firstMatch.waitForExistence(timeout: 10) {
@@ -580,26 +589,11 @@ final class THEMISUITests: XCTestCase {
             return
         }
         shot("05-player")
-        // SING + AUTOMIX pills in Now Playing extra row.
-        XCTAssertTrue(app.buttons["Sing"].waitForExistence(timeout: 10), "Sing pill must show in Now Playing")
-        XCTAssertTrue(app.buttons["AutoMix"].exists, "AutoMix pill must show in Now Playing")
-        dismissAlerts(); sleep(1); shot("05f-sing-automix-pills")
-        if app.buttons["Sing"].exists {
-            app.buttons["Sing"].tap(); sleep(2); shot("05g-sing-sheet")
-            XCTAssertTrue(app.staticTexts["Vocals 100%"].exists || app.navigationBars["Sing"].exists,
-                          "Sing sheet must open with vocal level")
-            if app.buttons["30%"].exists { app.buttons["30%"].tap(); sleep(1); shot("05h-sing-30") }
-            if app.buttons["Off"].exists { app.buttons["Off"].tap(); sleep(1) }
-            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
-        }
-        dismissAlerts(); sleep(1)
-        if app.buttons["AutoMix"].exists {
-            app.buttons["AutoMix"].tap()
-            _ = app.navigationBars["AutoMix"].waitForExistence(timeout: 10)
-            sleep(2); shot("05i-automix-sheet")
-            XCTAssertTrue(app.navigationBars["AutoMix"].exists, "AutoMix sheet must open")
-            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
-        }
+        // Sing + AutoMix moved OFF the player into Settings
+        // (Excel 2026-12-16): no pills here any more.
+        XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
+        XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
+        dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
         XCUIDevice.shared.orientation = .portrait; sleep(2)

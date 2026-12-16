@@ -52,6 +52,11 @@ enum Theme {
     static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255)
     static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF6 / 255)
     static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x93 / 255)
+    /// ON track / selected fill for toggled controls. Never white:
+    /// the knob/icon/text on top is white, so a white fill made the
+    /// whole control one solid white block (Excel, 2026-12-16).
+    /// Mid-dark grey keeps the white knob clearly visible.
+    static let toggleOn = Color(red: 0x5C / 255, green: 0x5C / 255, blue: 0x66 / 255)
     static var hairline: Color { Color.white.opacity(glass ? 0.08 : 0.07) }
 
     /// Web liquid glass: --glass rgba(24,24,27,.62), --glass-line

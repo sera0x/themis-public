@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var notice: String?
     @State private var showImport = false
     @State private var showEqualiser = false
+    @State private var vocalLevel = Double(AudioEffects.shared.settings.vocalLevel)
     @State private var showSpotifyHistory = false
     @State private var showAddAccount = false
     @State private var lastfmText = "Checking…"
@@ -478,8 +479,8 @@ struct SettingsView: View {
                           subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
-                // Crossfeed here; Sing (vocal level) lives in
-                // Now Playing, live mid-song.
+                // Crossfeed here; Sing + AutoMix live in Settings
+                // too (Excel 2026-12-16: off the player).
                 toggleRow(icon: .swap_horizontal, title: "Crossfeed",
                           subtitle: "Blend the channels a little so headphones sound less hard-panned",
                           isOn: Binding(get: { AudioEffects.shared.settings.crossfeed }, set: { AudioEffects.shared.settings.crossfeed = $0 }))
@@ -490,6 +491,8 @@ struct SettingsView: View {
                           isOn: Binding(get: { player.autoMixOn },
                                         set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } }))
                 }
+                divider
+                singRow
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Audio quality")
@@ -545,6 +548,53 @@ struct SettingsView: View {
         .sheet(isPresented: $showEqualiser) { EqualiserView() }
     }
 
+
+    /// Sing (moved off the player, Excel 2026-12-16): live vocal
+    /// level, applies mid-song through LiveAudio. 100% = original,
+    /// lower = vocals pulled down so you sing over the track.
+    private var singRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                WebIcon(name: .musical_notes, size: 15)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sing")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Pull the centre vocal down and sing over the track")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Text("Vocals \(Int(vocalLevel * 100))%")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            }
+            Slider(value: $vocalLevel, in: 0...1, step: 0.01) { _ in }
+                .tint(Theme.dim)
+                .onChange(of: vocalLevel) { _, value in
+                    AudioEffects.shared.settings.vocalLevel = Float(value)
+                }
+            HStack(spacing: 10) {
+                ForEach([0.0, 0.3, 0.6, 1.0], id: \.self) { level in
+                    Button(level == 1 ? "Off" : "\(Int(level * 100))%") {
+                        vocalLevel = level
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14).frame(height: 36)
+                    // Selected = mid-grey, never all white.
+                    .background(abs(vocalLevel - level) < 0.01 ? Theme.toggleOn : Color.white.opacity(0.12),
+                                in: Capsule())
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
     private var crossfadeRow: some View {
         HStack(spacing: 12) {
             WebIcon(name: .repeat_outline, size: 15)
@@ -592,7 +642,7 @@ struct SettingsView: View {
             // white block with no visible knob. A mid-grey track
             // reads as on (knob right, track filled) without the
             // glare, and stays distinct from the dark off track.
-            Toggle("", isOn: isOn).labelsHidden().tint(Theme.dim)
+            Toggle("", isOn: isOn).labelsHidden().tint(Theme.toggleOn)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 58)
