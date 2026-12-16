@@ -8,26 +8,40 @@ import MessageUI
 /// ?playlist=<playlist id> (app.js `sharedItemDeepLink`), and the taste link
 /// comes from the server. One place, so the domain lives in API.base alone.
 enum ShareLinks {
-    /// A song's own page on the web player. The id it needs is the server's
-    /// track id (a UUID); a live YouTube hit the server never stored has no
-    /// such id, so that case keeps the YouTube Music search it always had.
-    static func track(_ track: Track) -> URL? {
-        let id = track.id
-        if id.count == 36, id.filter({ $0 == "-" }).count == 4,
-           let url = URL(string: "\(API.base.absoluteString)/?track=\(id)") {
-            return url
-        }
-        var c = URLComponents(string: "https://themis.dkit.name.ng/s/track")!
-        c.queryItems = [URLQueryItem(name: "title", value: track.title),
-                        URLQueryItem(name: "artist", value: track.artist),
-                        URLQueryItem(name: "v", value: track.videoId ?? "")]
-        return c.url
+    /// Canonical share links: https://themis.dkit.name.ng/s/<kind>?…
+    /// The server landing shows the song/artist/playlist/album with
+    /// Open in THEMIS (themis://<kind>?…), Play on web and Get the app.
+    /// The app parses both the https and themis:// forms (MainTabs
+    /// handleDeepLink), so the same link works installed or not.
+    /// Universal-link verification needs a stable Apple TeamID +
+    /// applinks entitlement, which sideload signing does not have yet;
+    /// do not add the entitlement until paid signing lands (it can
+    /// break sideload installs). The AASA file is already served.
+    private static func link(_ kind: String, _ items: [URLQueryItem]) -> URL? {
+        var c = URLComponents(string: "\(API.base.absoluteString)/s/\(kind)")
+        c?.queryItems = items.filter { !($0.value ?? "").isEmpty }
+        return c?.url
     }
 
-    static func playlist(id: String) -> URL? {
-        guard !id.isEmpty,
-              let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
-        return URL(string: "\(API.base.absoluteString)/?playlist=\(encoded)")
+    static func track(_ track: Track) -> URL? {
+        link("track", [URLQueryItem(name: "title", value: track.title),
+                       URLQueryItem(name: "artist", value: track.artist),
+                       URLQueryItem(name: "v", value: track.videoId ?? "")])
+    }
+
+    static func artist(name: String) -> URL? {
+        link("artist", [URLQueryItem(name: "name", value: name)])
+    }
+
+    static func playlist(id: String, name: String = "") -> URL? {
+        guard !id.isEmpty else { return nil }
+        return link("playlist", [URLQueryItem(name: "id", value: id),
+                                 URLQueryItem(name: "name", value: name)])
+    }
+
+    static func album(name: String, artist: String) -> URL? {
+        link("album", [URLQueryItem(name: "name", value: name),
+                       URLQueryItem(name: "artist", value: artist)])
     }
 }
 
@@ -215,7 +229,7 @@ final class ShareCenter: ObservableObject {
     private func presentArtistShare(card: UIImage, name: String) {
         guard let vc = topViewController() else { return }
         var items: [Any] = [card]
-        if let link = URL(string: "https://themis.dkit.name.ng/player?q=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
+        if let link = ShareLinks.artist(name: name) {
             items.append(link)
         }
         let sheet = UIActivityViewController(
@@ -340,7 +354,7 @@ final class ShareCenter: ObservableObject {
     /// Share a playlist: the name as text plus its THEMIS link, through the
     /// system sheet. Same shape as the track share, no new service.
     func sharePlaylist(id: String, name: String) {
-        guard let vc = topViewController(), let link = ShareLinks.playlist(id: id) else { return }
+        guard let vc = topViewController(), let link = ShareLinks.playlist(id: id, name: name) else { return }
         let sheet = UIActivityViewController(
             activityItems: [name, link],
             applicationActivities: nil)
@@ -376,9 +390,8 @@ final class ShareCenter: ObservableObject {
         guard let image = preview?.image,
               let data = image.jpegData(compressionQuality: 0.92) else { return }
         var item: [String: Any] = ["com.instagram.sharedSticker.backgroundImage": data]
-        if let videoId = preview?.track?.videoId {
-            item["com.instagram.sharedSticker.contentURL"] =
-                "https://themis.dkit.name.ng/player?track=\(videoId)"
+        if let track = preview?.track, let link = ShareLinks.track(track) {
+            item["com.instagram.sharedSticker.contentURL"] = link.absoluteString
         }
         UIPasteboard.general.items = [item]
         if let url = URL(string: "instagram-stories://share"),
@@ -395,6 +408,9 @@ final class ShareCenter: ObservableObject {
         guard let preview else { return }
         var shareItems: [Any] = [preview.image]
         if let text = preview.text { shareItems.append(text) }
+        if let track = preview.track, let link = ShareLinks.track(track) {
+            shareItems.append(link)
+        }
         items = shareItems
     }
 
@@ -1153,7 +1169,8 @@ struct SharePreviewView: View {
         }
         .sheet(isPresented: $showMessages) {
             if MFMessageComposeViewController.canSendText() {
-                MessageComposer(image: preview.image)
+                MessageComposer(image: preview.image,
+                                body: preview.track.flatMap { ShareLinks.track($0)?.absoluteString })
             }
         }
     }
@@ -1218,12 +1235,14 @@ struct SharePreviewView: View {
 /// The in-app Messages composer, with the card attached.
 struct MessageComposer: UIViewControllerRepresentable {
     let image: UIImage
+    var body: String? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> MFMessageComposeViewController {
         let vc = MFMessageComposeViewController()
         vc.messageComposeDelegate = context.coordinator
+        if let body { vc.body = body }
         if let data = image.jpegData(compressionQuality: 0.92) {
             vc.addAttachmentData(data, typeIdentifier: "public.jpeg", filename: "themis-card.jpg")
         }
