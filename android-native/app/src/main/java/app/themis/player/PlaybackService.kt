@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -47,8 +48,12 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
-        val dataSourceFactory = OkHttpDataSource.Factory(Api.client)
-            .setUserAgent("THEMIS-Android/0.2")
+        // DefaultDataSource wraps OkHttp: http(s) keeps the session
+        // cookie jar, file/content URIs (downloads, proof queue) work too.
+        val dataSourceFactory = DefaultDataSource.Factory(
+            this,
+            OkHttpDataSource.Factory(Api.client).setUserAgent("THEMIS-Android/0.2"),
+        )
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
@@ -68,8 +73,13 @@ class PlaybackService : MediaSessionService() {
                 Api.logProof("state=$state pos=${player.currentPosition} id=${player.currentMediaItem?.mediaId}")
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                NowPlayingWidget.publish(this@PlaybackService, player)
+            }
+
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 retries = 0
+                NowPlayingWidget.publish(this@PlaybackService, player)
                 Api.logProof("transition reason=$reason id=${item?.mediaId} idx=${player.currentMediaItemIndex}")
                 // Preload/resolve the next track while this one plays.
                 val next = player.currentMediaItemIndex + 1
@@ -129,6 +139,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // Widget keeps the last track, paused.
+        session?.player?.let { NowPlayingWidget.publish(this, it, playingOverride = false) }
         handler.removeCallbacksAndMessages(null)
         session?.run { player.release(); release() }
         session = null
