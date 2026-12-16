@@ -132,6 +132,15 @@ timeout 240 adb shell am instrument -w -r \
 log "instrument_splash_exit=$?"
 grep -E "PROOF_SPLASH|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-splash.log" | tee -a "$SUMMARY"
 
+log "running chat proof (badge/thread/profile photos)"
+timeout 600 adb shell am instrument -w -r \
+  -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
+  -e class 'app.themis.player.ChatProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-chat.log" 2>&1
+log "instrument_chat_exit=$?"
+grep -E "PROOF_CHAT|PROOF_SHOT|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-chat.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \

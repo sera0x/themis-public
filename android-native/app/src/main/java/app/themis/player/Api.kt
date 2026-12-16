@@ -272,11 +272,16 @@ data class FriendNote(
     }
 }
 
-data class ChatMessage(val from: String, val text: String, val ts: String) {
+data class ChatMessage(
+    val from: String, val text: String, val ts: String,
+    val picture: String? = null, val displayName: String = "",
+) {
     companion object {
         fun from(o: JSONObject) = ChatMessage(
             from = o.optString("from"), text = o.optString("text"),
             ts = o.optString("ts"),
+            picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+            displayName = o.optString("display_name"),
         )
     }
 }

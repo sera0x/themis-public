@@ -3227,8 +3227,9 @@ fun InboxScreen(social: SocialMe?, actions: Actions) {
                     val isSelf = social != null && msg.from == social.handle
                     Row(verticalAlignment = Alignment.Top) {
                         NoteAvatar(
-                            if (isSelf) social?.picture else null,
-                            msg.from.ifBlank { "?" }, size = 36)
+                            if (isSelf) social?.picture else msg.picture,
+                            msg.displayName.ifBlank { msg.from }.ifBlank { "?" },
+                            size = 36)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
