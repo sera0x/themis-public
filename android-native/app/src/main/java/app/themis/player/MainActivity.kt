@@ -1467,8 +1467,7 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
 fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
     if (loading) {
         Column {
-            ShelfSkeleton()
-            RowSkeleton(); RowSkeleton(); RowSkeleton()
+            RowSkeleton(); RowSkeleton(); RowSkeleton(); RowSkeleton()
         }
     } else if (error.isNotBlank()) {
         Column(Modifier.fillMaxWidth().padding(24.dp),
@@ -2067,9 +2066,13 @@ fun SearchScreen(actions: Actions) {
             }
             Spacer(Modifier.height(14.dp))
         }
-        if (!searched && query.isBlank() && genres.isNotEmpty()) {
+        if (!searched && query.isBlank()) {
+            val browseGenres = genres.ifEmpty {
+                listOf("Afrobeats", "R&B", "Hip-Hop", "Pop", "Alte", "Amapiano",
+                    "Dancehall", "Gospel").map { it to null }
+            }
             item { SectionHeader("Browse genres") }
-            items(genres.chunked(2)) { pair ->
+            items(browseGenres.chunked(2)) { pair ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for ((name, cover) in pair) {

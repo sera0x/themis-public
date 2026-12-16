@@ -188,6 +188,21 @@ class ProofTest {
             waitTag("search_field", 30_000)
         }
         Thread.sleep(3000); dismissYtPrompt(); shot("03e-search")
+        // Early player proof: Discover autoplay left a mini-player.
+        if (compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithTag("mini_player")
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            if (waitTag("now_playing", 30_000)) {
+                Thread.sleep(4000); shot("06-now-playing")
+                compose.onNodeWithTag("np_lyrics_btn")
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                Thread.sleep(5000); shot("11-lyrics")
+                compose.onNodeWithTag("np_queue_btn")
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                Thread.sleep(3000); shot("09-queue")
+                device.pressBack(); Thread.sleep(2000)
+            }
+        }
         clickTag("tab_home")
         Thread.sleep(2000)
 
