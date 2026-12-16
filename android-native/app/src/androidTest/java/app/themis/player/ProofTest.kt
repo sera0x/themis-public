@@ -251,14 +251,16 @@ class ProofTest {
         // Sing + AutoMix live in Settings now (off the player).
         runCatching {
             var singShown = false
-            repeat(6) {
+            repeat(10) {
                 if (!singShown) {
                     singShown = compose.onAllNodesWithTag("settings_sing_slider")
                         .fetchSemanticsNodes().isNotEmpty()
                     if (!singShown) {
                         val w = device.displayWidth; val h = device.displayHeight
-                        device.swipe(w / 2, (h * 0.78).toInt(),
-                            w / 2, (h * 0.35).toInt(), 24)
+                        // Start above the mini-player or the swipe
+                        // never scrolls the list.
+                        device.swipe(w / 2, (h * 0.62).toInt(),
+                            w / 2, (h * 0.22).toInt(), 24)
                         Thread.sleep(1500); dismissYtPrompt()
                     }
                 }
