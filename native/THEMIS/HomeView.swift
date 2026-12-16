@@ -314,7 +314,22 @@ struct HomeView: View {
                               identifier: String,
                               cardPrefix: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title, subtitle: subtitle)
+            // Chart titles are long ("Trending now on THEMIS"):
+            // subtitle under the title, never squeezing it into
+            // a two-line wrap beside a right-aligned subtitle.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 20, weight: .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 13) {
                     ForEach(items) { item in
