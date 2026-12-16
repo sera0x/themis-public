@@ -97,7 +97,6 @@ struct DiscoverView: View {
                 }
                 Spacer()
             }.padding(.horizontal, 18).padding(.trailing, 76).padding(.bottom, 84)
-        }
             // Right side rail: Play + Like with Share/More, like the others.
             VStack(spacing: 14) {
                 railButton(icon: "play.fill", label: "Play", active: true, id: "discover-play") { playFromStart(track) }
@@ -107,6 +106,7 @@ struct DiscoverView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .padding(.trailing, 16).padding(.bottom, 170)
+        }
         .contentShape(Rectangle())
         .onTapGesture { playFromHook(track) }
         .trackMenu(track)
