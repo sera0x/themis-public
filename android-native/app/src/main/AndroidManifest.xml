@@ -20,6 +20,29 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Share deep links: themis://track|artist|playlist|album?… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="themis" android:host="track" />
+                <data android:scheme="themis" android:host="artist" />
+                <data android:scheme="themis" android:host="playlist" />
+                <data android:scheme="themis" android:host="album" />
+            </intent-filter>
+            <!-- Share links https://themis.dkit.name.ng/s/… autoVerify
+                 stays OFF until a stable release keystore exists (CI
+                 debug keys differ per runner, verification would fail
+                 and links would bypass the app). assetlinks.json is
+                 served; flip autoVerify with the release key. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/s/" />
+            </intent-filter>
             <!-- Google sign-in return: themis://auth?t=<session token> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

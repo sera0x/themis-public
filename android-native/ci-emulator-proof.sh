@@ -151,6 +151,14 @@ timeout 240 adb shell am instrument -w -r \
 log "instrument2_exit=$?"
 grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument2.log" | tee -a "$SUMMARY"
 
+log "running test03 share deep links"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.ProofTest#test03ShareDeepLinks' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument3.log" 2>&1
+log "instrument3_exit=$?"
+grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument3.log" | tee -a "$SUMMARY"
+
 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
 log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
@@ -197,7 +205,8 @@ sleep 5
 kill $EMU_PID 2>/dev/null
 
 if grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
-   grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log"; then
+   grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
+   grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log"; then
   log "PROOF_RESULT=PASS"
 else
   log "PROOF_RESULT=FAIL see instrument logs"

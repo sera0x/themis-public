@@ -459,4 +459,37 @@ class ProofTest {
         shot("16-session-persisted")
         println("PROOF_TEST02_DONE")
     }
+
+    @Test
+    fun test03ShareDeepLinks() {
+        // Session persists from test01/test02. Artist link opens the
+        // artist page; https track link (explicit package, the chooser
+        // is the real-world path until app-link verification lands)
+        // resolves the song and opens the player on it.
+        Thread.sleep(3000)
+        assertTrue("home not reached", waitTag("home_title", 60_000))
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("themis://artist?name=Tems"))
+                .setPackage(ctx.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        Thread.sleep(8000)
+        shot("17-deeplink-artist")
+        val artistOpen = compose.onAllNodesWithText("Top songs").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithText("Tems").fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_DEEPLINK artist=$artistOpen")
+        assertTrue("themis://artist did not open artist page", artistOpen)
+        device.pressBack(); Thread.sleep(2000)
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://themis.dkit.name.ng/s/track?title=Hold%20On&artist=Tems"))
+                .setPackage(ctx.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        Thread.sleep(12000)
+        shot("18-deeplink-track")
+        val trackOpen = compose.onAllNodesWithText("Hold On").fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_DEEPLINK track=$trackOpen")
+        assertTrue("https /s/track did not open player on shared song", trackOpen)
+        println("PROOF_DEEPLINK_DONE")
+    }
 }

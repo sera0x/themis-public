@@ -420,6 +420,10 @@ class MainActivity : ComponentActivity() {
     private var forceSocialHidden by mutableStateOf(false)
     // Bumped when a message notification is tapped (open_inbox extra).
     private var openInboxSignal by mutableIntStateOf(0)
+    // Share deep link (themis://… or https://themis.dkit.name.ng/s/…),
+    // held until MainScreen composes (after login), then consumed.
+    private var deepLink by mutableStateOf<ShareLinks.DeepLink?>(null)
+    private var deepLinkSignal by mutableIntStateOf(0)
     // Opening animation: cold start only (not auth return / restore).
     // Proof hooks freeze one frame for CI screenshots; normal launches
     // never set them.
@@ -433,6 +437,7 @@ class MainActivity : ComponentActivity() {
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
         val authReturn = handleAuthIntent(intent)
+        ShareLinks.parse(intent?.data)?.let { deepLink = it; deepLinkSignal = 1 }
         splashProofProgress =
             if (intent?.hasExtra("splash_proof_progress") == true)
                 intent?.getFloatExtra("splash_proof_progress", 0f) else null
@@ -444,6 +449,7 @@ class MainActivity : ComponentActivity() {
             ThemisApp(
                 forceSocialHidden, openInboxSignal,
                 showSplash, splashProofProgress, splashProofReduced,
+                deepLink, deepLinkSignal,
             )
         }
     }
@@ -453,6 +459,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
         if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
+        ShareLinks.parse(intent.data)?.let { deepLink = it; deepLinkSignal++ }
         if (handleAuthIntent(intent)) recreate()
     }
 
@@ -474,6 +481,8 @@ fun ThemisApp(
     showSplash: Boolean = false,
     splashProofProgress: Float? = null,
     splashProofReduced: Boolean = false,
+    deepLink: ShareLinks.DeepLink? = null,
+    deepLinkSignal: Int = 0,
 ) {
     // THEMIS identity: black and white only. No Material You dynamic color.
     // Every slot filled B/W so no stock Material colour (mauve chip,
@@ -542,7 +551,7 @@ fun ThemisApp(
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen { onboarded = true }
-                else -> MainScreen(me!!, forceSocialHidden, openInboxSignal) {
+                else -> MainScreen(me!!, forceSocialHidden, openInboxSignal, deepLink, deepLinkSignal) {
                     Api.clearSession(); me = null
                 }
             }
@@ -1028,7 +1037,9 @@ fun fmtTime(ms: Long): String {
 
 @Composable
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
-               openInboxSignal: Int = 0, onSignOut: () -> Unit) {
+               openInboxSignal: Int = 0,
+               deepLink: ShareLinks.DeepLink? = null,
+               deepLinkSignal: Int = 0, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val userId = me.optString("username").ifBlank { "personal" }
@@ -1296,6 +1307,39 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         currentVideoId = player.current?.videoId,
     )
 
+    // Share deep link: open the shared song/artist/playlist/album.
+    var handledDeepLink by remember { mutableIntStateOf(0) }
+    LaunchedEffect(deepLinkSignal) {
+        val link = deepLink ?: return@LaunchedEffect
+        if (deepLinkSignal == 0 || deepLinkSignal == handledDeepLink) return@LaunchedEffect
+        handledDeepLink = deepLinkSignal
+        when (link.kind) {
+            "artist" -> if (link.name.isNotBlank()) pushDest(Dest.Artist(link.name))
+            "playlist" -> if (link.id.isNotBlank())
+                pushDest(Dest.Playlist(link.id, link.name.ifBlank { "Playlist" }))
+            "album" -> if (link.artist.isNotBlank()) pushDest(Dest.Artist(link.artist))
+                else toast = link.name
+            else -> { // track
+                if (link.videoId.isNotBlank()) {
+                    playQueue(listOf(Track(
+                        id = link.videoId, videoId = link.videoId,
+                        title = link.title.ifBlank { "Shared song" },
+                        artist = link.artist.ifBlank { "THEMIS" })), 0)
+                    showPlayer = true
+                } else if (link.title.isNotBlank()) {
+                    // No video id in the link: resolve through catalogue
+                    // search, play the top hit (same as iOS).
+                    val hit = runCatching {
+                        Api.search("${link.title} ${link.artist}")
+                            .optJSONArray("results").tracks().firstOrNull()
+                    }.getOrNull()
+                    if (hit != null) { playQueue(listOf(hit), 0); showPlayer = true }
+                    else toast = "Could not find ${link.title} on THEMIS"
+                }
+            }
+        }
+    }
+
     // Floating Depth Dock overlay: content scrolls under it, Discover
     // art runs full-bleed behind it. Solid dock (Haze fallback) so it
     // reads the same on API 26 and 35.
@@ -1539,7 +1583,7 @@ fun TrackRow(
                     onClick = { menu = false; actions.openArtist(t.artist) })
                 DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
                     menu = false
-                    shareText(ctx, "${t.title} \u2014 ${t.artist}\n$BASE")
+                    shareText(ctx, "${t.title} \u2014 ${t.artist}\n${ShareLinks.track(t)}")
                 })
             }
         }
@@ -2097,7 +2141,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
                             size = 44, iconSize = 23) {
-                            shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
+                            shareText(ctx, "${t.title} — ${t.artist}\n${ShareLinks.track(t)}")
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Share", color = Color.White, fontSize = 10.sp,
@@ -2700,6 +2744,12 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                     Icon(Icons.Filled.Share, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp)); Text("Share / invite")
                 }
+                OutlinedButton(onClick = {
+                    shareText(ctx, "\"$title\" on THEMIS\n${ShareLinks.playlist(id, title)}")
+                }) {
+                    Icon(Icons.Filled.Share, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp)); Text("Share link")
+                }
             }
         }
         itemsIndexed(tracks) { i, t ->
@@ -2779,6 +2829,7 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
 
 @Composable
 fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
+    val ctx = LocalContext.current
     var image by remember { mutableStateOf<String?>(null) }
     var bio by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -2878,6 +2929,11 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     },
                     Modifier.weight(1f).height(48.dp),
                 ) { Text("Radio") }
+                OutlinedButton(onClick = {
+                    shareText(ctx, "$name on THEMIS\n${ShareLinks.artist(name)}")
+                }) {
+                    Icon(Icons.Filled.Share, "Share artist", Modifier.size(16.dp))
+                }
                 following?.let { isFollowing ->
                     OutlinedButton(onClick = {
                         following = !isFollowing
@@ -4016,7 +4072,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             DropdownMenuItem(text = { Text("Share", color = Color.White) },
                                 onClick = {
                                     menu = false
-                                    shareText(ctx, "${track.title} — ${track.artist}\n$BASE")
+                                    shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")
                                 })
                         }
                     }
@@ -4289,7 +4345,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     PillBtn("AutoMix") { actions.toast("AutoMix is coming to Android") }
                     SolidCircleButton(Icons.Filled.Share, "Share",
                         size = 52, iconSize = 22) {
-                        shareText(ctx, "${track.title} — ${track.artist}\n$BASE")
+                        shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")
                     }
                 }
                 Spacer(Modifier.height(22.dp))

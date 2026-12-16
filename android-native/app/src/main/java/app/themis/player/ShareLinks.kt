@@ -1,0 +1,65 @@
+package app.themis.player
+
+import android.net.Uri
+
+/** Canonical share links: https://themis.dkit.name.ng/s/<kind>?…
+ *  The server landing shows the song/artist/playlist/album with
+ *  Open in THEMIS (themis://<kind>?…), Play on web and Get the app.
+ *  This app parses both forms, so the same link works installed or not.
+ *
+ *  App-link verification (autoVerify) needs a stable release signing
+ *  key; CI debug builds use per-runner debug keys, so the manifest
+ *  keeps autoVerify off (Android shows the app chooser for https)
+ *  until a release keystore exists. assetlinks.json is already served
+ *  with the distributed APK fingerprint -- flip autoVerify then. */
+object ShareLinks {
+    private fun link(kind: String, params: Map<String, String>): String {
+        val b = Uri.parse("$BASE/s/$kind").buildUpon()
+        params.forEach { (k, v) -> if (v.isNotBlank()) b.appendQueryParameter(k, v) }
+        return b.build().toString()
+    }
+
+    fun track(t: Track): String = link(
+        "track",
+        mapOf("title" to t.title, "artist" to t.artist, "v" to (t.videoId ?: "")),
+    )
+
+    fun artist(name: String): String = link("artist", mapOf("name" to name))
+
+    fun playlist(id: String, name: String): String =
+        link("playlist", mapOf("id" to id, "name" to name))
+
+    fun album(name: String, artist: String): String =
+        link("album", mapOf("name" to name, "artist" to artist))
+
+    data class DeepLink(
+        val kind: String,
+        val title: String = "",
+        val artist: String = "",
+        val videoId: String = "",
+        val name: String = "",
+        val id: String = "",
+    )
+
+    /** Parse themis://<kind>?… or https://themis.dkit.name.ng/s/<kind>?… */
+    fun parse(uri: Uri?): DeepLink? {
+        uri ?: return null
+        val kind = when {
+            uri.scheme == "themis" -> uri.host
+            uri.scheme == "https" && uri.host == "themis.dkit.name.ng" &&
+                uri.path?.startsWith("/s/") == true ->
+                uri.path!!.removePrefix("/s/")
+            else -> null
+        } ?: return null
+        if (kind !in setOf("track", "artist", "playlist", "album")) return null
+        fun q(k: String) = uri.getQueryParameter(k)?.trim().orEmpty()
+        return DeepLink(
+            kind = kind,
+            title = q("title"),
+            artist = q("artist"),
+            videoId = q("v").filter { it.isLetterOrDigit() || it == '-' || it == '_' },
+            name = q("name"),
+            id = q("id"),
+        )
+    }
+}
