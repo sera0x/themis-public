@@ -175,6 +175,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -677,10 +679,13 @@ fun LoginScreen(onDone: () -> Unit) {
     ) {
         Spacer(Modifier.height(48.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color.White),
-                contentAlignment = Alignment.Center,
-            ) { Text("TH", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold) }
+            // Real THEMIS wave mark (same asset as the launcher icon /
+            // iOS LaunchLogo), not the old TH box.
+            Image(
+                painter = painterResource(R.drawable.themis_wave_logo),
+                contentDescription = "THEMIS",
+                modifier = Modifier.size(40.dp, 34.dp).testTag("login_wave_logo"),
+            )
             Spacer(Modifier.width(10.dp))
             Text("THEMIS · PERSONAL RADIO", color = Dim, fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
@@ -733,17 +738,19 @@ fun LoginScreen(onDone: () -> Unit) {
             )
             Spacer(Modifier.height(18.dp))
 
-            // Google first, like iPhone
+            // Google first, like iPhone. Always shown (no config fetch
+            // can hide it); returns via themis://auth deep link.
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(Color.White)
                     .clickable {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW,
                             Uri.parse("$BASE/auth/google?native=1")))
-                    },
+                    }
+                    .testTag("login_google"),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("G", color = Color.White, fontSize = 18.sp,
+                    Text("G", color = Color(0xFF4285F4), fontSize = 18.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(11.dp))
                     Text("Continue with Google", color = Color.Black, fontSize = 14.sp,
