@@ -188,10 +188,10 @@ private val Inter = FontFamily(
     Font(R.font.inter_extrabold, FontWeight.ExtraBold),
 )
 private val ThemisType = Typography(
-    displayLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-0.8).sp),
-    headlineLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.6).sp),
-    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp),
+    displayLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp),
+    headlineLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp),
     titleMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp),
     bodyLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 16.sp),
     bodyMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp),
@@ -294,15 +294,20 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
 
 @Composable
 fun PillBtn(text: String, active: Boolean = false,
-            modifier: Modifier = Modifier, onClick: () -> Unit) {
+            modifier: Modifier = Modifier, compact: Boolean = false,
+            onClick: () -> Unit) {
     Box(
         modifier.clip(RoundedCornerShape(99.dp))
             .background(if (active) Color.White else Highlight.copy(alpha = 0.94f))
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = if (compact) 12.dp else 18.dp,
+                vertical = if (compact) 6.dp else 10.dp),
         contentAlignment = Alignment.Center) {
         Text(text, color = if (active) Color.Black else Color.White,
-            fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            fontSize = if (compact) 13.sp else 14.sp,
+            lineHeight = if (compact) 16.sp else 17.sp,
+            fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Bold,
+            maxLines = 1)
     }
 }
 
@@ -1561,8 +1566,8 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 32.sp,
-                fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp,
+            Text(title, color = Color.White, fontSize = 32.sp, lineHeight = 36.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = Dim, fontSize = 14.sp)
         }
@@ -1627,8 +1632,8 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(row.title, color = Color.White, fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                Text(row.title, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("chart_title_${row.key}"))
                 Text(subtitle, color = Dim, fontSize = 13.sp, maxLines = 1,
@@ -1663,7 +1668,7 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
                             .padding(horizontal = 8.dp, vertical = 3.dp)) {
                             Text("#${item.rank}", color = Color.Black,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1)
                         }
                         if (resolving == "${row.key}:${item.rank}") {
@@ -1764,8 +1769,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Home", color = Color.White, fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp,
+                    Text("Home", color = Color.White, fontSize = 32.sp, lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
                         modifier = Modifier.testTag("home_title"))
                     Text("Made from what you actually play.",
                         color = Dim, fontSize = 14.sp)
@@ -1784,15 +1789,16 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             pair.forEach { t ->
                                 Row(
-                                    Modifier.weight(1f).height(56.dp)
+                                    Modifier.weight(1f).height(48.dp)
                                         .clip(RoundedCornerShape(12.dp)).background(Card)
                                         .clickable {
                                             actions.playQueue(quick, quick.indexOf(t))
                                         }.padding(end = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Cover(t.art(240), Modifier.size(56.dp), radius = 12)
+                                    Cover(t.art(240), Modifier.size(48.dp), radius = 10)
                                     Spacer(Modifier.width(10.dp))
-                                    Text(cleanTitle(t.title), color = Color.White, fontSize = 14.sp,
+                                    Text(cleanTitle(t.title), color = Color.White, fontSize = 13.sp,
+                                        lineHeight = 16.sp,
                                         fontWeight = FontWeight.SemiBold, maxLines = 2,
                                         overflow = TextOverflow.Ellipsis)
                                 }
@@ -1818,8 +1824,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(shelf.title, color = Color.White, fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                        Text(shelf.title, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         shelf.subtitle?.let {
                             Text(it, color = Dim, fontSize = 13.sp, maxLines = 2,
@@ -2163,7 +2169,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                             .testTag("discover_trending_badge")) {
                             Text("Trending now #$rank", color = Color.Black,
-                                fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1)
                         }
                     }
@@ -2172,15 +2178,16 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         Cover(t.art(240), Modifier.size(36.dp), radius = 99,
                             desc = t.artist)
                         Spacer(Modifier.width(10.dp))
-                        Text(t.artist, color = Color.White, fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1,
+                        Text(t.artist, color = Color.White, fontSize = 16.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                                 .clickable { actions.openArtist(t.artist) })
                         Spacer(Modifier.width(12.dp))
                         val isFollowing = t.artist in followingArtists
                         PillBtn(if (isFollowing) "Following" else "Follow",
-                            active = !isFollowing) {
+                            active = !isFollowing, compact = true) {
                             followingArtists = if (isFollowing)
                                 followingArtists - t.artist else followingArtists + t.artist
                             scope.launch {
@@ -2199,9 +2206,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text(t.title, color = Color.White, fontSize = 40.sp,
-                        lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.8).sp, maxLines = 2,
+                    Text(t.title, color = Color.White, fontSize = 28.sp,
+                        lineHeight = 32.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 20.dp)
                             .testTag("discover_song_title"))
@@ -2377,7 +2384,7 @@ fun SearchScreen(actions: Actions) {
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                 listOf(Color.Transparent,
                                     Color.Black.copy(alpha = 0.65f)))))
-                            Text(name.replaceFirstChar { it.uppercase() }, color = Color.White, fontWeight = FontWeight.ExtraBold,
+                            Text(name.replaceFirstChar { it.uppercase() }, color = Color.White, fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp, maxLines = 1,
                                 modifier = Modifier.align(Alignment.BottomStart)
                                     .padding(14.dp))
@@ -2456,8 +2463,8 @@ fun SearchScreen(actions: Actions) {
 
 @Composable
 fun SectionHeader(text: String) {
-    Text(text, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp,
+    Text(text, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp,
+        fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
 }
 
@@ -4096,9 +4103,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, color = Color.White, fontSize = 26.sp,
-                                lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.5).sp, maxLines = 2,
+                            Text(track.title, color = Color.White, fontSize = 24.sp,
+                                lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp, maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("np_title"))
                             Text(track.artist + " ›", color = Dim, fontSize = 16.sp,

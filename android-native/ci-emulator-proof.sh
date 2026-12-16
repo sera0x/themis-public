@@ -66,6 +66,9 @@ if [ -z "$BOOTED" ]; then
   exit 0
 fi
 
+adb shell wm size 1080x2400
+adb shell wm density 420
+log "display=$(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r') width_dp=411"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
