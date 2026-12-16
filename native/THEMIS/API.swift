@@ -523,6 +523,7 @@ final class API: @unchecked Sendable {
     }
     func sendChat(_ text: String) async throws {
         let _: EmptyReply = try await post("chat/messages", body: ["text": text])
+        await SocialGate.shared.noteInteraction()
     }
     func privacy() async throws -> PrivacyState { try await get("social/privacy") }
     func setPrivacy(_ body: [String: Any]) async throws {
@@ -538,6 +539,8 @@ final class API: @unchecked Sendable {
     func follow(_ handle: String, unfollow: Bool = false) async throws -> String {
         struct Reply: Decodable { let state: String }
         let r: Reply = try await post("social/follow", body: ["handle": handle, "unfollow": unfollow])
+        // Follow/request reveals the inbox; unfollow never un-reveals.
+        if !unfollow { await SocialGate.shared.noteInteraction() }
         return r.state
     }
     func friendNotes() async throws -> [FriendNote] {
@@ -565,6 +568,7 @@ final class API: @unchecked Sendable {
     func cosign(_ track: Track, reason: String = "on repeat") async throws {
         struct R: Decodable { let ok: Bool }
         let _: R = try await post("social/cosign", body: ["track": trackBody(track), "reason": reason])
+        await SocialGate.shared.noteInteraction()
     }
     func cosigns() async throws -> [CoSignItem] {
         struct R: Decodable { let items: [CoSignItem] }
@@ -577,6 +581,7 @@ final class API: @unchecked Sendable {
     func sendRec(to: String, track: Track, note: String) async throws {
         struct R: Decodable { let ok: Bool }
         let _: R = try await post("social/recs", body: ["to": to, "track": trackBody(track), "note": note])
+        await SocialGate.shared.noteInteraction()
     }
     func recs() async throws -> (inbox: [RecItem], sent: [RecItem]) {
         struct R: Decodable { let inbox: [RecItem]; let sent: [RecItem] }

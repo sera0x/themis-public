@@ -3,6 +3,7 @@ import SwiftUI
 struct MainTabs: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
+    @State private var gate = SocialGate.shared
     @State private var showNowPlaying = false
     @Namespace private var playerNamespace
     @State private var showDownloads = false
@@ -32,6 +33,12 @@ struct MainTabs: View {
                     .tabItem { Label { Text("Library") } icon: { WebIcon(name: .library_outline, size: 20) } }
                     .tag(Navigation.Tab.library)
                     .toolbar(.hidden, for: .tabBar)
+                if gate.revealed {
+                    NavigationStack { ChatView() }
+                        .tabItem { Label { Text("Inbox") } icon: { WebIcon(name: .chatbubble_outline, size: 20) } }
+                        .tag(Navigation.Tab.inbox)
+                        .toolbar(.hidden, for: .tabBar)
+                }
                 ProfileView()
                     .tabItem { Label { Text("You") } icon: { WebIcon(name: .person_outline, size: 20) } }
                     .tag(Navigation.Tab.you)
@@ -226,11 +233,18 @@ struct MainTabs: View {
             }
             .preferredColorScheme(.dark)
         }
-        .task { await library.refresh() }
+        .task { await library.refresh(); await gate.refresh() }
+        .onChange(of: nav.tab) { _, _ in
+            Task { await gate.refresh() }
+        }
+        .onChange(of: gate.revealed) { _, revealed in
+            if !revealed, nav.tab == .inbox { nav.tab = .you }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Back from Instagram, a call or the lock screen: if the session
             // was taken away, this is the moment it is free again.
             if phase == .active {
+                Task { await gate.refresh() }
                 player.resumeIfInterrupted()
                 // Widget tap woke the app: act on its command at once
                 // instead of waiting up to 0.5s for the poll timer.
@@ -367,6 +381,7 @@ struct MiniPlayer: View {
 /// outline icons (iOS 26's system tab bar draws a pill; the web has none).
 struct CustomTabBar: View {
     @State private var nav = Navigation.shared
+    @State private var gate = SocialGate.shared
     @Namespace private var lens
 
     /// Water-drop state: the tab the lens just left, which way it is
@@ -394,6 +409,11 @@ struct CustomTabBar: View {
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
             tab(.search, "Search", filled: .search_outline, outline: .search_outline)
             tab(.library, "Library", filled: .library, outline: .library_outline)
+            // Inbox joins the pill only once social is revealed (followed
+            // or interacted with another user); hidden before that.
+            if gate.revealed {
+                tab(.inbox, "Inbox", filled: .chatbubble_outline, outline: .chatbubble_outline)
+            }
             tab(.you, "You", filled: .person, outline: .person_outline)
         }
     }
@@ -435,7 +455,8 @@ struct CustomTabBar: View {
         case .discover: return 1
         case .search: return 2
         case .library: return 3
-        case .you: return 4
+        case .inbox: return 4
+        case .you: return 5
         }
     }
 

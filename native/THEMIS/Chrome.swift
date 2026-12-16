@@ -8,7 +8,7 @@ import UIKit
 final class Navigation {
     static let shared = Navigation()
 
-    enum Tab: Hashable { case home, discover, search, library, you }
+    enum Tab: Hashable { case home, discover, search, library, inbox, you }
 
     var tab: Tab = .home
     var query = ""

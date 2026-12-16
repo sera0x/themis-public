@@ -9,8 +9,8 @@ struct ChatMessage: Codable, Identifiable {
 
 /// Inbox. Top is the Instagram-style notes tray: your bubble first
 /// (tap to set your song/line), then mutuals' bubbles over their
-/// avatars. Notes live here, not on the profile -- the profile bubble
-/// is Now Playing only.
+/// avatars. The same tray shows on the profile once social is
+/// revealed; the profile's own bubble stays Now Playing only.
 struct ChatView: View {
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
@@ -74,7 +74,10 @@ struct ChatView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
             }.padding(12)
         }
-        .navigationTitle("Messages")
+        // The floating tab pill (and mini player) overlay the bottom:
+        // keep the message field clear of both.
+        .padding(.bottom, player.hasTrack ? 140 : 80)
+        .navigationTitle("Inbox")
         .task { await load() }
         .sheet(isPresented: $showComposer) { composer }
     }
@@ -88,8 +91,8 @@ struct ChatView: View {
                     showComposer = true
                 } label: {
                     AvatarBubble(
-                        bubble: bubbleText(myNote) ?? "Share a song…",
-                        bubbleSub: bubbleSub(myNote),
+                        bubble: myNote?.bubbleText ?? "Share a song…",
+                        bubbleSub: myNote?.bubbleSub ?? "",
                         name: "Your note",
                         picture: myPicture,
                         dimBubble: myNote == nil)
@@ -98,8 +101,8 @@ struct ChatView: View {
                 ForEach(others) { n in
                     NavigationLink { OtherProfileView(handle: n.handle) } label: {
                         AvatarBubble(
-                            bubble: bubbleText(n) ?? n.displayName,
-                            bubbleSub: bubbleSub(n),
+                            bubble: n.bubbleText ?? n.displayName,
+                            bubbleSub: n.bubbleSub,
                             name: n.displayName,
                             picture: n.picture)
                     }
@@ -110,18 +113,6 @@ struct ChatView: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
         }
-    }
-
-    /// Bubble carries the line if there is one, else the song.
-    private func bubbleText(_ n: FriendNote?) -> String? {
-        guard let n else { return nil }
-        if !n.text.isEmpty { return n.text }
-        if !n.title.isEmpty { return "♪ \(n.title)" }
-        return nil
-    }
-    private func bubbleSub(_ n: FriendNote?) -> String {
-        guard let n, !n.text.isEmpty, !n.title.isEmpty else { return "" }
-        return "♪ \(n.title)"
     }
 
     private var composer: some View {

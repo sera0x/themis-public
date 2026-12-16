@@ -340,6 +340,9 @@ struct SocialProfile: Codable, Identifiable {
     let artists: [String]
     /// Live bubble: what they are playing right now, nil when stopped.
     let nowPlaying: NowPlayingInfo?
+    /// /social/me only: inbox + profile notes revealed (followed or
+    /// interacted with another user). Nil on other profiles / old servers.
+    let socialRevealed: Bool?
     enum CodingKeys: String, CodingKey {
         case handle, picture, followers, following, artists
         case nowPlaying = "now_playing"
@@ -349,6 +352,7 @@ struct SocialProfile: Codable, Identifiable {
         case isFollowing = "is_following"
         case followsYou = "follows_you"
         case privateAccount = "private_account"
+        case socialRevealed = "social_revealed"
     }
 }
 

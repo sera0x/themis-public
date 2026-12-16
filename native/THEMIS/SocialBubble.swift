@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Instagram-style bubble floating over an avatar, with the two little
-/// tail dots. On a profile this is Now Playing only -- never a note.
-/// In the inbox tray the same bubble carries a friend's song/line.
+/// tail dots. The profile's own bubble is Now Playing only -- never a
+/// note; the notes tray (inbox, and profile once social is revealed)
+/// carries a friend's song/line in the same bubble.
 struct AvatarBubble: View {
     let bubble: String
     var bubbleSub: String = ""
@@ -88,5 +89,18 @@ struct NowPlayingBubble: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .stroke(Theme.hairline, lineWidth: 1))
         .accessibilityLabel("Now playing \(title) by \(artist)")
+    }
+}
+
+extension FriendNote {
+    /// Bubble carries the line if there is one, else the song.
+    var bubbleText: String? {
+        if !text.isEmpty { return text }
+        if !title.isEmpty { return "♪ \(title)" }
+        return nil
+    }
+    var bubbleSub: String {
+        guard !text.isEmpty, !title.isEmpty else { return "" }
+        return "♪ \(title)"
     }
 }

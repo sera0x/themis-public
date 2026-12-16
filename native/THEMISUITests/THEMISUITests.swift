@@ -53,13 +53,32 @@ final class THEMISUITests: XCTestCase {
         guard waitFor(app.buttons["Search"], timeout: 30) else {
             shot("01d-stuck-after-login"); XCTFail("never reached Home"); return
         }
-        // PROFILE
+        // SOCIAL GATE, BEFORE: force-hidden relaunch. No Inbox tab in
+        // the pill, no notes tray on the profile, no Messages icon.
+        // (Session persists across relaunch; shots before asserts.)
+        app.terminate()
+        app.launchArguments = ["-THEMIS_FORCE_SOCIAL_HIDDEN"]
+        app.launch(); dismissAlerts()
+        _ = app.buttons["Search"].waitForExistence(timeout: 30)
+        tapTab("You"); sleep(3); shot("11a-profile-social-hidden")
+        XCTAssertFalse(app.buttons["Inbox"].exists,"Inbox tab must be hidden before follow/interact")
+        XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile notes tray must be hidden before reveal")
+        XCTAssertFalse(app.buttons["Messages"].exists,"Profile Messages icon is gone (moved to pill)")
+        // SOCIAL GATE, AFTER: normal launch. The test account already
+        // follows someone, so the real server flag reveals: notes tray
+        // on the profile (yours first) + Inbox tab in the pill.
+        app.terminate()
+        app.launchArguments = []
+        app.launch(); dismissAlerts()
+        _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11-profile")
         XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
         XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
-        XCTAssertFalse(app.staticTexts["Friends notes"].exists,"Profile must not show notes; bubble is Now Playing only")
-        // INBOX: notes tray, yours first
-        if app.buttons["Messages"].exists { app.buttons["Messages"].tap(); sleep(3); shot("11b-inbox-notes"); XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first"); goBack() }
+        XCTAssertTrue(waitText("Your note",15),"Profile notes tray must show yours first once revealed")
+        XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
+        // INBOX tab: notes tray, yours first
+        tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
+        XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
         // HOME
         tapTab("Home"); let homeOK=waitText("Today's picks",45); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
         app.swipeUp(); sleep(2); shot("02c-home-scroll"); app.swipeDown(); sleep(1)
