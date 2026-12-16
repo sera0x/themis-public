@@ -420,7 +420,7 @@ struct MiniPlayer: View {
     /// moving the duration by accident). The full player's scrubber
     /// still seeks; this bar does nothing on tap.
     private var miniProgress: Double {
-        let total = max(player.duration, 1)
+        let total = max(player.displayDuration, 1)
         return min(1, max(0, player.position / total))
     }
 

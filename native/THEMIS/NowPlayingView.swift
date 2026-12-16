@@ -562,7 +562,7 @@ struct NowPlayingView: View {
     }
 
     private var scrubber: some View {
-        let total = max(player.duration, 1)
+        let total = max(player.displayDuration, 1)
         let value = scrubbing ?? player.position
         return VStack(spacing: 3) {
             GeometryReader { geo in

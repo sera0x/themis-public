@@ -282,7 +282,7 @@ final class Player {
     /// Durations the player measured from the real audio file, keyed by
     /// video id. Once a duration is learned it sticks: a replay never shows
     /// the catalogue's wrong value (0:01, or 5m for a 2m song) again.
-    private static let learnedDurationsKey = "themis.learnedDurations.v2"
+    private static let learnedDurationsKey = "themis.learnedDurations.v3"
     func learnedDuration(for videoId: String) -> Double? {
         (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double])?[videoId]
     }
@@ -331,9 +331,9 @@ final class Player {
             // corrected length: a server value shorter than what already
             // played is wrong for this audio, and clamping to it would
             // end the song early.
-            guard self.position <= seconds else { return }
             self.catalogueDuration = seconds
             self.duration = seconds
+            if self.position > seconds { self.position = seconds }
         }
     }
     var muted: Bool {
@@ -588,9 +588,15 @@ final class Player {
         player.rate > 0 && player.timeControlStatus == .playing
             && player.currentItem?.status == .readyToPlay
     }
+    /// Total shown everywhere (player, mini, lockscreen): never past
+    /// the catalogue length, even before the tick caps `duration`
+    /// (paused/restored tracks showed the inflated cached total).
+    var displayDuration: Double {
+        catalogueDuration > 5 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : duration
+    }
     var progress: Double {
-        guard duration > 1 else { return 0 }
-        return min(1, max(0, position / duration))
+        guard displayDuration > 1 else { return 0 }
+        return min(1, max(0, position / displayDuration))
     }
 
     private init() {
@@ -609,6 +615,14 @@ final class Player {
         // so a 3:21 copy re-won for the 16:44 Nugget). The server gate
         // stops it winning again; clearing once drops any wrong entry
         // already remembered.
+        // (build 86) Purge cached durations once: learned/saved lengths
+        // from wrong uploads inflated totals (Safe In Your Skin showed
+        // 5:10). Catalogue is the authority; caches re-learn clean.
+        if !UserDefaults.standard.bool(forKey: "themis.durationsPurgedV3") {
+            UserDefaults.standard.removeObject(forKey: "themis.learnedDurations.v2")
+            UserDefaults.standard.removeObject(forKey: "themis.learnedDurations.v3")
+            UserDefaults.standard.set(true, forKey: "themis.durationsPurgedV3")
+        }
         if !UserDefaults.standard.bool(forKey: "themis.winningUploadsClearedV2") {
             UserDefaults.standard.removeObject(forKey: "themis.winningUploads")
             UserDefaults.standard.set(true, forKey: "themis.winningUploadsClearedV2")
@@ -2527,7 +2541,9 @@ final class Player {
               let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
               let saved = try? JSONDecoder().decode([Track].self, from: data),
               !saved.isEmpty else { return }
-        queue = saved
+        // Cached queue rows can carry inflated durations; strip them
+        // and let the server catalogue refill the current track.
+        queue = saved.map { $0.replacingDuration(nil) }
         // Picks queued in the last session are picks still: restore
         // them (intersected with the restored queue) so the first
         // reseed after relaunch keeps them instead of wiping them.
@@ -2549,6 +2565,7 @@ final class Player {
             if duration > 1 {
                 catalogueDuration = duration
             }
+            refreshDurationFromServer(for: track)
         }
         position = savedPosition
         // Do not seek here: duration is still 0 (the item has not
@@ -3529,7 +3546,7 @@ final class Player {
         if let album = track.album, !album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
-        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if displayDuration > 0 { info[MPMediaItemPropertyPlaybackDuration] = displayDuration }
         // (1.17ds) The retry republish must use the LIVE player time,
         // not the cached position var (which the tick updates ~every
         // 2 s): a pause or scrub while a transcode finished would
