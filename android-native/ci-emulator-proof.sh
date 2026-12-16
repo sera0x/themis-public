@@ -132,6 +132,14 @@ timeout 240 adb shell am instrument -w -r \
 log "instrument2_exit=$?"
 grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument2.log" | tee -a "$SUMMARY"
 
+log "running widget proof (render medium+small, next/toggle/prev broadcasts)"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.WidgetProofTest#widgetRenderAndControls' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-widget.log" 2>&1
+log "instrument_widget_exit=$?"
+grep -E "PROOF_WIDGET|FAILURES|INSTRUMENTATION" "$OUT/instrument-widget.log" | tee -a "$SUMMARY"
+
 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
 log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
@@ -178,6 +186,7 @@ sleep 5
 kill $EMU_PID 2>/dev/null
 
 if grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
+   grep -q "PROOF_WIDGET_DONE" "$OUT/instrument-widget.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log"; then
   log "PROOF_RESULT=PASS"
 else
