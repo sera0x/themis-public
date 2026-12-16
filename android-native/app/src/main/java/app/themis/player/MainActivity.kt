@@ -1678,6 +1678,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var error by remember { mutableStateOf("") }
     var friendsMode by remember { mutableStateOf(false) }
     var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var likedFriends by remember { mutableStateOf<Map<String, List<SongBubble>>>(emptyMap()) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -1722,6 +1723,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         if (key != lastPlayed) {
             lastPlayed = key
             actions.playDiscover(pages, pagerState.currentPage)
+        }
+        val vid = t.videoId
+        if (vid != null && vid !in likedFriends) {
+            val bubbles = runCatching { Api.songBubbles(vid) }.getOrDefault(emptyList())
+            likedFriends = likedFriends + (vid to bubbles
+                .filter { it.kind == "like" }.distinctBy { it.handle })
         }
     }
 
@@ -1817,16 +1824,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SolidCircleButton(
-                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            "Like", active = liked, size = 56, iconSize = 26) {
-                            actions.toggleLike(t)
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text("Like", color = Color.White, fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
                             size = 56, iconSize = 24) {
                             shareText(ctx, "${t.title} — ${t.artist}\n$BASE")
@@ -1869,7 +1866,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 }
                 // Bottom block above the floating dock
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(horizontal = 20.dp).padding(bottom = 104.dp)) {
+                    .padding(horizontal = 20.dp).padding(bottom = 88.dp)) {
                     // Friend bubbles on this song
                     matching.take(2).forEach { n ->
                         Row(Modifier.padding(bottom = 10.dp),
@@ -1896,7 +1893,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     }
                     Row(Modifier.padding(end = 76.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Cover(t.art(240), Modifier.size(36.dp), radius = 99,
+                        Cover(t.art(240), Modifier.size(40.dp), radius = 99,
                             desc = t.artist)
                         Spacer(Modifier.width(10.dp))
                         Text(t.artist, color = Color.White, fontSize = 16.sp,
@@ -1938,13 +1935,70 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 84.dp))
-                    if (matching.isNotEmpty()) {
-                        Text("${matching.first().displayName}" +
-                            if (matching.size > 1) " + ${matching.size - 1} friends liked this"
-                            else " liked this",
-                            color = Dim, fontSize = 13.sp, maxLines = 1)
+                    Spacer(Modifier.height(14.dp))
+                    // Like + Play under title/artist. Play = track normally
+                    // from the start; swiping still lands on the hook.
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(Color.White)
+                                .clickable { actions.playQueue(pages, page) }
+                                .padding(horizontal = 22.dp, vertical = 11.dp)
+                                .testTag("discover_play"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.PlayArrow, "Play", tint = Color.Black,
+                                modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Play", color = Color.Black, fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Row(
+                            Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(Highlight.copy(alpha = 0.92f))
+                                .clickable { actions.toggleLike(t) }
+                                .padding(horizontal = 20.dp, vertical = 11.dp)
+                                .testTag("discover_like"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (liked) Icons.Filled.Favorite
+                                else Icons.Filled.FavoriteBorder,
+                                "Like", tint = Color.White,
+                                modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text("Like", color = Color.White, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Spacer(Modifier.height(16.dp))
+                    val friendsLiked = t.videoId?.let { likedFriends[it] }.orEmpty()
+                    if (friendsLiked.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("discover_friends_liked")) {
+                            Box {
+                                friendsLiked.take(3).forEachIndexed { i, f ->
+                                    if (f.picture != null) {
+                                        Cover(f.picture,
+                                            Modifier.offset(x = (i * 18).dp).size(26.dp),
+                                            radius = 99, desc = f.displayName)
+                                    } else {
+                                        Box(Modifier.offset(x = (i * 18).dp).size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Highlight.copy(alpha = 0.94f)),
+                                            Alignment.Center) {
+                                            Text(f.displayName.take(1).uppercase(),
+                                                color = Color.White, fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width((18 * minOf(friendsLiked.size, 3) + 2).dp))
+                            Text("Your friends also liked this",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth()) {
                         Text(fmtTime(pos), color = Color.White, fontSize = 12.sp,
                             fontWeight = FontWeight.Bold)
@@ -1959,10 +2013,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f)
                             .height(3.dp).background(Color.White))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text("SWIPE UP FOR NEXT ↑", color = Dim, fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp,
-                        modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
         }
