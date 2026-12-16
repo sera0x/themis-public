@@ -315,6 +315,16 @@ struct PrivacyState: Codable {
     let blocked: [String]
 }
 
+struct NowPlayingInfo: Codable {
+    let title: String
+    let artist: String
+    let videoId: String
+    enum CodingKeys: String, CodingKey {
+        case title, artist
+        case videoId = "video_id"
+    }
+}
+
 struct SocialProfile: Codable, Identifiable {
     var id: String { handle }
     let handle: String
@@ -328,8 +338,11 @@ struct SocialProfile: Codable, Identifiable {
     let followsYou: Bool
     let privateAccount: Bool
     let artists: [String]
+    /// Live bubble: what they are playing right now, nil when stopped.
+    let nowPlaying: NowPlayingInfo?
     enum CodingKeys: String, CodingKey {
         case handle, picture, followers, following, artists
+        case nowPlaying = "now_playing"
         case displayName = "display_name"
         case followersCount = "followers_count"
         case followingCount = "following_count"
@@ -348,10 +361,12 @@ struct FriendNote: Codable, Identifiable {
     let title: String
     let artist: String
     let videoId: String
+    let isSelf: Bool?
     enum CodingKeys: String, CodingKey {
         case handle, picture, text, title, artist
         case displayName = "display_name"
         case videoId = "video_id"
+        case isSelf = "is_self"
     }
 }
 

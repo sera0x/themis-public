@@ -548,6 +548,9 @@ final class API: @unchecked Sendable {
         let _: EmptyReply = try await post("social/notes", body: ["text": text, "title": track?.title ?? "", "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""])
     }
 
+    func clearNote() async throws {
+        let _: EmptyReply = try await post("social/notes", body: ["clear": true])
+    }
     func friendActivity() async throws -> [FriendActivity] {
         struct Response: Decodable { let items: [FriendActivity] }
         let response: Response = try await get("friends/activity")

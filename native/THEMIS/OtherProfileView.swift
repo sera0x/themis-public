@@ -10,10 +10,20 @@ struct OtherProfileView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if let p = profile {
+                    if let np = p.nowPlaying {
+                        NowPlayingBubble(title: np.title, artist: np.artist)
+                            .transition(.opacity)
+                    }
                     HStack(spacing: 14) {
-                        Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
-                            .overlay(Text(String(p.displayName.prefix(1)).uppercased())
-                                .font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text))
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
+                            if !p.picture.isEmpty, let url = API.mediaURL(p.picture) {
+                                Artwork(url: url).frame(width: 64, height: 64).clipShape(Circle())
+                            } else {
+                                Text(String(p.displayName.prefix(1)).uppercased())
+                                    .font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text)
+                            }
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.displayName).font(.system(size: 27, weight: .semibold)).foregroundStyle(Theme.text)
                             Text("@\(p.handle)").foregroundStyle(Theme.dim)
@@ -71,6 +81,15 @@ struct OtherProfileView: View {
         .task {
             profile = try? await API.shared.socialUser(handle)
             activity = (try? await API.shared.friendActivity()) ?? []
+            // Keep the bubble live: song changes and stops show up
+            // without leaving the profile.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(12))
+                if Task.isCancelled { break }
+                if let fresh = try? await API.shared.socialUser(handle) {
+                    profile = fresh
+                }
+            }
         }
     }
 }

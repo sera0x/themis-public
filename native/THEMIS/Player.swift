@@ -3349,6 +3349,8 @@ final class Player {
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             NowPlayingStore.clear()
+            // Stopped: clear the profile bubble on the server too.
+            reportNowPlayingClearToServer()
             if lastWidgetTrackId != nil {
                 lastWidgetTrackId = nil
                 WidgetCenter.shared.reloadAllTimelines()
@@ -3464,6 +3466,9 @@ final class Player {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let token = API.sessionToken() {
+                req.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+            }
             req.timeoutInterval = 8
             var artB64: String?
             // Only on a track change. The else-if branch is deleted,
@@ -3478,6 +3483,7 @@ final class Player {
             let body: [String: Any] = [
                 "device_id": deviceId,
                 "title": track.title,
+                "video_id": track.videoId ?? "",
                 "artist": track.artist,
                 "album": track.album as Any,
                 "is_playing": isPlaying,
@@ -3487,6 +3493,26 @@ final class Player {
                 "artwork_b64": artB64 as Any,
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    /// Tell the server playback stopped so the profile bubble clears
+    /// immediately instead of waiting out its TTL.
+    private func reportNowPlayingClearToServer() {
+        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
+        Task.detached(priority: .background) {
+            guard let url = URL(string: "\(API.base.absoluteString)/nowplaying") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let token = API.sessionToken() {
+                req.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+            }
+            req.timeoutInterval = 8
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "device_id": deviceId, "title": "", "artist": "",
+                "is_playing": false, "position": 0, "duration": 0])
             _ = try? await URLSession.shared.data(for: req)
         }
     }

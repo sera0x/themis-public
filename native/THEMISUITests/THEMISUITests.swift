@@ -75,6 +75,9 @@ final class THEMISUITests: XCTestCase {
         tapTab("You"); sleep(3); shot("11-profile")
         XCTAssertTrue(waitText("Followers",20),"Profile followers must load")
         XCTAssertTrue(app.staticTexts["Following"].exists,"Profile following must load")
+        XCTAssertFalse(app.staticTexts["Friends notes"].exists,"Profile must not show notes; bubble is Now Playing only")
+        // INBOX: notes tray, yours first
+        if app.buttons["Messages"].exists { app.buttons["Messages"].tap(); sleep(3); shot("11b-inbox-notes"); XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first"); goBack() }
         // SETTINGS from profile gear if present
         if app.buttons["Settings"].exists { app.buttons["Settings"].tap(); sleep(3); shot("12-settings"); XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load"); goBack() }
         // HOME again proves tabs still work after player
