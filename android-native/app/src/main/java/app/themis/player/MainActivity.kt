@@ -2311,7 +2311,6 @@ fun PlaylistRow(p: PlaylistSummary, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(p.cover, Modifier.size(54.dp), radius = 12)
-            contentScale = ContentScale.Crop)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
