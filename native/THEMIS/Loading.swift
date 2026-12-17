@@ -4,28 +4,28 @@ import SwiftUI
 /// content and sweeps a highlight across it. That is what this reproduces, so
 /// waiting looks like the app loading rather than a different app.
 struct Shimmer: ViewModifier {
-    @State private var phase: CGFloat = -0.4
-
     func body(content: Content) -> some View {
         content
             .overlay {
-                GeometryReader { geo in
-                    LinearGradient(
-                        colors: [.clear, Color.white.opacity(0.075), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: max(120, geo.size.width * 0.55))
-                    .offset(x: phase * geo.size.width * 1.9)
+                // TimelineView, not repeatForever: a forever animation
+                // outlives removal in tab/navigation stacks and leaves
+                // stray fragments floating over the next screen
+                // (Excel, Inbox, build 95). Timeline stops with the view.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let phase = CGFloat(t.truncatingRemainder(dividingBy: 1.25) / 1.25) * 1.5 - 0.4
+                    GeometryReader { geo in
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.075), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: max(120, geo.size.width * 0.55))
+                        .offset(x: phase * geo.size.width * 1.9)
+                    }
                 }
                 .allowsHitTesting(false)
                 .clipped()
-            }
-            .onAppear {
-                phase = -0.4
-                withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
-                    phase = 1.1
-                }
             }
     }
 }
@@ -135,31 +135,32 @@ struct EqBars: View {
     var height: CGFloat = 11
     var animated: Bool = true
 
-    @State private var tall = false
-
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2.5) {
-            ForEach(0..<3, id: \.self) { i in
-                Capsule()
-                    .fill(color)
-                    .frame(width: 2.5,
-                           height: animated
-                               ? (tall ? height : height * (0.3 + 0.14 * CGFloat(i)))
-                               : height * 0.45)
-                    .animation(
-                        animated
-                            ? .easeInOut(duration: 0.34 + Double(i) * 0.11)
-                                .repeatForever(autoreverses: true)
-                            : nil,
-                        value: tall
-                    )
+        Group {
+            if animated {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    bars(at: context.date.timeIntervalSinceReferenceDate)
+                }
+            } else {
+                bars(at: 0)
             }
         }
-        .frame(height: height)
-        .onAppear {
-            guard animated else { return }
-            tall = true
+        .frame(width: 12.5, height: height)
+        .clipped()
+    }
+
+    private func bars(at t: TimeInterval) -> some View {
+        HStack(alignment: .bottom, spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { i in
+                let wave = animated
+                    ? 0.55 + 0.45 * sin(t * (5.5 + Double(i) * 1.7) + Double(i) * 1.3)
+                    : 0.45
+                Capsule()
+                    .fill(color)
+                    .frame(width: 2.5, height: max(2, height * CGFloat(wave)))
+            }
         }
+        .frame(height: height, alignment: .bottom)
     }
 }
 
@@ -173,14 +174,20 @@ struct OfflineBadge: View {
 }
 
 struct WavyLoader: View {
-    @State private var phase = false
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<5, id: \.self) { i in
-                Capsule().fill(Color.white)
-                    .frame(width: 3, height: phase ? 18 : 6)
-                    .animation(.easeInOut(duration: 0.45).repeatForever().delay(Double(i)*0.09), value: phase)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(0..<5, id: \.self) { i in
+                    let wave = 0.5 + 0.5 * sin(t * 7.0 - Double(i) * 0.9)
+                    Capsule().fill(Color.white)
+                        .frame(width: 3, height: 6 + 12 * CGFloat(wave))
+                }
             }
-        }.onAppear { phase = true }
+        }
+        // Fixed box + clip: bars can never paint outside the loader,
+        // and TimelineView stops the moment the loader leaves screen.
+        .frame(width: 27, height: 18)
+        .clipped()
     }
 }
