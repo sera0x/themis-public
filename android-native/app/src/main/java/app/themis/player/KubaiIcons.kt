@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathSegment
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
@@ -28,7 +28,7 @@ private fun kubai(
     name: String,
     strokeWidth: Float,
     filled: Boolean,
-    vararg paths: Pair<Boolean, List<PathSegment>>,
+    vararg paths: Pair<Boolean, PathBuilder.() -> Unit>,
 ): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
@@ -38,8 +38,8 @@ private fun kubai(
         viewportHeight = 24f,
     )
     for ((solid, segments) in paths) {
-        builder.addPath(
-            pathData = segments,
+        builder.path(
+            pathBuilder = segments,
             fill = if (solid || filled) SolidColor(Color.Black) else null,
             stroke = if (solid && !filled) null else SolidColor(Color.Black),
             strokeLineWidth = strokeWidth,
@@ -53,7 +53,7 @@ private fun kubai(
 object KubaiIcons {
     val Play: ImageVector by lazy {
         kubai("kubai-play", 2f, false,
-            false to path {
+            false to {
                 moveTo(6f, 10.453f)
                 curveTo(6f, 7.129f, 6f, 5.407f, 7.28f, 4.692f)
                 curveTo(8.561f, 3.976f, 10.027f, 4.878f, 12.858f, 6.621f)
@@ -69,7 +69,7 @@ object KubaiIcons {
     }
     val Pause: ImageVector by lazy {
         kubai("kubai-pause", 2f, false,
-            false to path {
+            false to {
                 moveTo(5f, 6f)
                 curveTo(5f, 5.585f, 5f, 4.879f, 5.439f, 4.439f)
                 curveTo(5.879f, 4f, 6.585f, 4f, 7f, 4f)
@@ -84,7 +84,7 @@ object KubaiIcons {
                 curveTo(5f, 19.121f, 5f, 18.415f, 5f, 18f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15f, 6f)
                 curveTo(15f, 5.585f, 15f, 4.879f, 15.439f, 4.439f)
                 curveTo(15.879f, 4f, 16.585f, 4f, 17f, 4f)
@@ -103,7 +103,7 @@ object KubaiIcons {
     }
     val SkipBack: ImageVector by lazy {
         kubai("kubai-skip-back", 2f, false,
-            false to path {
+            false to {
                 moveTo(20f, 12.728f)
                 curveTo(20f, 16.052f, 20f, 17.773f, 18.72f, 18.489f)
                 curveTo(17.439f, 19.204f, 15.973f, 18.302f, 13.142f, 16.56f)
@@ -115,7 +115,7 @@ object KubaiIcons {
                 curveTo(20f, 6.227f, 20f, 7.948f, 20f, 11.272f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(4f, 5f)
                 lineTo(4f, 19f)
             },
@@ -123,7 +123,7 @@ object KubaiIcons {
     }
     val SkipForward: ImageVector by lazy {
         kubai("kubai-skip-forward", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 11.272f)
                 curveTo(4f, 7.948f, 4f, 6.227f, 5.28f, 5.511f)
                 curveTo(6.561f, 4.796f, 8.027f, 5.698f, 10.858f, 7.44f)
@@ -135,7 +135,7 @@ object KubaiIcons {
                 curveTo(4f, 17.773f, 4f, 16.052f, 4f, 12.728f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(20f, 5f)
                 lineTo(20f, 19f)
             },
@@ -143,7 +143,7 @@ object KubaiIcons {
     }
     val Shuffle: ImageVector by lazy {
         kubai("kubai-shuffle", 2f, false,
-            false to path {
+            false to {
                 moveTo(3.5f, 7f)
                 lineTo(6.231f, 7f)
                 arcTo(1.6f, 1.6f, 0f, false, true, 7.48f, 7.6f)
@@ -154,7 +154,7 @@ object KubaiIcons {
                 lineTo(19.5f, 17f)
                 lineTo(16.5f, 20f)
             },
-            false to path {
+            false to {
                 moveTo(3.5f, 17f)
                 lineTo(6.231f, 17f)
                 arcTo(1.6f, 1.6f, 0f, false, false, 7.48f, 16.4f)
@@ -169,7 +169,7 @@ object KubaiIcons {
     }
     val Repeat: ImageVector by lazy {
         kubai("kubai-repeat", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 11f)
                 verticalLineTo(10f)
                 arcTo(3f, 3f, 0f, false, true, 7f, 7f)
@@ -178,7 +178,7 @@ object KubaiIcons {
                 lineTo(20f, 7f)
                 lineTo(17f, 10f)
             },
-            false to path {
+            false to {
                 moveTo(20f, 13f)
                 verticalLineTo(14f)
                 arcTo(3f, 3f, 0f, false, true, 17f, 17f)
@@ -191,7 +191,7 @@ object KubaiIcons {
     }
     val RepeatOne: ImageVector by lazy {
         kubai("kubai-repeat-1", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 11f)
                 verticalLineTo(9f)
                 arcTo(3f, 3f, 0f, false, true, 7f, 6f)
@@ -200,7 +200,7 @@ object KubaiIcons {
                 lineTo(20f, 6f)
                 lineTo(17f, 9f)
             },
-            false to path {
+            false to {
                 moveTo(20f, 13f)
                 verticalLineTo(15f)
                 arcTo(3f, 3f, 0f, false, true, 17f, 18f)
@@ -209,7 +209,7 @@ object KubaiIcons {
                 lineTo(4f, 18f)
                 lineTo(7f, 21f)
             },
-            false to path {
+            false to {
                 moveTo(10.75f, 10.75f)
                 lineTo(12f, 9.5f)
                 lineTo(12f, 14.5f)
@@ -218,7 +218,7 @@ object KubaiIcons {
     }
     val Heart: ImageVector by lazy {
         kubai("kubai-heart", 2f, false,
-            false to path {
+            false to {
                 moveTo(12f, 20.5f)
                 lineTo(4.37f, 12.975f)
                 arcTo(4.6f, 4.6f, 0f, true, true, 12f, 8.358f)
@@ -229,7 +229,7 @@ object KubaiIcons {
     }
     val HeartFilled: ImageVector by lazy {
         kubai("kubai-heart", 2f, true,
-            false to path {
+            false to {
                 moveTo(12f, 20.5f)
                 lineTo(4.37f, 12.975f)
                 arcTo(4.6f, 4.6f, 0f, true, true, 12f, 8.358f)
@@ -240,7 +240,7 @@ object KubaiIcons {
     }
     val Share: ImageVector by lazy {
         kubai("kubai-share", 2f, false,
-            false to path {
+            false to {
                 moveTo(7.9f, 12f)
                 horizontalLineTo(7.75f)
                 arcTo(2.75f, 2.75f, 0f, false, false, 5f, 14.75f)
@@ -252,7 +252,7 @@ object KubaiIcons {
                 arcTo(2.75f, 2.75f, 0f, false, false, 16.25f, 12f)
                 horizontalLineTo(16.1f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 4f)
                 lineTo(12f, 15.4f)
                 moveTo(7.9f, 8.1f)
@@ -263,27 +263,27 @@ object KubaiIcons {
     }
     val Share2: ImageVector by lazy {
         kubai("kubai-share-2", 2f, false,
-            false to path {
+            false to {
                 moveTo(7.862f, 10.994f)
                 lineTo(15.338f, 7.256f)
             },
-            false to path {
+            false to {
                 moveTo(7.862f, 13.006f)
                 lineTo(15.338f, 16.744f)
             },
-            false to path {
+            false to {
                 moveTo(3.6f, 12f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 8.1f, 12f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 3.6f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15.1f, 6.25f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 19.6f, 6.25f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 15.1f, 6.25f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15.1f, 17.75f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 19.6f, 17.75f)
                 arcTo(2.25f, 2.25f, 0f, true, true, 15.1f, 17.75f)
@@ -293,19 +293,19 @@ object KubaiIcons {
     }
     val MoreHorizontal: ImageVector by lazy {
         kubai("kubai-more-horizontal", 2f, false,
-            true to path {
+            true to {
                 moveTo(3f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 7f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 3f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(10f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 14f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 10f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(17f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 21f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 17f, 12f)
@@ -315,19 +315,19 @@ object KubaiIcons {
     }
     val MoreVertical: ImageVector by lazy {
         kubai("kubai-more-vertical", 2f, false,
-            true to path {
+            true to {
                 moveTo(10f, 5f)
                 arcTo(2f, 2f, 0f, true, true, 14f, 5f)
                 arcTo(2f, 2f, 0f, true, true, 10f, 5f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(10f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 14f, 12f)
                 arcTo(2f, 2f, 0f, true, true, 10f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(10f, 19f)
                 arcTo(2f, 2f, 0f, true, true, 14f, 19f)
                 arcTo(2f, 2f, 0f, true, true, 10f, 19f)
@@ -337,24 +337,24 @@ object KubaiIcons {
     }
     val Playlist: ImageVector by lazy {
         kubai("kubai-playlist", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 6f)
                 lineTo(13f, 6f)
             },
-            false to path {
+            false to {
                 moveTo(4f, 11f)
                 lineTo(13f, 11f)
             },
-            false to path {
+            false to {
                 moveTo(4f, 16f)
                 lineTo(8f, 16f)
             },
-            false to path {
+            false to {
                 moveTo(17f, 17.5f)
                 lineTo(17f, 4f)
                 lineTo(20f, 6f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 17.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 17f, 17.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 12f, 17.5f)
@@ -364,7 +364,7 @@ object KubaiIcons {
     }
     val Mic: ImageVector by lazy {
         kubai("kubai-mic", 2f, false,
-            false to path {
+            false to {
                 moveTo(9f, 6f)
                 curveTo(9f, 4.343f, 10.343f, 3f, 12f, 3f)
                 lineTo(12f, 3f)
@@ -375,11 +375,11 @@ object KubaiIcons {
                 curveTo(10.343f, 14f, 9f, 12.657f, 9f, 11f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(19f, 10.6f)
                 arcTo(7f, 7f, 0f, false, true, 5f, 10.6f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 17.6f)
                 lineTo(12f, 21f)
                 moveTo(9f, 21f)
@@ -389,7 +389,7 @@ object KubaiIcons {
     }
     val Download: ImageVector by lazy {
         kubai("kubai-download", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 14.25f)
                 verticalLineTo(17.25f)
                 arcTo(2.75f, 2.75f, 0f, false, false, 6.75f, 20f)
@@ -397,11 +397,11 @@ object KubaiIcons {
                 arcTo(2.75f, 2.75f, 0f, false, false, 20f, 17.25f)
                 verticalLineTo(14.25f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 4f)
                 lineTo(12f, 15.6f)
             },
-            false to path {
+            false to {
                 moveTo(7f, 10.6f)
                 lineTo(12f, 15.6f)
                 lineTo(17f, 10.6f)
@@ -410,33 +410,33 @@ object KubaiIcons {
     }
     val List: ImageVector by lazy {
         kubai("kubai-list", 2f, false,
-            true to path {
+            true to {
                 moveTo(3.24f, 5f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 6.76f, 5f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 3.24f, 5f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(3.24f, 12f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 6.76f, 12f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 3.24f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(3.24f, 19f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 6.76f, 19f)
                 arcTo(1.76f, 1.76f, 0f, true, true, 3.24f, 19f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(12f, 5f)
                 lineTo(20f, 5f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 12f)
                 lineTo(20f, 12f)
             },
-            false to path {
+            false to {
                 moveTo(12f, 19f)
                 lineTo(20f, 19f)
             },
@@ -444,11 +444,11 @@ object KubaiIcons {
     }
     val Radio: ImageVector by lazy {
         kubai("kubai-radio", 2f, false,
-            false to path {
+            false to {
                 moveTo(7f, 7f)
                 lineTo(17f, 3f)
             },
-            false to path {
+            false to {
                 moveTo(3f, 11.5f)
                 curveTo(3f, 9.643f, 3f, 8.464f, 3.732f, 7.732f)
                 curveTo(4.464f, 7f, 5.643f, 7f, 7.5f, 7f)
@@ -463,13 +463,13 @@ object KubaiIcons {
                 curveTo(3f, 17.536f, 3f, 16.357f, 3f, 14.5f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(6.5f, 13f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 11.5f, 13f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 6.5f, 13f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15.5f, 11f)
                 lineTo(17.5f, 11f)
                 moveTo(15.5f, 15f)
@@ -479,19 +479,19 @@ object KubaiIcons {
     }
     val UserPlus: ImageVector by lazy {
         kubai("kubai-user-plus", 2f, false,
-            false to path {
+            false to {
                 moveTo(8.125f, 7.5f)
                 arcTo(3.875f, 3.875f, 0f, true, true, 15.875f, 7.5f)
                 arcTo(3.875f, 3.875f, 0f, true, true, 8.125f, 7.5f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(11.701f, 20f)
                 lineTo(6.111f, 20f)
                 curveTo(5.497f, 20f, 5f, 19.503f, 5f, 18.889f)
                 curveTo(5f, 16.741f, 6.741f, 15f, 8.889f, 15f)
             },
-            false to path {
+            false to {
                 moveTo(17f, 14f)
                 lineTo(17f, 20f)
                 moveTo(14f, 17f)
@@ -501,7 +501,7 @@ object KubaiIcons {
     }
     val Bell: ImageVector by lazy {
         kubai("kubai-bell", 2f, false,
-            false to path {
+            false to {
                 moveTo(6f, 10f)
                 curveTo(6f, 6.686f, 8.686f, 4f, 12f, 4f)
                 lineTo(12f, 4f)
@@ -510,11 +510,11 @@ object KubaiIcons {
                 lineTo(6f, 15f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(4f, 15f)
                 lineTo(20f, 15f)
             },
-            true to path {
+            true to {
                 moveTo(10f, 18.6f)
                 curveTo(10f, 18.529f, 10f, 18.293f, 10.146f, 18.146f)
                 curveTo(10.293f, 18f, 10.528f, 18f, 10.6f, 18f)
@@ -531,7 +531,7 @@ object KubaiIcons {
     }
     val ChevronLeft: ImageVector by lazy {
         kubai("kubai-chevron-left", 2f, false,
-            false to path {
+            false to {
                 moveTo(14.5f, 6f)
                 lineTo(8.5f, 12f)
                 lineTo(14.5f, 18f)
@@ -540,7 +540,7 @@ object KubaiIcons {
     }
     val ChevronDown: ImageVector by lazy {
         kubai("kubai-chevron-down", 2f, false,
-            false to path {
+            false to {
                 moveTo(6f, 9.5f)
                 lineTo(12f, 15.5f)
                 lineTo(18f, 9.5f)
@@ -549,19 +549,19 @@ object KubaiIcons {
     }
     val Music: ImageVector by lazy {
         kubai("kubai-music", 2f, false,
-            false to path {
+            false to {
                 moveTo(8f, 17.5f)
                 lineTo(8f, 6f)
                 lineTo(19f, 4f)
                 lineTo(19f, 15.5f)
             },
-            false to path {
+            false to {
                 moveTo(3f, 17.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 8f, 17.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 3f, 17.5f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(14f, 15.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 19f, 15.5f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 14f, 15.5f)
@@ -571,19 +571,19 @@ object KubaiIcons {
     }
     val Disc: ImageVector by lazy {
         kubai("kubai-disc", 2f, false,
-            false to path {
+            false to {
                 moveTo(3f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 21f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 3f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(10.5f, 12f)
                 arcTo(1.5f, 1.5f, 0f, true, true, 13.5f, 12f)
                 arcTo(1.5f, 1.5f, 0f, true, true, 10.5f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(7.067f, 10.204f)
                 arcTo(5.25f, 5.25f, 0f, false, true, 10.204f, 7.067f)
             },
@@ -591,7 +591,7 @@ object KubaiIcons {
     }
     val Home: ImageVector by lazy {
         kubai("kubai-home", 2f, false,
-            false to path {
+            false to {
                 moveTo(9.964f, 5.036f)
                 curveTo(10.804f, 4.196f, 11.337f, 3.663f, 12f, 3.663f)
                 curveTo(12.663f, 3.663f, 13.196f, 4.196f, 14.036f, 5.036f)
@@ -611,7 +611,7 @@ object KubaiIcons {
                 curveTo(3.988f, 11.012f, 4.444f, 10.556f, 5.121f, 9.879f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(10f, 20f)
                 verticalLineTo(17.25f)
                 arcTo(2f, 2f, 0f, false, true, 14f, 17.25f)
@@ -621,7 +621,7 @@ object KubaiIcons {
     }
     val HomeBold: ImageVector by lazy {
         kubai("kubai-home", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(9.964f, 5.286f)
                 curveTo(10.804f, 4.446f, 11.337f, 3.913f, 12f, 3.913f)
                 curveTo(12.663f, 3.913f, 13.196f, 4.446f, 14.036f, 5.286f)
@@ -641,7 +641,7 @@ object KubaiIcons {
                 curveTo(4.238f, 11.012f, 4.694f, 10.556f, 5.371f, 9.879f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(10.25f, 19.75f)
                 verticalLineTo(17f)
                 arcTo(1.75f, 1.75f, 0f, false, true, 13.75f, 17f)
@@ -651,13 +651,13 @@ object KubaiIcons {
     }
     val Compass: ImageVector by lazy {
         kubai("kubai-compass", 2f, false,
-            false to path {
+            false to {
                 moveTo(3f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 21f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 3f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(13.053f, 8.854f)
                 curveTo(14.457f, 8.314f, 15.111f, 8.062f, 15.524f, 8.476f)
                 curveTo(15.938f, 8.889f, 15.686f, 9.543f, 15.146f, 10.947f)
@@ -676,13 +676,13 @@ object KubaiIcons {
     }
     val CompassBold: ImageVector by lazy {
         kubai("kubai-compass", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(3.25f, 12f)
                 arcTo(8.75f, 8.75f, 0f, true, true, 20.75f, 12f)
                 arcTo(8.75f, 8.75f, 0f, true, true, 3.25f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(13.053f, 8.854f)
                 curveTo(14.457f, 8.314f, 15.111f, 8.062f, 15.524f, 8.476f)
                 curveTo(15.938f, 8.889f, 15.686f, 9.543f, 15.146f, 10.947f)
@@ -701,13 +701,13 @@ object KubaiIcons {
     }
     val Search: ImageVector by lazy {
         kubai("kubai-search", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 10f)
                 arcTo(6f, 6f, 0f, true, true, 16f, 10f)
                 arcTo(6f, 6f, 0f, true, true, 4f, 10f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(14.243f, 14.243f)
                 lineTo(20f, 20f)
             },
@@ -715,13 +715,13 @@ object KubaiIcons {
     }
     val SearchBold: ImageVector by lazy {
         kubai("kubai-search", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(4.25f, 10f)
                 arcTo(5.75f, 5.75f, 0f, true, true, 15.75f, 10f)
                 arcTo(5.75f, 5.75f, 0f, true, true, 4.25f, 10f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(14.066f, 14.066f)
                 lineTo(19.75f, 19.75f)
             },
@@ -729,7 +729,7 @@ object KubaiIcons {
     }
     val Library: ImageVector by lazy {
         kubai("kubai-library", 2f, false,
-            false to path {
+            false to {
                 moveTo(4f, 5.8f)
                 curveTo(4f, 5.057f, 4f, 4.586f, 4.293f, 4.293f)
                 curveTo(4.586f, 4f, 5.057f, 4f, 5.8f, 4f)
@@ -742,7 +742,7 @@ object KubaiIcons {
                 curveTo(4f, 19.414f, 4f, 18.943f, 4f, 18.2f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(8f, 8f)
                 lineTo(10.2f, 8f)
                 curveTo(10.943f, 8f, 11.414f, 8f, 11.707f, 8.293f)
@@ -753,7 +753,7 @@ object KubaiIcons {
                 lineTo(8f, 20f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15.624f, 18.073f)
                 curveTo(15.747f, 18.806f, 15.825f, 19.271f, 16.162f, 19.511f)
                 curveTo(16.499f, 19.752f, 16.964f, 19.674f, 17.697f, 19.552f)
@@ -772,7 +772,7 @@ object KubaiIcons {
     }
     val LibraryBold: ImageVector by lazy {
         kubai("kubai-library", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(4.25f, 5.6f)
                 curveTo(4.25f, 5.043f, 4.25f, 4.689f, 4.47f, 4.47f)
                 curveTo(4.689f, 4.25f, 5.043f, 4.25f, 5.6f, 4.25f)
@@ -785,7 +785,7 @@ object KubaiIcons {
                 curveTo(4.25f, 19.311f, 4.25f, 18.957f, 4.25f, 18.4f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(7.75f, 8.25f)
                 lineTo(10.4f, 8.25f)
                 curveTo(10.957f, 8.25f, 11.311f, 8.25f, 11.53f, 8.47f)
@@ -796,7 +796,7 @@ object KubaiIcons {
                 lineTo(7.75f, 19.75f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(15.904f, 18.229f)
                 curveTo(15.996f, 18.779f, 16.054f, 19.128f, 16.307f, 19.308f)
                 curveTo(16.56f, 19.488f, 16.908f, 19.43f, 17.458f, 19.338f)
@@ -815,7 +815,7 @@ object KubaiIcons {
     }
     val Inbox: ImageVector by lazy {
         kubai("kubai-inbox", 2f, false,
-            false to path {
+            false to {
                 moveTo(3f, 10.4f)
                 curveTo(3f, 8.171f, 3f, 6.757f, 3.879f, 5.879f)
                 curveTo(4.757f, 5f, 6.171f, 5f, 8.4f, 5f)
@@ -830,7 +830,7 @@ object KubaiIcons {
                 curveTo(3f, 17.243f, 3f, 15.829f, 3f, 13.6f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(3f, 12f)
                 lineTo(7f, 12f)
                 lineTo(9f, 15f)
@@ -842,7 +842,7 @@ object KubaiIcons {
     }
     val InboxBold: ImageVector by lazy {
         kubai("kubai-inbox", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(3.25f, 10.2f)
                 curveTo(3.25f, 8.157f, 3.25f, 6.861f, 4.055f, 6.055f)
                 curveTo(4.861f, 5.25f, 6.157f, 5.25f, 8.2f, 5.25f)
@@ -857,7 +857,7 @@ object KubaiIcons {
                 curveTo(3.25f, 17.139f, 3.25f, 15.843f, 3.25f, 13.8f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(3.25f, 12f)
                 lineTo(7f, 12f)
                 lineTo(9f, 15f)
@@ -869,19 +869,19 @@ object KubaiIcons {
     }
     val UserRound: ImageVector by lazy {
         kubai("kubai-user-round", 2f, false,
-            false to path {
+            false to {
                 moveTo(3f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 21f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 3f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(9.5f, 9f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 14.5f, 9f)
                 arcTo(2.5f, 2.5f, 0f, true, true, 9.5f, 9f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(6.343f, 19f)
                 arcTo(6f, 6f, 0f, false, true, 17.657f, 19f)
             },
@@ -889,19 +889,19 @@ object KubaiIcons {
     }
     val UserRoundBold: ImageVector by lazy {
         kubai("kubai-user-round", 2.5f, false,
-            false to path {
+            false to {
                 moveTo(3.25f, 12f)
                 arcTo(8.75f, 8.75f, 0f, true, true, 20.75f, 12f)
                 arcTo(8.75f, 8.75f, 0f, true, true, 3.25f, 12f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(10f, 9.125f)
                 arcTo(2f, 2f, 0f, true, true, 14f, 9.125f)
                 arcTo(2f, 2f, 0f, true, true, 10f, 9.125f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(6.436f, 18.753f)
                 arcTo(6f, 6f, 0f, false, true, 17.564f, 18.753f)
             },
@@ -909,14 +909,14 @@ object KubaiIcons {
     }
     val Flame: ImageVector by lazy {
         kubai("kubai-flame", 2f, false,
-            false to path {
+            false to {
                 moveTo(6f, 15f)
                 arcTo(6f, 6f, 0f, false, false, 18f, 15f)
                 arcTo(14.603f, 14.603f, 0f, false, false, 12f, 3.2f)
                 arcTo(14.603f, 14.603f, 0f, false, false, 6f, 15f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(10f, 15.5f)
                 arcTo(2f, 2f, 0f, false, false, 14f, 15.5f)
                 arcTo(8.023f, 8.023f, 0f, false, false, 12f, 10.2f)
@@ -927,13 +927,13 @@ object KubaiIcons {
     }
     val TrendingUp: ImageVector by lazy {
         kubai("kubai-trending-up", 2f, false,
-            false to path {
+            false to {
                 moveTo(2f, 17f)
                 lineTo(9f, 10f)
                 lineTo(13f, 14f)
                 lineTo(20f, 7f)
             },
-            false to path {
+            false to {
                 moveTo(14f, 7f)
                 lineTo(20f, 7f)
                 lineTo(20f, 13f)
@@ -942,25 +942,25 @@ object KubaiIcons {
     }
     val MessageCircle: ImageVector by lazy {
         kubai("kubai-message-circle", 2f, false,
-            false to path {
+            false to {
                 moveTo(3f, 12f)
                 arcTo(9f, 9f, 0f, true, true, 12f, 21f)
                 horizontalLineTo(3f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(5.84f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 8.76f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 5.84f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(10.54f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 13.46f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 10.54f, 12f)
                 close()
             },
-            true to path {
+            true to {
                 moveTo(15.24f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 18.16f, 12f)
                 arcTo(1.46f, 1.46f, 0f, true, true, 15.24f, 12f)
@@ -970,7 +970,7 @@ object KubaiIcons {
     }
     val Settings: ImageVector by lazy {
         kubai("kubai-settings", 2f, false,
-            false to path {
+            false to {
                 moveTo(9.479f, 5.914f)
                 curveTo(9.336f, 5.973f, 9.191f, 5.833f, 9.245f, 5.688f)
                 lineTo(9.898f, 3.942f)
@@ -1053,7 +1053,7 @@ object KubaiIcons {
                 curveTo(9.626f, 5.653f, 9.622f, 5.855f, 9.479f, 5.914f)
                 close()
             },
-            false to path {
+            false to {
                 moveTo(9.375f, 12f)
                 arcTo(2.625f, 2.625f, 0f, true, true, 14.625f, 12f)
                 arcTo(2.625f, 2.625f, 0f, true, true, 9.375f, 12f)

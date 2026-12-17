@@ -95,7 +95,7 @@ def icon_kotlin(src, name, prop, weight, filled=False):
              f'{"true" if filled else "false"},']
     for l in layers:
         solid = "true" if l["k"] == "solid" else "false"
-        lines.append(f"            {solid} to path {{")
+        lines.append(f"            {solid} to {{")
         lines += [f"                {c}" for c in path_dsl(l["d"])]
         lines.append("            },")
     lines.append("        )")
@@ -123,7 +123,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathSegment
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
@@ -146,7 +146,7 @@ private fun kubai(
     name: String,
     strokeWidth: Float,
     filled: Boolean,
-    vararg paths: Pair<Boolean, List<PathSegment>>,
+    vararg paths: Pair<Boolean, PathBuilder.() -> Unit>,
 ): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
@@ -156,8 +156,8 @@ private fun kubai(
         viewportHeight = 24f,
     )
     for ((solid, segments) in paths) {
-        builder.addPath(
-            pathData = segments,
+        builder.path(
+            pathBuilder = segments,
             fill = if (solid || filled) SolidColor(Color.Black) else null,
             stroke = if (solid && !filled) null else SolidColor(Color.Black),
             strokeLineWidth = strokeWidth,
