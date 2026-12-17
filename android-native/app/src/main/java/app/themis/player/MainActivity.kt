@@ -3744,7 +3744,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     // Always show your slot first, even before you have a note.
     // Blank legacy notes (no song, no text) never render a bubble.
     val visible = notes.filter {
-        it.isSelf || it.isSong || it.text.isNotBlank()
+        it.isSelf || (it.isSong && it.title.isNotBlank()) ||
+            it.text.trim() !in setOf("", "\u266a", "\ud83c\udfb5")
     }
     val shown = if (mine != null) visible else listOf(
         FriendNote(social?.handle ?: "", "Your note", social?.picture,
