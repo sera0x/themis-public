@@ -617,10 +617,14 @@ struct FriendNote: Codable, Identifiable {
         text = pick(
             try c.decodeIfPresent(String.self, forKey: .text),
             try c.decodeIfPresent(String.self, forKey: .body))
-        let nested = ((try? c.decodeIfPresent(SongPayload.self, forKey: .song)) ?? nil)
-            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .track)) ?? nil)
-            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .live)) ?? nil)
-            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .nowPlaying)) ?? nil)
+        var nested: SongPayload? = nil
+        for key in [CodingKeys.song, .track, .live, .nowPlaying] {
+            if let payload = try? c.decodeIfPresent(SongPayload.self, forKey: key),
+               let payload {
+                nested = payload
+                break
+            }
+        }
         title = pick(try c.decodeIfPresent(String.self, forKey: .title),
                      nested?.title)
         artist = pick(try c.decodeIfPresent(String.self, forKey: .artist),
