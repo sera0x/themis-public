@@ -66,8 +66,7 @@ struct TrendingItem: Identifiable, Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         videoId = (try c.decodeIfPresent(String.self, forKey: .videoId)) ?? ""
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Unknown"
-        artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist")
-            .replacingOccurrences(of: " - Topic", with: "")
+        artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist").themisArtist
         // /charts/home calls the cover `artwork`; /trending and the
         // shared track payload call it `thumbnail`. Accept both.
         let rawThumb = try c.decodeIfPresent(String.self, forKey: .thumbnail)

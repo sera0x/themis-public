@@ -329,6 +329,25 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Share artist"].waitForExistence(timeout: 20),
                       "themis://artist must open the artist page")
         app.swipeDown(); sleep(2)
+        // Build 89 regression: a "- Topic" artist name must display
+        // cleaned and the page must leave the skeleton -- Popular
+        // (fast paint / search fallback) or an error with retry,
+        // inside the 12s+12s bounds, never stuck loading.
+        app.open(URL(string: "themis://artist?name=datfootdive%20-%20Topic")!)
+        var settled = false
+        for _ in 0..<30 {
+            if app.staticTexts["Popular"].exists
+                || app.staticTexts["No songs for this artist yet."].exists
+                || app.buttons["Try again"].exists { settled = true; break }
+            sleep(1)
+        }
+        shot("14c-deeplink-artist-topic-clean")
+        XCTAssertTrue(settled, "artist page must leave the skeleton (Popular / empty / retry)")
+        XCTAssertFalse(app.staticTexts["datfootdive - Topic"].exists,
+                       "\" - Topic\" must never display")
+        XCTAssertTrue(app.staticTexts["datfootdive"].waitForExistence(timeout: 5),
+                      "cleaned artist name must display")
+        app.swipeDown(); sleep(2)
         app.open(URL(string: "themis://track?title=Hold%20On&artist=Tems")!)
         sleep(10); shot("14b-deeplink-track")
         XCTAssertTrue(app.staticTexts["Hold On"].waitForExistence(timeout: 30),

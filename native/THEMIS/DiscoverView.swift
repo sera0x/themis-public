@@ -189,7 +189,7 @@ struct DiscoverView: View {
         if player.current?.id == track.id {
             if player.isPlaying { player.pause() } else { player.resume() }
         } else {
-            player.playSingle(track, startAt: 0)
+            player.playSingle(track, startAt: 0, artist: track.artist)
         }
     }
     private func load() async {

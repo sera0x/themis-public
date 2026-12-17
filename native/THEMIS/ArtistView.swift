@@ -5,6 +5,9 @@ import UIKit
 struct ArtistRef: Identifiable, Hashable {
     let name: String
     var id: String { name }
+    /// Cleaned at creation: "datfootdive - Topic" never reaches a
+    /// screen, a nav title, or the /artist query.
+    init(name: String) { self.name = name.themisArtist }
 }
 
 /// The artist page the web player opens from a search result or a row's
@@ -13,6 +16,8 @@ struct ArtistRef: Identifiable, Hashable {
 /// this screen draws.
 struct ArtistView: View {
     let name: String
+
+    init(name: String) { self.name = name.themisArtist }
 
     @State private var player = Player.shared
     @State private var library = LibraryState.shared
@@ -473,32 +478,30 @@ struct ArtistView: View {
         }
     }
 
+    /// First paint from `artist?fast=1` (12s bound in API.artist),
+    /// extras merged in behind it. Never an infinite skeleton:
+    /// `loading` clears in a defer on every path, a hung/failed
+    /// fast call falls back to a bounded search, and if that also
+    /// fails the page shows ErrorNote + retry.
     private func load() async {
         loading = tracks.isEmpty
         error = nil
+        defer { loading = false }
         do {
-            // The server's /artist returns the whole catalogue, the bio and
-            // the counts. Search only ever returned a top slice, which is
-            // why the page showed 24 songs and no albums.
-            if let detail = try? await API.shared.artist(name) {
-                let playable = detail.tracks.filter(\.isPlayable)
-                if !playable.isEmpty {
-                    tracks = playable
-                    releases = detail.releases
-                    heroImage = detail.image
-                    bio = detail.bio
-                    origin = detail.origin
-                    born = detail.born
-                    genres = detail.genres
-                    followerCount = detail.followerCount
-                    monthlyListeners = detail.monthlyListeners
-                    similar = detail.similar
-                    totalCount = detail.count
-                    loading = false
-                    return
+            if let detail = try? await API.shared.artist(name),
+               !detail.tracks.filter(\.isPlayable).isEmpty {
+                apply(detail)
+                loading = false
+                if detail.partial {
+                    // Releases/bio/similar swap in when they land;
+                    // the tracks above are already on screen.
+                    Task { await loadExtras() }
                 }
+                return
             }
-            let payload = try await API.shared.search(name, similar: false)
+            // Fast paint empty/failed/timed out: bounded search
+            // fallback (local only, 12s), same merge as before.
+            let payload = try await API.shared.search(name, similar: false, timeout: 12)
             var seen = Set<String>()
             var merged: [Track] = []
             for track in payload.artistTracks + payload.results {
@@ -519,7 +522,40 @@ struct ArtistView: View {
         } catch {
             self.error = error.localizedDescription
         }
-        loading = false
+    }
+
+    private func apply(_ detail: ArtistDetail) {
+        tracks = detail.tracks.filter(\.isPlayable)
+        releases = detail.releases
+        heroImage = detail.image
+        bio = detail.bio
+        origin = detail.origin
+        born = detail.born
+        genres = detail.genres
+        followerCount = detail.followerCount
+        monthlyListeners = detail.monthlyListeners
+        similar = detail.similar
+        totalCount = detail.count
+    }
+
+    /// Background merge of `artist/extras`: only non-empty fields
+    /// overwrite the fast paint, so a partial extras payload can
+    /// never blank tracks/bio that are already showing. Failure is
+    /// silent -- the fast page stands on its own.
+    private func loadExtras() async {
+        guard let extras = try? await API.shared.artistExtras(name) else { return }
+        if !extras.releases.isEmpty { releases = extras.releases }
+        if let bio = extras.bio, !bio.isEmpty { self.bio = bio }
+        if let origin = extras.origin, !origin.isEmpty { self.origin = origin }
+        if let born = extras.born, !born.isEmpty { self.born = born }
+        if !extras.genres.isEmpty { genres = extras.genres }
+        if extras.followerCount > 0 { followerCount = extras.followerCount }
+        if extras.monthlyListeners > 0 { monthlyListeners = extras.monthlyListeners }
+        if !extras.similar.isEmpty { similar = extras.similar }
+        if heroImage == nil { heroImage = extras.image }
+        let extraTracks = extras.tracks.filter(\.isPlayable)
+        if extraTracks.count > tracks.count { tracks = extraTracks }
+        if extras.count > totalCount { totalCount = extras.count }
     }
 }
 

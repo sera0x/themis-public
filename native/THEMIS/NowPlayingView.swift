@@ -120,7 +120,7 @@ struct NowPlayingView: View {
                                 // route had neither. Dismiss the player
                                 // first, then push once it is gone.
                                 let trimmed = name.split(separator: ",").first.map(String.init) ?? name
-                                let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines).themisArtist
                                 close()
                                 Task { @MainActor in
                                     try? await Task.sleep(nanoseconds: 350_000_000)

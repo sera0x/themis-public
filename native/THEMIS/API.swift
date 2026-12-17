@@ -752,7 +752,19 @@ final class API: @unchecked Sendable {
         try await get("suggest", query: [URLQueryItem(name: "q", value: query)])
     }
 
-    func search(_ query: String, similar: Bool = true) async throws -> SearchPayload {
+    /// `timeout` bounds the whole call for first-paint fallbacks
+    /// (artist page): local catalogue only, one attempt, no
+    /// phone-side YouTube merge -- the caller needs an answer or an
+    /// error inside the budget, never an infinite skeleton.
+    func search(_ query: String, similar: Bool = true,
+                timeout: TimeInterval? = nil) async throws -> SearchPayload {
+        if let timeout {
+            return try await get("search", query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "k", value: "30"),
+                URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+            ], timeout: timeout)
+        }
         // Day 1 YouTube search: the local catalogue is ~16k tracks, so a
         // song outside it never appears. Run the phone-side YouTube search
         // (user's own login, no server cookies) alongside the local one
@@ -930,9 +942,26 @@ final class API: @unchecked Sendable {
         }
     }
 
-    /// The web's artist page data: image plus the whole discography.
+    /// Artist page first paint: `artist?fast=1` returns tracks /
+    /// image / counts immediately with `partial: true` when the
+    /// slow parts (releases, bio, similar) are not ready. Bounded
+    /// at 12s so a hung server becomes error+retry on the page,
+    /// never an infinite skeleton (datfootdive - Topic, build 85).
     func artist(_ name: String) async throws -> ArtistDetail {
-        try await get("artist", query: [URLQueryItem(name: "name", value: name)])
+        try await get("artist", query: [
+            URLQueryItem(name: "name", value: name.themisArtist),
+            URLQueryItem(name: "fast", value: "1"),
+        ], timeout: 12)
+    }
+
+    /// The slow artist parts (releases / bio / origin / similar),
+    /// fetched in the background after the fast paint and merged
+    /// in. Same ArtistDetail shape; fields it does not carry
+    /// decode empty and the merge keeps the fast values.
+    func artistExtras(_ name: String) async throws -> ArtistDetail {
+        try await get("artist/extras", query: [
+            URLQueryItem(name: "name", value: name.themisArtist),
+        ], timeout: 30)
     }
 
     /// Timed or plain lyrics for one track, through the authenticated session.
@@ -1066,13 +1095,15 @@ final class API: @unchecked Sendable {
         return nil
     }
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
+                                   timeout: TimeInterval? = nil) async throws -> T {
         var components = URLComponents(url: Self.base.appendingPathComponent(path),
                                        resolvingAgainstBaseURL: false)
         components?.queryItems = query.isEmpty ? nil : query
         guard let url = components?.url else { throw APIError.transport("Bad URL for \(path)") }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)

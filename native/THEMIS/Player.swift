@@ -858,7 +858,9 @@ final class Player {
         radioSeedId = nil
         // An artist shelf hands its artist along, and the queue then keeps
         // topping up from that artist's world. Any other play clears it.
-        radioArtist = artist
+        // Cleaned (" - Topic"/VEVO off) and Unknown means no context.
+        let cleanArtist = artist?.themisArtist
+        radioArtist = (cleanArtist?.isUnknownArtist ?? true) ? nil : cleanArtist
         // Capture the track that is actually playing BEFORE swapping the
         // queue: capturing it after the swap reads the new queue's track at
         // the old index, which made Shuffle resume the same audio.
@@ -878,11 +880,25 @@ final class Player {
 
     /// Play one song and keep going: the queue is topped up with the
     /// recommender's radio for it, so the end of the list is never a dead end.
-    func playSingle(_ track: Track, startAt startSeconds: Double = 0) {
+    ///
+    /// Artist context (build 89, the datfootdive -> Strei drift): a
+    /// single tapped in search / on an artist page / in Discover
+    /// carries its artist, and refill runs artistRadio for THAT
+    /// artist before any generic radio. Callers that know a better
+    /// context pass `artist:`; otherwise the track's own artist is
+    /// the context. An Unknown artist sets no context, so refill
+    /// falls through to the server's coherent-only radio for the
+    /// seed instead of inventing one.
+    func playSingle(_ track: Track, startAt startSeconds: Double = 0,
+                    artist contextArtist: String? = nil) {
         consecutiveFailures = 0
         userPlayedThisLaunch = true
-        radioArtist = nil
-        play([track], startAt: 0, startSeconds: startSeconds)
+        let context = (contextArtist ?? track.artist).themisArtist
+        // play() stores this as radioArtist; topUpRadio/extendQueue
+        // already try artistRadio(radioArtist) first.
+        play([track], startAt: 0,
+             artist: context.isUnknownArtist ? nil : context,
+             startSeconds: startSeconds)
         isRadioQueue = true
         radioSeedId = track.id
         if let videoId = track.videoId { topUpRadio(seed: videoId) }
@@ -1470,9 +1486,11 @@ final class Player {
     /// albums (no radioArtist) are untouched.
     private func switchQueueContextIfNeeded(to track: Track) {
         guard let radio = radioArtist,
-              track.artist != "Unknown Artist",
+              !track.artist.isUnknownArtist,
               track.artist.lowercased() != radio.lowercased() else { return }
-        radioArtist = nil
+        // The tapped track's artist is the new context: refill
+        // follows them, not the old artist and not generic radio.
+        radioArtist = track.artist.themisArtist
         isRadioQueue = true
         // Nil, not the tapped track: loadCurrent's tail re-seeds
         // exactly when the playing track differs from the seed,
@@ -1495,7 +1513,11 @@ final class Player {
         }
         var seen = Set(queue.map(key))
         var fresh: [Track] = []
-        for track in tracks where track.isPlayable {
+        // Refill guard: a track with no artist identity (empty /
+        // Unknown) is how unrelated songs drift into the queue.
+        // User picks never come through here (addToQueue/playNext
+        // insert directly), so this only rejects recommender rows.
+        for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
             let k = key(track)
             if seen.contains(k) { continue }
             seen.insert(k)
@@ -2290,60 +2312,74 @@ final class Player {
         }
     }
 
-    /// Fetch fresh radio/flow from the track that just started and make
-    /// it the upcoming queue. The track playing now and anything already
-    /// played are kept out.
+    /// Top the upcoming queue back up from the track that just
+    /// started. Build 89 (datfootdive "stay" -> Strei "Very Long"
+    /// drift): this used to re-seed on EVERY track change, flow /
+    /// generic radio first, plus unfiltered YouTube searches for
+    /// similar artists -- each hop wandered further from the artist
+    /// the user actually picked. Now:
+    /// - only when fewer than 10 tracks are upcoming (a healthy
+    ///   queue is left exactly as the user sees it; refill at the
+    ///   tail is extendQueue/topUpRadio's job);
+    /// - artistRadio for the ORIGINAL context artist (radioArtist,
+    ///   else the current track's artist) is tried BEFORE generic
+    ///   radio/flow for the seed;
+    /// - server rows are coherent-only now (related / same artist /
+    ///   same genre, possibly short or empty for an unknown seed),
+    ///   so a short/empty answer falls through instead of padding
+    ///   with unrelated songs;
+    /// - phone-side YouTube rows only enter when their artist IS
+    ///   the context artist -- similar-artist searches no longer
+    ///   inject a new artist the server never vouched for.
+    /// The track playing now, anything already played, user picks
+    /// and the existing upcoming order are all kept untouched.
     private func reseedRadio(from videoId: String) {
+        let upcomingCount = max(0, queue.count - index - 1)
+        guard upcomingCount < 10 else { return }
         guard claimExtending() else { return }
+        let seedTrackId = current?.id
+        let contextArtist = (radioArtist ?? current?.artist)?.themisArtist
         Task { [weak self] in
             defer { self?.releaseExtending() }
             guard let self else { return }
             let played = Set(self.queue.prefix(self.index + 1).map { $0.id })
             var fresh: [Track] = []
-            if self.flowMixOn,
-               let flow = await self.retryOnce({
-                   try await API.shared.flow(seedVideoId: videoId,
-                                             userId: Session.shared.userId)
-               }),
-               !flow.isEmpty {
-                self.isAutomixing = true
-                fresh = flow
+            if let artist = contextArtist, !artist.isUnknownArtist,
+               let radio = await self.retryOnce({
+                   try await API.shared.artistRadio(
+                       artist: artist, userId: Session.shared.userId,
+                       exclude: self.queue.map { $0.id })
+               }), !radio.isEmpty {
+                fresh = radio
             } else if let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: videoId,
                                            userId: Session.shared.userId)
-            }) {
+            }), !radio.isEmpty {
                 fresh = radio
-            } else if let artist = self.current?.artist,
-                      let radio = await self.retryOnce({
-                          try await API.shared.artistRadio(
-                              artist: artist, userId: Session.shared.userId)
-                      }) {
-                // Last resort: a fresh fetch for the track playing
-                // now, instead of keeping the stale queue in place.
-                fresh = radio
+            } else if self.flowMixOn,
+                      let flow = await self.retryOnce({
+                          try await API.shared.flow(seedVideoId: videoId,
+                                                    userId: Session.shared.userId)
+                      }), !flow.isEmpty {
+                self.isAutomixing = true
+                fresh = flow
             }
-            // YouTube (phone-side): fresh songs the catalogue does not
-            // have. The catalogue is NOT banned from recommendations --
-            // a good catalogue match still belongs in the queue -- but
-            // it must not be the ONLY source. Same artist first, then
-            // similar artists from the server, searched on YouTube.
-            // Runs alongside the Flow fetch above (the Task is already
-            // backgrounded), so it costs no extra wait on playback.
-            // Results are interleaved with the Flow below, so the queue
-            // alternates between a fresh YouTube song and a catalogue
-            // match instead of running one source dry first.
-            if let artist = self.current?.artist, !artist.isEmpty {
-                var yt: [Track] = await OnDeviceResolver.search(query: artist, limit: 6)
-                if let similar = try? await API.shared.similarArtists(artist: artist, limit: 3) {
-                    for sim in similar {
-                        yt += await OnDeviceResolver.search(query: sim, limit: 3)
-                    }
+            // YouTube (phone-side): fresh songs by the CONTEXT artist
+            // that the catalogue does not have, interleaved with the
+            // server rows so neither source crowds the other out.
+            // A result whose channel artist is not the context artist
+            // (covers, re-uploads, similar-artist drift) is dropped.
+            if let artist = contextArtist, !artist.isUnknownArtist {
+                let found = await OnDeviceResolver.search(query: artist, limit: 6)
+                let yt = found.filter { track in
+                    let a = track.artist.themisArtist.lowercased()
+                    let want = artist.lowercased()
+                    return !track.artist.isUnknownArtist
+                        && (a == want || a.contains(want) || want.contains(a))
                 }
                 if !yt.isEmpty {
                     var mixed: [Track] = []
                     var fi = 0, yi = 0
-                    // Interleave: one YouTube, one Flow, and so on, so
-                    // neither source crowds the other out of the queue.
                     while fi < fresh.count || yi < yt.count {
                         if yi < yt.count { mixed.append(yt[yi]); yi += 1 }
                         if fi < fresh.count { mixed.append(fresh[fi]); fi += 1 }
@@ -2351,7 +2387,12 @@ final class Player {
                     fresh = mixed
                 }
             }
+            // No artist identity, no entry (same guard as enqueueNext).
+            fresh = fresh.filter { !$0.artist.isUnknownArtist }
             guard !fresh.isEmpty else { return }
+            // The user moved on while this fetched: its context is
+            // stale, and landing it now is exactly the drift bug.
+            guard self.current?.id == seedTrackId else { return }
             let currentId = self.current?.id
             // (1.17dn) The existing upcoming queue is kept EXACTLY
             // as it is -- every track, in order, not just the user's

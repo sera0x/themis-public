@@ -1,5 +1,41 @@
 import Foundation
 
+extension String {
+    /// The artist name as a person would write it. YouTube channel
+    /// names leak in as "datfootdive - Topic" / "DrakeVEVO" /
+    /// "Artist - VEVO" and no screen may show that furniture.
+    /// Central helper: Track init/decode, ArtistRef, ArtistView and
+    /// every route into an artist page run names through here.
+    var themisArtist: String {
+        var out = trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffixes = [" - topic", " - vevo", " vevo", "vevo"]
+        var stripped = true
+        while stripped {
+            stripped = false
+            let lower = out.lowercased()
+            for suffix in suffixes where lower.hasSuffix(suffix) {
+                let cut = String(out.dropLast(suffix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "-–— "))
+                // Never strip an artist literally named "Vevo" to "".
+                guard !cut.isEmpty else { continue }
+                out = cut
+                stripped = true
+                break
+            }
+        }
+        return out
+    }
+
+    /// True when this artist string carries no identity: empty or an
+    /// Unknown placeholder. Refill tracks like that are rejected --
+    /// they are how unrelated songs drift into a queue.
+    var isUnknownArtist: Bool {
+        let clean = themisArtist.lowercased()
+        return clean.isEmpty || clean == "unknown" || clean == "unknown artist"
+    }
+}
+
 /// One playable row of the catalogue. The server sends more than this, but the
 /// player only ever needs these fields, and every one of them may be missing on
 /// an imported or unstable upload, so all decoding is defensive.
@@ -31,7 +67,10 @@ struct Track: Identifiable, Codable, Hashable {
         self.id = id
         self.videoId = videoId
         self.title = title
-        self.artist = artist
+        // Locally built rows (downloads, YouTube search, trending)
+        // bypass decode, so clean here too: " - Topic" / VEVO
+        // channel furniture never reaches a screen or the queue.
+        self.artist = artist.themisArtist
         self.album = album
         self.durationMs = durationMs
         self.thumbnail = thumbnail
@@ -46,7 +85,7 @@ struct Track: Identifiable, Codable, Hashable {
         id = rawId ?? video ?? UUID().uuidString
         videoId = video
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Unknown"
-        artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist").replacingOccurrences(of: " - Topic", with: "")
+        artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist").themisArtist
         album = try c.decodeIfPresent(String.self, forKey: .album)
         durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
@@ -77,8 +116,8 @@ struct Track: Identifiable, Codable, Hashable {
         return title
     }
     var displayArtist: String {
-        if let r = title.range(of: " - ") { return String(title[..<r.lowerBound]) }
-        return artist
+        if let r = title.range(of: " - ") { return String(title[..<r.lowerBound]).themisArtist }
+        return artist.themisArtist
     }
 
     func artURL(size: Int) -> URL? {
@@ -157,7 +196,7 @@ struct ShelfArtist: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        name = ((try c.decodeIfPresent(String.self, forKey: .name)) ?? "").themisArtist
         videoId = try c.decodeIfPresent(String.self, forKey: .videoId)
     }
 }
@@ -203,7 +242,7 @@ struct Shelf: Identifiable, Codable {
         items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
         group = try c.decodeIfPresent(String.self, forKey: .group)
-        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        artist = (try c.decodeIfPresent(String.self, forKey: .artist))?.themisArtist
         similarArtists = try c.decodeIfPresent([String].self, forKey: .similarArtists)
         artists = try c.decodeIfPresent([ShelfArtist].self, forKey: .artists)
         album = try c.decodeIfPresent(String.self, forKey: .album)
@@ -1181,7 +1220,7 @@ struct SimilarArtist: Decodable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        name = ((try c.decodeIfPresent(String.self, forKey: .name)) ?? "").themisArtist
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
     }
 
@@ -1201,9 +1240,13 @@ struct ArtistDetail: Decodable {
     let followerCount: Int
     let monthlyListeners: Int
     let similar: [SimilarArtist]
+    /// True on the `artist?fast=1` first paint: tracks/image/counts
+    /// are real, releases/bio/similar may still be missing and land
+    /// via `artist/extras`. Absent (old payload) means complete.
+    let partial: Bool
 
     private enum Keys: String, CodingKey {
-        case image, releases, tracks, count, bio, origin, born, genres, similar
+        case image, releases, tracks, count, bio, origin, born, genres, similar, partial
         case followerCount = "follower_count"
         case monthlyListeners = "monthly_listeners"
     }
@@ -1228,6 +1271,7 @@ struct ArtistDetail: Decodable {
         followerCount = (try? c.decodeIfPresent(Int.self, forKey: .followerCount)) ?? 0
         monthlyListeners = (try? c.decodeIfPresent(Int.self, forKey: .monthlyListeners)) ?? 0
         similar = (try? c.decodeIfPresent([SimilarArtist].self, forKey: .similar)) ?? []
+        partial = (try? c.decodeIfPresent(Bool.self, forKey: .partial)) ?? false
         // One malformed release must not hide the rest of the discography.
         var list: [Release] = []
         if var arr = try? c.nestedUnkeyedContainer(forKey: .releases) {

@@ -25,7 +25,7 @@ struct SearchView: View {
 
     private var artistName: String? {
         guard let name = seed?.artist, !name.isEmpty else { return nil }
-        return name.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        return name.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces).themisArtist }
     }
 
     var body: some View {
@@ -399,7 +399,9 @@ struct SearchView: View {
         // Tapping a result hides the keyboard (the ScrollView no longer
         // carries a tap gesture for this -- it fought the scroll).
         hideKeyboard()
-        player.playSingle(track)
+        // Artist context: refill stays in this track's artist world
+        // (artistRadio first), not generic radio drift.
+        player.playSingle(track, artist: track.artist)
     }
 
     private func schedule(_ text: String) {
@@ -529,6 +531,7 @@ struct SearchView: View {
 /// while an artist page is open.
 struct SearchRoute: Hashable {
     let artist: String
+    init(artist: String) { self.artist = artist.themisArtist }
 }
 
 /// A genre's own page, opened from a browse card.
