@@ -698,12 +698,21 @@ fun ThemisApp(
             val expired by Api.sessionExpired.collectAsState()
             val scope = rememberCoroutineScope()
 
+            val appCtx = LocalContext.current
             suspend fun refreshMe() {
                 if (!Api.hasSession()) { me = null; checking = false; return }
                 runCatching { Api.me() }
                     .onSuccess {
                         me = it
-                        onboarded = it.optBoolean("onboarded", true)
+                        val uname = it.optString("username")
+                        val localDone = appCtx.getSharedPreferences(
+                            "themis", android.content.Context.MODE_PRIVATE)
+                            .getBoolean("onboarded_$uname", false)
+                        // First-time only: once done/skipped on this
+                        // device, never repeat -- even if the server
+                        // still reports onboarded=false.
+                        onboarded = localDone ||
+                            it.optBoolean("onboarded", true)
                         Api.sessionExpired.value = false
                     }
                     .onFailure {
@@ -723,7 +732,13 @@ fun ThemisApp(
                     WavyLoader()
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
-                !onboarded -> OnboardingScreen { onboarded = true }
+                !onboarded -> OnboardingScreen {
+                    val uname = me?.optString("username").orEmpty()
+                    appCtx.getSharedPreferences(
+                        "themis", android.content.Context.MODE_PRIVATE)
+                        .edit().putBoolean("onboarded_$uname", true).apply()
+                    onboarded = true
+                }
                 else -> MainScreen(me!!, forceSocialHidden, openInboxSignal,
                     chatProofDemo, deepLink, deepLinkSignal) {
                     Api.clearSession(); me = null

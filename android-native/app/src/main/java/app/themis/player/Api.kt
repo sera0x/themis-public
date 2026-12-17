@@ -324,8 +324,11 @@ data class FriendNote(
             artist = cleanArtistName(o.optString("artist")),
             videoId = o.optString("video_id"),
             isSelf = o.optBoolean("is_self"),
+            // Server notes carry no cover; derive it from the video.
             thumbnail = Api.mediaUrl(o.optString("thumbnail")
-                .ifBlank { o.optString("cover") }.ifBlank { null }),
+                .ifBlank { o.optString("cover") }.ifBlank { null })
+                ?: o.optString("video_id").takeIf { it.isNotBlank() }
+                    ?.let { "$BASE/artwork?video_id=$it&size=240" },
         )
     }
 }
