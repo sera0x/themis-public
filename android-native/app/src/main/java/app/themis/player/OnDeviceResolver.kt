@@ -2,6 +2,7 @@ package app.themis.player
 
 import android.content.Context
 import android.webkit.CookieManager
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,7 +62,8 @@ object PlaybackDiag {
 /**
  * Device-first YouTube resolve, exact iPhone parity
  * (native/THEMIS/OnDeviceResolver.swift): ANDROID_VR 1.65.10 and
- * VISIONOS 1.02 race, first plain googlevideo URL wins. Neither
+ * VISIONOS 1.02 race, first plain googlevideo URL that passes the
+ * ShadeTube middle-probe wins (iPhone build 64). Neither
  * client needs a PO token. playbackContext html5Preference=
  * HTML5_PREF_WANTS is required (else SABR-only). Signed-in cookies
  * (SID/HSID/SSID/APISID/SAPISID from the connect WebView) +
@@ -94,6 +96,24 @@ object OnDeviceResolver {
     // Negative cache: a 403 (datacenter/bot-check) must not re-block
     // every ExoPlayer retry for 8-10s each. Fail fast to proxy.
     private val failCache = mutableMapOf<String, Long>()
+    // Client whose URL ExoPlayer was refused (403/404/410) for a key:
+    // the next resolve for that key must use the other client, not
+    // re-race and possibly re-pick the refused one. Consumed by the
+    // next resolveBlocking for the key.
+    private val bannedClient = mutableMapOf<String, String>()
+
+    /** Evict the cached URL for a track after the player was refused
+     *  it, and ban its client for the next resolve of that track.
+     *  Returns the evicted client tag, or null if nothing was cached. */
+    fun evict(videoId: String, quality: String): String? {
+        val key = "$videoId|$quality"
+        synchronized(cache) {
+            val evicted = cache.remove(key)?.first
+            failCache.remove(key)
+            if (evicted != null) bannedClient[key] = evicted.client
+            return evicted?.client
+        }
+    }
 
     @Volatile private var visitorData: String? = null
 
@@ -146,10 +166,13 @@ object OnDeviceResolver {
             }
         }
         val wantItag = if (quality == "low") 139 else 140
-        var result = race(ctx, videoId, wantItag)
+        val exclude = synchronized(cache) { bannedClient.remove(key) }
+        var result = race(ctx, videoId, wantItag, exclude)
         if (result == null && visitorData == null) {
             fetchVisitorData(ctx)
-            if (visitorData != null) result = race(ctx, videoId, wantItag)
+            if (visitorData != null) {
+                result = race(ctx, videoId, wantItag, exclude)
+            }
         }
         PlaybackDiag.lastVideoId = videoId
         if (result != null) {
@@ -181,27 +204,79 @@ object OnDeviceResolver {
     }
 
     private fun race(ctx: Context, videoId: String,
-                     wantItag: Int): Resolved? {
-        val futures = listOf(true, false).map { vr ->
+                     wantItag: Int,
+                     excludeClient: String? = null): Resolved? {
+        val clients = listOf(true, false).filter { vr ->
+            (if (vr) "ANDROID_VR" else "VISIONOS") != excludeClient
+        }
+        val futures = clients.map { vr ->
             pool.submit(Callable { attempt(ctx, videoId, wantItag, vr) })
         }
-        // iPhone races both; first good answer wins.
+        // iPhone races both; first answer that passes the probe wins.
+        // (build 64, ShadeTube probe-before-play) A resolved URL is
+        // not proven until a 1 KB range from its middle answers.
+        // Refused URLs never reach ExoPlayer, where they used to be
+        // retried from cache unchanged.
+        val checked = mutableSetOf<Int>()
         val deadline = System.currentTimeMillis() + 12_000
-        while (System.currentTimeMillis() < deadline) {
-            for (f in futures) {
-                if (f.isDone) {
-                    val r = runCatching { f.get() }.getOrNull()
-                    if (r != null) {
-                        futures.forEach { it.cancel(true) }
-                        return r
-                    }
+        while (true) {
+            for ((i, f) in futures.withIndex()) {
+                if (i in checked || !f.isDone) continue
+                checked.add(i)
+                val r = runCatching { f.get() }.getOrNull()
+                if (r != null && probe(r)) {
+                    futures.forEach { it.cancel(true) }
+                    return r
                 }
             }
-            if (futures.all { it.isDone }) return null
+            if (futures.all { it.isDone } &&
+                checked.size == futures.size) return null
+            // A probe can eat most of the deadline; a candidate that
+            // already answered still gets its probe after it.
+            val pendingAnswer = futures.withIndex().any { (i, f) ->
+                i !in checked && f.isDone
+            }
+            if (System.currentTimeMillis() >= deadline &&
+                !pendingAnswer) break
             Thread.sleep(60)
         }
         futures.forEach { it.cancel(true) }
         return null
+    }
+
+    /** ShadeTube's probe, exact iPhone port
+     *  (native/THEMIS/OnDeviceResolver.swift probe()): 1 KB from the
+     *  middle of the stream (range=<clen/2>-<clen/2+1023> when
+     *  clen > 8192, else 0-1023), winning client's headers, 6 s
+     *  timeout. YouTube enforcement refuses some URLs only past the
+     *  first MB, so a head request proves nothing. Network trouble
+     *  (no answer) hands the URL on anyway; a refusal
+     *  (403/404/410) rejects it here. */
+    private fun probe(r: Resolved): Boolean {
+        val httpUrl = r.url.toHttpUrlOrNull() ?: return true
+        val length = httpUrl.queryParameter("clen")?.toLongOrNull() ?: 0L
+        val at = if (length > 8192) length / 2 else 0L
+        val url = httpUrl.newBuilder()
+            .addQueryParameter("range", "$at-${at + 1023}")
+            .build()
+        val builder = Request.Builder().url(url)
+        for ((k, v) in r.headers) builder.header(k, v)
+        val call = http.newCall(builder.build())
+        call.timeout().timeout(6, TimeUnit.SECONDS)
+        return try {
+            call.execute().use { resp ->
+                val code = resp.code
+                if (code == 403 || code == 404 || code == 410) {
+                    PlaybackDiag.lastError = "PROBE refused HTTP $code"
+                    Api.logProof("probe refused HTTP $code " +
+                        "client=${r.client} itag=${r.itag}")
+                    false
+                } else true
+            }
+        } catch (e: Exception) {
+            // iPhone: only cancellation rejects; no-answer passes.
+            !Thread.currentThread().isInterrupted
+        }
     }
 
     private fun fetchVisitorData(ctx: Context) {

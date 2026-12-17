@@ -117,6 +117,36 @@ class PlaybackService : MediaSessionService() {
                     Api.onUnauthorized()
                     return
                 }
+                // Refused stream URL (403/404/410): the cached
+                // googlevideo URL is dead. Evict it and re-resolve
+                // with the other client on the retry instead of
+                // re-opening the same cached URL (the old retry
+                // loop did that 3x). The probe in the resolver
+                // should catch most of these before playback; this
+                // covers URLs refused after the probe passed.
+                if (cause is HttpDataSource.InvalidResponseCodeException &&
+                    cause.responseCode in setOf(403, 404, 410) &&
+                    retries < 3
+                ) {
+                    retries++
+                    val videoId = player.currentMediaItem
+                        ?.localConfiguration?.uri
+                        ?.getQueryParameter("video_id")
+                        ?: player.currentMediaItem?.mediaId
+                    val evicted = videoId?.takeIf { it.isNotBlank() }
+                        ?.let { OnDeviceResolver.evict(it, Api.quality) }
+                    Api.logProof("refused HTTP ${cause.responseCode} " +
+                        "evicted=$evicted id=$videoId retry=$retries")
+                    val pos = player.currentPosition
+                    handler.postDelayed({
+                        if (session != null) {
+                            player.seekTo(player.currentMediaItemIndex, pos)
+                            player.prepare()
+                            player.play()
+                        }
+                    }, 1000L * retries)
+                    return
+                }
                 // Seek-into-stream failure (hook seek): fall back to 0
                 // once so the song actually plays instead of dying at
                 // a fake position.
