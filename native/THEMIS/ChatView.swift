@@ -413,6 +413,15 @@ struct ChatView: View {
 
     private var inbox: some View {
         VStack(spacing: 0) {
+            HStack {
+                Text("Inbox")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 54)
+            .padding(.bottom, 8)
             notesTray
             Divider().overlay(Theme.hairline)
             if loading {
@@ -440,7 +449,7 @@ struct ChatView: View {
         // The floating tab pill (and mini player) overlay the bottom.
         .padding(.bottom, player.hasTrack ? 140 : 80)
         .screenBackground()
-        .navigationTitle("Inbox")
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func conversationRow(_ convo: Conversation) -> some View {
@@ -787,20 +796,11 @@ struct ChatThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Own header row, navigation bar hidden below: the system
-            // bar rendered its glass back circle in a row ABOVE the
-            // custom toolbar pill (build 91 screenshot: two chevrons,
-            // name squeezed out). One header, one back.
+            // Header row under the system glass back circle: that
+            // circle is the ONE back (toolbar-hidden never removed
+            // it on iOS 26 -- build 92 screenshot still showed two
+            // chevrons), so this row carries no chevron of its own.
             HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    WebIcon(name: .chevron_back, size: 22)
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 40, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainHit())
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier("thread_back")
                 ChatAvatar(name: name, picture: avatarPicture, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
@@ -896,7 +896,7 @@ struct ChatThreadView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
