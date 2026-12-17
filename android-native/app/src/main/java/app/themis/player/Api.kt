@@ -25,6 +25,33 @@ import java.util.concurrent.TimeUnit
 
 const val BASE = "https://themis.dkit.name.ng"
 
+/** Central artist-name cleanup: YouTube channel names leak into the
+ *  catalogue as "datfootdive - Topic" / "X - VEVO" / "XVEVO". Strip
+ *  those suffixes (repeatedly, any dash) everywhere an artist name is
+ *  parsed or shown, so search, player, queue and the artist page all
+ *  read the real artist. Returns "" for blank/Topic-only input. */
+fun cleanArtistName(raw: String?): String {
+    var name = raw?.trim().orEmpty()
+    while (name.isNotEmpty()) {
+        val stripped = name
+            .replace(Regex("(?i)\\s*[-\u2013\u2014]\\s*(topic|vevo)\\s*$"), "")
+            .replace(Regex("(?i)\\s+(topic|vevo)\\s*$"), "")
+            .let { if (it.length > 6 && it.endsWith("VEVO")) it.dropLast(4) else it }
+            .trim().trim('-', '\u2013', '\u2014').trim()
+        if (stripped == name) break
+        name = stripped
+    }
+    return name
+}
+
+/** A refill/radio candidate artist worth seeding or queueing: real
+ *  name after cleanup, never empty / Unknown. */
+fun isUsableArtistName(raw: String?): Boolean {
+    val name = cleanArtistName(raw)
+    return name.isNotBlank() && !name.equals("Unknown Artist", true) &&
+        !name.equals("Unknown", true)
+}
+
 class ApiException(val code: Int, message: String) : Exception(message)
 
 /** One playable catalogue row. Mirrors the iOS Track model: every field
@@ -41,6 +68,12 @@ data class Track(
     val reason: String? = null,
 ) {
     val playable get() = !videoId.isNullOrBlank()
+
+    /** Artist as shown everywhere (search, player, queue, artist
+     *  page): " - Topic"/VEVO channel suffixes stripped centrally,
+     *  even for tracks built by hand instead of via [from]. */
+    val displayArtist: String
+        get() = cleanArtistName(artist).ifBlank { "Unknown Artist" }
     fun art(size: Int = 480): String? {
         // Server /artwork returns a trimmed square JPEG. Raw ytimg
         // hqdefault/maxresdefault are 4:3 / 16:9 with baked-in bars,
@@ -60,7 +93,7 @@ data class Track(
     }
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("video_id", videoId ?: JSONObject.NULL)
-        put("title", title); put("artist", artist)
+        put("title", title); put("artist", displayArtist)
         put("album", album ?: JSONObject.NULL)
         put("duration_ms", durationMs ?: JSONObject.NULL)
         put("thumbnail", thumbnail ?: JSONObject.NULL)
@@ -73,7 +106,8 @@ data class Track(
                 id = o.optString("id").ifBlank { vid ?: o.optString("title") },
                 videoId = vid,
                 title = o.optString("title").ifBlank { "Unknown" },
-                artist = o.optString("artist").ifBlank { o.optString("artist_name") }
+                artist = cleanArtistName(
+                    o.optString("artist").ifBlank { o.optString("artist_name") })
                     .ifBlank { "Unknown Artist" },
                 album = o.optString("album").ifBlank { null },
                 durationMs = when {
@@ -149,7 +183,7 @@ data class ChartItem(
                 val arr = o.optJSONArray("artists")
                 val first = arr?.optJSONObject(0)?.optString("name")
                     ?: arr?.optString(0)
-                if (!first.isNullOrBlank()) track = track.copy(artist = first)
+                if (!first.isNullOrBlank()) track = track.copy(artist = cleanArtistName(first))
             }
             if (track.thumbnail.isNullOrBlank() && track.thumbnailHd.isNullOrBlank()) {
                 val cover = listOf("cover", "image", "artwork", "album_art",
@@ -212,9 +246,11 @@ data class SocialPerson(
     val isArtist: Boolean get() = type == "artist"
     companion object {
         fun from(o: JSONObject): SocialPerson {
-            val name = o.optString("display_name").ifBlank { o.optString("name") }
+            val type = o.optString("type").ifBlank { "user" }
+            val rawName = o.optString("display_name").ifBlank { o.optString("name") }
+            val name = if (type == "artist") cleanArtistName(rawName) else rawName
             return SocialPerson(
-                type = o.optString("type").ifBlank { "user" },
+                type = type,
                 handle = o.optString("handle").ifBlank { name },
                 name = name.ifBlank { o.optString("handle") },
                 picture = Api.mediaUrl(
@@ -272,7 +308,8 @@ data class FriendNote(
             displayName = o.optString("display_name").ifBlank { o.optString("handle") },
             picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
             text = o.optString("text"), title = o.optString("title"),
-            artist = o.optString("artist"), videoId = o.optString("video_id"),
+            artist = cleanArtistName(o.optString("artist")),
+            videoId = o.optString("video_id"),
             isSelf = o.optBoolean("is_self"),
         )
     }
@@ -330,9 +367,9 @@ data class ChatMessage(
                 songTitle = str(song, "title", "name")
                     .ifBlank { str(o, "song_title", "track_title") }
                     .ifBlank { if (videoId.isNotBlank()) str(o, "title") else "" },
-                songArtist = str(song, "artist")
+                songArtist = cleanArtistName(str(song, "artist")
                     .ifBlank { str(o, "song_artist", "track_artist") }
-                    .ifBlank { if (videoId.isNotBlank()) str(o, "artist") else "" },
+                    .ifBlank { if (videoId.isNotBlank()) str(o, "artist") else "" }),
                 songVideoId = videoId,
                 songThumbnail = Api.mediaUrl(
                     str(song, "thumbnail", "thumbnail_hd", "cover", "artwork")
@@ -579,7 +616,7 @@ object Api {
         val t = mediaToken?.takeIf { System.currentTimeMillis() < mediaTokenExp }
             ?: jar.sessionToken()
         val sb = StringBuilder(
-            "$BASE/motion-art.mp4?variant=tall&artist=${enc(track.artist)}" +
+            "$BASE/motion-art.mp4?variant=tall&artist=${enc(track.displayArtist)}" +
                 "&album=${enc(track.album ?: "")}&title=${enc(track.title)}")
         if (t != null) sb.append("&t=").append(enc(t))
         return sb.toString()
@@ -659,7 +696,7 @@ object Api {
         val body = JSONObject().apply {
             put("track_id", track.id); put("video_id", vid)
             put("event_type", type); put("ms_played", msPlayed)
-            put("title", track.title); put("artist", track.artist)
+            put("title", track.title); put("artist", track.displayArtist)
             put("duration_ms", track.durationMs ?: 0)
         }
         val req = Request.Builder().url("$BASE/events")
@@ -704,7 +741,7 @@ object Api {
             o.optJSONArray("artists")?.let { a ->
                 for (j in 0 until a.length()) {
                     val ao = a.optJSONObject(j) ?: continue
-                    val name = ao.optString("name")
+                    val name = cleanArtistName(ao.optString("name"))
                     if (name.isNotBlank()) artists += name to ao.optString("video_id").ifBlank { null }
                 }
             }
@@ -715,7 +752,7 @@ object Api {
                 title = o.optString("title"),
                 subtitle = o.optString("subtitle").ifBlank { null },
                 kind = o.optString("kind").ifBlank { null },
-                artist = o.optString("artist").ifBlank { null },
+                artist = cleanArtistName(o.optString("artist")).ifBlank { null },
                 items = items, artists = artists,
             )
         }
@@ -794,17 +831,36 @@ object Api {
         return out
     }
 
+    /** Generic same-feel radio. Refill candidates with an empty /
+     *  Unknown artist are rejected here so they can never land in
+     *  the queue (the datfootdive -> unrelated jump). */
     suspend fun flow(seedVideoId: String, userId: String, exclude: List<String>): List<Track> =
         get("personal/flow", mapOf(
             "seed" to seedVideoId, "user_id" to userId, "k" to "30",
             "exclude" to exclude.joinToString(","),
-        )).optJSONArray("items").tracks()
+        )).optJSONArray("items").tracks().filter { isUsableArtistName(it.artist) }
 
+    /** Artist-context radio: the refill seed of first resort, so a
+     *  queue stays with its artist instead of drifting generic. */
     suspend fun artistRadio(artist: String, userId: String, exclude: List<String>): List<Track> =
         get("personal/artist_radio", mapOf(
-            "artist" to artist, "user_id" to userId, "k" to "30",
+            "artist" to cleanArtistName(artist), "user_id" to userId, "k" to "30",
             "exclude" to exclude.joinToString(","),
-        )).optJSONArray("items").tracks()
+        )).optJSONArray("items").tracks().filter { isUsableArtistName(it.artist) }
+
+    /** Artist page first paint: fast payload (header + top songs),
+     *  never the whole catalogue wait that stuck the skeleton. */
+    suspend fun artistFast(name: String): JSONObject =
+        get("artist", mapOf("name" to cleanArtistName(name), "fast" to "1"))
+
+    /** Artist page second paint: bio/releases/similar merged in
+     *  after [artistFast] is already on screen. */
+    suspend fun artistExtras(name: String): JSONObject =
+        get("artist/extras", mapOf("name" to cleanArtistName(name)))
+
+    /** Legacy full artist payload, timeout-bounded fallback only. */
+    suspend fun artistFull(name: String): JSONObject =
+        get("artist", mapOf("name" to cleanArtistName(name)))
 
     suspend fun search(q: String): JSONObject =
         get("search", mapOf("q" to q, "k" to "30", "similar" to "12"))
@@ -825,7 +881,7 @@ object Api {
     suspend fun toggleLike(track: Track): Boolean {
         val body = JSONObject().apply {
             put("video_id", track.videoId ?: ""); put("title", track.title)
-            put("artist", track.artist)
+            put("artist", track.displayArtist)
             track.album?.let { put("album", it) }
             track.durationMs?.let { put("duration_ms", it) }
         }

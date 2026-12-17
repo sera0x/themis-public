@@ -202,7 +202,9 @@ import androidx.compose.ui.res.painterResource
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -328,10 +330,11 @@ fun honestReason(t: Track, ownArtists: Set<String>): String {
     val own = ownArtists.map { it.lowercase() }.toSet()
     val r = t.reason?.trim().orEmpty()
     val claimsPlay = Regex("(?i)because you (play|played|listen)").containsMatchIn(r)
-    if (r.isNotBlank() && (!claimsPlay || t.artist.lowercase() in own ||
-            own.any { r.lowercase().contains(it) })) return r
-    if (t.artist.lowercase() in own) return "Because you play ${t.artist}"
-    return "New to you · explore ${t.artist}"
+    if (r.isNotBlank() && (!claimsPlay || t.displayArtist.lowercase() in own ||
+            own.any { r.lowercase().contains(it) }))
+        return r.replace(Regex("(?i)\\s*[-\u2013\u2014]\\s*(topic|vevo)\\b"), "")
+    if (t.displayArtist.lowercase() in own) return "Because you play ${t.displayArtist}"
+    return "New to you · explore ${t.displayArtist}"
 }
 
 /** Cold-start guard: a personal-claim shelf (essentials/radio/because
@@ -343,7 +346,7 @@ fun honestShelves(shelves: List<Shelf>, ownArtists: Set<String>): List<Shelf> {
     val personal = Regex("(?i)essentials|radio|because you|your top|made for you|based on|for fans of")
     return shelves.filter { shelf ->
         if (!personal.containsMatchIn(shelf.title)) return@filter true
-        val artists = shelf.items.map { it.artist.lowercase() }
+        val artists = shelf.items.map { it.displayArtist.lowercase() }
         if (artists.isEmpty()) return@filter false
         val dominant = artists.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
         dominant in own || shelf.artist?.lowercase() in own ||
@@ -1035,7 +1038,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             val out = mutableListOf<Pair<String, String>>()
             if (items != null) for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
-                val name = o.optString("name")
+                val name = cleanArtistName(o.optString("name"))
                 if (name.isNotBlank()) out += name to o.optString("image")
             }
             if (seq != loadSeq) return@runCatching
@@ -1047,12 +1050,13 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 val seen = linkedMapOf<String, String>()
                 listOf("artist_tracks", "results", "similar").forEach { key ->
                     found?.optJSONArray(key).tracks().forEach { t ->
-                        if (t.artist.isNotBlank() && t.artist != "Unknown Artist")
-                            seen.putIfAbsent(t.artist, t.art(240) ?: "")
+                        if (t.displayArtist.isNotBlank() && t.displayArtist != "Unknown Artist")
+                            seen.putIfAbsent(t.displayArtist, t.art(240) ?: "")
                     }
                 }
-                val seed = found?.optJSONObject("seed")?.optString("artist")
-                if (!seed.isNullOrBlank() && seed !in seen)
+                val seed = cleanArtistName(
+                    found?.optJSONObject("seed")?.optString("artist"))
+                if (seed.isNotBlank() && seed !in seen)
                     seen[seed] = found.optJSONArray("results").tracks()
                         .firstOrNull()?.art(240) ?: ""
                 if (seq != loadSeq) return@runCatching
@@ -1219,6 +1223,17 @@ class PlayerUi {
     var hookAppliedFor by mutableStateOf("")
     var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
     val current: Track? get() = queue.getOrNull(index)
+    // Queue-refill context, pinned when a queue starts and NEVER
+    // re-seeded from whatever refill track happens to be playing:
+    // that drift is how a datfootdive queue jumped to unrelated
+    // artists. Refill seeds from this artist / original seed only.
+    var contextArtist: String = ""
+    var contextSeedVideoId: String? = null
+    var refillEnabled: Boolean = false
+    var refillInFlight: Boolean = false
+    var queueGeneration: Int = 0
+    var lastRefillEmptyAt: Long = 0L
+    var lastRefillEmptyIndex: Int = -1
 }
 
 fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
@@ -1226,7 +1241,7 @@ fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
     .setUri(Api.audioUrl(t.videoId ?: ""))
     .setMediaMetadata(
         MediaMetadata.Builder()
-            .setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
+            .setTitle(t.title).setArtist(t.displayArtist).setAlbumTitle(t.album)
             .setArtworkUri(t.art(720)?.let { Uri.parse(it) })
             .setExtras(Bundle().apply { putString("track_json", t.toJson().toString()) })
             .build()
@@ -1419,12 +1434,120 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 buildSet {
                     if (f != null) for (i in 0 until f.length()) {
                         val o = f.optJSONObject(i)
-                        val n = o?.optString("name") ?: f.optString(i)
-                        if (!n.isNullOrBlank()) add(n)
+                        val n = cleanArtistName(o?.optString("name") ?: f.optString(i))
+                        if (n.isNotBlank()) add(n)
                     }
                 }
             }.getOrDefault(emptySet())
-            ownArtists = liked.map { it.artist }.filter { it.isNotBlank() }.toSet() + follows
+            ownArtists = liked.map { it.displayArtist }.filter { it.isNotBlank() }.toSet() + follows
+        }
+    }
+
+
+    /** Queue refill, pinned to the context the queue started in.
+     *  Rules (datfootdive -> Strei bug): refill ONLY when upcoming
+     *  runs low (<=5), seed artistRadio for the ORIGINAL context
+     *  artist before any generic radio, generic flow only if that
+     *  comes back short and seeded from the ORIGINAL seed track --
+     *  never from the currently playing refill track, so the queue
+     *  cannot drift artist to artist. Empty/Unknown-artist tracks
+     *  are rejected (Api filters, re-checked here). Server radio is
+     *  coherent-only/short now, so a short/empty radio falls back
+     *  to artistRadio again with a lean exclude list. */
+    fun maybeRefillQueue() {
+        if (!player.refillEnabled || player.refillInFlight) return
+        if (player.index < 0 || player.queue.isEmpty()) return
+        val upcoming = player.queue.size - 1 - player.index
+        if (upcoming > 5) return
+        // Empty refill: back off instead of hammering every poll.
+        if (player.index == player.lastRefillEmptyIndex &&
+            System.currentTimeMillis() - player.lastRefillEmptyAt < 30_000) return
+        val generation = player.queueGeneration
+        val contextArtist = player.contextArtist
+        val seedVideoId = player.contextSeedVideoId
+        if (!isUsableArtistName(contextArtist) && seedVideoId.isNullOrBlank()) return
+        player.refillInFlight = true
+        scope.launch {
+            var appended = 0
+            // Detached fetch + timed await: OkHttp execute() ignores
+            // coroutine cancellation, so a plain withTimeoutOrNull
+            // would still wait out the socket. This returns on time.
+            suspend fun fetchTracks(
+                block: suspend () -> List<Track>,
+            ): List<Track> {
+                val deferred = scope.async {
+                    runCatching { block() }.getOrDefault(emptyList())
+                }
+                return withTimeoutOrNull(20_000) { deferred.await() }
+                    ?: emptyList()
+            }
+            try {
+                val inQueue = player.queue.mapNotNull { it.videoId }.toSet()
+                fun freshOf(candidates: List<Track>, taken: Set<String>): List<Track> =
+                    candidates.filter {
+                        it.playable && isUsableArtistName(it.displayArtist) &&
+                            it.videoId !in inQueue && it.videoId !in taken
+                    }.distinctBy { it.videoId }
+                val fresh = mutableListOf<Track>()
+                var artistCount = 0
+                var flowCount = 0
+                // 1) Artist context first: stay with this artist.
+                if (isUsableArtistName(contextArtist)) {
+                    val radio = fetchTracks {
+                        Api.artistRadio(contextArtist, userId, inQueue.toList())
+                    }
+                    val add = freshOf(radio, emptySet())
+                    artistCount = add.size
+                    fresh += add
+                }
+                // 2) Short/empty artist radio: generic flow, seeded
+                //    from the original track only (no drift).
+                if (fresh.size < 8 && !seedVideoId.isNullOrBlank()) {
+                    val flow = fetchTracks {
+                        Api.flow(seedVideoId, userId,
+                            inQueue.toList() + fresh.mapNotNull { it.videoId })
+                    }
+                    val add = freshOf(flow, fresh.mapNotNull { it.videoId }.toSet())
+                    flowCount = add.size
+                    fresh += add
+                }
+                // 3) Radio still empty/short (coherent-only server):
+                //    artistRadio fallback with a lean exclude (the
+                //    full queue exclude can starve the server);
+                //    client-side dedupe still guards the queue.
+                if (fresh.size < 8 && isUsableArtistName(contextArtist)) {
+                    val leanExclude = player.queue.drop(player.index)
+                        .mapNotNull { it.videoId }
+                    val retry = fetchTracks {
+                        Api.artistRadio(contextArtist, userId, leanExclude)
+                    }
+                    val add = freshOf(retry, fresh.mapNotNull { it.videoId }.toSet())
+                    artistCount += add.size
+                    fresh += add
+                }
+                val toAppend = fresh.take(24)
+                // Stale guard: a new queue started while we fetched;
+                // never append the old context into it.
+                if (toAppend.isNotEmpty() && generation == player.queueGeneration &&
+                    player.queue.any { it.videoId == seedVideoId }) {
+                    player.queue = player.queue + toAppend
+                    player.controller?.addMediaItems(toAppend.map { mediaItemOf(it) })
+                    appended = toAppend.size
+                    Api.logProof(
+                        "refill context=$contextArtist artistRadio=$artistCount " +
+                            "flow=$flowCount appended=$appended queue=${player.queue.size}")
+                } else if (generation == player.queueGeneration) {
+                    player.lastRefillEmptyAt = System.currentTimeMillis()
+                    player.lastRefillEmptyIndex = player.index
+                    Api.logProof(
+                        "refill empty context=$contextArtist " +
+                            "artistRadio=$artistCount flow=$flowCount")
+                }
+            } finally {
+                player.refillInFlight = false
+                // A queue started mid-fetch may already be low.
+                if (generation != player.queueGeneration) maybeRefillQueue()
+            }
         }
     }
 
@@ -1474,6 +1597,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 if (rebuilt.isNotEmpty()) player.queue = rebuilt
             }
+            maybeRefillQueue()
             val curId = c.currentMediaItem?.mediaId
             if (curId != null && curId != lastId) {
                 player.current?.let { Api.event(it, "play", 0) }
@@ -1484,7 +1608,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
     }
 
-    fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true, startPositionMs: Long = 0L) {
+    fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true,
+                  startPositionMs: Long = 0L, contextArtist: String? = null) {
         val playable = tracks.filter { it.playable }
         if (playable.isEmpty()) { toast = "Nothing playable there."; return }
         val startTrack = tracks.getOrNull(start)
@@ -1494,6 +1619,23 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (c == null) { toast = "Player is still starting…"; return }
         player.queue = playable
         player.index = startIdx
+        // Pin the refill context to THIS queue's artist/seed. An
+        // explicit context (artist page Play/Radio) wins; otherwise
+        // the seed track's artist, else the queue's dominant artist.
+        player.queueGeneration++
+        player.refillEnabled = appendFlow
+        player.lastRefillEmptyAt = 0L
+        player.lastRefillEmptyIndex = -1
+        val seedTrack = playable[startIdx]
+        player.contextSeedVideoId = seedTrack.videoId
+        player.contextArtist = when {
+            isUsableArtistName(contextArtist) -> cleanArtistName(contextArtist)
+            isUsableArtistName(seedTrack.displayArtist) -> seedTrack.displayArtist
+            else -> playable.map { it.displayArtist }
+                .filter { isUsableArtistName(it) }
+                .groupingBy { it }.eachCount()
+                .maxByOrNull { it.value }?.key ?: ""
+        }
         // Discover hook: start at 0 and seek only once audio is
         // actually playing. Seeking a progressive m4a to 0:50 before
         // prepare stalls/errors on phone — track never played and
@@ -1508,22 +1650,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         c.play()
         playable.getOrNull(startIdx + 1)?.videoId?.let { Api.prepare(it) }
         Api.logProof("playQueue n=${playable.size} start=$startIdx id=${playable[startIdx].videoId}")
-        if (appendFlow) {
-            val seed = playable[startIdx]
-            scope.launch {
-                // Flow: same-feel radio appended after the chosen list, so
-                // playback never just stops at the end of a shelf.
-                val extra = runCatching {
-                    Api.flow(seed.videoId!!, userId, playable.mapNotNull { it.videoId })
-                }.getOrDefault(emptyList())
-                val fresh = extra.filter { e -> player.queue.none { it.videoId == e.videoId } }
-                if (fresh.isNotEmpty() && player.queue.any { it.videoId == seed.videoId }) {
-                    player.queue = player.queue + fresh
-                    player.controller?.addMediaItems(fresh.map { mediaItemOf(it) })
-                    Api.logProof("flow appended=${fresh.size} queue=${player.queue.size}")
-                }
-            }
-        }
+        // No immediate generic append after a chosen list (that tail
+        // was the unrelated jump). Refill fires only when upcoming
+        // runs low, artist-context first -- see maybeRefillQueue.
+        if (appendFlow) maybeRefillQueue()
     }
 
     fun toggleLike(t: Track) {
@@ -1563,13 +1693,18 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     val actions = Actions(
         playQueue = { tracks, i -> playQueue(tracks, i) },
         playQueueNoFlow = { tracks, i -> playQueue(tracks, i, appendFlow = false) },
+        playQueueContext = { tracks, i, artist ->
+            playQueue(tracks, i, contextArtist = artist)
+        },
         playDiscover = { tracks, i ->
             // Land on the hook (~30% in, 20-60s) automatically.
             val durMs = tracks.getOrNull(i)?.durationMs ?: 0L
             val startMs = if (durMs > 90_000) (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
             playQueue(tracks, i, startPositionMs = startMs)
         },
-        openArtist = { pushDest(Dest.Artist(it)) },
+        openArtist = {
+            pushDest(Dest.Artist(cleanArtistName(it).ifBlank { it.trim() }))
+        },
         openDest = { pushDest(it) },
         toggleLike = { toggleLike(it) },
         likedIds = likedIds,
@@ -1589,17 +1724,19 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (deepLinkSignal == 0 || deepLinkSignal == handledDeepLink) return@LaunchedEffect
         handledDeepLink = deepLinkSignal
         when (link.kind) {
-            "artist" -> if (link.name.isNotBlank()) pushDest(Dest.Artist(link.name))
+            "artist" -> if (link.name.isNotBlank())
+                pushDest(Dest.Artist(cleanArtistName(link.name).ifBlank { link.name }))
             "playlist" -> if (link.id.isNotBlank())
                 pushDest(Dest.Playlist(link.id, link.name.ifBlank { "Playlist" }))
-            "album" -> if (link.artist.isNotBlank()) pushDest(Dest.Artist(link.artist))
+            "album" -> if (link.artist.isNotBlank())
+                pushDest(Dest.Artist(cleanArtistName(link.artist).ifBlank { link.artist }))
                 else toast = link.name
             else -> { // track
                 if (link.videoId.isNotBlank()) {
                     playQueue(listOf(Track(
                         id = link.videoId, videoId = link.videoId,
                         title = link.title.ifBlank { "Shared song" },
-                        artist = link.artist.ifBlank { "THEMIS" })), 0)
+                        artist = cleanArtistName(link.artist).ifBlank { "THEMIS" })), 0)
                     showPlayer = true
                 } else if (link.title.isNotBlank()) {
                     // No video id in the link: resolve through catalogue
@@ -1758,6 +1895,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 class Actions(
     val playQueue: (List<Track>, Int) -> Unit,
     val playQueueNoFlow: (List<Track>, Int) -> Unit,
+    val playQueueContext: (List<Track>, Int, String) -> Unit,
     val playDiscover: (List<Track>, Int) -> Unit,
     val openArtist: (String) -> Unit,
     val openDest: (Dest) -> Unit,
@@ -1854,7 +1992,7 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
                 Text(t.title, color = Color.White, maxLines = 1,
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     overflow = TextOverflow.Ellipsis)
-                Text(t.artist, color = Dim, maxLines = 1, fontSize = 13.sp,
+                Text(t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
@@ -1899,7 +2037,7 @@ fun TrackRow(
                     maxLines = 1, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     overflow = TextOverflow.Ellipsis)
             }
-            Text(subtitle ?: t.artist, color = Dim, maxLines = 1, fontSize = 13.sp,
+            Text(subtitle ?: t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
                 overflow = TextOverflow.Ellipsis)
         }
         if (t.videoId in actions.likedIds) {
@@ -1923,10 +2061,10 @@ fun TrackRow(
                     onClick = { menu = false; actions.toggleLike(t) },
                 )
                 DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
-                    onClick = { menu = false; actions.openArtist(t.artist) })
+                    onClick = { menu = false; actions.openArtist(t.displayArtist) })
                 DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
                     menu = false
-                    shareText(ctx, "${t.title} \u2014 ${t.artist}\n${ShareLinks.track(t)}")
+                    shareText(ctx, "${t.title} \u2014 ${t.displayArtist}\n${ShareLinks.track(t)}")
                 })
             }
         }
@@ -2000,7 +2138,7 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
         actions.toast("Finding ${t.title}\u2026")
         scope.launch {
             val found = runCatching {
-                Api.search("${t.title} ${t.artist}")
+                Api.search("${t.title} ${t.displayArtist}")
                     .optJSONArray("results").tracks()
             }.getOrNull().orEmpty()
             resolving = null
@@ -2071,7 +2209,7 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
                     Text(t.title, color = Color.White, maxLines = 1,
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         overflow = TextOverflow.Ellipsis)
-                    Text(t.artist, color = Dim, fontSize = 13.sp,
+                    Text(t.displayArtist, color = Dim, fontSize = 13.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val delta = item.delta
                     val movement = when {
@@ -2262,7 +2400,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                                 Text(t.title, color = Color.White, maxLines = 1,
                                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                                     overflow = TextOverflow.Ellipsis)
-                                Text(t.artist, color = Dim, fontSize = 13.sp, maxLines = 1,
+                                Text(t.displayArtist, color = Dim, fontSize = 13.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -2491,7 +2629,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(Icons.Filled.Share, "Share",
                             size = 44, iconSize = 22) {
-                            shareText(ctx, "${t.title} — ${t.artist}\n${ShareLinks.track(t)}")
+                            shareText(ctx, "${t.title} — ${t.displayArtist}\n${ShareLinks.track(t)}")
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Share", color = Color.White, fontSize = 11.sp,
@@ -2513,7 +2651,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
                                 onClick = { menu = false; actions.addToQueue(t) })
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
-                                onClick = { menu = false; actions.openArtist(t.artist) })
+                                onClick = { menu = false; actions.openArtist(t.displayArtist) })
                             DropdownMenuItem(text = { Text("Don't recommend", color = Color.White) },
                                 onClick = {
                                     menu = false
@@ -2570,36 +2708,36 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(t.art(240), Modifier.size(36.dp), radius = 99,
-                            desc = t.artist)
+                            desc = t.displayArtist)
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f, fill = false)
                             .clip(RoundedCornerShape(99.dp))
                             .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable { actions.openArtist(t.artist) }
+                            .clickable { actions.openArtist(t.displayArtist) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            Text(t.artist, color = Color.White, fontSize = 16.sp,
+                            Text(t.displayArtist, color = Color.White, fontSize = 16.sp,
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                                 style = ArtTextStyle,
                                 overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.width(12.dp))
-                        val isFollowing = t.artist in followingArtists
+                        val isFollowing = t.displayArtist in followingArtists
                         PillBtn(if (isFollowing) "Following" else "Follow",
                             active = !isFollowing, compact = true) {
                             followingArtists = if (isFollowing)
-                                followingArtists - t.artist else followingArtists + t.artist
+                                followingArtists - t.displayArtist else followingArtists + t.displayArtist
                             scope.launch {
-                                runCatching { Api.toggleFollow(t.artist) }
+                                runCatching { Api.toggleFollow(t.displayArtist) }
                                     .onSuccess { now ->
                                         followingArtists = if (now)
-                                            followingArtists + t.artist
-                                        else followingArtists - t.artist
+                                            followingArtists + t.displayArtist
+                                        else followingArtists - t.displayArtist
                                     }
                                     .onFailure {
                                         followingArtists = if (isFollowing)
-                                            followingArtists + t.artist
-                                        else followingArtists - t.artist
+                                            followingArtists + t.displayArtist
+                                        else followingArtists - t.displayArtist
                                     }
                             }
                         }
@@ -2691,7 +2829,8 @@ fun SearchScreen(actions: Actions) {
                     versions = o.optJSONArray("versions").tracks()
                     val seed = o.optJSONObject("seed")
                     seedArtist = if (o.optBoolean("artist_match") && seed != null)
-                        seed.optString("artist").ifBlank { null } else null
+                        cleanArtistName(seed.optString("artist")).ifBlank { null }
+                    else null
                 }
                 .onFailure { error = (it as? ApiException)?.message ?: "Search failed." }
             searching = false
@@ -2906,10 +3045,10 @@ fun LibraryScreen(actions: Actions) {
                 if (f != null) for (i in 0 until f.length()) {
                     val fo = f.optJSONObject(i)
                     if (fo != null) {
-                        val n = fo.optString("name")
+                        val n = cleanArtistName(fo.optString("name"))
                         if (n.isNotBlank()) fl += n to fo.optString("image")
                     } else {
-                        val n = f.optString(i)
+                        val n = cleanArtistName(f.optString(i))
                         if (n.isNotBlank()) fl += n to ""
                     }
                 }
@@ -3197,6 +3336,8 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
 @Composable
 fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    // "datfootdive - Topic" never reaches the header/API as-is.
+    val displayName = cleanArtistName(name).ifBlank { name.trim() }
     var image by remember { mutableStateOf<String?>(null) }
     var bio by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -3205,67 +3346,138 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     var following by remember { mutableStateOf<Boolean?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var loadSeq by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
+    /** Merge one artist payload (fast, extras, or legacy full) into
+     *  the screen. Only fields actually present replace what's on
+     *  screen, so extras can never blank the fast first paint. */
+    fun applyPayload(raw: JSONObject) {
+        val o = raw.optJSONObject("extras") ?: raw.optJSONObject("artist") ?: raw
+        val img = listOf("image", "thumbnail", "cover", "artwork")
+            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+        if (img != null) image = Api.mediaUrl(img)
+        val b = listOf("bio", "description", "about")
+            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+        if (b != null) bio = b
+        val newTracks = listOf("tracks", "top_tracks", "songs", "items")
+            .firstNotNullOfOrNull { key ->
+                o.optJSONArray(key).tracks().takeIf { it.isNotEmpty() }
+            }
+        if (newTracks != null && newTracks.size >= tracks.size) tracks = newTracks
+        val rel = mutableListOf<Triple<String, String, List<Track>>>()
+        o.optJSONArray("releases")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                val items = (r.optJSONArray("items") ?: r.optJSONArray("tracks")).tracks()
+                if (items.isNotEmpty()) {
+                    rel += Triple(
+                        r.optString("name"),
+                        listOf(r.optString("type"), r.optString("year"))
+                            .filter { it.isNotBlank() }.joinToString(" \u00b7 "),
+                        items,
+                    )
+                }
+            }
+        }
+        if (rel.isNotEmpty()) releases = rel
+        val sim = mutableListOf<Pair<String, String?>>()
+        (o.optJSONArray("similar") ?: o.optJSONArray("similar_artists")
+            ?: o.optJSONArray("related"))?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val entry = arr.optJSONObject(i) ?: continue
+                val n = cleanArtistName(entry.optString("name"))
+                if (n.isNotBlank()) sim += n to Api.mediaUrl(
+                    entry.optString("thumbnail").ifBlank { entry.optString("image") }
+                        .ifBlank { null })
+            }
+        }
+        if (sim.isNotEmpty()) similar = sim
+    }
+
+    /** Skeleton is never infinite: artist?fast=1 first paint
+     *  (12s timeout), then artist/extras merged in (15s). If fast
+     *  fails/times out, extras is the fallback paint; if that also
+     *  fails, the legacy full payload gets one bounded try. Every
+     *  path ends in content or error+retry -- loading always clears. */
     fun load() {
+        val seq = ++loadSeq
         loading = true; error = ""
         scope.launch {
-            runCatching {
-                val o = Api.get("artist", mapOf("name" to name))
-                image = Api.mediaUrl(o.optString("image").ifBlank { null })
-                bio = o.optString("bio").ifBlank { null }
-                tracks = o.optJSONArray("tracks").tracks()
-                val rel = mutableListOf<Triple<String, String, List<Track>>>()
-                o.optJSONArray("releases")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val r = arr.optJSONObject(i) ?: continue
-                        val items = r.optJSONArray("items").tracks()
-                        if (items.isNotEmpty()) {
-                            val year = r.optString("year")
-                            rel += Triple(
-                                r.optString("name"),
-                                listOf(r.optString("type"), year).filter { it.isNotBlank() }
-                                    .joinToString(" · "),
-                                items,
-                            )
-                        }
-                    }
+            var painted = false
+            var lastError: String? = null
+            // Detached fetch + timed await (OkHttp execute ignores
+            // cancellation; plain withTimeout would wait it out).
+            suspend fun fetchArtist(
+                timeoutMs: Long, block: suspend () -> JSONObject,
+            ): JSONObject? {
+                val deferred = scope.async {
+                    runCatching { block() }
+                        .onFailure { lastError = (it as? ApiException)?.message }
+                        .getOrNull()
                 }
-                releases = rel
-                val sim = mutableListOf<Pair<String, String?>>()
-                o.optJSONArray("similar")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val s = arr.optJSONObject(i) ?: continue
-                        val n = s.optString("name")
-                        if (n.isNotBlank()) sim += n to Api.mediaUrl(s.optString("thumbnail").ifBlank { null })
-                    }
+                return withTimeoutOrNull(timeoutMs) { deferred.await() }
+            }
+            val fast = fetchArtist(12_000) { Api.artistFast(displayName) }
+            if (seq != loadSeq) return@launch
+            if (fast != null) {
+                applyPayload(fast)
+                painted = true
+                loading = false // first paint: skeleton done
+            }
+            val extras = fetchArtist(15_000) { Api.artistExtras(displayName) }
+            if (seq != loadSeq) return@launch
+            if (extras != null) {
+                applyPayload(extras)
+                painted = true
+                loading = false
+            }
+            if (!painted) {
+                // Timeout/endpoint fallback: legacy full payload,
+                // still bounded so the skeleton cannot hang.
+                val full = fetchArtist(15_000) { Api.artistFull(displayName) }
+                if (seq != loadSeq) return@launch
+                if (full != null) {
+                    applyPayload(full)
+                    painted = true
                 }
-                similar = sim
-                runCatching {
-                    val f = Api.get("follows").optJSONArray("follows")
-                    var found = false
-                    if (f != null) for (i in 0 until f.length()) {
-                        val fo = f.optJSONObject(i)
-                        val n = fo?.optString("name") ?: f.optString(i)
-                        if (n.equals(name, ignoreCase = true)) found = true
-                    }
-                    following = found
-                }
-            }.onFailure { error = (it as? ApiException)?.message ?: "Could not load this artist." }
+            }
+            if (seq != loadSeq) return@launch
             loading = false
+            if (!painted) {
+                error = lastError?.ifBlank { null }
+                    ?: "Could not load $displayName. Check your connection and retry."
+            }
+            Api.logProof(
+                "artist $displayName painted=$painted tracks=${tracks.size} " +
+                    "releases=${releases.size} similar=${similar.size}")
+        }
+        // Follow state rides separately; it never blocks the page.
+        scope.launch {
+            runCatching {
+                val f = Api.get("follows").optJSONArray("follows")
+                var found = false
+                if (f != null) for (i in 0 until f.length()) {
+                    val fo = f.optJSONObject(i)
+                    val n = fo?.optString("name") ?: f.optString(i)
+                    if (cleanArtistName(n).equals(displayName, ignoreCase = true))
+                        found = true
+                }
+                if (seq == loadSeq) following = found
+            }
         }
     }
-    LaunchedEffect(name) { load() }
+    LaunchedEffect(displayName) { load() }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(Modifier.fillMaxWidth().aspectRatio(1.4f).background(Card)) {
-                Cover(image, Modifier.fillMaxSize(), radius = 0, desc = name)
+                Cover(image, Modifier.fillMaxSize(), radius = 0, desc = displayName)
                 IconButton(onClick = onBack, Modifier.padding(12.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-                    Text(name, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(displayName, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
                     Text("${tracks.size} songs", color = Color.White.copy(alpha = 0.85f))
                 }
             }
@@ -3278,7 +3490,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
-                    onClick = { if (tracks.isNotEmpty()) actions.playQueue(tracks, 0) },
+                    onClick = { if (tracks.isNotEmpty()) actions.playQueueContext(tracks, 0, displayName) },
                     Modifier.weight(1f).height(48.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play")
@@ -3288,16 +3500,16 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         scope.launch {
                             // Artist radio: endless, leaves the catalogue behind.
                             val radio = runCatching {
-                                Api.artistRadio(name, actions.userId, emptyList())
+                                Api.artistRadio(displayName, actions.userId, emptyList())
                             }.getOrDefault(emptyList())
-                            if (radio.isNotEmpty()) actions.playQueueNoFlow(radio, 0)
-                            else actions.toast("Radio is not available for $name yet")
+                            if (radio.isNotEmpty()) actions.playQueueContext(radio, 0, displayName)
+                            else actions.toast("Radio is not available for $displayName yet")
                         }
                     },
                     Modifier.weight(1f).height(48.dp),
                 ) { Text("Radio") }
                 OutlinedButton(onClick = {
-                    shareText(ctx, "$name on THEMIS\n${ShareLinks.artist(name)}")
+                    shareText(ctx, "$displayName on THEMIS\n${ShareLinks.artist(displayName)}")
                 }) {
                     Icon(Icons.Filled.Share, "Share artist", Modifier.size(16.dp))
                 }
@@ -3305,7 +3517,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     OutlinedButton(onClick = {
                         following = !isFollowing
                         scope.launch {
-                            runCatching { Api.toggleFollow(name) }
+                            runCatching { Api.toggleFollow(displayName) }
                                 .onSuccess { following = it }
                                 .onFailure { following = isFollowing }
                         }
@@ -3319,10 +3531,16 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (!loading && error.isBlank() && tracks.isEmpty()) {
+            item {
+                Text("No songs for $displayName yet.", color = Dim,
+                    modifier = Modifier.padding(24.dp))
+            }
+        }
         if (tracks.isNotEmpty()) {
             item { SectionHeader("Top songs") }
             itemsIndexed(tracks.take(15)) { i, t ->
-                TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })
+                TrackRow(t, actions, onClick = { actions.playQueueContext(tracks, i, displayName) })
             }
         }
         for ((relName, relSub, relTracks) in releases) {
@@ -3332,7 +3550,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 20.dp))
             }
             itemsIndexed(relTracks) { i, t ->
-                TrackRow(t, actions, onClick = { actions.playQueue(relTracks, i) })
+                TrackRow(t, actions, onClick = { actions.playQueueContext(relTracks, i, displayName) })
             }
         }
         if (similar.isNotEmpty()) {
@@ -4237,7 +4455,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         fontWeight = FontWeight.Bold)
                     Text(np.title, color = Color.White, fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(np.artist, color = Dim, fontSize = 13.sp, maxLines = 1)
+                    Text(np.displayArtist, color = Dim, fontSize = 13.sp, maxLines = 1)
                 }
             }
         }
@@ -4656,7 +4874,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         val out = mutableListOf<Triple<String, Int, String?>>()
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out += Triple(o.optString("name"), o.optInt("plays"),
+            out += Triple(cleanArtistName(o.optString("name")), o.optInt("plays"),
                 Api.mediaUrl(o.optString("thumbnail").ifBlank { null }))
         }
         out
@@ -4743,7 +4961,7 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                                     Spacer(Modifier.height(16.dp))
                                     Text(t.title, color = Color.White, fontSize = 30.sp,
                                         fontWeight = FontWeight.ExtraBold, maxLines = 2)
-                                    Text(t.artist, color = Dim, fontSize = 16.sp)
+                                    Text(t.displayArtist, color = Dim, fontSize = 16.sp)
                                 } ?: Text("No plays yet", color = Color.White, fontSize = 28.sp)
                             }
                             else -> {
@@ -4982,12 +5200,12 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 onClick = { menu = false; actions.addToQueue(track) })
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                                 onClick = {
-                                    menu = false; onClose(); actions.openArtist(track.artist)
+                                    menu = false; onClose(); actions.openArtist(track.displayArtist)
                                 })
                             DropdownMenuItem(text = { Text("Share", color = Color.White) },
                                 onClick = {
                                     menu = false
-                                    shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")
+                                    shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
                                 })
                         }
                     }
@@ -5028,7 +5246,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                                 fontWeight = FontWeight.SemiBold,
                                                 overflow = TextOverflow.Ellipsis)
                                             Text((if (i == player.index)
-                                                "Now playing · " else "") + t.artist,
+                                                "Now playing · " else "") + t.displayArtist,
                                                 color = Dim, fontSize = 13.sp, maxLines = 1)
                                         }
                                         if (i == player.index) WavyLoader()
@@ -5100,11 +5318,11 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("np_title"))
                         Spacer(Modifier.height(3.dp))
-                        Text(track.artist + " ›", color = Color.White.copy(alpha = 0.6f),
+                        Text(track.displayArtist + " ›", color = Color.White.copy(alpha = 0.6f),
                             fontSize = 15.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable {
-                                onClose(); actions.openArtist(track.artist)
+                                onClose(); actions.openArtist(track.displayArtist)
                             })
                     }
                     Spacer(Modifier.width(14.dp))
@@ -5247,7 +5465,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                     SolidCircleButton(Icons.Filled.Share, "Share",
                         size = 40, iconSize = 26) {
-                        shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")
+                        shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -5269,7 +5487,7 @@ fun LyricsPanel(track: Track, positionMs: Long) {
             Api.get("lyrics", mapOf(
                 "video_id" to vid,
                 "title" to track.title,
-                "artist" to track.artist,
+                "artist" to track.displayArtist,
                 "duration_ms" to (track.durationMs ?: 0L).toString(),
             ))
         }.onSuccess { o ->

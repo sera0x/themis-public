@@ -120,7 +120,8 @@ class NowPlayingWidget : AppWidgetProvider() {
             val item = player.currentMediaItem
             val meta = item?.mediaMetadata
             val title = meta?.title?.toString()?.takeIf { it.isNotBlank() }
-            val artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() }
+            val artist = cleanArtistName(meta?.artist?.toString())
+                .takeIf { it.isNotBlank() }
             val artworkUrl = meta?.artworkUri?.toString()
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val prevUrl = prefs.getString(KEY_ARTWORK_URL, null)

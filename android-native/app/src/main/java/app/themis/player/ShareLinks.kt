@@ -21,10 +21,11 @@ object ShareLinks {
 
     fun track(t: Track): String = link(
         "track",
-        mapOf("title" to t.title, "artist" to t.artist, "v" to (t.videoId ?: "")),
+        mapOf("title" to t.title, "artist" to t.displayArtist, "v" to (t.videoId ?: "")),
     )
 
-    fun artist(name: String): String = link("artist", mapOf("name" to name))
+    fun artist(name: String): String =
+        link("artist", mapOf("name" to cleanArtistName(name).ifBlank { name }))
 
     fun playlist(id: String, name: String): String =
         link("playlist", mapOf("id" to id, "name" to name))
