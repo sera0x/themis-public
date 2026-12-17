@@ -24,15 +24,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.SliderDefaults
@@ -124,31 +116,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -507,8 +485,10 @@ fun RowSkeleton() {
     }
 }
 
+// Kubai line icons (style A): selected tab uses the stroke-2.5
+// geometry in white, unselected stroke 2 in Dim -- no Material icons.
 data class TabDef(val id: String, val label: String, val tag: String,
-                  val filled: ImageVector, val outlined: ImageVector)
+                  val selected: ImageVector, val unselected: ImageVector)
 
 // ---- Inbox badge / local notification ----
 // No FCM/push exists: this notification is posted by the in-app 30s
@@ -1893,17 +1873,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             ) {
                 val tabs = buildList {
                     add(TabDef("home", "Home", "tab_home",
-                        Icons.Filled.Home, Icons.Outlined.Home))
+                        KubaiIcons.HomeBold, KubaiIcons.Home))
                     add(TabDef("discover", "Discover", "tab_discover",
-                        Icons.Filled.Explore, Icons.Outlined.Explore))
+                        KubaiIcons.CompassBold, KubaiIcons.Compass))
                     add(TabDef("search", "Search", "tab_search",
-                        Icons.Filled.Search, Icons.Outlined.Search))
+                        KubaiIcons.SearchBold, KubaiIcons.Search))
                     add(TabDef("library", "Library", "tab_library",
-                        Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic))
+                        KubaiIcons.LibraryBold, KubaiIcons.Library))
                     if (socialRevealed) add(TabDef("inbox", "Inbox", "tab_inbox",
-                        Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline))
+                        KubaiIcons.InboxBold, KubaiIcons.Inbox))
                     add(TabDef("you", "You", "tab_you",
-                        Icons.Filled.Person, Icons.Outlined.Person))
+                        KubaiIcons.UserRoundBold, KubaiIcons.UserRound))
                 }
                 tabs.forEach { def ->
                     val selected = tab == def.id && dest == null
@@ -1916,7 +1896,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             .padding(vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box {
-                            Icon(if (selected) def.filled else def.outlined, def.label,
+                            Icon(if (selected) def.selected else def.unselected, def.label,
                                 tint = tint, modifier = Modifier.size(23.dp))
                             if (def.id == "inbox" && unread > 0) {
                                 Box(
@@ -2106,15 +2086,15 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
             IconButton(onClick = onLike, Modifier.size(40.dp)) {
-                Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                Icon(if (liked) KubaiIcons.HeartFilled else KubaiIcons.Heart,
                     "Like", tint = Color.White, modifier = Modifier.size(21.dp))
             }
             IconButton(onClick = onToggle, Modifier.size(44.dp).testTag("mini_toggle")) {
-                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
                     "Play/Pause", tint = Color.White, modifier = Modifier.size(28.dp))
             }
             IconButton(onClick = onNext, Modifier.size(40.dp).testTag("mini_next")) {
-                Icon(Icons.Filled.SkipNext, "Next", tint = Color.White,
+                Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
                     modifier = Modifier.size(25.dp))
             }
         }
@@ -2150,13 +2130,14 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis)
         }
         if (t.videoId in actions.likedIds) {
-            Icon(Icons.Filled.Favorite, "Liked", tint = Color.White,
+            Icon(KubaiIcons.HeartFilled, "Liked", tint = Color.White,
                 modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, "More", tint = Dim.copy(alpha = 0.6f))
+                Icon(KubaiIcons.MoreVertical, "More", tint = Dim.copy(alpha = 0.6f),
+                    modifier = Modifier.size(22.dp))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                 containerColor = CardRaised, shape = RoundedCornerShape(16.dp)) {
@@ -2195,7 +2176,7 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            SolidCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back",
+            SolidCircleButton(KubaiIcons.ChevronLeft, "Back",
                 size = 42, iconSize = 20,
                 modifier = Modifier.testTag("screen_back")) { onBack() }
             Spacer(Modifier.width(12.dp))
@@ -2279,7 +2260,7 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
                     .background(Color.White)
                     .clickable { actions.playQueue(playable.map { it.track }, 0) },
                     Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, "Play ${row.title}",
+                    Icon(KubaiIcons.Play, "Play ${row.title}",
                         tint = Color.Black, modifier = Modifier.size(20.dp))
                 }
             }
@@ -2472,7 +2453,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                             .background(Color.White)
                             .clickable { actions.playQueue(shelf.items, 0) },
                             Alignment.Center) {
-                            Icon(Icons.Filled.PlayArrow, "Play shelf",
+                            Icon(KubaiIcons.Play, "Play shelf",
                                 tint = Color.Black, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -2720,7 +2701,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val resolving = resolvingId != null &&
                             resolvingId == t.videoId
-                        SolidCircleButton(Icons.Filled.PlayArrow, "Play",
+                        SolidCircleButton(KubaiIcons.Play, "Play",
                             active = true, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_play")) {
                             // Tap Play must resolve + play, visibly:
@@ -2751,7 +2732,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(
-                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            if (liked) KubaiIcons.HeartFilled else KubaiIcons.Heart,
                             "Like", active = liked, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_like")) {
                             actions.toggleLike(t)
@@ -2761,7 +2742,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SolidCircleButton(Icons.Filled.Share, "Share",
+                        SolidCircleButton(KubaiIcons.Share, "Share",
                             size = 44, iconSize = 22) {
                             shareText(ctx, "${t.title} — ${t.displayArtist}\n${ShareLinks.track(t)}")
                         }
@@ -2771,7 +2752,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     }
                     Box {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            SolidCircleButton(Icons.Filled.MoreHoriz, "More",
+                            SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
                                 size = 44, iconSize = 22) { menu = true }
                             Spacer(Modifier.height(3.dp))
                             Text("More", color = Color.White, fontSize = 11.sp,
@@ -2814,7 +2795,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 Box(Modifier.align(Alignment.BottomEnd).size(16.dp)
                                     .clip(CircleShape).background(Color.White),
                                     Alignment.Center) {
-                                    Icon(Icons.Filled.Favorite, null, tint = Color.Black,
+                                    Icon(KubaiIcons.HeartFilled, null, tint = Color.Black,
                                         modifier = Modifier.size(10.dp))
                                 }
                             }
@@ -2834,9 +2815,14 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             .background(Color.White)
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                             .testTag("discover_trending_badge")) {
-                            Text("Trending now #$rank", color = Color.Black,
-                                fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(KubaiIcons.TrendingUp, null, tint = Color.Black,
+                                    modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Trending now #$rank", color = Color.Black,
+                                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1)
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(),
@@ -3146,10 +3132,16 @@ fun SearchScreen(actions: Actions) {
 }
 
 @Composable
-fun SectionHeader(text: String) {
-    Text(text, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp,
-        fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+fun SectionHeader(text: String, icon: ImageVector? = null) {
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+    }
 }
 
 // ---------------------------------------------------------------- library
@@ -3238,7 +3230,8 @@ fun LibraryScreen(actions: Actions) {
             ) {
                 Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
                     Alignment.Center) {
-                    Icon(Icons.Filled.Favorite, null, tint = Color.Black)
+                    Icon(KubaiIcons.HeartFilled, null, tint = Color.Black,
+                        modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
@@ -3254,7 +3247,7 @@ fun LibraryScreen(actions: Actions) {
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(72.dp).clip(CircleShape).background(Card),
                         Alignment.Center) {
-                        Icon(Icons.Outlined.LibraryMusic, null, tint = Dim,
+                        Icon(KubaiIcons.Library, null, tint = Dim,
                             modifier = Modifier.size(32.dp))
                     }
                     Spacer(Modifier.height(16.dp))
@@ -3308,7 +3301,7 @@ fun PlaylistRow(p: PlaylistSummary, onClick: () -> Unit) {
             Text(p.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text("${p.count} songs" + if (p.collab) " · shared" else "", color = Dim, fontSize = 13.sp)
         }
-        Icon(Icons.Filled.PlayArrow, null, tint = Dim)
+        Icon(KubaiIcons.Play, null, tint = Dim, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -3332,13 +3325,15 @@ fun PlayAllRow(tracks: List<Track>, actions: Actions) {
     Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = { actions.playQueue(tracks, 0) }, Modifier.weight(1f).height(48.dp)) {
-            Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play")
+            Icon(KubaiIcons.Play, null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp)); Text("Play", maxLines = 1, softWrap = false)
         }
         OutlinedButton(
             onClick = { actions.playQueue(tracks.shuffled(), 0) },
             Modifier.weight(1f).height(48.dp),
         ) {
-            Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle")
+            Icon(KubaiIcons.Shuffle, null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp)); Text("Shuffle", maxLines = 1, softWrap = false)
         }
     }
 }
@@ -3607,8 +3602,14 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         item {
             Box(Modifier.fillMaxWidth().aspectRatio(1.4f).background(Card)) {
                 Cover(image, Modifier.fillMaxSize(), radius = 0, desc = displayName)
-                IconButton(onClick = onBack, Modifier.padding(12.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                // Solid scrim circle: bare white arrow vanished on
+                // light artwork.
+                Box(Modifier.padding(16.dp).size(40.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { onBack() }.testTag("artist_back"),
+                    Alignment.Center) {
+                    Icon(KubaiIcons.ChevronLeft, "Back", tint = Color.White,
+                        modifier = Modifier.size(24.dp))
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
                     Text(displayName, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
@@ -3618,19 +3619,31 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         }
         item { LoadingOrError(loading, error) { load() } }
         item {
+            // Custom pills, all 48dp: Material Button/OutlinedButton
+            // squeezed "Radio" to "Radi/o", left a stray bar in the
+            // play pill and gave uneven heights. Play is a fixed
+            // 64dp white pill, Radio takes the slack (icon + single
+            // line), share a 48dp circle, Follow intrinsic.
             Row(
-                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
-                    onClick = { if (tracks.isNotEmpty()) actions.playQueueContext(tracks, 0, displayName) },
-                    Modifier.weight(1f).height(48.dp),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play")
+                Box(Modifier.width(64.dp).height(48.dp)
+                    .clip(RoundedCornerShape(99.dp)).background(Color.White)
+                    .clickable {
+                        if (tracks.isNotEmpty())
+                            actions.playQueueContext(tracks, 0, displayName)
+                    }.testTag("artist_play"),
+                    Alignment.Center) {
+                    Icon(KubaiIcons.Play, "Play", tint = Color.Black,
+                        modifier = Modifier.size(22.dp))
                 }
-                OutlinedButton(
-                    onClick = {
+                Box(Modifier.weight(1f).height(48.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f),
+                        RoundedCornerShape(99.dp))
+                    .clickable {
                         scope.launch {
                             // Artist radio: endless, leaves the catalogue behind.
                             val radio = runCatching {
@@ -3639,23 +3652,52 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                             if (radio.isNotEmpty()) actions.playQueueContext(radio, 0, displayName)
                             else actions.toast("Radio is not available for $displayName yet")
                         }
-                    },
-                    Modifier.weight(1f).height(48.dp),
-                ) { Text("Radio") }
-                OutlinedButton(onClick = {
-                    shareText(ctx, "$displayName on THEMIS\n${ShareLinks.artist(displayName)}")
-                }) {
-                    Icon(Icons.Filled.Share, "Share artist", Modifier.size(16.dp))
+                    }.testTag("artist_radio"),
+                    Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(KubaiIcons.Radio, null, tint = Color.White,
+                            modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Radio", color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false)
+                    }
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                    .clickable {
+                        shareText(ctx, "$displayName on THEMIS\n${ShareLinks.artist(displayName)}")
+                    }.testTag("artist_share"),
+                    Alignment.Center) {
+                    Icon(KubaiIcons.Share2, "Share artist", tint = Color.White,
+                        modifier = Modifier.size(22.dp))
                 }
                 following?.let { isFollowing ->
-                    OutlinedButton(onClick = {
-                        following = !isFollowing
-                        scope.launch {
-                            runCatching { Api.toggleFollow(displayName) }
-                                .onSuccess { following = it }
-                                .onFailure { following = isFollowing }
+                    Box(Modifier.height(48.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f),
+                            RoundedCornerShape(99.dp))
+                        .clickable {
+                            following = !isFollowing
+                            scope.launch {
+                                runCatching { Api.toggleFollow(displayName) }
+                                    .onSuccess { following = it }
+                                    .onFailure { following = isFollowing }
+                            }
+                        }.padding(horizontal = 16.dp),
+                        Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!isFollowing) {
+                                Icon(KubaiIcons.UserPlus, null, tint = Color.White,
+                                    modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (isFollowing) "Following" else "Follow",
+                                color = Color.White, fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1, softWrap = false)
                         }
-                    }) { Text(if (isFollowing) "Following" else "Follow") }
+                    }
                 }
             }
         }
@@ -4910,7 +4952,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
             }
         }
-        item { SectionHeader("Settings") }
+        item { SectionHeader("Settings", KubaiIcons.Settings) }
         item {
             Column(Modifier.padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(16.dp)).background(Card)
@@ -5605,17 +5647,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    SolidCircleButton(Icons.Filled.KeyboardArrowDown, "Close",
+                    SolidCircleButton(KubaiIcons.ChevronDown, "Close",
                         size = 40, iconSize = 22) { onClose() }
                     Spacer(Modifier.weight(1f))
-                    SolidCircleButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue",
+                    SolidCircleButton(KubaiIcons.Playlist, "Queue",
                         active = panel == "queue", size = 40, iconSize = 22,
                         modifier = Modifier.testTag("np_queue_btn")) {
                         panel = if (panel == "queue") "none" else "queue"
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
-                        SolidCircleButton(Icons.Filled.MoreHoriz, "More",
+                        SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
                             size = 40, iconSize = 24) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = CardRaised,
@@ -5766,8 +5808,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                     IconButton(onClick = { actions.toggleLike(track) },
                         Modifier.size(44.dp).testTag("np_like")) {
-                        Icon(if (liked) Icons.Filled.Favorite
-                            else Icons.Filled.FavoriteBorder,
+                        Icon(if (liked) KubaiIcons.HeartFilled
+                            else KubaiIcons.Heart,
                             "Like", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
@@ -5831,7 +5873,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Filled.Shuffle, "Shuffle", tint = Color.White,
+                            Icon(KubaiIcons.Shuffle, "Shuffle", tint = Color.White,
                                 modifier = Modifier.size(26.dp))
                             if (player.shuffle) Box(Modifier.size(4.dp)
                                 .clip(CircleShape).background(Color.White))
@@ -5842,7 +5884,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         if (c.currentPosition > 3000) c.seekTo(0)
                         else c.seekToPreviousMediaItem()
                     }, Modifier.size(52.dp).testTag("np_prev")) {
-                        Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White,
+                        Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
                     Box(Modifier.size(66.dp).shadow(16.dp, CircleShape)
@@ -5851,14 +5893,14 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             if (player.playing) player.controller?.pause()
                             else player.controller?.play()
                         }.testTag("np_play"), Alignment.Center) {
-                        Icon(if (player.playing) Icons.Filled.Pause
-                            else Icons.Filled.PlayArrow,
+                        Icon(if (player.playing) KubaiIcons.Pause
+                            else KubaiIcons.Play,
                             "Play/Pause", tint = Color.Black,
                             modifier = Modifier.size(34.dp))
                     }
                     IconButton(onClick = { player.controller?.seekToNextMediaItem() },
                         Modifier.size(52.dp).testTag("np_next")) {
-                        Icon(Icons.Filled.SkipNext, "Next", tint = Color.White,
+                        Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
                     Box(Modifier.size(46.dp).clickable {
@@ -5871,7 +5913,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(if (player.repeat == Player.REPEAT_MODE_ONE)
-                                Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                                KubaiIcons.RepeatOne else KubaiIcons.Repeat,
                                 "Repeat", tint = Color.White,
                                 modifier = Modifier.size(26.dp))
                             if (player.repeat != Player.REPEAT_MODE_OFF)
@@ -5884,13 +5926,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    SolidCircleButton(Icons.Filled.Lyrics, "Lyrics",
-                        active = panel == "lyrics", size = 40, iconSize = 26,
+                    SolidCircleButton(KubaiIcons.Mic, "Lyrics",
+                        active = panel == "lyrics", size = 40, iconSize = 24,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
-                    SolidCircleButton(Icons.Filled.Share, "Share",
-                        size = 40, iconSize = 26) {
+                    SolidCircleButton(KubaiIcons.Share, "Share",
+                        size = 40, iconSize = 24) {
                         shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
                     }
                 }
