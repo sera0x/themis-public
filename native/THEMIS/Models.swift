@@ -49,12 +49,18 @@ struct Track: Identifiable, Codable, Hashable {
     let thumbnail: String?
     let thumbnailHD: String?
     let reason: String?
+    let bpm: Double?
+    let genre: String?
+    let genreFamily: String?
+    let gate: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, album, thumbnail, reason
         case videoId = "video_id"
         case durationMs = "duration_ms"
         case thumbnailHD = "thumbnail_hd"
+        case bpm, genre, gate
+        case genreFamily = "genre_family"
     }
 
     /// Build a Track from local data (e.g. a downloaded file), where
@@ -63,7 +69,9 @@ struct Track: Identifiable, Codable, Hashable {
     init(id: String, videoId: String?, title: String, artist: String,
          album: String? = nil, durationMs: Int? = nil,
          thumbnail: String? = nil, thumbnailHD: String? = nil,
-         reason: String? = nil) {
+         reason: String? = nil, bpm: Double? = nil,
+         genre: String? = nil, genreFamily: String? = nil,
+         gate: String? = nil) {
         self.id = id
         self.videoId = videoId
         self.title = title
@@ -79,6 +87,10 @@ struct Track: Identifiable, Codable, Hashable {
         self.thumbnail = thumbnail
         self.thumbnailHD = thumbnailHD
         self.reason = reason
+        self.bpm = bpm
+        self.genre = genre
+        self.genreFamily = genreFamily
+        self.gate = gate
     }
 
     init(from decoder: Decoder) throws {
@@ -95,6 +107,10 @@ struct Track: Identifiable, Codable, Hashable {
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
         thumbnailHD = try c.decodeIfPresent(String.self, forKey: .thumbnailHD)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        bpm = try c.decodeIfPresent(Double.self, forKey: .bpm)
+        genre = try c.decodeIfPresent(String.self, forKey: .genre)
+        genreFamily = try c.decodeIfPresent(String.self, forKey: .genreFamily)
+        gate = try c.decodeIfPresent(String.self, forKey: .gate)
     }
 
     func encode(to encoder: Encoder) throws {

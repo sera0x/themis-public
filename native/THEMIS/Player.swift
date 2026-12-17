@@ -1531,11 +1531,70 @@ final class Player {
         // Unknown) is how unrelated songs drift into the queue.
         // User picks never come through here (addToQueue/playNext
         // insert directly), so this only rejects recommender rows.
+        // Hard queue gate (Excel spec): BPM-close to the current
+        // track first, then similar artist; genre same/close or
+        // REJECT. A stranger with no server gate verdict, no genre
+        // family, or no BPM-close proof never enters -- that is how
+        // "SIR PART" by Abukar followed "So Bout It" by QKReign.
+        // Server-gated rows carry `gate`; same-artist rows pass;
+        // anything else must prove same/close genre AND folded BPM
+        // distance <= 12 from the current track.
+        let closeFamilies: [String: Set<String>] = [
+            "hip hop": ["r&b"], "r&b": ["hip hop", "afro", "pop"],
+            "afro": ["r&b", "caribbean"], "caribbean": ["afro", "hip hop"],
+            "pop": ["r&b"], "alternative": ["rock", "folk"],
+            "rock": ["alternative", "metal", "punk"],
+            "metal": ["rock", "punk"], "punk": ["rock", "metal", "alternative"],
+            "folk": ["alternative", "country"], "country": ["folk", "rock"],
+            "electronic": ["pop"], "jazz": ["r&b", "blues"],
+            "blues": ["jazz", "rock", "r&b"], "latin": ["pop", "caribbean"],
+            "gospel": ["r&b"], "classical": ["soundtrack"],
+            "soundtrack": ["classical"],
+        ]
+        func foldBpm(_ bpm: Double?) -> Double? {
+            guard var b = bpm, b > 0 else { return nil }
+            while b < 60 { b *= 2 }
+            while b >= 120 { b /= 2 }
+            return b
+        }
+        let seedArtist = (radioArtist ?? current?.displayArtist ?? "").lowercased()
+        let seedFamily = current?.genreFamily
+        let seedFold = foldBpm(current?.bpm)
+        func bpmDistance(_ track: Track) -> Double? {
+            guard let f = foldBpm(track.bpm), let sf = seedFold else { return nil }
+            return abs(f - sf)
+        }
+        var rejected = 0
         for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
+            let sameArtist = !seedArtist.isEmpty
+                && track.displayArtist.lowercased() == seedArtist
+            let serverGated = !(track.gate ?? "").isEmpty
+            let genreOK = seedFamily != nil && track.genreFamily != nil
+                && (track.genreFamily == seedFamily
+                    || (closeFamilies[seedFamily!] ?? []).contains(track.genreFamily!))
+            let bpmClose = (bpmDistance(track) ?? .infinity) <= 12
+            guard sameArtist || serverGated || (genreOK && bpmClose) else {
+                rejected += 1
+                continue
+            }
             let k = key(track)
             if seen.contains(k) { continue }
             seen.insert(k)
             fresh.append(track)
+        }
+        // BPM-close first; unknown BPM last, server order preserved
+        // inside each band (stable sort by distance only).
+        fresh = fresh.enumerated().sorted { a, b in
+            let da = bpmDistance(a.element), db = bpmDistance(b.element)
+            switch (da, db) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
+        if rejected > 0 {
+            print("[THEMIS-QUEUE] gate rejected=\(rejected) context=\(radioArtist ?? "none")")
         }
         guard !fresh.isEmpty else { return 0 }
         // A "Play next" pick sits right behind the current track:

@@ -375,6 +375,15 @@ final class THEMISUITests: XCTestCase {
         tapTab("Search"); sleep(2)
         if app.textFields.firstMatch.waitForExistence(timeout: 10) {
             app.textFields.firstMatch.tap()
+            // Clear any leftover query first: build 91 typed onto
+            // "Asake" ("Asake @themisdemo1") and People never showed.
+            let field = app.textFields.firstMatch
+            if let existing = field.value as? String, !existing.isEmpty {
+                field.tap()
+                let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue,
+                                          count: existing.count + 2)
+                field.typeText(deleteString)
+            }
             app.textFields.firstMatch.typeText("@themisdemo1")
             sleep(6); shot("03b-search-people-first")
             XCTAssertTrue(app.staticTexts["People"].exists

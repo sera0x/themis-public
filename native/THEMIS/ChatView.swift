@@ -787,6 +787,52 @@ struct ChatThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Own header row, navigation bar hidden below: the system
+            // bar rendered its glass back circle in a row ABOVE the
+            // custom toolbar pill (build 91 screenshot: two chevrons,
+            // name squeezed out). One header, one back.
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    WebIcon(name: .chevron_back, size: 22)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("thread_back")
+                ChatAvatar(name: name, picture: avatarPicture, size: 38)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text("@\(handle)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Button { showProfile = true } label: { Text("View profile") }
+                    Button(role: .destructive) {
+                        Task {
+                            _ = try? await API.shared.block(user: handle, unblock: false)
+                            dismiss()
+                        }
+                    } label: { Text("Block @\(handle)") }
+                } label: {
+                    WebIcon(name: .ellipsis_horizontal, size: 22)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Conversation options")
+                .accessibilityIdentifier("thread_menu")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .accessibilityIdentifier("thread_header")
             if loading {
                 Spacer(); WavyLoader(); Spacer()
             } else if threadMessages.isEmpty {
@@ -850,59 +896,7 @@ struct ChatThreadView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.bg, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 10) {
-                    Button { dismiss() } label: {
-                        WebIcon(name: .chevron_back, size: 22)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 32, height: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PlainHit())
-                    .accessibilityLabel("Back")
-                    .accessibilityIdentifier("thread_back")
-                    ChatAvatar(name: name, picture: avatarPicture, size: 38)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(name)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text("@\(handle)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.dim)
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityIdentifier("thread_header")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button { showProfile = true } label: {
-                        Text("View profile")
-                    }
-                    Button(role: .destructive) {
-                        Task {
-                            _ = try? await API.shared.block(user: handle, unblock: false)
-                            dismiss()
-                        }
-                    } label: {
-                        Text("Block @\(handle)")
-                    }
-                } label: {
-                    WebIcon(name: .ellipsis_horizontal, size: 22)
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Conversation options")
-                .accessibilityIdentifier("thread_menu")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
