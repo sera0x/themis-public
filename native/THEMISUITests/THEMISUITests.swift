@@ -280,12 +280,21 @@ final class THEMISUITests: XCTestCase {
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
-        // SETTINGS from profile gear if present
-        if app.buttons["Settings"].exists {
-            app.buttons["Settings"].tap(); sleep(3); shot("12-settings")
+        // SETTINGS gear lives on Home alone.
+        tapTab("Home"); sleep(2); dismissAlerts()
+        if app.buttons["Settings"].waitForExistence(timeout: 5) {
+            app.buttons["Settings"].tap()
+        } else {
+            // Gear glyph top-left on Home; its element may not
+            // surface as a labelled button in the hierarchy.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.075)).tap()
+        }
+        if true {
+            _ = app.staticTexts["Settings"].waitForExistence(timeout: 10)
+            sleep(2); shot("12-settings")
             XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
             // Sing + AutoMix controls live here now (off the player).
-            for _ in 0..<6 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
+            for _ in 0..<12 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
             shot("12b-settings-sing-automix")
             XCTAssertTrue(app.staticTexts["Sing"].exists, "Sing control must be in Settings")
             XCTAssertTrue(app.staticTexts["AutoMix"].exists, "AutoMix control must be in Settings")
