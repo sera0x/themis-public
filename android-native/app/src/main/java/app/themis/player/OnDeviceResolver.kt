@@ -86,11 +86,14 @@ object OnDeviceResolver {
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15"
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .build()
     private val pool = Executors.newFixedThreadPool(2)
     private val cache = mutableMapOf<String, Pair<Resolved, Long>>()
+    // Negative cache: a 403 (datacenter/bot-check) must not re-block
+    // every ExoPlayer retry for 8-10s each. Fail fast to proxy.
+    private val failCache = mutableMapOf<String, Long>()
 
     @Volatile private var visitorData: String? = null
 
@@ -138,6 +141,9 @@ object OnDeviceResolver {
             cache[key]?.let { (r, exp) ->
                 if (exp > System.currentTimeMillis()) return r
             }
+            failCache[key]?.let { until ->
+                if (until > System.currentTimeMillis()) return null
+            }
         }
         val wantItag = if (quality == "low") 139 else 140
         var result = race(ctx, videoId, wantItag)
@@ -156,6 +162,9 @@ object OnDeviceResolver {
             }
         } else {
             PlaybackDiag.resolveFail++
+            synchronized(cache) {
+                failCache[key] = System.currentTimeMillis() + 300_000
+            }
         }
         PlaybackDiag.save(ctx)
         Api.logProof("resolve ${if (result != null) "ok" else "fail"} " +
@@ -177,7 +186,7 @@ object OnDeviceResolver {
             pool.submit(Callable { attempt(ctx, videoId, wantItag, vr) })
         }
         // iPhone races both; first good answer wins.
-        val deadline = System.currentTimeMillis() + 25_000
+        val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             for (f in futures) {
                 if (f.isDone) {

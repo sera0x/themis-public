@@ -196,7 +196,7 @@ class ProofTest {
             // Semantics OnClick: dock sits over full-screen Discover pager;
             // coordinate clicks flake when ExoPlayer error-retries hammer
             // the main thread on the datacenter emulator.
-            compose.onNodeWithTag(tag)
+            compose.onNodeWithTag(tag, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.OnClick) { it() }
         }
 
