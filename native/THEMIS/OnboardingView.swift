@@ -450,17 +450,24 @@ struct OnboardingView: View {
         saving = true
         notice = nil
         let names = pickedNames
-        // Persist locally first, then tell the server — the server flips
-        // onboarded and follows each artist (POST /auth/onboarding).
+        // Per-account done flag FIRST, before any network: onboarding
+        // is first-time only and must never repeat after done/skip,
+        // even if the POST lands server-side but its response is
+        // lost, or the server is unreachable. The old order (flag
+        // only on POST success, stay in the picker on failure) was
+        // the repeat trap.
         OnboardingStore.setSavedArtists(names, for: account)
+        OnboardingStore.setDone(true, for: account)
         do {
             try await API.shared.submitOnboarding(artists: names,
                                                   country: OnboardingStore.countryCode)
-            OnboardingStore.setDone(true, for: account)
         } catch {
-            notice = error.localizedDescription
-            saving = false
-            return
+            // One retry, then enter anyway: picks + country are
+            // saved locally, the flag is set, and following artists
+            // later re-seeds the same way.
+            try? await Task.sleep(for: .seconds(2))
+            try? await API.shared.submitOnboarding(artists: names,
+                                                   country: OnboardingStore.countryCode)
         }
         await seedPlayback(from: names)
         await session.refreshMe()
@@ -474,14 +481,17 @@ struct OnboardingView: View {
         guard !saving else { return }
         saving = true
         notice = nil
+        // Skip is final too: flag first, country seeding best-effort.
+        OnboardingStore.setDone(true, for: account)
         do {
             try await API.shared.submitOnboarding(artists: [],
-                                                  country: OnboardingStore.countryCode)
-            OnboardingStore.setDone(true, for: account)
+                                                  country: OnboardingStore.countryCode,
+                                                  skip: true)
         } catch {
-            notice = error.localizedDescription
-            saving = false
-            return
+            try? await Task.sleep(for: .seconds(2))
+            try? await API.shared.submitOnboarding(artists: [],
+                                                   country: OnboardingStore.countryCode,
+                                                   skip: true)
         }
         await session.refreshMe()
         saving = false

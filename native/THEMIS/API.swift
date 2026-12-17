@@ -523,9 +523,10 @@ final class API: @unchecked Sendable {
 
     /// POST /auth/onboarding: the picked seed artists. The server marks the
     /// account onboarded, stores the names, and follows each artist.
-    func submitOnboarding(artists: [String], country: String? = nil) async throws {
+    func submitOnboarding(artists: [String], country: String? = nil,
+                          skip: Bool = false) async throws {
         struct Reply: Decodable { let ok: Bool? }
-        var body: [String: Any] = ["artists": artists]
+        var body: [String: Any] = ["artists": artists, "skip": skip]
         if let country, !country.isEmpty { body["country"] = country }
         let _: Reply = try await post("auth/onboarding", body: body)
     }

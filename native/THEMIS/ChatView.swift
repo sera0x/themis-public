@@ -289,7 +289,8 @@ struct ChatAvatar: View {
     }
 }
 
-/// Inbox: notes tray on top (yours first, then mutuals), then one
+/// Inbox: notes tray on top (yours first, then people you
+/// follow -- following shows their note, not mutual-only), then one
 /// conversation row per other handle — avatar, display name, last
 /// preview ("You: …" when mine), time and the white per-sender
 /// unread badge captured before markRead clears it. Tapping a row
@@ -626,7 +627,7 @@ struct ChatView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                Text("Mutuals see the song in their inbox for 24 hours.")
+                Text("People who follow you see the song in their inbox for 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
             }
             .padding(20)

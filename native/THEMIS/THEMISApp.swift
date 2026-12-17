@@ -47,6 +47,12 @@ final class Session {
 
     private func setMe(_ fresh: Me?) {
         me = fresh
+        // Server says onboarded (done on web, or a previous install):
+        // persist the per-account local flag so a later /me hiccup
+        // reporting false can never resurrect the picker.
+        if let fresh, fresh.onboarded {
+            OnboardingStore.setDone(true, for: fresh.username)
+        }
         if let fresh, let data = try? JSONEncoder().encode(fresh) {
             UserDefaults.standard.set(data, forKey: Self.cacheKey)
         } else {
