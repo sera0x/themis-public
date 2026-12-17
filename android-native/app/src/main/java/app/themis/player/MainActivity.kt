@@ -103,6 +103,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
@@ -4035,7 +4039,11 @@ private fun ChatThread(
 ) {
     val listState = rememberLazyListState()
     val msgs = conversation.messages
-    LaunchedEffect(msgs.size) {
+    // Keyboard up: imePadding (below) + adjustResize (manifest) shrink
+    // the weight(1f) message list and lift the composer fully above
+    // the keyboard; keep the newest message in view when it opens.
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(msgs.size, imeVisible) {
         if (msgs.isNotEmpty())
             runCatching { listState.scrollToItem(msgs.size - 1) }
     }
@@ -4159,7 +4167,9 @@ private fun ChatThread(
 
         Row(
             Modifier.fillMaxWidth().background(Color.Black)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("thread_composer"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(

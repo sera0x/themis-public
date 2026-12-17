@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -399,6 +400,28 @@ class ProofTest {
             assertTrue("song card missing in thread", songCard)
             assertTrue("reply quote missing in thread", replyQuote)
             assertTrue("thread composer missing", composer)
+            // Keyboard proof: real tap focuses the composer, keyboard
+            // rises, composer must ride fully above it (adjustResize +
+            // imePadding), not sit half-covered. Bounds are in root px;
+            // with the keyboard up the composer bottom must clear the
+            // bottom 200px of the display where the keyboard sits.
+            compose.onNodeWithTag("thread_field").performClick()
+            Thread.sleep(2500)
+            runCatching {
+                compose.onNodeWithTag("thread_field")
+                    .performTextInput("keyboard check")
+            }
+            Thread.sleep(2000)
+            val composerBounds = compose.onNodeWithTag("thread_composer")
+                .fetchSemanticsNode().boundsInRoot
+            println("PROOF_CHAT_KEYBOARD composer_top=${composerBounds.top} " +
+                "composer_bottom=${composerBounds.bottom} " +
+                "display_h=${device.displayHeight}")
+            shot("03f4-thread-keyboard")
+            assertTrue("composer covered by keyboard: bottom=" +
+                "${composerBounds.bottom} display_h=${device.displayHeight}",
+                composerBounds.bottom < device.displayHeight - 200)
+            device.pressBack(); Thread.sleep(1500) // hide keyboard
             device.pressBack(); Thread.sleep(1500)
             val backToInbox = waitTag("inbox_conversations", 10_000)
             println("PROOF_CHAT_DEMO back_to_inbox=$backToInbox")
@@ -444,6 +467,15 @@ class ProofTest {
         // Search a real artist and play the first result.
         dismissYtPrompt(); clickTag("tab_search")
         assertTrue("search field missing", waitTag("search_field", 60_000))
+        // People search proof: demo accounts are real users, so the
+        // People section must render rows (non-fatal log if the API
+        // returns none, the shot still shows the search state).
+        typeInto("search_field", "themisdemo")
+        compose.onNodeWithTag("search_go").performClick()
+        val peopleShown = waitTag("people_themisdemo1", 60_000)
+        println("PROOF_SEARCH_PEOPLE shown=$peopleShown")
+        Thread.sleep(2000)
+        shot("04a-search-people")
         typeInto("search_field", "tems")
         compose.onNodeWithTag("search_go").performClick()
         assertTrue("no search results", waitTracks(240_000))
