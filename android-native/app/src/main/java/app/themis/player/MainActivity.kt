@@ -1299,7 +1299,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // surfaces Inbox without an app restart. Hidden until proven.
         while (true) {
             runCatching { Api.socialMe() }.onSuccess { social = it }
-            // Unread rides the same 30s poll: tab badge + local
+            // Unread rides the same 15s poll: tab badge + local
             // notification on increase. No push/FCM, no WorkManager
             // dependency in the build, so this only runs while the
             // app process is alive. A 404 (server not yet deployed)
@@ -1330,7 +1330,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     else -> unread = info.unread
                 }
             }
-            delay(30_000)
+            delay(15_000)
         }
     }
     LaunchedEffect(socialRevealed) {
@@ -1404,21 +1404,19 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    // Inbox revealed is when message notifications become real: ask
-    // then (API 33+) if the media-playback ask above was declined.
-    // Fires once per reveal transition; the system suppresses it
-    // after a permanent denial.
+    // Ask once, ever, from here; re-enabling after a denial lives in
+    // Settings > Notifications (system settings), because launching
+    // the permission twice (launch + inbox reveal) double-prompted.
     LaunchedEffect(socialRevealed) {
-        if (socialRevealed && Build.VERSION.SDK_INT >= 33 &&
+        val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            !prefs.getBoolean("notif_asked", false) &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
-        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            prefs.edit().putBoolean("notif_asked", true).apply()
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -2091,7 +2089,8 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
     ) {
         if (onBack != null) {
             SolidCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back",
-                size = 42, iconSize = 20) { onBack() }
+                size = 42, iconSize = 20,
+                modifier = Modifier.testTag("screen_back")) { onBack() }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -3596,16 +3595,20 @@ Cover(picture, Modifier.size(size.dp), radius = 99)
     }
 }
 
-/** Notes tray: avatar + bubble (their line, or song title · artist),
- *  yours first. Shared by Inbox and the profile. Tapping your bubble
- *  sets/clears your 24h note. */
+/** Notes tray: avatar + song-card bubble, yours first. A note is a
+ *  shared song (Share a song…), never a thought/text note: tapping
+ *  your slot opens a song picker, the pick shows as a mini song card
+ *  (cover + title + artist) above your avatar for 24 hours. */
 @Composable
 fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
               onNoteClick: ((String) -> Unit)? = null,
               onChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var editing by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
+    var picking by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var pickError by remember { mutableStateOf("") }
     val mine = notes.firstOrNull { it.isSelf }
     // Always show your slot first, even before you have a note.
     val shown = if (mine != null) notes else listOf(
@@ -3613,31 +3616,93 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
             "", "", "", "", true)
     ) + notes
 
-    if (editing) {
-        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp), titleContentColor = Color.White,
-            textContentColor = Dim, onDismissRequest = { editing = false },
-            title = { Text("Your note") },
+    fun searchSongs(q: String) {
+        if (q.isBlank()) { results = emptyList(); return }
+        searching = true; pickError = ""
+        scope.launch {
+            runCatching { Api.search(q) }
+                .onSuccess { o ->
+                    results = (o.optJSONArray("results").tracks() +
+                        o.optJSONArray("artist_tracks").tracks())
+                        .filter { it.playable }
+                        .distinctBy { it.videoId }
+                }
+                .onFailure { pickError = "Search failed. Try again." }
+            searching = false
+        }
+    }
+
+    if (picking) {
+        AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+            titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { picking = false },
+            title = { Text("Share a song") },
             text = {
                 Column {
-                    Text("Shows above your profile for 24 hours.", color = Dim, fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(draft, { draft = it.take(80) }, singleLine = true,
-                        placeholder = { Text("Share a thought…") },
-                        modifier = Modifier.testTag("note_field"))
+                    Text("Shows as a song card above your avatar for 24 hours.",
+                        color = Dim, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(query, { query = it }, singleLine = true,
+                        placeholder = { Text("Search songs…") },
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { searchSongs(query.trim()) }),
+                        modifier = Modifier.fillMaxWidth().testTag("note_search"))
+                    Spacer(Modifier.height(8.dp))
+                    PillBtn(if (searching) "Searching…" else "Search",
+                        active = true, modifier = Modifier.testTag("note_search_go")) {
+                        searchSongs(query.trim())
+                    }
+                    if (pickError.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(pickError, color = Dim, fontSize = 13.sp)
+                    }
+                    if (results.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(Modifier.height(320.dp).testTag("note_results")) {
+                            items(results) { t ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            picking = false
+                                            scope.launch {
+                                                runCatching {
+                                                    Api.setNote("", t.title,
+                                                        t.displayArtist,
+                                                        t.videoId ?: "",
+                                                        t.art(240))
+                                                }.onSuccess { onChanged() }
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp)
+                                        .testTag("note_pick_${t.videoId}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Cover(t.art(240), Modifier.size(48.dp),
+                                        radius = 10, desc = t.title)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(t.title, color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis)
+                                        Text(t.displayArtist, color = Dim,
+                                            fontSize = 13.sp, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    editing = false
-                    scope.launch {
-                        runCatching { Api.setNote(draft) }.onSuccess { onChanged() }
-                    }
-                }) { Text("Share") }
-            },
+            confirmButton = {},
             dismissButton = {
                 Row {
-                    if (mine != null) TextButton(onClick = {
-                        editing = false
+                    if (mine?.isSong == true) TextButton(onClick = {
+                        picking = false
                         scope.launch {
                             runCatching {
                                 Api.post("social/notes",
@@ -3645,7 +3710,9 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                             }.onSuccess { onChanged() }
                         }
                     }) { Text("Clear", color = Dim) }
-                    TextButton(onClick = { editing = false }) { Text("Cancel", color = Dim) }
+                    TextButton(onClick = { picking = false }) {
+                        Text("Cancel", color = Dim)
+                    }
                 }
             })
     }
@@ -3663,10 +3730,10 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     ) {
         items(shown, key = { it.handle + it.isSelf }) { note ->
             Column(
-                Modifier.width(78.dp)
+                Modifier.width(92.dp)
                     .then(when {
                         note.isSelf -> Modifier.clickable {
-                            draft = mine?.text ?: ""; editing = true
+                            query = ""; results = emptyList(); picking = true
                         }
                         onNoteClick != null && note.handle.isNotBlank() ->
                             Modifier.clickable { onNoteClick(note.handle) }
@@ -3675,20 +3742,52 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                     .testTag("note_${note.handle}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Bubble above the avatar, Instagram-notes style, B/W.
+                // Song-card bubble above the avatar, B/W.
                 Box(
                     Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
                         .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag(if (note.isSong) "note_song_card_${note.handle}"
+                                 else "note_bubble_${note.handle}"),
                 ) {
-                    Text(
-                        note.bubble.ifBlank {
-                            if (note.isSelf) "Share a thought…" else "♪"
-                        },
-                        color = if (note.bubble.isBlank()) Dim else Color.White,
-                        fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (note.isSong) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!note.thumbnail.isNullOrBlank()) {
+                                Cover(note.thumbnail, Modifier.size(30.dp),
+                                    radius = 8, desc = note.title)
+                            } else {
+                                Box(
+                                    Modifier.size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Highlight),
+                                    Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.MusicNote, null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(7.dp))
+                            Column {
+                                Text(note.title.ifBlank { "Song" },
+                                    color = Color.White, fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                if (note.artist.isNotBlank())
+                                    Text(note.artist, color = Dim,
+                                        fontSize = 10.sp, lineHeight = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        Text(
+                            if (note.isSelf) "Share a song…" else "♪",
+                            color = Dim, fontSize = 11.sp, lineHeight = 14.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(7.dp))
                 NoteAvatar(note.picture, note.displayName)
@@ -3769,11 +3868,12 @@ private fun demoChatMessages(): List<ChatMessage> {
     fun m(from: String, to: String, text: String, ts: String,
           name: String = "", replyText: String = "", replyFrom: String = "",
           replyName: String = "", songTitle: String = "",
-          songArtist: String = "") = ChatMessage(
+          songArtist: String = "", songVideoId: String = "") = ChatMessage(
         from = from, text = text, ts = ts, to = to, displayName = name,
         replyToText = replyText, replyToFrom = replyFrom,
         replyToDisplayName = replyName,
-        songTitle = songTitle, songArtist = songArtist)
+        songTitle = songTitle, songArtist = songArtist,
+        songVideoId = songVideoId)
     return listOf(
         m("themisdemo3", "you", "Beautiful", "${yday}T18:02:00", "Zainab (demo)"),
         m("you", "themisdemo3", "that run at the end", "${yday}T18:04:00"),
@@ -3790,18 +3890,22 @@ private fun demoChatMessages(): List<ChatMessage> {
         m("themisdemo1", "you", "send me that Tems song", "${today}T16:12:00",
             "Amara (demo)"),
         m("themisdemo1", "you", "", "${today}T16:12:00", "Amara (demo)",
-            songTitle = "Mine", songArtist = "Tems"),
+            songTitle = "Mine", songArtist = "Tems", songVideoId = "demo-song-1"),
         m("you", "themisdemo1", "on repeat", "${today}T16:13:00"),
     )
 }
 
 private fun demoChatNotes(social: SocialMe?): List<FriendNote> = listOf(
     FriendNote(social?.handle ?: "you", "Your note", social?.picture,
-        "Share a song", "", "", "", true),
-    FriendNote("themisdemo1", "Amara", null, "this part", "", "", "", false),
-    FriendNote("themisdemo2", "Tunde", null, "on repeat", "", "", "", false),
-    FriendNote("themisdemo3", "Zainab", null, "Beautiful", "", "", "", false),
-    FriendNote("themisdemo4", "Kelechi", null, "that run", "", "", "", false),
+        "", "", "", "", true),
+    FriendNote("themisdemo1", "Amara", null, "", "Mine", "Tems",
+        "demo-song-1", false),
+    FriendNote("themisdemo2", "Tunde", null, "", "Calm Down", "Rema",
+        "demo-song-2", false),
+    FriendNote("themisdemo3", "Zainab", null, "", "Essence", "Wizkid",
+        "demo-song-3", false),
+    FriendNote("themisdemo4", "Kelechi", null, "", "Unavailable", "Davido",
+        "demo-song-4", false),
 )
 
 @Composable
@@ -4208,6 +4312,11 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                        me: String, actions: Actions,
                        onReply: (ChatMessage) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    val songTrack = if (msg.isSong && msg.songVideoId.isNotBlank()) Track(
+        id = msg.songVideoId, videoId = msg.songVideoId,
+        title = msg.songTitle, artist = msg.songArtist,
+        thumbnail = msg.songThumbnail) else null
+    val songLiked = songTrack != null && songTrack.videoId in actions.likedIds
     val bubbleColor = if (isSelf) Color.White else CardRaised
     val textColor = if (isSelf) Color.Black else Color.White
     val subColor = if (isSelf) Color(0xFF55555C) else Dim
@@ -4222,16 +4331,14 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                     Modifier.widthIn(max = 320.dp).clip(shape).background(bubbleColor)
                         .combinedClickable(
                             onClick = {
-                                if (msg.isSong && msg.songVideoId.isNotBlank()) {
-                                    actions.playQueue(
-                                        listOf(Track(
-                                            id = msg.songVideoId,
-                                            videoId = msg.songVideoId,
-                                            title = msg.songTitle,
-                                            artist = msg.songArtist,
-                                            thumbnail = msg.songThumbnail)),
-                                        0)
-                                }
+                                if (songTrack != null)
+                                    actions.playQueue(listOf(songTrack), 0)
+                            },
+                            // Double-tap a song card to like it
+                            // (like only, never un-like by accident).
+                            onDoubleClick = {
+                                if (songTrack != null && !songLiked)
+                                    actions.toggleLike(songTrack)
                             },
                             onLongClick = { menuOpen = true },
                         )
@@ -4297,6 +4404,21 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                                     Text(msg.songArtist, color = subColor,
                                         fontSize = 13.sp, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
+                            }
+                            if (songTrack != null) {
+                                Spacer(Modifier.width(6.dp))
+                                IconButton(
+                                    onClick = { actions.toggleLike(songTrack) },
+                                    modifier = Modifier.size(40.dp)
+                                        .testTag("song_like"),
+                                ) {
+                                    Icon(
+                                        if (songLiked) Icons.Filled.Favorite
+                                        else Icons.Filled.FavoriteBorder,
+                                        if (songLiked) "Liked" else "Like song",
+                                        tint = textColor,
+                                        modifier = Modifier.size(22.dp))
+                                }
                             }
                         }
                     }
@@ -4651,6 +4773,31 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             modifier = Modifier.testTag("country_label"))
                     }
                     PillBtn("Change") { pickingCountry = true }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Notifications", color = Color.White,
+                            fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (Build.VERSION.SDK_INT < 33 ||
+                                ContextCompat.checkSelfPermission(ctx,
+                                    Manifest.permission.POST_NOTIFICATIONS)
+                                == PackageManager.PERMISSION_GRANTED)
+                                "Message alerts on"
+                            else "Message alerts off — tap to turn on",
+                            color = Dim, fontSize = 13.sp,
+                            modifier = Modifier.testTag("settings_notif_state"))
+                    }
+                    PillBtn("Open", modifier = Modifier.testTag("settings_notif")) {
+                        runCatching {
+                            ctx.startActivity(Intent(
+                                android.provider.Settings
+                                    .ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings
+                                    .EXTRA_APP_PACKAGE, ctx.packageName))
+                        }
+                    }
                 }
                 Spacer(Modifier.height(20.dp))
                 PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {

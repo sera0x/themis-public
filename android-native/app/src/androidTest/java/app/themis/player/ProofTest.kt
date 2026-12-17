@@ -10,8 +10,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performDoubleClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -385,6 +387,16 @@ class ProofTest {
             println("PROOF_CHAT_DEMO inbox_rows=$rowsShown")
             Thread.sleep(1500); shot("03f2-inbox-demo")
             assertTrue("demo conversation rows missing", rowsShown)
+            // Note = shared song: friend notes render song cards, your
+            // slot says Share a song and opens the song picker.
+            val noteSong = waitTag("note_song_card_themisdemo1", 10_000)
+            println("PROOF_NOTE_SONG card=$noteSong")
+            assertTrue("friend note is not a song card", noteSong)
+            compose.onNodeWithText("Share a song\u2026").performClick()
+            assertTrue("song picker missing", waitTag("note_search", 15_000))
+            Thread.sleep(1500); shot("03f5-note-song-picker")
+            compose.onNodeWithText("Cancel").performClick()
+            Thread.sleep(1000)
             clickTag("conversation_themisdemo1")
             val threadShown = waitTag("thread_screen", 15_000)
             println("PROOF_CHAT_DEMO thread=$threadShown")
@@ -400,6 +412,16 @@ class ProofTest {
             assertTrue("song card missing in thread", songCard)
             assertTrue("reply quote missing in thread", replyQuote)
             assertTrue("thread composer missing", composer)
+            // Single back in the thread, song card like + double-tap.
+            val backCount = compose.onAllNodesWithContentDescription("Back")
+                .fetchSemanticsNodes().size
+            println("PROOF_SINGLE_BACK thread_backs=$backCount")
+            assertTrue("thread has $backCount back buttons", backCount == 1)
+            assertTrue("song like button missing", waitTag("song_like", 10_000))
+            runCatching {
+                compose.onNodeWithTag("song_card").performDoubleClick()
+            }
+            Thread.sleep(1200); shot("03f6-thread-song-like")
             // Keyboard proof: real tap focuses the composer, keyboard
             // rises, composer must ride fully above it (adjustResize +
             // imePadding), not sit half-covered. Bounds are in root px;

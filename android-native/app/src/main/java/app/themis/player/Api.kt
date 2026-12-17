@@ -298,10 +298,14 @@ data class FriendNote(
     val handle: String, val displayName: String, val picture: String?,
     val text: String, val title: String, val artist: String,
     val videoId: String, val isSelf: Boolean,
+    val thumbnail: String? = null,
 ) {
-    val bubble: String get() = text.ifBlank {
-        if (title.isNotBlank() && artist.isNotBlank()) "$title \u00b7 $artist" else title
-    }
+    // A note is a shared song, not a thought: song wins over any
+    // legacy text the server still returns.
+    val isSong: Boolean get() = title.isNotBlank() || videoId.isNotBlank()
+    val bubble: String get() =
+        if (title.isNotBlank() && artist.isNotBlank()) "$title \u00b7 $artist"
+        else title.ifBlank { text }
     companion object {
         fun from(o: JSONObject) = FriendNote(
             handle = o.optString("handle"),
@@ -311,6 +315,8 @@ data class FriendNote(
             artist = cleanArtistName(o.optString("artist")),
             videoId = o.optString("video_id"),
             isSelf = o.optBoolean("is_self"),
+            thumbnail = mediaUrl(o.optString("thumbnail")
+                .ifBlank { o.optString("cover") }.ifBlank { null }),
         )
     }
 }
@@ -950,10 +956,14 @@ object Api {
 
     /** POST /social/notes {text,title,artist,video_id} — 24h note. */
     suspend fun setNote(text: String, title: String = "", artist: String = "",
-                        videoId: String = ""): JSONObject =
+                        videoId: String = "",
+                        thumbnail: String? = null): JSONObject =
         post("social/notes", JSONObject().apply {
             put("text", text.trim().take(80)); put("title", title)
             put("artist", artist); put("video_id", videoId)
+            if (!thumbnail.isNullOrBlank()) {
+                put("thumbnail", thumbnail); put("cover", thumbnail)
+            }
         })
 
     suspend fun chatMessages(k: Int = 50): List<ChatMessage> {
