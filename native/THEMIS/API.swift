@@ -583,8 +583,33 @@ final class API: @unchecked Sendable {
         return r.bubbles
     }
     func friendNotes() async throws -> [FriendNote] {
-        struct Response: Decodable { let items: [FriendNote] }
-        let r: Response = try await get("social/notes"); return r.items
+        // Set notes under items, live notes under live when the
+        // server splits them; either may be absent. Lossy per item:
+        // one malformed note must never sink the whole tray.
+        struct LossyNotes: Decodable {
+            let notes: [FriendNote]
+            private struct Failable: Decodable {
+                let note: FriendNote?
+                init(from decoder: Decoder) throws {
+                    note = try? FriendNote(from: decoder)
+                }
+            }
+            init(from decoder: Decoder) throws {
+                notes = try [Failable](from: decoder).compactMap(\.note)
+            }
+        }
+        struct Response: Decodable {
+            let items: LossyNotes?
+            let live: LossyNotes?
+            enum CodingKeys: String, CodingKey { case items, live }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                items = (try? c.decodeIfPresent(LossyNotes.self, forKey: .items)) ?? nil
+                live = (try? c.decodeIfPresent(LossyNotes.self, forKey: .live)) ?? nil
+            }
+        }
+        let r: Response = try await get("social/notes")
+        return (r.items?.notes ?? []) + (r.live?.notes ?? [])
     }
     func setNote(text: String, track: Track?) async throws {
         let _: EmptyReply = try await post("social/notes", body: ["text": text, "title": track?.title ?? "", "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""])

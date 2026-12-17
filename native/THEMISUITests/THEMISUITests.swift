@@ -175,6 +175,23 @@ final class THEMISUITests: XCTestCase {
         // (bubbles + composer), then back to the list.
         tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
         tapTab("Inbox"); sleep(4); shot("11j-inbox-list")
+        // Inbox is a tab root: NO back chevron (build 93 showed a
+        // dim floating one), and followed people's notes sit in
+        // the tray beside yours with their content.
+        let inboxBackCount = app.buttons.matching(
+            NSPredicate(format: "label == %@", "Back")).count
+        print("[THEMIS-TEST] inbox Back buttons: \(inboxBackCount)")
+        XCTAssertEqual(inboxBackCount, 0, "Inbox root must show no Back button")
+        let trayNotes = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "note_card_"))
+        print("[THEMIS-TEST] tray other-user notes: \(trayNotes.count) "
+              + trayNotes.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
+        for note in trayNotes.allElementsBoundByIndex {
+            XCTAssertTrue(note.label.contains("'s note, "),
+                          "Tray note must carry content: \(note.label)")
+            XCTAssertFalse(note.label.hasSuffix("by "),
+                           "Tray note content must not be blank: \(note.label)")
+        }
         let firstRow = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "inbox_row_")).firstMatch
         print("[THEMIS-TEST] inbox rows present: \(firstRow.exists)")

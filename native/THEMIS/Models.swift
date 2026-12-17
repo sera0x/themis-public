@@ -556,6 +556,12 @@ struct SocialProfile: Codable, Identifiable {
     }
 }
 
+/// One inbox note from GET /social/notes (set song notes and live
+/// notes, yours first). Decoded defensively like ChatMessage and
+/// Android's optString parsing: the synthesized decoder required
+/// every field on every item, so one item missing e.g. text or
+/// picture sank the whole tray. Flat title/artist/video_id win;
+/// a nested song/track/live/now_playing object fills gaps.
 struct FriendNote: Codable, Identifiable {
     var id: String { handle }
     let handle: String
@@ -565,12 +571,86 @@ struct FriendNote: Codable, Identifiable {
     let title: String
     let artist: String
     let videoId: String
+    let thumbnail: String
     let isSelf: Bool?
     enum CodingKeys: String, CodingKey {
-        case handle, picture, text, title, artist
+        case handle, picture, avatar, text, body, title, artist
+        case thumbnail, cover, song, track, live
         case displayName = "display_name"
+        case name
         case videoId = "video_id"
         case isSelf = "is_self"
+        case nowPlaying = "now_playing"
+    }
+
+    private struct SongPayload: Decodable {
+        let title: String?; let artist: String?
+        let videoId: String?; let thumbnail: String?
+        enum CodingKeys: String, CodingKey {
+            case title, artist, thumbnail, cover
+            case videoId = "video_id"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decodeIfPresent(String.self, forKey: .title)
+            artist = try c.decodeIfPresent(String.self, forKey: .artist)
+            videoId = try c.decodeIfPresent(String.self, forKey: .videoId)
+            thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+                ?? c.decodeIfPresent(String.self, forKey: .cover)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // First non-empty wins: a present-but-blank flat field
+        // must not shadow the nested live song.
+        func pick(_ values: String?...) -> String {
+            values.compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        }
+        handle = pick(try c.decodeIfPresent(String.self, forKey: .handle))
+        displayName = pick(
+            try c.decodeIfPresent(String.self, forKey: .displayName),
+            try c.decodeIfPresent(String.self, forKey: .name), handle)
+        picture = pick(
+            try c.decodeIfPresent(String.self, forKey: .picture),
+            try c.decodeIfPresent(String.self, forKey: .avatar))
+        text = pick(
+            try c.decodeIfPresent(String.self, forKey: .text),
+            try c.decodeIfPresent(String.self, forKey: .body))
+        let nested = ((try? c.decodeIfPresent(SongPayload.self, forKey: .song)) ?? nil)
+            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .track)) ?? nil)
+            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .live)) ?? nil)
+            ?? ((try? c.decodeIfPresent(SongPayload.self, forKey: .nowPlaying)) ?? nil)
+        title = pick(try c.decodeIfPresent(String.self, forKey: .title),
+                     nested?.title)
+        artist = pick(try c.decodeIfPresent(String.self, forKey: .artist),
+                      nested?.artist)
+        videoId = pick(try c.decodeIfPresent(String.self, forKey: .videoId),
+                       nested?.videoId)
+        thumbnail = pick(
+            try c.decodeIfPresent(String.self, forKey: .thumbnail),
+            try c.decodeIfPresent(String.self, forKey: .cover),
+            nested?.thumbnail)
+        if let flag = try c.decodeIfPresent(Bool.self, forKey: .isSelf) {
+            isSelf = flag
+        } else if let number = (try? c.decodeIfPresent(Int.self, forKey: .isSelf)) ?? nil {
+            isSelf = number != 0
+        } else {
+            isSelf = nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(handle, forKey: .handle)
+        try c.encode(displayName, forKey: .displayName)
+        try c.encode(picture, forKey: .picture)
+        try c.encode(text, forKey: .text)
+        try c.encode(title, forKey: .title)
+        try c.encode(artist, forKey: .artist)
+        try c.encode(videoId, forKey: .videoId)
+        try c.encode(thumbnail, forKey: .thumbnail)
+        try c.encodeIfPresent(isSelf, forKey: .isSelf)
     }
 }
 

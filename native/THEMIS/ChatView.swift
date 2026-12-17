@@ -320,9 +320,17 @@ struct ChatView: View {
     private var myNote: FriendNote? {
         notes.first { $0.isSelf == true && $0.hasSong }
     }
-    /// Only song notes show. Legacy text-thought notes are gone.
+    /// Everyone you follow with a note, song or text, beside
+    /// yours. Deduped by handle (set + live can both arrive for
+    /// one person; duplicate ForEach ids drop bubbles), first
+    /// content-bearing note per person wins, server order kept.
     private var others: [FriendNote] {
-        notes.filter { $0.isSelf != true && $0.hasSong }
+        var seen: Set<String> = []
+        return notes.filter { note in
+            guard note.isSelf != true, note.hasContent,
+                  !note.handle.isEmpty else { return false }
+            return seen.insert(note.handle.lowercased()).inserted
+        }
     }
     private var myName: String {
         session.me?.displayName ?? me?.displayName ?? session.me?.username ?? "You"
@@ -450,6 +458,10 @@ struct ChatView: View {
         .padding(.bottom, player.hasTrack ? 140 : 80)
         .screenBackground()
         .toolbar(.hidden, for: .navigationBar)
+        // Root of the inbox stack: no back, ever. Toolbar-hidden
+        // alone left a dim floating glass chevron on the inbox
+        // (build 93 screenshot); hiding the back item removes it.
+        .navigationBarBackButtonHidden(true)
     }
 
     private func conversationRow(_ convo: Conversation) -> some View {
@@ -535,12 +547,13 @@ struct ChatView: View {
                             name: n.displayName,
                             picture: n.picture,
                             songArtwork: n.songArtwork,
-                            isSongCard: true)
+                            isSongCard: n.hasSong)
                     }
                     .buttonStyle(PlainHit())
                     .accessibilityIdentifier("note_card_\(n.handle)")
-                    .accessibilityLabel(
-                        "\(n.displayName)'s note, \(n.title) by \(n.artist)")
+                    .accessibilityLabel(n.hasSong
+                        ? "\(n.displayName)'s note, \(n.title) by \(n.artist)"
+                        : "\(n.displayName)'s note, \(n.text)")
                 }
             }
             .padding(.horizontal, 12)
@@ -796,11 +809,21 @@ struct ChatThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header row under the system glass back circle: that
-            // circle is the ONE back (toolbar-hidden never removed
-            // it on iOS 26 -- build 92 screenshot still showed two
-            // chevrons), so this row carries no chevron of its own.
+            // ONE back: this row's chevron. The system back item is
+            // hidden below (navigationBarBackButtonHidden) -- hiding
+            // the toolbar alone never removed the iOS 26 floating
+            // glass circle (build 92: system circle + this chevron;
+            // build 93: two stacked system circles, no custom one).
             HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    WebIcon(name: .chevron_back, size: 22)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("thread_back")
                 ChatAvatar(name: name, picture: avatarPicture, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
@@ -896,7 +919,13 @@ struct ChatThreadView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        // No system bar, no system back item: the header row's
+        // chevron is the only back, on every entry path (inbox row,
+        // profile Message). navigationBarBackButtonHidden is the
+        // piece builds 92/93 missed -- toolbar-hidden by itself
+        // left the floating glass back circle(s) on screen.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
@@ -1269,16 +1298,19 @@ struct SongNoteSheet: View {
                 .onTapGesture(count: 2) { doubleTapLike() }
                 .accessibilityIdentifier("note_card_artwork")
                 VStack(spacing: 3) {
-                    Text(note.title.isEmpty ? "Song" : note.title)
+                    Text(note.hasSong
+                         ? (note.title.isEmpty ? "Song" : note.title)
+                         : note.text)
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .multilineTextAlignment(.center).lineLimit(2)
-                    if !note.artist.isEmpty {
+                    if note.hasSong, !note.artist.isEmpty {
                         Text(note.artist)
                             .font(.system(size: 16)).foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
                 }
+                if note.hasSong {
                 HStack(spacing: 14) {
                     Button {
                         if let track, track.isPlayable {
@@ -1309,6 +1341,7 @@ struct SongNoteSheet: View {
                     .accessibilityIdentifier("note_card_like")
                     .accessibilityLabel(liked ? "Unlike" : "Like")
                 }
+                }
                 NavigationLink { OtherProfileView(handle: note.handle) } label: {
                     Text("View profile")
                         .font(.system(size: 15, weight: .semibold))
@@ -1319,7 +1352,7 @@ struct SongNoteSheet: View {
             }
             .padding(20)
             .screenBackground()
-            .navigationTitle("Shared song")
+            .navigationTitle(note.hasSong ? "Shared song" : "Note")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

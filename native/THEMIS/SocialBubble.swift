@@ -116,16 +116,25 @@ struct NowPlayingBubble: View {
 }
 
 extension FriendNote {
-    /// A note IS a shared song -- not a thought. Legacy text-only
-    /// notes render nothing (the tray filters them out); a note with
-    /// a song shows the song card, whatever old text rides along.
+    /// A set note is a shared song and wins over any text riding
+    /// along; a note with only text still shows that text in the
+    /// tray (Android parity) -- other people's notes must never
+    /// vanish or render as a blank/music-icon bubble. Blank and
+    /// bare-note-glyph text is not content.
     var hasSong: Bool { !title.isEmpty || !videoId.isEmpty }
+    var hasText: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != "♪" && trimmed != "🎵"
+    }
+    var hasContent: Bool { hasSong || hasText }
     var bubbleText: String? {
-        hasSong ? (title.isEmpty ? "♪ Song" : title) : nil
+        if hasSong { return title.isEmpty ? "♪ Song" : title }
+        return hasText ? text : nil
     }
     var bubbleSub: String { hasSong ? artist : "" }
     var songArtwork: URL? {
-        videoId.isEmpty ? nil : API.artURL(videoId: videoId, size: 256)
+        if let url = API.mediaURL(thumbnail) { return url }
+        return videoId.isEmpty ? nil : API.artURL(videoId: videoId, size: 256)
     }
     var track: Track? {
         guard hasSong else { return nil }
