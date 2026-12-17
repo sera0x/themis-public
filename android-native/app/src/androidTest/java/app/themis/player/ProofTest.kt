@@ -355,7 +355,9 @@ class ProofTest {
             }
             println("PROOF_YT_CONNECT shown=$connectShown")
             if (connectShown) {
-                compose.onNodeWithText("Connect YouTube").performClick()
+                runCatching { compose.onNodeWithTag("connect_youtube").performScrollTo() }
+                Thread.sleep(800)
+                clickTag("connect_youtube")
                 val ytShown = waitTag("youtube_connect", 15_000)
                 Thread.sleep(8000)
                 println("PROOF_YT_CONNECT screen=$ytShown state=" +

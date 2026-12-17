@@ -3861,7 +3861,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     ) {
         items(shown, key = { it.handle + it.isSelf }) { note ->
             Column(
-                Modifier.width(92.dp)
+                Modifier.width(124.dp)
                     .then(when {
                         note.isSelf -> Modifier.clickable {
                             query = ""; results = emptyList(); picking = true
@@ -3875,7 +3875,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
             ) {
                 // Song-card bubble above the avatar, B/W.
                 Box(
-                    Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp)).background(Card)
                         .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(14.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag(if (note.isSong) "note_song_card_${note.handle}"
@@ -3899,7 +3900,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                                 }
                             }
                             Spacer(Modifier.width(7.dp))
-                            Column {
+                            Column(Modifier.weight(1f)) {
                                 Text(note.title.ifBlank { "Song" },
                                     color = Color.White, fontSize = 11.sp,
                                     lineHeight = 13.sp,
@@ -4671,7 +4672,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     // auto-detected country from /charts/home.
     var countryLabel by remember {
         mutableStateOf(me.optString("country_name")
-            .ifBlank { me.optString("country") })
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?: me.optString("country").takeIf { it != "null" } ?: "")
     }
     var pickingCountry by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -5028,7 +5030,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
                     modifier = Modifier.testTag("settings_diag"))
                 Spacer(Modifier.height(20.dp))
-                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
+                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth().testTag("connect_youtube")) {
                     actions.connectYouTube()
                 }
                 Spacer(Modifier.height(10.dp))
