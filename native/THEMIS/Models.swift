@@ -619,8 +619,7 @@ struct FriendNote: Codable, Identifiable {
             try c.decodeIfPresent(String.self, forKey: .body))
         var nested: SongPayload? = nil
         for key in [CodingKeys.song, .track, .live, .nowPlaying] {
-            if let payload = try? c.decodeIfPresent(SongPayload.self, forKey: key),
-               let payload {
+            if let payload = try? c.decodeIfPresent(SongPayload.self, forKey: key) {
                 nested = payload
                 break
             }
