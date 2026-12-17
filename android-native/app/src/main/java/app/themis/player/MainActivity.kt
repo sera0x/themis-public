@@ -83,6 +83,11 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -4917,8 +4922,12 @@ Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), r
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
+    // Layout mirrors iPhone NowPlayingView metric-for-metric (dp == pt):
+    // 24 margins, 40 top circles, square art min(78vw, 312) centred in the
+    // flexible stage, 22/15 title/artist, 6 scrubber, 46/52/66/52/46
+    // transport, 40 lyrics/share. Solid buttons (Android identity), no
+    // Next-up card -- queue lives behind the top-right list button.
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val track = player.current
     var panel by remember { mutableStateOf("none") } // none | queue | lyrics
     var scrubbing by remember { mutableStateOf<Float?>(null) }
@@ -4927,8 +4936,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     val wash = rememberCoverColor(track?.art(240))
-    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-    val artH = (screenH * 0.30f).toInt().coerceIn(190, 300)
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val artSize = minOf((screenW * 0.78f).toInt(), 312)
 
     Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Color.Black) {
         if (track == null) {
@@ -4940,6 +4949,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             }
             return@Surface
         }
+        // Catalogue duration caps the stream tail (never extra duration).
         val dur = listOf(player.duration, track.durationMs ?: 0L)
             .filter { it > 0 }.minOrNull() ?: 0L
         val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
@@ -4949,21 +4959,20 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             .background(Brush.verticalGradient(
                 listOf(wash.copy(alpha = 0.45f), Color.Black, Color.Black)))) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-                Spacer(Modifier.height(14.dp))
-                // iPhone layout top row, solid buttons, no black borders
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SolidCircleButton(Icons.Filled.KeyboardArrowDown, "Close",
-                        size = 48, iconSize = 28) { onClose() }
+                        size = 40, iconSize = 22) { onClose() }
                     Spacer(Modifier.weight(1f))
                     SolidCircleButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue",
-                        active = panel == "queue", size = 48, iconSize = 22,
+                        active = panel == "queue", size = 40, iconSize = 22,
                         modifier = Modifier.testTag("np_queue_btn")) {
                         panel = if (panel == "queue") "none" else "queue"
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
                         SolidCircleButton(Icons.Filled.MoreHoriz, "More",
-                            size = 48, iconSize = 24) { menu = true }
+                            size = 40, iconSize = 24) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = CardRaised,
                             shape = RoundedCornerShape(16.dp)) {
@@ -4983,124 +4992,18 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
 
-                if (panel == "lyrics") {
-                    // Lyrics mode: compact header, synced lines take the space
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cover(track.art(240), Modifier.size(56.dp), radius = 12,
-                            desc = track.title)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = Color.White, fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("np_title"))
-                            Text(track.artist, color = Dim, fontSize = 14.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Stage: art centred in the space above the titles, like iPhone.
+                Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
+                    when (panel) {
+                        "lyrics" -> Box(Modifier.fillMaxWidth().height(artSize.dp)) {
+                            LyricsPanel(track, player.position)
                         }
-                        SolidCircleButton(
-                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            "Like", active = liked, size = 46, iconSize = 21,
-                            modifier = Modifier.testTag("np_like")) {
-                            actions.toggleLike(track)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Box(Modifier.weight(1f)) { LyricsPanel(track, player.position) }
-                } else {
-                    // Tall animated art like iPhone, static cover underneath
-                    Box(
-                        Modifier.fillMaxWidth().height(artH.dp)
-                            .shadow(24.dp, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp)).background(Card),
-                    ) {
-                        if (Api.animatedArt && !motionFailed) {
-                            AndroidView(
-                                factory = { c ->
-                                    VideoView(c).apply {
-                                        setVideoURI(Uri.parse(Api.motionArtUrl(track)))
-                                        setOnPreparedListener { mp ->
-                                            mp.setVolume(0f, 0f)
-                                            mp.isLooping = true; motionReady = true
-                                            start()
-                                        }
-                                        setOnErrorListener { _, _, _ ->
-                                            motionFailed = true; true
-                                        }
-                                    }
-                                },
-                                update = { view ->
-                                    val uri = Uri.parse(Api.motionArtUrl(track))
-                                    if (view.tag != uri.toString()) {
-                                        view.tag = uri.toString()
-                                        view.setVideoURI(uri)
-                                        view.setOnPreparedListener { mp ->
-                                            mp.setVolume(0f, 0f); mp.isLooping = true; motionReady = true
-                                            view.start()
-                                        }
-                                        view.setOnErrorListener { _, _, _ ->
-                                            motionFailed = true; true
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            if (!motionReady) Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
-                                desc = track.title)
-                            if (motionReady) Box(Modifier.align(Alignment.BottomStart)
-                                .padding(14.dp).clip(RoundedCornerShape(99.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text("✦ ANIMATED ART", color = Color.White,
-                                    fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.4.sp)
-                            }
-                        } else {
-                            Cover(track.art(720), Modifier.fillMaxSize(), radius = 20,
-                                desc = track.title)
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = Color.White, fontSize = 24.sp,
-                                lineHeight = 29.sp, fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("np_title"))
-                            Text(track.artist + " ›", color = Dim, fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable {
-                                    onClose(); actions.openArtist(track.artist)
-                                })
-                        }
-                        Box(Modifier.size(48.dp).clip(CircleShape)
-                            .background(Highlight.copy(alpha = 0.94f))
-                            .clickable {
-                                speed = when (speed) {
-                                    1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f
-                                }
-                                player.controller?.setPlaybackSpeed(speed)
-                            }, Alignment.Center) {
-                            Text(if (speed == 1f) "1x" else "${speed}x",
-                                color = Color.White, fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        SolidCircleButton(
-                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            "Like", active = liked, size = 48, iconSize = 22,
-                            modifier = Modifier.testTag("np_like")) {
-                            actions.toggleLike(track)
-                        }
-                    }
-                    if (panel == "queue") {
-                        Spacer(Modifier.height(14.dp))
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                            .background(Card.copy(alpha = 0.92f)).padding(vertical = 8.dp)) {
+                        "queue" -> Column(
+                            Modifier.fillMaxSize().padding(vertical = 16.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Card.copy(alpha = 0.92f))
+                                .padding(vertical = 8.dp)) {
                             Text("Queue", color = Color.White, fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 16.dp,
@@ -5141,39 +5044,95 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 }
                             }
                         }
-                    } else {
-                        val next = player.queue.getOrNull(player.index + 1)
-                        if (next != null) {
-                            Spacer(Modifier.height(16.dp))
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp)).background(Card)
-                                    .clickable { player.controller?.seekToNextMediaItem() }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Cover(next.art(240), Modifier.size(44.dp), radius = 8)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("Next up", color = Dim, fontSize = 12.sp)
-                                    Text("${next.title} — ${next.artist}",
-                                        color = Color.White, maxLines = 1,
-                                        fontWeight = FontWeight.SemiBold,
-                                        overflow = TextOverflow.Ellipsis)
-                                }
-                                Icon(Icons.Filled.SkipNext, null, tint = Color.White)
+                        else -> Box(
+                            Modifier.size(artSize.dp)
+                                .shadow(24.dp, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(16.dp)).background(Card),
+                        ) {
+                            if (Api.animatedArt && !motionFailed) {
+                                AndroidView(
+                                    factory = { c ->
+                                        VideoView(c).apply {
+                                            setVideoURI(Uri.parse(Api.motionArtUrl(track)))
+                                            setOnPreparedListener { mp ->
+                                                mp.setVolume(0f, 0f)
+                                                mp.isLooping = true; motionReady = true
+                                                start()
+                                            }
+                                            setOnErrorListener { _, _, _ ->
+                                                motionFailed = true; true
+                                            }
+                                        }
+                                    },
+                                    update = { view ->
+                                        val uri = Uri.parse(Api.motionArtUrl(track))
+                                        if (view.tag != uri.toString()) {
+                                            view.tag = uri.toString()
+                                            view.setVideoURI(uri)
+                                            view.setOnPreparedListener { mp ->
+                                                mp.setVolume(0f, 0f); mp.isLooping = true
+                                                motionReady = true
+                                                view.start()
+                                            }
+                                            view.setOnErrorListener { _, _, _ ->
+                                                motionFailed = true; true
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (!motionReady) Cover(track.art(720),
+                                    Modifier.fillMaxSize(), radius = 16, desc = track.title)
+                            } else {
+                                Cover(track.art(720), Modifier.fillMaxSize(), radius = 16,
+                                    desc = track.title)
                             }
                         }
-                        Spacer(Modifier.weight(1f))
                     }
                 }
 
-                // Progress: thin iPhone-style scrubber, no Material slider.
-                // pos is 0 until audio actually plays (no fake 0:50).
+                // Title row: 22 bold one line, 15 artist, 44 speed, bare heart.
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(track.title, color = Color.White, fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("np_title"))
+                        Spacer(Modifier.height(3.dp))
+                        Text(track.artist + " ›", color = Color.White.copy(alpha = 0.6f),
+                            fontSize = 15.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                onClose(); actions.openArtist(track.artist)
+                            })
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(99.dp))
+                        .background(Highlight.copy(alpha = 0.94f))
+                        .clickable {
+                            speed = when (speed) {
+                                1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f
+                            }
+                            player.controller?.setPlaybackSpeed(speed)
+                        }, Alignment.Center) {
+                        Text(if (speed == 1f) "1x" else "${speed}x",
+                            color = Color.White, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    IconButton(onClick = { actions.toggleLike(track) },
+                        Modifier.size(44.dp).testTag("np_like")) {
+                        Icon(if (liked) Icons.Filled.Favorite
+                            else Icons.Filled.FavoriteBorder,
+                            "Like", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                }
+
+                // Scrubber: 6dp bar, thumb only while scrubbing, 44dp hit area.
                 Spacer(Modifier.height(14.dp))
                 var scrubW by remember { mutableIntStateOf(1) }
                 val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().height(26.dp).testTag("np_seek")
+                BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).testTag("np_seek")
                     .onSizeChanged { scrubW = it.width.coerceAtLeast(1) }
                     .pointerInput(dur) {
                         detectTapGestures { off ->
@@ -5183,7 +5142,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                     .pointerInput(dur) {
                         detectHorizontalDragGestures(
-                            onDragStart = { off -> scrubbing = (off.x / scrubW).coerceIn(0f, 1f) },
+                            onDragStart = { off ->
+                                scrubbing = (off.x / scrubW).coerceIn(0f, 1f)
+                            },
                             onHorizontalDrag = { change, _ ->
                                 scrubbing = (change.position.x / scrubW).coerceIn(0f, 1f)
                             },
@@ -5194,40 +5155,53 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 scrubbing = null
                             },
                             onDragCancel = { scrubbing = null })
-                    }, Alignment.CenterStart) {
-                    Box(Modifier.fillMaxWidth().height(4.dp)
+                    }) {
+                    Box(Modifier.fillMaxWidth().height(6.dp)
+                        .align(Alignment.CenterStart)
                         .clip(RoundedCornerShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.25f))) {
-                        Box(Modifier.fillMaxWidth(frac).height(4.dp)
+                        .background(Color.White.copy(alpha = 0.16f))) {
+                        Box(Modifier.fillMaxWidth(frac).height(6.dp)
                             .background(Color.White))
                     }
+                    if (scrubbing != null) Box(
+                        Modifier.size(12.dp)
+                            .offset(x = (maxWidth * frac) - 6.dp)
+                            .align(Alignment.CenterStart)
+                            .clip(CircleShape).background(Color.White))
                 }
                 Row(Modifier.fillMaxWidth()) {
-                    Text(fmtTime(pos), color = Dim, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Text(fmtTime(pos), color = Color.White.copy(alpha = 0.58f),
+                        fontSize = 13.sp, fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("np_position"))
                     Spacer(Modifier.weight(1f))
-                    Text(fmtTime(dur), color = Dim, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold)
+                    Text(fmtTime(dur), color = Color.White.copy(alpha = 0.58f),
+                        fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                 }
-                Spacer(Modifier.height(8.dp))
-                // Transport: highlight buttons like the tab pill
+
+                // Transport: bare shuffle/repeat with dot, 52 prev/next, 66 play.
+                Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    SolidCircleButton(Icons.Filled.Shuffle, "Shuffle",
-                        active = player.shuffle, size = 52, iconSize = 22) {
-                        val c = player.controller ?: return@SolidCircleButton
+                    Box(Modifier.size(46.dp).clickable {
+                        val c = player.controller ?: return@clickable
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
+                    }, Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Filled.Shuffle, "Shuffle", tint = Color.White,
+                                modifier = Modifier.size(26.dp))
+                            if (player.shuffle) Box(Modifier.size(4.dp)
+                                .clip(CircleShape).background(Color.White))
+                        }
                     }
                     IconButton(onClick = {
                         val c = player.controller ?: return@IconButton
                         if (c.currentPosition > 3000) c.seekTo(0)
                         else c.seekToPreviousMediaItem()
-                    }, Modifier.size(56.dp).testTag("np_prev")) {
+                    }, Modifier.size(52.dp).testTag("np_prev")) {
                         Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White,
-                            modifier = Modifier.size(38.dp))
+                            modifier = Modifier.size(30.dp))
                     }
-                    Box(Modifier.size(76.dp).shadow(20.dp, CircleShape)
+                    Box(Modifier.size(66.dp).shadow(16.dp, CircleShape)
                         .clip(CircleShape).background(Color.White)
                         .clickable {
                             if (player.playing) player.controller?.pause()
@@ -5236,40 +5210,47 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Icon(if (player.playing) Icons.Filled.Pause
                             else Icons.Filled.PlayArrow,
                             "Play/Pause", tint = Color.Black,
-                            modifier = Modifier.size(38.dp))
+                            modifier = Modifier.size(34.dp))
                     }
                     IconButton(onClick = { player.controller?.seekToNextMediaItem() },
-                        Modifier.size(56.dp).testTag("np_next")) {
+                        Modifier.size(52.dp).testTag("np_next")) {
                         Icon(Icons.Filled.SkipNext, "Next", tint = Color.White,
-                            modifier = Modifier.size(38.dp))
+                            modifier = Modifier.size(30.dp))
                     }
-                    SolidCircleButton(
-                        if (player.repeat == Player.REPEAT_MODE_ONE)
-                            Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        "Repeat", active = player.repeat != Player.REPEAT_MODE_OFF,
-                        size = 52, iconSize = 22) {
-                        val c = player.controller ?: return@SolidCircleButton
+                    Box(Modifier.size(46.dp).clickable {
+                        val c = player.controller ?: return@clickable
                         c.repeatMode = when (c.repeatMode) {
                             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                             else -> Player.REPEAT_MODE_OFF
                         }
+                    }, Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(if (player.repeat == Player.REPEAT_MODE_ONE)
+                                Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                                "Repeat", tint = Color.White,
+                                modifier = Modifier.size(26.dp))
+                            if (player.repeat != Player.REPEAT_MODE_OFF)
+                                Box(Modifier.size(4.dp)
+                                    .clip(CircleShape).background(Color.White))
+                        }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     SolidCircleButton(Icons.Filled.Lyrics, "Lyrics",
-                        active = panel == "lyrics", size = 52, iconSize = 23,
+                        active = panel == "lyrics", size = 40, iconSize = 26,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
                     SolidCircleButton(Icons.Filled.Share, "Share",
-                        size = 52, iconSize = 22) {
+                        size = 40, iconSize = 26) {
                         shareText(ctx, "${track.title} — ${track.artist}\n${ShareLinks.track(track)}")
                     }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(14.dp))
             }
         }
     }
