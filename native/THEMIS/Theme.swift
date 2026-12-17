@@ -399,7 +399,7 @@ struct TrackRow: View {
                     EqBars(color: Theme.accent)
                         .frame(width: 34, alignment: .center)
                 } else if showDuration {
-                    Text(track.durationMs.flatMap { $0 > 0 ? Self.clock(Double($0) / 1000) : nil } ?? "")
+                    Text(track.durationMs.flatMap { $0 > 2000 ? Self.clock(Double($0) / 1000) : nil } ?? "")
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(Theme.dim)
                         .frame(minWidth: 34, alignment: .trailing)

@@ -29,7 +29,7 @@ struct PlaylistView: View {
     @State private var showInvite = false
 
     private var totalSeconds: Int {
-        tracks.reduce(0) { $0 + (($1.durationMs ?? 0) / 1000) }
+        tracks.reduce(0) { $0 + ((($1.durationMs ?? 0) > 2000 ? ($1.durationMs ?? 0) : 0) / 1000) }
     }
 
     private var allTracksLiked: Bool {

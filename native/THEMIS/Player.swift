@@ -289,26 +289,26 @@ final class Player {
     /// video id. Once a duration is learned it sticks: a replay never shows
     /// the catalogue's wrong value (0:01, or 5m for a 2m song) again.
     private static let learnedDurationsKey = "themis.learnedDurations.v3"
-    func learnedDuration(for videoId: String) -> Double? {
-        (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double])?[videoId]
-    }
-    func saveLearnedDuration(_ seconds: Double, for videoId: String) {
-        guard seconds.isFinite, seconds > 5 else { return }
-        var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
-        dict[videoId] = seconds
-        UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
-    }
+    /// Build 90: learned durations are DEAD. A length measured from
+    /// the stream (a longer upload, trailing audio) was saved,
+    /// promoted to "catalogue" on restore/crossfade, and reported
+    /// back to the server -- Cross showed 4:06 against a 2:47
+    /// catalogue and the poison loop kept it there. The catalogue
+    /// is the only duration authority; the stream length is a
+    /// display fallback for catalogue-less tracks and is never
+    /// saved, promoted, or reported.
+    func learnedDuration(for videoId: String) -> Double? { nil }
+    func saveLearnedDuration(_ seconds: Double, for videoId: String) {}
     /// The duration to report to the server for the current track: the
     /// EFFECTIVE length the player displays, not the raw file length.
     /// A file can be longer than the song (Limerence: file 11:36, song
     /// 5:48); reporting the file's length made the server overwrite the
     /// correct catalogue value with it on the next play.
     private var currentLearnedDurationMs: Int? {
-        guard let vid = current?.videoId else { return nil }
-        if catalogueDuration > 5 { return Int(catalogueDuration * 1000) }
-        if duration > 5 { return Int(duration * 1000) }
-        if let learned = learnedDuration(for: vid) { return Int(learned * 1000) }
-        return nil
+        // Only a real catalogue length is ever reported. Reporting
+        // the stream/display length taught the server the inflated
+        // value, which then came back as "catalogue" next play.
+        catalogueDuration > 2 ? Int(catalogueDuration * 1000) : nil
     }
 
     /// (FIX 7) Adopt the server's length for a track that started from a
@@ -318,19 +318,19 @@ final class Player {
     private func refreshDurationFromServer(for track: Track) {
         let trackId = track.id
         Task { @MainActor [weak self] in
-            guard let fresh = try? await API.shared.track(id: trackId),
-                  let ms = fresh.durationMs, ms > 5000 else { return }
+            var fresh = try? await API.shared.track(id: trackId)
+            if fresh == nil {
+                // One retry: when the row is a stale inflated copy
+                // (Cross 4:06), this fetch is the only thing that
+                // caps the clock at the catalogue 2:47.
+                try? await Task.sleep(for: .seconds(3))
+                fresh = try? await API.shared.track(id: trackId)
+            }
+            guard let fresh, let ms = fresh.durationMs, ms > 2000 else { return }
             guard let self, self.current?.id == trackId,
                   self.current?.durationMs != ms else { return }
             if self.queue.indices.contains(self.index), self.queue[self.index].id == trackId {
                 self.queue[self.index] = self.queue[self.index].replacingDuration(ms)
-            }
-            // A length "learned" from the wrong upload would otherwise
-            // keep winning over the server's value on the next play.
-            if let vid = track.videoId, self.learnedDuration(for: vid) != nil {
-                var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
-                dict.removeValue(forKey: vid)
-                UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
             }
             let seconds = Double(ms) / 1000
             // Move the clock only while the playhead is still inside the
@@ -541,7 +541,7 @@ final class Player {
         guard let t = current else { return }
         guard completionReportedFor != t.id else { return }
         completionReportedFor = t.id
-        let limit = catalogueDuration > 5 ? catalogueDuration : duration
+        let limit = catalogueDuration > 2 ? catalogueDuration : duration
         let ms = Int(position * 1000)
         if limit > 0, position >= limit * 0.85 {
             API.shared.markFullListen(t, msPlayed: ms, learnedDurationMs: currentLearnedDurationMs)
@@ -598,7 +598,10 @@ final class Player {
     /// the catalogue length, even before the tick caps `duration`
     /// (paused/restored tracks showed the inflated cached total).
     var displayDuration: Double {
-        catalogueDuration > 5 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : duration
+        // Hard cap everywhere this is read (full player, mini,
+        // lock screen via publishNowPlaying): never past the
+        // catalogue length, whatever the stream claims.
+        catalogueDuration > 2 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : duration
     }
     var progress: Double {
         guard displayDuration > 1 else { return 0 }
@@ -624,10 +627,13 @@ final class Player {
         // (build 86) Purge cached durations once: learned/saved lengths
         // from wrong uploads inflated totals (Safe In Your Skin showed
         // 5:10). Catalogue is the authority; caches re-learn clean.
-        if !UserDefaults.standard.bool(forKey: "themis.durationsPurgedV3") {
+        if !UserDefaults.standard.bool(forKey: "themis.durationsPurgedV4") {
+            // Build 90: purge learned lengths for good (Cross 4:06
+            // vs catalogue 2:47). Nothing re-learns them now.
             UserDefaults.standard.removeObject(forKey: "themis.learnedDurations.v2")
             UserDefaults.standard.removeObject(forKey: "themis.learnedDurations.v3")
             UserDefaults.standard.set(true, forKey: "themis.durationsPurgedV3")
+            UserDefaults.standard.set(true, forKey: "themis.durationsPurgedV4")
         }
         if !UserDefaults.standard.bool(forKey: "themis.winningUploadsClearedV2") {
             UserDefaults.standard.removeObject(forKey: "themis.winningUploads")
@@ -913,6 +919,17 @@ final class Player {
         return true
     }
 
+    /// True when refill has an artist to stay with. With a context,
+    /// refill is artistRadio ONLY (that artist + the server's
+    /// similar-sound picks): falling through to flow/generic radio
+    /// when artistRadio came back short is how Cross drifted into
+    /// Marginalia/Eja. A short queue that ends beats unrelated
+    /// songs; extendQueue retries artistRadio at the tail.
+    private var hasArtistContext: Bool {
+        guard let artist = radioArtist else { return false }
+        return !artist.isUnknownArtist
+    }
+
     private func releaseExtending() {
         extending = false
         extendingSince = nil
@@ -943,7 +960,7 @@ final class Player {
                 // Artist radio, not automixing: the pill stays for flow.
                 return
             }
-            if self.flowMixOn,
+            if !self.hasArtistContext, self.flowMixOn,
                let flow = await self.retryOnce({
                    try await API.shared.flow(seedVideoId: seed,
                                              userId: Session.shared.userId,
@@ -953,7 +970,8 @@ final class Player {
                 self.isAutomixing = true
                 return
             }
-            if let radio = await self.retryOnce({
+            if !self.hasArtistContext,
+               let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: seed,
                                            userId: Session.shared.userId)
             }),
@@ -974,12 +992,14 @@ final class Player {
                !radio.isEmpty, self.enqueueNext(radio) > 0 {
                 return
             }
-            for track in self.queue.reversed().prefix(3) where track.videoId != seed {
-                if let vid = track.videoId,
-                   let radio = try? await API.shared.radio(seedVideoId: vid,
-                                                           userId: Session.shared.userId),
-                   !radio.isEmpty, self.enqueueNext(radio) > 0 {
-                    return
+            if !self.hasArtistContext {
+                for track in self.queue.reversed().prefix(3) where track.videoId != seed {
+                    if let vid = track.videoId,
+                       let radio = try? await API.shared.radio(seedVideoId: vid,
+                                                               userId: Session.shared.userId),
+                       !radio.isEmpty, self.enqueueNext(radio) > 0 {
+                        return
+                    }
                 }
             }
         }
@@ -1017,7 +1037,7 @@ final class Player {
             // Artist radio, not automixing: the pill stays for flow.
             return
         }
-        if flowMixOn,
+        if !hasArtistContext, flowMixOn,
            let flow = try? await API.shared.flow(seedVideoId: seed,
                                                  userId: Session.shared.userId,
                                                  exclude: queued),
@@ -1025,7 +1045,8 @@ final class Player {
             isAutomixing = true
             return
         }
-        if let radio = try? await API.shared.radio(seedVideoId: seed,
+        if !hasArtistContext,
+           let radio = try? await API.shared.radio(seedVideoId: seed,
                                                    userId: Session.shared.userId),
            !radio.isEmpty, enqueueNext(radio) > 0 {
             return
@@ -1041,12 +1062,14 @@ final class Player {
            !radio.isEmpty, enqueueNext(radio) > 0 {
             return
         }
-        for track in queue.reversed().prefix(3) where track.videoId != seed {
-            if let vid = track.videoId,
-               let radio = try? await API.shared.radio(seedVideoId: vid,
-                                                       userId: Session.shared.userId),
-               !radio.isEmpty, enqueueNext(radio) > 0 {
-                return
+        if !hasArtistContext {
+            for track in queue.reversed().prefix(3) where track.videoId != seed {
+                if let vid = track.videoId,
+                   let radio = try? await API.shared.radio(seedVideoId: vid,
+                                                           userId: Session.shared.userId),
+                   !radio.isEmpty, enqueueNext(radio) > 0 {
+                    return
+                }
             }
         }
     }
@@ -1128,15 +1151,6 @@ final class Player {
         // A pause mid-load must clear the loading flag too, or the
         // button keeps showing pause on a song that is now paused.
         isLoading = false
-        // Persist the effective duration at pause time, so a resume
-        // after any length of pause has it to show (the tick only
-        // learns it while playing, and a streamed item's duration can
-        // stay indefinite -- without this there was nothing to restore
-        // from). Same condition as the tick's saveLearnedDuration.
-        if let vid = current?.videoId, duration > 5,
-           (catalogueDuration == 0 || abs(duration - catalogueDuration) <= 5) {
-            saveLearnedDuration(duration, for: vid)
-        }
         saveLastPlayed()
         publishNowPlaying(reloadWidget: true)
     }
@@ -1428,7 +1442,7 @@ final class Player {
     }
 
     func seek(_ seconds: Double) {
-        let limit = catalogueDuration > 5 ? catalogueDuration : duration
+        let limit = catalogueDuration > 2 ? catalogueDuration : duration
         let clamped = max(0, min(seconds, limit > 0 ? limit : seconds))
         position = clamped
         resetStallClock()
@@ -1531,6 +1545,10 @@ final class Player {
         var at = min(index + 1, queue.count)
         while at < queue.count, userQueuedIds.contains(queue[at].id) { at += 1 }
         queue.insert(contentsOf: fresh, at: at)
+        // Sequence proof in the log: what refill actually queued,
+        // in order, against the artist context it must stay with.
+        print("[THEMIS-QUEUE] context=\(radioArtist ?? "none") "
+            + "added=[\(fresh.prefix(8).map { "\($0.displayTitle) — \($0.displayArtist)" }.joined(separator: " | "))]")
         return fresh.count
     }
 
@@ -1706,7 +1724,7 @@ final class Player {
         isCrossfading = false
         prebufferedVid = nil
         if let finished = current {
-            API.shared.markPlayed(finished, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
+            API.shared.markPlayed(finished, msPlayed: Int(displayDuration * 1000), learnedDurationMs: currentLearnedDurationMs)
             reportCompletion(source: "natural_end")
         }
         index += 1
@@ -1717,23 +1735,11 @@ final class Player {
         player.volume = Float(startVolume)
         // The next track is already playing on the new active player; only
         // the state around it needs updating, not a fresh load.
-        // A learned duration is only a fallback for a missing
-        // catalogue. When the server has a value and the learned one
-        // disagrees by more than 5s, the learned one is stale (a longer
-        // file was saved for the song) -- drop it, trust the server.
-        if let vid = nextTrack.videoId, let learned = learnedDuration(for: vid),
-           let ms = nextTrack.durationMs, ms > 5000,
-           abs(learned - Double(ms) / 1000) > 5 {
-            var dict = (UserDefaults.standard.dictionary(forKey: Self.learnedDurationsKey) as? [String: Double]) ?? [:]
-            dict.removeValue(forKey: vid)
-            UserDefaults.standard.set(dict, forKey: Self.learnedDurationsKey)
-            catalogueDuration = Double(ms) / 1000
-        } else if (nextTrack.durationMs ?? 0) <= 5000,
-                  let vid = nextTrack.videoId, let learned = learnedDuration(for: vid) {
-            catalogueDuration = learned
-        } else {
-            catalogueDuration = Double(nextTrack.durationMs ?? 0) / 1000
-        }
+        // Catalogue only (build 90): a missing catalogue means
+        // duration stays 0 until the server refresh lands; the
+        // stream length is never promoted to catalogue.
+        catalogueDuration = (nextTrack.durationMs ?? 0) > 2000
+            ? Double(nextTrack.durationMs ?? 0) / 1000 : 0
         duration = catalogueDuration
         // (FIX 7) Same rule as loadCurrent: the prefetched row may hold a
         // length the server has corrected.
@@ -1887,15 +1893,15 @@ final class Player {
         let keepCatalogueDuration = catalogueDuration
         position = 0
         resetStallClock()
-        // Catalogue duration is locked: never measure the stream.
-        if let ms = track.durationMs, ms > 5000 {
+        // Catalogue duration is locked: never measure the stream,
+        // never fall back to a learned length (build 90).
+        if let ms = track.durationMs, ms > 2000 {
             duration = Double(ms) / 1000
-        } else if let vid = track.videoId, let learned = learnedDuration(for: vid) {
-            duration = learned
+            catalogueDuration = duration
         } else {
             duration = 0
+            catalogueDuration = 0
         }
-        catalogueDuration = duration
         if pendingRestorePosition != nil || pendingResumeAt != nil {
             position = keepPosition
             duration = keepDuration
@@ -2351,12 +2357,14 @@ final class Player {
                        exclude: self.queue.map { $0.id })
                }), !radio.isEmpty {
                 fresh = radio
-            } else if let radio = await self.retryOnce({
+            } else if contextArtist == nil || contextArtist!.isUnknownArtist,
+                      let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: videoId,
                                            userId: Session.shared.userId)
             }), !radio.isEmpty {
                 fresh = radio
-            } else if self.flowMixOn,
+            } else if (contextArtist == nil || contextArtist!.isUnknownArtist),
+                      self.flowMixOn,
                       let flow = await self.retryOnce({
                           try await API.shared.flow(seedVideoId: videoId,
                                                     userId: Session.shared.userId)
@@ -2595,9 +2603,11 @@ final class Player {
               let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
               let saved = try? JSONDecoder().decode([Track].self, from: data),
               !saved.isEmpty else { return }
-        // Cached queue rows can carry inflated durations; strip them
-        // and let the server catalogue refill the current track.
-        queue = saved.map { $0.replacingDuration(nil) }
+        // Keep the saved catalogue durations (sanitised at decode:
+        // <=2s rejected). Stripping them all forced the inflated
+        // learned length in as the total (Cross 4:06 on relaunch);
+        // the server refresh below still corrects the current row.
+        queue = saved
         // Picks queued in the last session are picks still: restore
         // them (intersected with the restored queue) so the first
         // reseed after relaunch keeps them instead of wiping them.
@@ -2611,12 +2621,8 @@ final class Player {
         // leave 0:00 and an empty progress bar).
         if queue.indices.contains(index) {
             let track = queue[index]
-            if let ms = track.durationMs, ms > 5000 {
+            if let ms = track.durationMs, ms > 2000 {
                 duration = Double(ms) / 1000
-            } else if let vid = track.videoId, let learned = learnedDuration(for: vid) {
-                duration = learned
-            }
-            if duration > 1 {
                 catalogueDuration = duration
             }
             refreshDurationFromServer(for: track)
@@ -2827,7 +2833,7 @@ final class Player {
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
         if let t = current {
-            API.shared.markPlayed(t, msPlayed: Int((catalogueDuration > 5 ? catalogueDuration : duration) * 1000), learnedDurationMs: currentLearnedDurationMs)
+            API.shared.markPlayed(t, msPlayed: Int(displayDuration * 1000), learnedDurationMs: currentLearnedDurationMs)
             reportCompletion(source: "natural_end")
         }
         // One advance per track end (web: _advancedFor). The clock and the
@@ -2975,9 +2981,10 @@ final class Player {
                     // DOWN to the item when it is shorter, and keep the
                     // catalogue cap when the item is longer.
                     let d = item.duration.seconds
-                    if d.isFinite, d > 1, self.duration <= 1 {
+                    if d.isFinite, d > 2, self.duration <= 1,
+                       self.catalogueDuration <= 2 {
+                        // Display fallback only -- NOT catalogue.
                         self.duration = d
-                        self.catalogueDuration = d
                     }
                     if let resumeAt = self.pendingResumeAt {
                         self.pendingResumeAt = nil
@@ -3423,17 +3430,9 @@ final class Player {
                     // can be longer than the song (Limerence: file 11:36,
                     // song 5:48) and must never override it. Only when
                     // there is no catalogue do we trust the file alone.
-                    self.duration = self.catalogueDuration > 5
+                    self.duration = self.catalogueDuration > 2
                         ? min(itemDuration, self.catalogueDuration) : itemDuration
-                    // Learn the length only when there is no catalogue, or
-                    // the file and the catalogue agree: a longer/different
-                    // file is not the song's length and must not be saved.
-                    if itemDuration > 5, self.isPlaying, self.position > 3,
-                       let vid = self.current?.videoId,
-                       (self.catalogueDuration <= 5
-                        || abs(itemDuration - self.catalogueDuration) <= 5) {
-                        self.saveLearnedDuration(itemDuration, for: vid)
-                    }
+                    // Never learn/save the stream length (build 90).
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
                 // No advance here. The catalogue duration is wrong for

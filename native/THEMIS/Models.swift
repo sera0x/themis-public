@@ -72,7 +72,10 @@ struct Track: Identifiable, Codable, Hashable {
         // channel furniture never reaches a screen or the queue.
         self.artist = artist.themisArtist
         self.album = album
-        self.durationMs = durationMs
+        // Catalogue trust, with a floor: a <=2s "duration" (Eja
+        // showed 0:01) is a broken catalogue value, not a song.
+        // Reject it here so no screen can ever render it.
+        self.durationMs = (durationMs ?? 0) > 2000 ? durationMs : nil
         self.thumbnail = thumbnail
         self.thumbnailHD = thumbnailHD
         self.reason = reason
@@ -87,7 +90,8 @@ struct Track: Identifiable, Codable, Hashable {
         title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Unknown"
         artist = ((try c.decodeIfPresent(String.self, forKey: .artist)) ?? "Unknown Artist").themisArtist
         album = try c.decodeIfPresent(String.self, forKey: .album)
-        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        let rawMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        durationMs = (rawMs ?? 0) > 2000 ? rawMs : nil
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
         thumbnailHD = try c.decodeIfPresent(String.self, forKey: .thumbnailHD)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
