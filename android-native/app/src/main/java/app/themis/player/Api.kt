@@ -672,6 +672,16 @@ object Api {
 
     // ---- Typed calls used across the UI ----
 
+    /** Native Google sign-in: Credential Manager ID token -> server
+     *  verifies it (audience = web client) and returns a session token. */
+    suspend fun googleNative(idToken: String): JSONObject {
+        val r = post("auth/google/native", JSONObject().put("id_token", idToken))
+        val t = r.optString("token")
+        if (t.isBlank()) throw ApiException(401, "Google sign-in did not finish. Try again.")
+        adoptToken(t)
+        return r
+    }
+
     suspend fun me(): JSONObject = get("me")
 
     suspend fun home(userId: String): List<Shelf> {

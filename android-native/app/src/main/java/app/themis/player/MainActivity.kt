@@ -47,7 +47,16 @@ import coil.request.ImageRequest
 import coil.ImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import android.app.Activity
 import androidx.activity.ComponentActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -250,25 +259,61 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
 }
 
 
-/** In-app browser (Custom Tab): Google sign-in stays inside THEMIS'
- *  task with a black toolbar instead of dumping the user in Chrome.
- *  Falls back to a plain VIEW intent only if no Custom Tab provider. */
+/** Web OAuth client ID (public; also the ID-token audience the server
+ *  verifies). Native sign-in additionally needs an Android OAuth client
+ *  for app.themis.player + the signing SHA-1 in the same Google Cloud
+ *  project — see docs/google-signin.md. */
+const val GOOGLE_WEB_CLIENT_ID =
+    "595622868507-4at9n7ff1e8oiofa6n58e195aeqdqub4.apps.googleusercontent.com"
+
+/** Fallback only (no Google account / Credential Manager unavailable):
+ *  a REAL Custom Tab via androidx.browser — stays in THEMIS' task with
+ *  a black toolbar. The old raw-extras ACTION_VIEW had a null session
+ *  binder, so Android treated it as a plain VIEW: Chrome opened, then
+ *  the Google app intercepted accounts.google.com. Never plain VIEW. */
 fun openInAppBrowser(ctx: Context, url: String) {
-    // Custom Tab via raw intent extras (no androidx.browser dep):
-    // SESSION extra makes Chrome/Brave/etc open it as an in-app tab
-    // in THEMIS' task; toolbar forced black. No provider -> VIEW.
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-        putExtras(android.os.Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
-        putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",
-            android.graphics.Color.BLACK)
-        putExtra("android.support.customtabs.extra.SECONDARY_TOOLBAR_COLOR",
-            android.graphics.Color.BLACK)
-        putExtra("androidx.browser.customtabs.extra.SHARE_STATE", 2)
-        putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+    val intent = CustomTabsIntent.Builder()
+        .setToolbarColor(android.graphics.Color.BLACK)
+        .setSecondaryToolbarColor(android.graphics.Color.BLACK)
+        .setShowTitle(true)
+        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+        .build()
+    // Pin to a Custom-Tab-capable browser so no other app (Google app)
+    // can intercept the auth redirect chain.
+    val pm = ctx.packageManager
+    val probe = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    val provider = pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+        .firstOrNull { info ->
+            val svc = Intent("android.support.customtabs.action.CustomTabsService")
+                .setPackage(info.activityInfo.packageName)
+            pm.resolveService(svc, 0) != null
+        }?.activityInfo?.packageName
+    if (provider != null) intent.intent.setPackage(provider)
+    intent.launchUrl(ctx, Uri.parse(url))
+}
+
+/** Native Google sign-in: Credential Manager account sheet inside
+ *  THEMIS — no browser, no Chrome, no Google app. Returns the Google
+ *  ID token for the server to verify. Throws on cancel/no-account so
+ *  the caller can fall back to the Custom Tab web flow. */
+suspend fun googleIdToken(ctx: Context): String {
+    val option = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(GOOGLE_WEB_CLIENT_ID)
+        .setAutoSelectEnabled(false)
+        .build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(option)
+        .build()
+    val activity = ctx as? Activity
+        ?: throw IllegalStateException("Google sign-in needs an activity")
+    val result = CredentialManager.create(ctx).getCredential(activity, request)
+    val cred = result.credential
+    if (cred is CustomCredential &&
+        cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        return GoogleIdTokenCredential.createFrom(cred.data).idToken
     }
-    runCatching { ctx.startActivity(intent) }.onFailure {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }
+    throw IllegalStateException("Unexpected credential type")
 }
 
 /** Honest Discover reason: "Because you play X" only when X is in the
@@ -813,12 +858,28 @@ fun LoginScreen(onDone: () -> Unit) {
             )
             Spacer(Modifier.height(18.dp))
 
-            // Google first, like iPhone. Always shown (no config fetch
-            // can hide it); returns via themis://auth deep link.
+            // Google first, like iPhone. Native Credential Manager sheet
+            // inside THEMIS; Custom Tab web flow only as fallback.
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(Color.White)
-                    .clickable {
-                        openInAppBrowser(ctx, "$BASE/auth/google?native=1")
+                    .clickable(enabled = !busy) {
+                        busy = true; status = ""
+                        scope.launch {
+                            try {
+                                Api.googleNative(googleIdToken(ctx))
+                                busy = false; onDone()
+                            } catch (e: GetCredentialCancellationException) {
+                                busy = false // user dismissed the sheet
+                            } catch (e: NoCredentialException) {
+                                busy = false
+                                openInAppBrowser(ctx, "$BASE/auth/google?native=1")
+                            } catch (e: Exception) {
+                                // e.g. Android OAuth client / SHA-1 not yet
+                                // registered: web flow in a real Custom Tab.
+                                busy = false
+                                openInAppBrowser(ctx, "$BASE/auth/google?native=1")
+                            }
+                        }
                     }
                     .testTag("login_google"),
                 contentAlignment = Alignment.Center,
@@ -827,7 +888,7 @@ fun LoginScreen(onDone: () -> Unit) {
                     Text("G", color = Color(0xFF4285F4), fontSize = 18.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(11.dp))
-                    Text("Continue with Google", color = Color.Black, fontSize = 14.sp,
+                    Text(if (busy) "Opening Google" else "Continue with Google", color = Color.Black, fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
                 }
             }
