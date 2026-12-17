@@ -2542,6 +2542,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 else (t.durationMs ?: 0L)
             val liked = t.videoId in actions.likedIds
             val matching = notes.filter { it.videoId == t.videoId && !it.isSelf }
+                .distinctBy { it.handle.lowercase() }
             var menu by remember(t.videoId) { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().testTag("discover_card")) {
                 Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
@@ -4445,6 +4446,82 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
 }
 
 
+/** Friend activity: friends' shared-song notes as rich rows (avatar,
+ *  name, song card). Same friend + same song once. Tap a row to play,
+ *  tap the avatar/name to open that friend's profile. */
+@Composable
+fun FriendActivity(notes: List<FriendNote>, actions: Actions,
+                   onlyHandle: String? = null) {
+    val rows = notes.filter {
+        !it.isSelf && it.isSong &&
+            (onlyHandle == null || it.handle.equals(onlyHandle, true))
+    }.distinctBy { it.handle.lowercase() + "|" + it.videoId }
+    if (rows.isEmpty()) return
+    Column(Modifier.fillMaxWidth().testTag("friend_activity")) {
+        SectionHeader(if (onlyHandle == null) "Friend activity"
+                      else "Shared song")
+        rows.take(10).forEach { note ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable {
+                        if (note.videoId.isNotBlank()) actions.playQueue(
+                            listOf(Track(id = note.videoId,
+                                videoId = note.videoId,
+                                title = note.title, artist = note.artist,
+                                thumbnail = note.thumbnail)), 0)
+                    }
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag("friend_activity_${note.handle}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.clickable {
+                    actions.openDest(Dest.UserProfile(note.handle))
+                }) { NoteAvatar(note.picture, note.displayName, size = 46) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(note.displayName, color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("shared a song", color = Dim, fontSize = 12.sp,
+                        maxLines = 1)
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
+                        .border(1.dp, Color(0xFF2A2A2E),
+                            RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("friend_activity_song_${note.handle}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!note.thumbnail.isNullOrBlank()) {
+                        Cover(note.thumbnail, Modifier.size(34.dp), radius = 9,
+                            desc = note.title)
+                    } else {
+                        Box(Modifier.size(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Highlight), Alignment.Center) {
+                            Icon(Icons.Filled.MusicNote, null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.widthIn(max = 130.dp)) {
+                        Text(note.title.ifBlank { "Song" },
+                            color = Color.White, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (note.artist.isNotBlank())
+                            Text(note.artist, color = Dim, fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- you / settings
 
 @Composable
@@ -4476,6 +4553,11 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         }
     }
     var history by remember { mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
+    var friendNotes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
+    LaunchedEffect(socialRevealed) {
+        if (socialRevealed) runCatching { Api.friendNotes() }
+            .onSuccess { friendNotes = it }
+    }
     LaunchedEffect(Unit) {
         runCatching {
             val days = Api.get("history").optJSONArray("days")
@@ -4577,17 +4659,27 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         val np = player?.current
         if (player?.playing == true && np != null) {
             item {
-                Column(
+                Row(
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(16.dp)).background(Card)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                         .testTag("profile_now_playing"),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("NOW PLAYING", color = Dim, fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold)
-                    Text(np.title, color = Color.White, fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(np.displayArtist, color = Dim, fontSize = 13.sp, maxLines = 1)
+                    Cover(np.art(240), Modifier.size(48.dp), radius = 12,
+                        desc = np.title)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("NOW PLAYING", color = Dim, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold)
+                        Text(np.title, color = Color.White, fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(np.displayArtist, color = Dim, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Filled.MusicNote, null, tint = Color.White,
+                        modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -4635,6 +4727,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         .testTag("profile_social_counts"),
                 )
             }
+            item { FriendActivity(friendNotes, actions) }
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
@@ -4950,7 +5043,12 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
     var profile by remember(handle) { mutableStateOf<JSONObject?>(null) }
     var loading by remember(handle) { mutableStateOf(true) }
     var error by remember(handle) { mutableStateOf("") }
+    var notes by remember(handle) { mutableStateOf<List<FriendNote>>(emptyList()) }
+    var following by remember(handle) { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(handle) {
+        runCatching { Api.friendNotes() }.onSuccess { notes = it }
+    }
 
     fun load() {
         loading = true; error = ""
@@ -4997,8 +5095,31 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                                 SocialPerson.list(o.optJSONArray("following_items"))))
                         },
                     )
+                    Spacer(Modifier.height(14.dp))
+                    val isFollowing = following ?: o.optBoolean(
+                        "is_following", o.optBoolean("following", false))
+                    PillBtn(if (isFollowing) "Following" else "Follow",
+                        active = !isFollowing,
+                        modifier = Modifier.testTag("user_follow_btn")) {
+                        following = !isFollowing
+                        scope.launch {
+                            runCatching {
+                                Api.post("social/follow", JSONObject()
+                                    .put("handle", handle)
+                                    .apply {
+                                        if (isFollowing) put("unfollow", true)
+                                    })
+                            }.onSuccess {
+                                following = it.optString("state") != "unfollowed" &&
+                                    !isFollowing
+                                load()
+                            }.onFailure { following = isFollowing }
+                        }
+                    }
                 }
             }
+            // Their shared-song note, rich card, tap to play.
+            item { FriendActivity(notes, actions, onlyHandle = handle) }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }

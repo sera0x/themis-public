@@ -950,8 +950,13 @@ object Api {
         val arr = get("social/notes").optJSONArray("items") ?: return emptyList()
         val out = ArrayList<FriendNote>(arr.length())
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += FriendNote.from(it) }
-        // Server already sorts yours first; keep that guarantee client-side too.
-        return out.sortedByDescending { it.isSelf }
+        // Server already sorts yours first; keep that guarantee client-side
+        // too. Dedupe: same friend + same song appears once everywhere
+        // (tray, Discover bubbles, friend activity).
+        return out.distinctBy {
+            (if (it.isSelf) "self" else it.handle.lowercase()) +
+                "|" + it.videoId
+        }.sortedByDescending { it.isSelf }
     }
 
     /** POST /social/notes {text,title,artist,video_id} — 24h note. */
