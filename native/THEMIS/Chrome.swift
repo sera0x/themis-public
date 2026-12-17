@@ -100,8 +100,7 @@ struct GlassTopBar: View {
                     searchFocused = false
                     nav.showSettings = true
                 } label: {
-                    WebIcon(name: .settings_outline, size: 24)
-                        .foregroundStyle(.white)
+                    KubaiLineIcon(name: .settings, size: 24, color: .white)
                         .frame(width: 44, height: 44)
                         .liquidGlass(Circle())
                         .modifier(PrismWarpGlass(shape: Circle(), wash: false))
@@ -154,8 +153,7 @@ struct GlassTopBar: View {
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            WebIcon(name: .search_outline, size: 18)
-                .foregroundStyle(Theme.dim)
+            KubaiLineIcon(name: .search, size: 18, color: Theme.dim)
             TextField("Artists, Songs, Lyrics, and...", text: $nav.query)
                 .focused($searchFocused)
                 .toolbar {
@@ -184,8 +182,7 @@ struct GlassTopBar: View {
                     searchFocused = false
                     hideKeyboard()
                 } label: {
-                    WebIcon(name: .close_circle_outline, size: 18)
-                        .foregroundStyle(Theme.dim)
+                    KubaiLineIcon(name: .circleX, size: 18, color: Theme.dim)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }

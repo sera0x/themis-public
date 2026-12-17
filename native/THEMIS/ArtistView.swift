@@ -157,13 +157,13 @@ struct ArtistView: View {
                         NavigationLink { ArtistLikedView(name: name, tracks: liked) } label: {
                             HStack(spacing: 12) {
                                 ZStack { RoundedRectangle(cornerRadius: 8).fill(Color.white).frame(width: 48, height: 48)
-                                    Image(systemName: "heart.fill").foregroundStyle(.black) }
+                                    KubaiLineIcon(name: .heart, size: 20, color: .black, variant: .fill) }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Liked Songs").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
                                     Text("\(liked.count) song\(liked.count == 1 ? "" : "s") by \(name)").font(.system(size: 13)).foregroundStyle(Theme.dim)
                                 }
                                 Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(Theme.dim)
+                                KubaiLineIcon(name: .chevronRight, size: 16, color: Theme.dim)
                             }.padding(.horizontal, 16).padding(.top, 16)
                         }.buttonStyle(PlainHit())
                     }
@@ -322,8 +322,7 @@ struct ArtistView: View {
                 } label: {
                     ZStack {
                         Circle().fill(Theme.surfaceHi)
-                        WebIcon(name: .share24, size: 20)
-                            .foregroundStyle(Theme.text)
+                        KubaiLineIcon(name: .share2, size: 20, color: Theme.text)
                     }
                     .frame(width: 44, height: 44)
                 }
@@ -337,8 +336,7 @@ struct ArtistView: View {
                 } label: {
                     ZStack {
                         Circle().fill(Color.white)
-                        WebIcon(name: .play, size: 26)
-                            .foregroundStyle(Color.black)
+                        KubaiLineIcon(name: .play, size: 26, color: .black, variant: .fill)
                     }
                     .frame(width: 72, height: 72)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
@@ -355,8 +353,8 @@ struct ArtistView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: isFollowing ? "checkmark" : "plus")
-                            .font(.system(size: 12, weight: .semibold))
+                        KubaiLineIcon(name: isFollowing ? .check : .userPlus, size: 14,
+                                      color: isFollowing ? Color.black.opacity(0.6) : Color.black)
                         Text(isFollowing ? "Following" : "Follow")
                             .font(.system(size: 14, weight: .semibold))
                             .lineLimit(1)
@@ -381,8 +379,8 @@ struct ArtistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        WebIcon(name: .shuffle, size: 13)
-                        Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                        KubaiLineIcon(name: .shuffle, size: 15, color: .white)
+                        Text("Shuffle").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -400,10 +398,9 @@ struct ArtistView: View {
                         if making {
                             EqBars(color: .white, height: 11)
                         } else {
-                            WebIcon(name: .add_circle_outline, size: 16)
-                                .foregroundStyle(.white)
+                            KubaiLineIcon(name: .playlist, size: 16, color: .white)
                         }
-                        Text("Playlist").font(.system(size: 15, weight: .semibold))
+                        Text("Playlist").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -446,8 +443,7 @@ struct ArtistView: View {
                         Spacer()
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
-                            WebIcon(name: .add, size: 16)
-                                .foregroundStyle(.white)
+                            KubaiLineIcon(name: .plus, size: 16, color: .white)
                         }
                         .frame(width: 36, height: 36)
                     }
@@ -601,8 +597,7 @@ private struct ArtistRow: View {
             Button {
                 ActionCenter.shared.present(track)
             } label: {
-                WebIcon(name: .ellipsis_horizontal, size: 20)
-                    .foregroundStyle(Theme.dim)
+                KubaiLineIcon(name: .moreHorizontal, size: 20, color: Theme.dim)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -704,7 +699,7 @@ struct ReleaseView: View {
                             guard !songs.isEmpty else { return }
                             player.play(songs, startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
-                            Text("Play").font(.system(size: 15, weight: .semibold))
+                            Text("Play").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Color.white, in: Capsule())
@@ -713,7 +708,7 @@ struct ReleaseView: View {
                             guard !songs.isEmpty else { return }
                             player.play(songs.shuffled(), startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
-                            Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                            Text("Shuffle").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Theme.surfaceHi, in: Capsule())
@@ -725,8 +720,9 @@ struct ReleaseView: View {
                             guard !songs.isEmpty else { return }
                             Task { await LibraryState.shared.setLikedAll(songs, to: !allSongsLiked) }
                         } label: {
-                            WebIcon(name: allSongsLiked ? .heart : .heart_outline, size: 18)
-                                .foregroundStyle(allSongsLiked ? .white : .white.opacity(0.55))
+                            KubaiLineIcon(name: .heart, size: 18,
+                                          color: allSongsLiked ? .white : .white.opacity(0.55),
+                                          variant: allSongsLiked ? .fill : .outline)
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surfaceHi, in: Circle())
                         }
