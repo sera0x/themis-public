@@ -13,7 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performDoubleClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -419,7 +419,8 @@ class ProofTest {
             assertTrue("thread has $backCount back buttons", backCount == 1)
             assertTrue("song like button missing", waitTag("song_like", 10_000))
             runCatching {
-                compose.onNodeWithTag("song_card").performDoubleClick()
+                compose.onNodeWithTag("song_card")
+                    .performTouchInput { doubleClick() }
             }
             Thread.sleep(1200); shot("03f6-thread-song-like")
             // Keyboard proof: real tap focuses the composer, keyboard
