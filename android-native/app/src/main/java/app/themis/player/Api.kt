@@ -315,7 +315,7 @@ data class FriendNote(
             artist = cleanArtistName(o.optString("artist")),
             videoId = o.optString("video_id"),
             isSelf = o.optBoolean("is_self"),
-            thumbnail = mediaUrl(o.optString("thumbnail")
+            thumbnail = Api.mediaUrl(o.optString("thumbnail")
                 .ifBlank { o.optString("cover") }.ifBlank { null }),
         )
     }
