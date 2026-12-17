@@ -308,10 +308,21 @@ struct ChatView: View {
     @State private var player = Player.shared
     @State private var badges = MessageBadges.shared
     @State private var showComposer = false
-    @State private var noteDraft = ""
+    // Share-a-song picker state. A note is a song, not a thought:
+    // there is no text draft anymore.
+    @State private var noteQuery = ""
+    @State private var noteResults: [Track] = []
+    @State private var noteSearching = false
+    @State private var pickedTrack: Track?
+    @State private var openedNote: FriendNote?
 
-    private var myNote: FriendNote? { notes.first { $0.isSelf == true } }
-    private var others: [FriendNote] { notes.filter { $0.isSelf != true } }
+    private var myNote: FriendNote? {
+        notes.first { $0.isSelf == true && $0.hasSong }
+    }
+    /// Only song notes show. Legacy text-thought notes are gone.
+    private var others: [FriendNote] {
+        notes.filter { $0.isSelf != true && $0.hasSong }
+    }
     private var myName: String {
         session.me?.displayName ?? me?.displayName ?? session.me?.username ?? "You"
     }
@@ -393,6 +404,10 @@ struct ChatView: View {
             if didLoad, toHandle == nil { Task { await load() } }
         }
         .sheet(isPresented: $showComposer) { composer }
+        .sheet(item: $openedNote) { note in
+            SongNoteSheet(note: note)
+                .preferredColorScheme(.dark)
+        }
     }
 
     private var inbox: some View {
@@ -479,9 +494,12 @@ struct ChatView: View {
     private var notesTray: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 6) {
-                // Yours first, always -- empty bubble invites a tap.
+                // Yours first, always -- empty bubble invites a tap,
+                // a posted note shows its song card.
                 Button {
-                    noteDraft = myNote?.text ?? ""
+                    pickedTrack = myNote?.track
+                    noteQuery = ""
+                    noteResults = []
                     showComposer = true
                 } label: {
                     AvatarBubble(
@@ -490,18 +508,29 @@ struct ChatView: View {
                         name: "Your note",
                         picture: myPicture,
                         dimBubble: myNote == nil,
-                        avatarName: myName)
+                        avatarName: myName,
+                        songArtwork: myNote?.songArtwork,
+                        isSongCard: myNote != nil)
                 }
                 .buttonStyle(PlainHit())
+                .accessibilityIdentifier("your_note")
+                .accessibilityLabel(myNote.map {
+                    "Your note, \($0.title) by \($0.artist)"
+                } ?? "Share a song")
                 ForEach(others) { n in
-                    NavigationLink { OtherProfileView(handle: n.handle) } label: {
+                    Button { openedNote = n } label: {
                         AvatarBubble(
                             bubble: n.bubbleText ?? n.displayName,
                             bubbleSub: n.bubbleSub,
                             name: n.displayName,
-                            picture: n.picture)
+                            picture: n.picture,
+                            songArtwork: n.songArtwork,
+                            isSongCard: true)
                     }
                     .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("note_card_\(n.handle)")
+                    .accessibilityLabel(
+                        "\(n.displayName)'s note, \(n.title) by \(n.artist)")
                 }
             }
             .padding(.horizontal, 12)
@@ -510,34 +539,100 @@ struct ChatView: View {
         }
     }
 
+    /// Share a song: search, pick one, post it as your note.
+    /// No text field -- a note is the song card, nothing else.
     private var composer: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 AvatarBubble(
-                    bubble: noteDraft.isEmpty
-                        ? (player.current.map { "♪ \($0.displayTitle)" } ?? "Share a song…")
-                        : noteDraft,
+                    bubble: pickedTrack?.displayTitle ?? "Share a song…",
+                    bubbleSub: pickedTrack?.displayArtist ?? "",
                     name: myName,
                     picture: myPicture,
-                    dimBubble: noteDraft.isEmpty && player.current == nil,
-                    avatarName: myName)
+                    dimBubble: pickedTrack == nil,
+                    avatarName: myName,
+                    songArtwork: pickedTrack?.artURL(size: 256),
+                    isSongCard: pickedTrack != nil)
                     .frame(maxWidth: .infinity)
-                TextField("Say it in a line…", text: $noteDraft, axis: .vertical)
-                    .lineLimit(1...3)
-                    .foregroundStyle(Theme.text)
-                    .padding(12)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                if let track = player.current {
-                    Text("♪ \(track.displayTitle) — \(track.displayArtist)")
-                        .font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    .accessibilityIdentifier("note_selected_card")
+                HStack(spacing: 8) {
+                    WebIcon(name: .search_outline, size: 18)
+                        .foregroundStyle(Theme.dim)
+                    TextField("Search a song…", text: $noteQuery)
+                        .foregroundStyle(Theme.text)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit { Task { await searchNoteSongs() } }
+                        .accessibilityIdentifier("note_song_search")
+                    if noteSearching { ProgressView().tint(.white) }
                 }
-                Text("Mutuals see it in their inbox for 24 hours.")
+                .padding(12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                if let current = player.current, pickedTrack?.id != current.id {
+                    Button { pickedTrack = current } label: {
+                        HStack(spacing: 10) {
+                            WebIcon(name: .musical_notes, size: 18)
+                                .foregroundStyle(Theme.text)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Now playing").font(.system(size: 12))
+                                    .foregroundStyle(Theme.dim)
+                                Text("\(current.displayTitle) — \(current.displayArtist)")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.text).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("note_pick_now_playing")
+                }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(noteResults) { track in
+                            Button { pickedTrack = track } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Theme.surfaceHi)
+                                            .frame(width: 44, height: 44)
+                                        if let url = track.artURL(size: 256) {
+                                            Artwork(url: url)
+                                                .frame(width: 44, height: 44)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        }
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(track.displayTitle)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(Theme.text).lineLimit(1)
+                                        Text(track.displayArtist)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(Theme.dim).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if pickedTrack?.id == track.id {
+                                        WebIcon(name: .checkmark, size: 18)
+                                            .foregroundStyle(Theme.text)
+                                    }
+                                }
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PlainHit())
+                            .accessibilityIdentifier("note_song_result")
+                            .accessibilityLabel("\(track.displayTitle) by \(track.displayArtist)")
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                Text("Mutuals see the song in their inbox for 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                Spacer()
             }
             .padding(20)
             .screenBackground()
-            .navigationTitle("Your note")
+            .navigationTitle("Share a song")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { showComposer = false }
@@ -551,24 +646,42 @@ struct ChatView: View {
                                 await load()
                             }
                         }
+                        .accessibilityIdentifier("note_clear")
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Post") {
+                        guard let pickedTrack else { return }
                         Task {
-                            try? await API.shared.setNote(
-                                text: noteDraft.trimmingCharacters(in: .whitespaces),
-                                track: player.current)
+                            try? await API.shared.setNote(text: "", track: pickedTrack)
                             showComposer = false
                             await load()
                         }
                     }
-                    .disabled(noteDraft.trimmingCharacters(in: .whitespaces).isEmpty
-                              && player.current == nil)
+                    .disabled(pickedTrack == nil)
+                    .accessibilityIdentifier("note_post")
                 }
             }
+            .task(id: noteQuery) {
+                // Debounced live search; empty query clears results.
+                let q = noteQuery.trimmingCharacters(in: .whitespaces)
+                guard q.count >= 2 else { noteResults = []; return }
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
+                await searchNoteSongs()
+            }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+    }
+
+    private func searchNoteSongs() async {
+        let q = noteQuery.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return }
+        noteSearching = true
+        defer { noteSearching = false }
+        if let payload = try? await API.shared.search(q, similar: false) {
+            noteResults = payload.results.filter { $0.isPlayable }
+        }
     }
 
     private func load() async {
@@ -999,50 +1112,242 @@ struct ChatBubble: View {
     }
 
     private var songCard: some View {
-        Button {
-            if let track = message.songTrack, track.isPlayable {
-                Player.shared.playSingle(track)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(mine ? Color.black.opacity(0.08) : Color.white.opacity(0.12))
+        SongCardRow(track: message.songTrack,
+                    title: message.songTitle ?? "Song",
+                    artist: message.songArtist ?? "",
+                    artwork: message.songThumbnail.flatMap { API.mediaURL($0) }
+                        ?? message.songVideoId.flatMap {
+                            $0.isEmpty ? nil : API.artURL(videoId: $0, size: 256)
+                        },
+                    onDark: !mine)
+            .frame(width: 248)
+    }
+}
+
+/// A song card with a like button and double-tap-to-like (heart
+/// burst). Single tap plays; double tap likes (never unlikes --
+/// the heart button is the toggle). Shared by chat song bubbles
+/// and the inbox note sheet.
+struct SongCardRow: View {
+    let track: Track?
+    let title: String
+    let artist: String
+    var artwork: URL? = nil
+    var onDark: Bool = true
+    @State private var library = LibraryState.shared
+    @State private var burst = false
+
+    private var liked: Bool { track.map { library.isLiked($0) } ?? false }
+    private var fg: Color { onDark ? Theme.text : .black }
+    private var sub: Color { onDark ? Theme.dim : Color.black.opacity(0.6) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(onDark ? Color.white.opacity(0.12)
+                                 : Color.black.opacity(0.08))
+                    .frame(width: 52, height: 52)
+                if let artwork {
+                    Artwork(url: artwork)
                         .frame(width: 52, height: 52)
-                    if let thumb = message.songThumbnail, !thumb.isEmpty,
-                       let url = API.mediaURL(thumb) {
-                        Artwork(url: url)
-                            .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else if let videoId = message.songVideoId, !videoId.isEmpty,
-                              let url = API.artURL(videoId: videoId, size: 256) {
-                        Artwork(url: url)
-                            .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        WebIcon(name: .musical_notes, size: 24)
-                            .foregroundStyle(mine ? .black : Theme.text)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    WebIcon(name: .musical_notes, size: 24)
+                        .foregroundStyle(fg)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(fg)
+                    .lineLimit(1)
+                if !artist.isEmpty {
+                    Text(artist)
+                        .font(.system(size: 14))
+                        .foregroundStyle(sub)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                guard let track else { return }
+                Task { await library.toggleLike(track) }
+            } label: {
+                WebIcon(name: liked ? .heart : .heart_outline, size: 22)
+                    .foregroundStyle(fg)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("song_card_like")
+            .accessibilityLabel(liked ? "Unlike \(title)" : "Like \(title)")
+        }
+        .contentShape(Rectangle())
+        .overlay {
+            if burst {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 44, weight: .bold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+        }
+        .gesture(
+            TapGesture(count: 2).exclusively(before: TapGesture())
+                .onEnded { value in
+                    switch value {
+                    case .first:
+                        doubleTapLike()
+                    case .second:
+                        if let track, track.isPlayable {
+                            Player.shared.playSingle(track)
+                        }
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.songTitle ?? "Song")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(mine ? .black : Theme.text)
-                        .lineLimit(1)
-                    if let artist = message.songArtist, !artist.isEmpty {
-                        Text(artist)
-                            .font(.system(size: 14))
-                            .foregroundStyle(mine ? Color.black.opacity(0.6) : Theme.dim)
+        )
+        .accessibilityIdentifier("thread_song_card")
+        .accessibilityLabel("\(title) by \(artist)")
+    }
+
+    private func doubleTapLike() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
+            burst = true
+        }
+        Haptics.light()
+        if let track, !library.isLiked(track) {
+            Task { await library.toggleLike(track) }
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            withAnimation(.easeOut(duration: 0.25)) { burst = false }
+        }
+    }
+}
+
+/// Tapping a friend's inbox note opens their song card: cover,
+/// title/artist, play, like button, double-tap the card to like
+/// (heart burst), and a way through to their profile/message.
+struct SongNoteSheet: View {
+    let note: FriendNote
+    @State private var library = LibraryState.shared
+    @State private var burst = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var track: Track? { note.track }
+    private var liked: Bool { track.map { library.isLiked($0) } ?? false }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    ChatAvatar(name: note.displayName, picture: note.picture, size: 44)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(note.displayName)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.text).lineLimit(1)
+                        Text("@\(note.handle)")
+                            .font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 0)
+                }
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Theme.surfaceHi)
+                    if let url = note.songArtwork {
+                        Artwork(url: url)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    } else {
+                        WebIcon(name: .musical_notes, size: 64)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    if burst {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 84, weight: .bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 14, y: 4)
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { doubleTapLike() }
+                .accessibilityIdentifier("note_card_artwork")
+                VStack(spacing: 3) {
+                    Text(note.title.isEmpty ? "Song" : note.title)
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center).lineLimit(2)
+                    if !note.artist.isEmpty {
+                        Text(note.artist)
+                            .font(.system(size: 16)).foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
                 }
+                HStack(spacing: 14) {
+                    Button {
+                        if let track, track.isPlayable {
+                            Player.shared.playSingle(track)
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                            Text("Play").font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 26).padding(.vertical, 13)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("note_card_play")
+                    Button {
+                        guard let track else { return }
+                        Task { await library.toggleLike(track) }
+                    } label: {
+                        WebIcon(name: liked ? .heart : .heart_outline, size: 26)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 50, height: 50)
+                            .background(Theme.surfaceHi, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("note_card_like")
+                    .accessibilityLabel(liked ? "Unlike" : "Like")
+                }
+                NavigationLink { OtherProfileView(handle: note.handle) } label: {
+                    Text("View profile")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                }
+                .accessibilityIdentifier("note_card_profile")
                 Spacer(minLength: 0)
             }
-            .frame(width: 248)
-            .contentShape(Rectangle())
+            .padding(20)
+            .screenBackground()
+            .navigationTitle("Shared song")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await library.refresh() }
         }
-        .buttonStyle(PlainHit())
-        .accessibilityIdentifier("thread_song_card")
-        .accessibilityLabel("\(message.songTitle ?? "Song") by \(message.songArtist ?? "")")
+        .presentationDetents([.large])
+        .accessibilityIdentifier("note_card_sheet")
+    }
+
+    private func doubleTapLike() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
+            burst = true
+        }
+        Haptics.light()
+        if let track, !library.isLiked(track) {
+            Task { await library.toggleLike(track) }
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            withAnimation(.easeOut(duration: 0.25)) { burst = false }
+        }
     }
 }

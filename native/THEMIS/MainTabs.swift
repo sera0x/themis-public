@@ -56,22 +56,19 @@ struct MainTabs: View {
             // pushing it down, and every tab shares the same search text.
             // A pushed page has its own navigation bar; the scrim used to
             // sit on top of it and dim the back button to almost nothing.
-            // In a chat thread the top chrome is REMOVED, not just
-            // faded: opacity 0 kept the search field in the hierarchy
-            // holding keyboard focus, so its Done toolbar and Cancel
-            // bled into the thread. Removal resigns that focus.
-            if !nav.chatPushed {
+            // On ANY pushed page (chat, profile, playlist, artist)
+            // the top chrome is REMOVED, not just faded: opacity 0
+            // kept the search field holding keyboard focus (its Done
+            // toolbar and Cancel bled into chat) and never hid the
+            // liquid-glass circles, so the floating back/gear/avatar
+            // sat beside the page's own back button -- two backs.
+            // Removal resigns focus and leaves one back: the page's.
+            if !nav.isPushed {
                 TopScrim()
-                    .opacity(nav.isPushed ? 0 : 1)
 
                 VStack(spacing: 0) {
                     GlassTopBar()
                         .padding(.top, 8)
-                        // A pushed page (playlist, artist) has its own
-                        // navigation bar with a back button; the floating bar's
-                        // gear used to sit right on top of it.
-                        .opacity(nav.isPushed ? 0 : 1)
-                        .allowsHitTesting(!nav.isPushed)
                     Spacer(minLength: 0)
                 }
             }
@@ -287,12 +284,18 @@ struct MainTabs: View {
         .task {
             await library.refresh(); await gate.refresh(); await badges.refresh()
             gateSettled = true
+            // Inbox already revealed from a previous session: this is
+            // the permission moment. onChange(of: gate.revealed) never
+            // fires for a flag that was true at launch, and a user who
+            // never opens the inbox was never asked -- so no banners,
+            // no app-icon badge, ever.
+            if gate.revealed { badges.noteInboxRevealed() }
         }
         // Poll the gate so a first incoming message reveals the Inbox
         // tab live, without waiting for a tab change (Android: 30s too).
         .task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(15))
                 if Task.isCancelled { break }
                 await gate.refresh()  // both ways: reveal on first message, hide if server says false
                 await badges.refresh()

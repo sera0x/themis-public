@@ -84,6 +84,10 @@ struct OtherProfileView: View {
         }
         .screenBackground()
         .navigationTitle("@\(handle)")
+        .navigationBarTitleDisplayMode(.inline)
+        // One back only: hide the floating top chrome while pushed.
+        .onAppear { Navigation.shared.detailAppeared() }
+        .onDisappear { Navigation.shared.detailDisappeared() }
         .task {
             profile = try? await API.shared.socialUser(handle)
             activity = (try? await API.shared.friendActivity()) ?? []
@@ -170,6 +174,8 @@ struct SocialListView: View {
         .contentMargins(.bottom, 190, for: .scrollContent)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { Navigation.shared.detailAppeared() }
+        .onDisappear { Navigation.shared.detailDisappeared() }
     }
 
     @ViewBuilder

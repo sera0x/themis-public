@@ -38,6 +38,16 @@ final class Navigation {
     var chatPushed: Bool { chatDepth > 0 }
     func chatAppeared() { chatDepth += 1 }
     func chatDisappeared() { chatDepth = max(0, chatDepth - 1) }
+    /// A profile / followers-following list is pushed. Those pushes are
+    /// value-less NavigationLinks, so no tab path ever records them:
+    /// the floating top bar stayed over the profile (avatar, and on
+    /// some routes its glass back circle beside the system back --
+    /// the double back button). Depth count, like chatDepth, because
+    /// profile -> list -> profile stacks.
+    var detailDepth = 0
+    var detailPushed: Bool { detailDepth > 0 }
+    func detailAppeared() { detailDepth += 1 }
+    func detailDisappeared() { detailDepth = max(0, detailDepth - 1) }
     /// True when the current tab has a page pushed on top of it, so the
     /// floating top bar's gear would sit on the navigation back button.
     var isPushed: Bool {
@@ -46,7 +56,7 @@ final class Navigation {
         // Search route entirely -- a value-less NavigationLink push
         // never lands in searchPath -- so the floating search field
         // and Cancel stayed on top of the chat.
-        if chatPushed { return true }
+        if chatPushed || detailPushed { return true }
         switch tab {
         case .home: return !homePath.isEmpty
         case .search: return !searchPath.isEmpty
@@ -56,19 +66,6 @@ final class Navigation {
         }
     }
 
-    /// Pop the current tab's pushed page. The top bar's back button calls
-    /// this; it is the same height and position as the settings gear, so
-    /// every pushed page gets a back button where the gear was.
-    func goBack() {
-        switch tab {
-        case .home:
-            if !homePath.isEmpty { homePath.removeLast() }
-        case .search:
-            if !searchPath.isEmpty { searchPath.removeLast() }
-        default:
-            break
-        }
-    }
 }
 
 /// The web player's fixed glass pill, rebuilt for the phone: settings on the
@@ -92,23 +89,11 @@ struct GlassTopBar: View {
             if nav.tab == .search && nav.searchPath.isEmpty && ActionCenter.shared.artist == nil {
                 searchField
             } else if nav.isPushed {
-                // A detail page is open: a BACK button, same 44pt circle
-                // and same height as the settings gear, in its place.
-                // The gear lives on the Home root page alone; it never
-                // sits on top of a back button again.
-                Button {
-                    nav.goBack()
-                } label: {
-                    WebIcon(name: .chevron_back, size: 24)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .liquidGlass(Circle())
-                        .modifier(PrismWarpGlass(shape: Circle(), wash: false))
-                        .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PlainHit())
-                .accessibilityLabel("Back")
+                // Pushed page: NO floating back here. The page's own
+                // navigation bar carries the one back button; a second
+                // glass circle beside it was the double back on
+                // profile/chat. (MainTabs removes this bar entirely
+                // while pushed -- opacity 0 never hid the glass.)
                 Spacer(minLength: 0)
             } else if nav.tab == .home {
                 Button {

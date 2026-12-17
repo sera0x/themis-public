@@ -136,7 +136,14 @@ final class MessageBadges {
             syncAppIconBadge()
             return
         }
-        guard let state = try? await API.shared.unread() else { return }
+        guard let state = try? await API.shared.unread() else {
+            // Fetch failed: keep the count, but re-sync the app-icon
+            // badge -- permission may have been granted in Settings
+            // since the last successful poll, and the icon badge
+            // silently no-opped before the grant.
+            syncAppIconBadge()
+            return
+        }
         apply(state)
     }
 
@@ -147,9 +154,15 @@ final class MessageBadges {
         latest = state.latest
         syncAppIconBadge()
         guard hasBaseline else {
-            // First fetch: badge the old unread silently. No prompt,
-            // no banner for messages that arrived before this launch.
+            // First fetch: badge the old unread, no banner for
+            // messages that arrived before this launch. But unread
+            // already waiting IS the permission context -- without
+            // asking here, a user who never opens the inbox never
+            // gets banners or an app-icon badge.
             hasBaseline = true
+            if unread > 0, UIApplication.shared.applicationState == .active {
+                requestPermissionIfNeeded()
+            }
             return
         }
         guard unread > previous else { return }
@@ -190,14 +203,18 @@ final class MessageBadges {
 
     private func requestPermissionIfNeeded() {
         guard forcedUnread == nil, !permissionAsked else { return }
-        permissionAsked = true
         Task {
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
             guard settings.authorizationStatus == .notDetermined else {
+                // Already decided: sync the icon badge (a Settings
+                // grant after an earlier denial must light it up)
+                // and do NOT consume the one ask -- if the user
+                // resets permission, a later context can ask again.
                 syncAppIconBadge()
                 return
             }
+            permissionAsked = true
             let granted = (try? await center.requestAuthorization(
                 options: [.alert, .sound, .badge])) ?? false
             if granted { syncAppIconBadge() }

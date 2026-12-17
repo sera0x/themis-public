@@ -12,20 +12,42 @@ struct AvatarBubble: View {
     var avatarSize: CGFloat = 56
     var dimBubble: Bool = false
     var avatarName: String = ""
+    /// Song-card bubble (inbox note): cover art beside title/artist.
+    /// A note is a shared song, never a thought, so the bubble reads
+    /// as a little song card over the avatar.
+    var songArtwork: URL? = nil
+    var isSongCard: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 1) {
-                Text(bubble)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(dimBubble ? Theme.dim : Theme.text)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                if !bubbleSub.isEmpty {
-                    Text(bubbleSub)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.dim)
-                        .lineLimit(1)
+            HStack(spacing: 7) {
+                if isSongCard {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                            .frame(width: 32, height: 32)
+                        if let songArtwork {
+                            Artwork(url: songArtwork)
+                                .frame(width: 32, height: 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        } else {
+                            WebIcon(name: .musical_notes, size: 16)
+                                .foregroundStyle(Theme.text)
+                        }
+                    }
+                }
+                VStack(alignment: isSongCard ? .leading : .center, spacing: 1) {
+                    Text(bubble)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(dimBubble ? Theme.dim : Theme.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(isSongCard ? .leading : .center)
+                    if !bubbleSub.isEmpty {
+                        Text(bubbleSub)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -56,7 +78,7 @@ struct AvatarBubble: View {
                 .lineLimit(1)
                 .padding(.top, 5)
         }
-        .frame(width: 92)
+        .frame(width: isSongCard ? 132 : 92)
     }
 }
 
@@ -94,14 +116,22 @@ struct NowPlayingBubble: View {
 }
 
 extension FriendNote {
-    /// Bubble carries the line if there is one, else the song.
+    /// A note IS a shared song -- not a thought. Legacy text-only
+    /// notes render nothing (the tray filters them out); a note with
+    /// a song shows the song card, whatever old text rides along.
+    var hasSong: Bool { !title.isEmpty || !videoId.isEmpty }
     var bubbleText: String? {
-        if !text.isEmpty { return text }
-        if !title.isEmpty { return "♪ \(title)" }
-        return nil
+        hasSong ? (title.isEmpty ? "♪ Song" : title) : nil
     }
-    var bubbleSub: String {
-        guard !text.isEmpty, !title.isEmpty else { return "" }
-        return "♪ \(title)"
+    var bubbleSub: String { hasSong ? artist : "" }
+    var songArtwork: URL? {
+        videoId.isEmpty ? nil : API.artURL(videoId: videoId, size: 256)
+    }
+    var track: Track? {
+        guard hasSong else { return nil }
+        return Track(id: videoId.isEmpty ? title : videoId,
+                     videoId: videoId.isEmpty ? nil : videoId,
+                     title: title.isEmpty ? "Song" : title,
+                     artist: artist)
     }
 }

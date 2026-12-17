@@ -197,6 +197,12 @@ final class THEMISUITests: XCTestCase {
                            "Tab pill must hide in chat")
             XCTAssertFalse(app.buttons["Play or pause"].exists,
                            "Mini player must hide in chat")
+            // ONE back only: the thread's own. The floating glass
+            // back beside it (double back) must be gone.
+            let backCount = app.buttons.matching(
+                NSPredicate(format: "label == %@", "Back")).count
+            print("[THEMIS-TEST] chat Back buttons: \(backCount)")
+            XCTAssertEqual(backCount, 1, "Chat must show exactly one Back button")
             // TYPING: composer rides above the keyboard, shot proves it.
             let composer = app.descendants(matching: .any)["chat_composer"].firstMatch
             composer.tap(); sleep(2)
@@ -241,6 +247,52 @@ final class THEMISUITests: XCTestCase {
         // INBOX tab: notes tray, yours first
         tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
+        // NOTE = SHARE A SONG (not a thought): tap yours, search a
+        // song, pick it, post -- the tray then shows the song card.
+        // Clear afterwards so the test account returns to no note.
+        if app.buttons["your_note"].waitForExistence(timeout: 10) {
+            app.buttons["your_note"].tap(); sleep(3)
+            shot("11b2-share-song-picker")
+            XCTAssertTrue(app.textFields["note_song_search"].exists,
+                          "Share-a-song picker must offer song search, no thought field")
+            if app.textFields["note_song_search"].exists {
+                app.textFields["note_song_search"].tap()
+                app.textFields["note_song_search"].typeText("love")
+                let firstResult = app.buttons.matching(identifier: "note_song_result").firstMatch
+                if firstResult.waitForExistence(timeout: 25) {
+                    firstResult.tap(); sleep(2)
+                    shot("11b3-share-song-picked")
+                    if app.buttons["note_post"].exists && app.buttons["note_post"].isEnabled {
+                        app.buttons["note_post"].tap(); sleep(4)
+                        shot("11b4-inbox-note-song-card")
+                        print("[THEMIS-TEST] your_note label: \(app.buttons["your_note"].label)")
+                        XCTAssertTrue(app.buttons["your_note"].label.contains("Your note,"),
+                                      "Tray must show the posted song card")
+                        // Reopen and clear, restoring the account.
+                        app.buttons["your_note"].tap(); sleep(3)
+                        shot("11b5-share-song-reopen")
+                        if app.buttons["note_clear"].exists {
+                            app.buttons["note_clear"].tap(); sleep(3)
+                        } else if app.buttons["Cancel"].exists {
+                            app.buttons["Cancel"].tap(); sleep(2)
+                        }
+                    }
+                } else {
+                    shot("11b3-share-song-no-results")
+                    if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap(); sleep(2) }
+                }
+            }
+        }
+        // A friend's song note opens the song card sheet (like +
+        // double-tap-to-like live there) when one is in the tray.
+        let friendNote = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "note_card_")).firstMatch
+        if friendNote.exists && friendNote.isHittable {
+            friendNote.tap(); sleep(3); shot("11b6-note-song-card-sheet")
+            XCTAssertTrue(app.buttons["note_card_like"].exists,
+                          "Note song card must carry a like button")
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(2) }
+        }
         // HOME
         // An artist sheet from the following list can cover the
         // tabs; dismiss it before trusting a Home tap.
@@ -328,6 +380,20 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["People"].exists
                           || app.buttons["search-person-themisdemo1"].exists,
                           "@handle search must show People first")
+            // PROFILE: tap the person, one Back only (no floating
+            // glass back / search bar over the profile).
+            if app.buttons["search-person-themisdemo1"].exists {
+                app.buttons["search-person-themisdemo1"].tap(); sleep(4)
+                shot("03c-profile-single-back")
+                let profileBacks = app.buttons.matching(
+                    NSPredicate(format: "label == %@", "Back")).count
+                print("[THEMIS-TEST] profile Back buttons: \(profileBacks)")
+                XCTAssertEqual(profileBacks, 1,
+                               "Profile must show exactly one Back button")
+                XCTAssertFalse(app.textFields["Artists, Songs, Lyrics, and..."].exists,
+                               "Search field must not bleed over the profile")
+                goBack(); sleep(2)
+            }
             if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap(); sleep(1) }
         }
         // PROFILE BOTTOM: history must clear the mini-player/tab pill.
