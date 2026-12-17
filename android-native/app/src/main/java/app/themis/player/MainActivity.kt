@@ -1488,7 +1488,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 fun freshOf(candidates: List<Track>, taken: Set<String>): List<Track> =
                     candidates.filter {
                         it.playable && isUsableArtistName(it.displayArtist) &&
-                            it.videoId !in inQueue && it.videoId !in taken
+                            it.videoId !in inQueue && it.videoId !in taken &&
+                            // Strict context: refill stays with the
+                            // queue's artist. Generic/similar radio
+                            // drift (Cross -> Marginalia/Eja) is
+                            // rejected; a short queue beats unrelated.
+                            (!isUsableArtistName(contextArtist) ||
+                                it.displayArtist.equals(
+                                    cleanArtistName(contextArtist), true))
                     }.distinctBy { it.videoId }
                 val fresh = mutableListOf<Track>()
                 var artistCount = 0
@@ -1580,6 +1587,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             player.duration = if (catDur > 0 && streamDur > catDur) catDur else streamDur
             if (player.duration > 0 && player.position > player.duration)
                 player.position = player.duration
+            // Extra-duration tail (Cross 4:06 stream vs 2:47 song):
+            // at the catalogue end, move on -- the tail never plays.
+            if (catDur > 0 && streamDur > catDur + 3_000 && c.isPlaying &&
+                c.currentPosition >= catDur - 250) {
+                Api.logProof("duration cap end cat=$catDur stream=$streamDur " +
+                    "id=${c.currentMediaItem?.mediaId}")
+                if (c.hasNextMediaItem()) c.seekToNextMediaItem()
+                else c.pause()
+            }
             player.shuffle = c.shuffleModeEnabled
             player.repeat = c.repeatMode
             val idx = c.currentMediaItemIndex
@@ -1656,6 +1672,26 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // was the unrelated jump). Refill fires only when upcoming
         // runs low, artist-context first -- see maybeRefillQueue.
         if (appendFlow) maybeRefillQueue()
+    }
+
+    // Catalogue duration missing on the playing track (stream would
+    // show extra duration): look the same video up in search and
+    // patch the queue entry with the catalogue duration.
+    val enrichedFor = remember { mutableSetOf<String>() }
+    LaunchedEffect(player.current?.videoId) {
+        val cur = player.current ?: return@LaunchedEffect
+        val vid = cur.videoId ?: return@LaunchedEffect
+        if (cur.durationMs != null || vid in enrichedFor) return@LaunchedEffect
+        enrichedFor += vid
+        val hit = runCatching {
+            Api.search("${cur.title} ${cur.displayArtist}")
+                .optJSONArray("results").tracks()
+                .firstOrNull { it.videoId == vid && it.durationMs != null }
+        }.getOrNull() ?: return@LaunchedEffect
+        player.queue = player.queue.map {
+            if (it.videoId == vid) it.copy(durationMs = hit.durationMs) else it
+        }
+        Api.logProof("duration enriched id=$vid cat=${hit.durationMs}")
     }
 
     fun toggleLike(t: Track) {
@@ -1791,7 +1827,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (showYouTube) {
             YouTubeConnectScreen { showYouTube = false }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        if (!showYouTube) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (toast.isNotBlank()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -1912,25 +1948,46 @@ class Actions(
     val ownArtists: Set<String> = emptySet(),
 )
 
-/** Connect YouTube inside THEMIS: full-screen WebView, never the
- *  YouTube app. Cookies persist in the WebView store. If Google
- *  refuses WebView sign-in, the fallback button opens a Custom Tab
- *  (still in-app, still not the YouTube app). */
+/** Connect YouTube inside THEMIS: full-screen WebView straight to
+ *  Google's sign-in page (never the YouTube home tiny sign-in bar,
+ *  never the YouTube app). Mobile UA (no WebView "wv" token, no
+ *  desktop UA) + wide viewport so the page renders full-size.
+ *  Cookies persist; signed-in is detected from the YouTube session
+ *  cookies once sign-in lands back on youtube.com. */
 @Composable
 fun YouTubeConnectScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
     var blocked by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Color.Black).testTag("youtube_connect")) {
+    var signedIn by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    Column(Modifier.fillMaxSize().background(Color.Black)
+        .testTag("youtube_connect")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            SolidCircleButton(Icons.Filled.Close, "Close", size = 44, iconSize = 20) { onClose() }
+            SolidCircleButton(Icons.Filled.Close, "Close", size = 44,
+                iconSize = 20) { onClose() }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Connect YouTube", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold)
-                Text("Sign in without leaving THEMIS", color = Dim, fontSize = 13.sp)
+                Text(when {
+                        signedIn -> "Connected — you're signed in"
+                        loading -> "Loading sign-in…"
+                        else -> "Sign in without leaving THEMIS"
+                    }, color = Dim, fontSize = 13.sp,
+                    modifier = Modifier.testTag("youtube_connect_state"))
             }
             PillBtn("Done", active = true) { onClose() }
+        }
+        if (signedIn) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(14.dp)).background(Card)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .testTag("youtube_signed_in")) {
+                Text("YouTube connected. Playback now uses your account.",
+                    color = Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
         }
         if (blocked) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -1939,33 +1996,64 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 PillBtn("Continue in in-app browser", active = true,
                     modifier = Modifier.fillMaxWidth()) {
-                    openInAppBrowser(ctx, "https://www.youtube.com")
+                    openInAppBrowser(ctx,
+                        "https://accounts.google.com/ServiceLogin" +
+                            "?service=youtube&continue=https://www.youtube.com/")
                 }
                 Spacer(Modifier.height(8.dp))
             }
         }
         AndroidView(factory = { c ->
             WebView(c).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(android.graphics.Color.WHITE)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                // Full-size mobile page, never tiny desktop rendering.
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.textZoom = 100
+                settings.builtInZoomControls = false
+                settings.displayZoomControls = false
+                settings.setSupportZoom(false)
                 settings.userAgentString =
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                    "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) " +
+                    "AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "Chrome/126.0.0.0 Mobile Safari/537.36"
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?,
+                                               favicon: android.graphics.Bitmap?) {
+                        loading = true
+                    }
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        loading = false
                         val u = url.orEmpty()
-                        if (u.contains("disallowed") || u.contains("signin/rejected"))
-                            blocked = true
+                        if (u.contains("disallowed") ||
+                            u.contains("signin/rejected")) blocked = true
                         CookieManager.getInstance().flush()
+                        // Signed-in truth: YouTube session cookies.
+                        val cookies = CookieManager.getInstance()
+                            .getCookie("https://www.youtube.com").orEmpty()
+                        if (cookies.contains("SAPISID") ||
+                            cookies.contains("LOGIN_INFO") ||
+                            cookies.contains("__Secure-3PAPISID")) {
+                            signedIn = true
+                        }
+                        Api.logProof("youtube connect url=" +
+                            u.substringBefore("?") + " signedIn=$signedIn")
                     }
                 }
-                loadUrl("https://www.youtube.com")
+                // Straight to the full sign-in page.
+                loadUrl("https://accounts.google.com/ServiceLogin" +
+                    "?service=youtube&continue=https://www.youtube.com/")
             }
-        }, modifier = Modifier.fillMaxSize())
+        }, modifier = Modifier.weight(1f).fillMaxWidth()
+            .testTag("youtube_webview"))
     }
 }
 
@@ -2446,6 +2534,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var friendsMode by remember { mutableStateOf(false) }
+    var resolvingId by remember { mutableStateOf<String?>(null) }
     var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var trendingRanks by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var likedFriends by remember { mutableStateOf<Map<String, List<SongBubble>>>(emptyMap()) }
@@ -2610,14 +2699,36 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val resolving = resolvingId != null &&
+                            resolvingId == t.videoId
                         SolidCircleButton(Icons.Filled.PlayArrow, "Play",
                             active = true, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_play")) {
-                            actions.playQueue(pages, page)
+                            // Tap Play must resolve + play, visibly:
+                            // warm the stream (awaited), then play
+                            // from 0. Autoplay-on-settle may have
+                            // failed silently; this is the retry.
+                            val vid = t.videoId
+                            if (vid.isNullOrBlank()) {
+                                actions.toast("This song cannot play yet.")
+                            } else if (!resolving) {
+                                resolvingId = vid
+                                scope.launch {
+                                    val ok = Api.prepareAwait(vid)
+                                    Api.logProof(
+                                        "discover play resolve id=$vid ok=$ok")
+                                    resolvingId = null
+                                    actions.playQueue(pages, page)
+                                    if (!ok) actions.toast(
+                                        "Still loading ${t.title}…")
+                                }
+                            }
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text("Play", color = Color.White, fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
+                        Text(if (resolving) "Loading…" else "Play",
+                            color = Color.White, fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold, style = ArtTextStyle,
+                            modifier = Modifier.testTag("discover_play_label"))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SolidCircleButton(

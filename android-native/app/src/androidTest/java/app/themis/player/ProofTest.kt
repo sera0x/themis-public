@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
@@ -236,6 +237,15 @@ class ProofTest {
         Thread.sleep(3000)
         shot("03b-discover")
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
+        // Tap Play must resolve + play: shot the play state after.
+        if (discoverSongs) runCatching {
+            compose.onNodeWithTag("discover_play").performClick()
+            Thread.sleep(6000)
+            println("PROOF_DISCOVER_PLAY label=" +
+                compose.onAllNodesWithTag("discover_play_label")
+                    .fetchSemanticsNodes().isNotEmpty())
+            shot("03b2-discover-play-state")
+        }
         // Player proof while Discover playback is live: Home mini-player
         // opens the full-screen player for the type-scale screenshot.
         dismissYtPrompt(); clickTag("tab_home"); Thread.sleep(3000)
@@ -300,6 +310,41 @@ class ProofTest {
                 compose.onNodeWithText("Change").performClick()
                 Thread.sleep(2000); shot("03d3-country-picker")
                 device.pressBack(); Thread.sleep(1200)
+            }
+        }
+        // YouTube connect: full sign-in page, no ghost dock over it.
+        runCatching {
+            var connectShown = false
+            repeat(6) {
+                if (!connectShown) {
+                    connectShown = compose
+                        .onAllNodesWithText("Connect YouTube")
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!connectShown) {
+                        val w = device.displayWidth; val h = device.displayHeight
+                        device.swipe(w / 2, (h * 0.78).toInt(),
+                            w / 2, (h * 0.35).toInt(), 24)
+                        Thread.sleep(1500); dismissYtPrompt()
+                    }
+                }
+            }
+            println("PROOF_YT_CONNECT shown=$connectShown")
+            if (connectShown) {
+                compose.onNodeWithText("Connect YouTube").performClick()
+                val ytShown = waitTag("youtube_connect", 15_000)
+                Thread.sleep(8000)
+                println("PROOF_YT_CONNECT screen=$ytShown state=" +
+                    compose.onAllNodesWithTag("youtube_connect_state")
+                        .fetchSemanticsNodes().isNotEmpty())
+                shot("03d5-youtube-connect")
+                device.pressBack(); Thread.sleep(1500)
+                // Back may only go back in WebView history; close via X
+                // semantics if the screen is still up.
+                if (compose.onAllNodesWithTag("youtube_connect")
+                        .fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNodeWithText("Done").performClick()
+                    Thread.sleep(1500)
+                }
             }
         }
         dismissYtPrompt(); repeat(3){clickTag("tab_search");Thread.sleep(2500);if(compose.onAllNodesWithTag("search_field").fetchSemanticsNodes().isNotEmpty())return@repeat}

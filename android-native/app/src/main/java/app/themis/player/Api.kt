@@ -67,7 +67,9 @@ data class Track(
     val thumbnailHd: String? = null,
     val reason: String? = null,
 ) {
-    val playable get() = !videoId.isNullOrBlank()
+    // Junk rows (0:01 clips/shorts) are never playable songs.
+    val playable get() = !videoId.isNullOrBlank() &&
+        (durationMs == null || durationMs >= 15_000)
 
     /** Artist as shown everywhere (search, player, queue, artist
      *  page): " - Topic"/VEVO channel suffixes stripped centrally,
@@ -111,10 +113,17 @@ data class Track(
                     .ifBlank { "Unknown Artist" },
                 album = o.optString("album").ifBlank { null },
                 durationMs = when {
-                    o.has("duration_ms") && !o.isNull("duration_ms") ->
-                        o.optLong("duration_ms").takeIf { it > 0 }
-                    o.has("duration_s") && !o.isNull("duration_s") ->
-                        (o.optDouble("duration_s") * 1000).toLong().takeIf { it > 0 }
+                    o.has("duration_ms") && !o.isNull("duration_ms") -> {
+                        val v = o.optLong("duration_ms")
+                        // Some sources send seconds in duration_ms.
+                        (if (v in 1..9_999) v * 1000 else v).takeIf { it > 0 }
+                    }
+                    o.has("duration_s") && !o.isNull("duration_s") -> {
+                        val v = o.optDouble("duration_s")
+                        // Some sources send ms in duration_s.
+                        (if (v > 10_000) v else v * 1000).toLong()
+                            .takeIf { it > 0 }
+                    }
                     else -> null
                 },
                 thumbnail = o.optString("thumbnail").ifBlank { null },
@@ -688,6 +697,19 @@ object Api {
         }
 
     /** Resolve-only warm for the next track (iOS prepare()). Fire and forget. */
+    /** Awaited resolve warm: true when the server accepted the
+     *  prepare (stream resolvable), false on error/timeout. Discover
+     *  Play uses this so a tap visibly resolves before playing. */
+    suspend fun prepareAwait(videoId: String): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$BASE/audio/prepare?video_id=${enc(videoId)}&kind=m4a")
+                    .build()
+                client.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+        }
+
     fun prepare(videoId: String) {
         val req = Request.Builder()
             .url("$BASE/audio/prepare?video_id=${enc(videoId)}&kind=m4a").build()
