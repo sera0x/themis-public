@@ -56,18 +56,24 @@ struct MainTabs: View {
             // pushing it down, and every tab shares the same search text.
             // A pushed page has its own navigation bar; the scrim used to
             // sit on top of it and dim the back button to almost nothing.
-            TopScrim()
-                .opacity(nav.isPushed ? 0 : 1)
-
-            VStack(spacing: 0) {
-                GlassTopBar()
-                    .padding(.top, 8)
-                    // A pushed page (playlist, artist) has its own
-                    // navigation bar with a back button; the floating bar's
-                    // gear used to sit right on top of it.
+            // In a chat thread the top chrome is REMOVED, not just
+            // faded: opacity 0 kept the search field in the hierarchy
+            // holding keyboard focus, so its Done toolbar and Cancel
+            // bled into the thread. Removal resigns that focus.
+            if !nav.chatPushed {
+                TopScrim()
                     .opacity(nav.isPushed ? 0 : 1)
-                    .allowsHitTesting(!nav.isPushed)
-                Spacer(minLength: 0)
+
+                VStack(spacing: 0) {
+                    GlassTopBar()
+                        .padding(.top, 8)
+                        // A pushed page (playlist, artist) has its own
+                        // navigation bar with a back button; the floating bar's
+                        // gear used to sit right on top of it.
+                        .opacity(nav.isPushed ? 0 : 1)
+                        .allowsHitTesting(!nav.isPushed)
+                    Spacer(minLength: 0)
+                }
             }
 
             // The web's bottom is a floating glass capsule tab bar with the
@@ -75,19 +81,25 @@ struct MainTabs: View {
             // Bottom scrim: history/list rows used to bleed through
             // the glass mini-player + tab pill and read as overlap.
             // Fade content out behind the stack instead.
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 190)
-                    .allowsHitTesting(false)
+            // No scrim in a thread: it dimmed the composer/messages.
+            if !nav.chatPushed {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 190)
+                        .allowsHitTesting(false)
+                }
+                .ignoresSafeArea(edges: .bottom)
             }
-            .ignoresSafeArea(edges: .bottom)
 
             VStack(spacing: 8) {
                 // Discover is full-screen paging with its own rail:
                 // no mini-player there (it covered the song title).
-                if player.hasTrack && !showNowPlaying && nav.tab != .discover {
+                // No mini player in a chat thread either: it stacked
+                // under the composer and floated over the keyboard.
+                if player.hasTrack && !showNowPlaying && nav.tab != .discover
+                    && !nav.chatPushed {
                     MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -119,7 +131,7 @@ struct MainTabs: View {
 
             // Offline: stop hiding it and offer the downloads instead
             // of letting every screen retry a dead connection.
-            if Connectivity.shared.isOffline {
+            if Connectivity.shared.isOffline && !nav.chatPushed {
                 Button { showDownloads = true } label: {
                     HStack(spacing: 8) {
                         WebIcon(name: .download_outline, size: 16)
@@ -209,7 +221,11 @@ struct MainTabs: View {
                     .zIndex(5)
             }
         }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
+        // The tab pill/mini player must not float above the keyboard,
+        // but a chat composer must ride on it. Ignoring the keyboard
+        // safe area unconditionally left the composer stranded under
+        // the keyboard (or floating with a gap) while typing.
+        .ignoresSafeArea(.keyboard, edges: nav.chatPushed ? [] : .bottom)
         .sheet(item: Binding(get: { actions.artist.map(ArtistRef.init) },
                              set: { actions.artist = $0?.name })) { ref in
             NavigationStack {
@@ -296,7 +312,7 @@ struct MainTabs: View {
                     // a thread left pushed on another tab must not
                     // keep the pill hidden either.
                     badges.clearCapturedBySender()
-                    nav.chatPushed = false
+                    nav.chatDepth = 0
                     await badges.refresh()
                 }
             }

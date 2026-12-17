@@ -187,6 +187,25 @@ final class THEMISUITests: XCTestCase {
                           "Thread composer must show")
             XCTAssertTrue(app.buttons["chat_send"].exists,
                           "Thread send button must show")
+            // CHAT COVERS THE SCREEN: no floating search field/Cancel,
+            // no tab pill, no mini player bleeding into the thread.
+            XCTAssertFalse(app.buttons["Cancel search"].exists,
+                           "Search Cancel must not bleed into chat")
+            XCTAssertFalse(app.textFields["Artists, Songs, Lyrics, and..."].exists,
+                           "Search field must not bleed into chat")
+            XCTAssertFalse(app.buttons["tab-home"].exists,
+                           "Tab pill must hide in chat")
+            XCTAssertFalse(app.buttons["Play or pause"].exists,
+                           "Mini player must hide in chat")
+            // TYPING: composer rides above the keyboard, shot proves it.
+            let composer = app.descendants(matching: .any)["chat_composer"].firstMatch
+            composer.tap(); sleep(2)
+            composer.typeText("Oi")
+            sleep(1); shot("11j2b-chat-typing")
+            XCTAssertTrue(app.keyboards.firstMatch.exists,
+                          "Keyboard must show while typing in chat")
+            XCTAssertTrue(app.buttons["chat_send"].isHittable,
+                          "Send must stay hittable above the keyboard")
             goBack(); sleep(2); shot("11j3-inbox-after-thread")
         }
         // FOLLOWING LIST: tap the count, list page opens (people +

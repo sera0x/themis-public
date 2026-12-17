@@ -28,16 +28,30 @@ final class Navigation {
     var libraryPushed = false
     /// A chat thread is pushed (from the inbox rows or a profile's
     /// Message button). Set by the thread itself, like libraryPushed:
-    /// the floating top bar and tab pill hide, composer owns the bottom.
-    var chatPushed = false
+    /// the floating top/search bar, tab pill and mini player all hide,
+    /// the composer owns the bottom, and the keyboard safe area applies
+    /// again so the composer rides above the keyboard. A depth count,
+    /// not a Bool: pushing the profile from inside a thread fires the
+    /// thread's onDisappear, and a Bool reset there let the search bar
+    /// and mini player bleed back over the next chat.
+    var chatDepth = 0
+    var chatPushed: Bool { chatDepth > 0 }
+    func chatAppeared() { chatDepth += 1 }
+    func chatDisappeared() { chatDepth = max(0, chatDepth - 1) }
     /// True when the current tab has a page pushed on top of it, so the
     /// floating top bar's gear would sit on the navigation back button.
     var isPushed: Bool {
+        // A thread can be pushed from ANY tab (Search people ->
+        // profile -> Message). The per-tab checks below missed the
+        // Search route entirely -- a value-less NavigationLink push
+        // never lands in searchPath -- so the floating search field
+        // and Cancel stayed on top of the chat.
+        if chatPushed { return true }
         switch tab {
         case .home: return !homePath.isEmpty
         case .search: return !searchPath.isEmpty
         case .library: return libraryPushed
-        case .inbox, .you: return chatPushed
+        case .inbox, .you: return false
         default: return false
         }
     }

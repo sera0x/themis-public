@@ -710,6 +710,7 @@ struct ChatThreadView: View {
                         .padding(.bottom, 12)
                     }
                     .scrollIndicators(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: threadMessages.count) { _, _ in
                         if let last = threadMessages.last {
                             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -724,11 +725,20 @@ struct ChatThreadView: View {
             }
             composerBar
         }
-        // Tab pill hides in a thread; only the mini player may sit
-        // under the composer.
-        .padding(.bottom, player.hasTrack ? 84 : 10)
-        .screenBackground()
+        // The thread covers the full screen OPAQUE. It used to rely on
+        // screenBackground() alone with a bottom pad reserving room
+        // for the mini player, so the Search page behind it (search
+        // field, loading bars, mini player) bled through around the
+        // composer. Chrome hides while chatPushed (MainTabs); this
+        // frame+fill guarantees nothing underneath can show, loading
+        // state included. The composer owns the bottom and rides the
+        // keyboard safe area -- no mini-player reservation.
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -782,8 +792,8 @@ struct ChatThreadView: View {
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
-        .onAppear { Navigation.shared.chatPushed = true }
-        .onDisappear { Navigation.shared.chatPushed = false }
+        .onAppear { Navigation.shared.chatAppeared() }
+        .onDisappear { Navigation.shared.chatDisappeared() }
         .task {
             onOpen?()
             await load()
@@ -851,6 +861,10 @@ struct ChatThreadView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
+        // Opaque composer strip: messages/search content must never
+        // show through behind the pill while typing.
+        .padding(.bottom, 2)
+        .background(Theme.bg)
     }
 
     private func setReply(_ message: ChatMessage) {
