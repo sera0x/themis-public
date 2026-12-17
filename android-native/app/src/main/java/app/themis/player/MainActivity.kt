@@ -593,6 +593,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(this)
+        OnDeviceResolver.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
@@ -5003,6 +5004,11 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                Text("Playback diagnostics", color = Color.White,
+                    fontWeight = FontWeight.SemiBold)
+                Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
+                    modifier = Modifier.testTag("settings_diag"))
                 Spacer(Modifier.height(20.dp))
                 PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth()) {
                     actions.connectYouTube()

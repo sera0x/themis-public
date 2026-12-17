@@ -286,6 +286,31 @@ class ProofTest {
                 Thread.sleep(1500); dismissYtPrompt()
                 shot("03d4-settings-sing-automix")
             }
+            // Playback diag line (last resolve client/itag/error).
+            var diagShown = false
+            repeat(8) {
+                if (!diagShown) {
+                    diagShown = compose.onAllNodesWithTag("settings_diag")
+                        .fetchSemanticsNodes().isNotEmpty()
+                    if (!diagShown) {
+                        val w = device.displayWidth; val h = device.displayHeight
+                        device.swipe(w / 2, (h * 0.72).toInt(),
+                            w / 2, (h * 0.30).toInt(), 24)
+                        Thread.sleep(1200); dismissYtPrompt()
+                    }
+                }
+            }
+            println("PROOF_DIAG shown=$diagShown line=" +
+                runCatching {
+                    compose.onNodeWithTag("settings_diag")
+                        .fetchSemanticsNode().config[
+                        androidx.compose.ui.semantics.SemanticsProperties.Text]
+                        .firstOrNull()?.text
+                }.getOrNull())
+            if (diagShown) {
+                runCatching { compose.onNodeWithTag("settings_diag").performScrollTo() }
+                Thread.sleep(1200); shot("03d6-settings-diag")
+            }
         }
         // Chart country override lives in You > Settings. Open the
         // picker for the screenshot, cancel without saving (never

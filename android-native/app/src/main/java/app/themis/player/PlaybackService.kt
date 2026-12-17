@@ -9,7 +9,12 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import android.net.Uri
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -48,12 +53,21 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
+        OnDeviceResolver.init(this)
         // DefaultDataSource wraps OkHttp: http(s) keeps the session
         // cookie jar, file/content URIs (downloads, proof queue) work too.
+        // Device-first: /audio?video_id=… items resolve on-device
+        // (ANDROID_VR/VISIONOS race, iPhone parity) and ExoPlayer
+        // fetches the googlevideo URL directly with the winning
+        // client's headers. Resolve failure falls back to the
+        // server /audio proxy unchanged.
+        val upstream = OkHttpDataSource.Factory(Api.client)
+            .setUserAgent("THEMIS-Android/0.2")
+        val resolvingFactory = DataSource.Factory {
+            ResolvingDataSource(this@PlaybackService, upstream.createDataSource())
+        }
         val dataSourceFactory = DefaultDataSource.Factory(
-            this,
-            OkHttpDataSource.Factory(Api.client).setUserAgent("THEMIS-Android/0.2"),
-        )
+            this, resolvingFactory)
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
@@ -91,6 +105,9 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 Api.logProof("error code=${error.errorCode} msg=${error.message}")
+                PlaybackDiag.lastExoError =
+                    "ExoPlayer ${error.errorCode} ${error.errorCodeName}"
+                PlaybackDiag.save(this@PlaybackService)
                 val cause = error.cause
                 if (cause is HttpDataSource.InvalidResponseCodeException &&
                     cause.responseCode == 401
@@ -157,4 +174,49 @@ class PlaybackService : MediaSessionService() {
         session = null
         super.onDestroy()
     }
+}
+
+
+/** Rewrites THEMIS /audio requests to a device-resolved googlevideo
+ *  URL (with client headers) when resolve succeeds; otherwise passes
+ *  the original server-proxy request through untouched. */
+@UnstableApi
+private class ResolvingDataSource(
+    private val ctx: android.content.Context,
+    private val upstream: DataSource,
+) : DataSource {
+    override fun addTransferListener(transferListener: TransferListener) {
+        upstream.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val uri = dataSpec.uri
+        val videoId = uri.getQueryParameter("video_id")
+        val isThemisAudio = uri.path?.endsWith("/audio") == true &&
+            !videoId.isNullOrBlank()
+        if (isThemisAudio) {
+            val resolved = runCatching {
+                OnDeviceResolver.resolveBlocking(ctx, videoId, Api.quality)
+            }.getOrNull()
+            if (resolved != null) {
+                val rewritten = dataSpec.buildUpon()
+                    .setUri(Uri.parse(resolved.url))
+                    .setHttpRequestHeaders(resolved.headers)
+                    .build()
+                return upstream.open(rewritten)
+            }
+            Api.logProof("resolve fallback to server proxy id=$videoId")
+        }
+        return upstream.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        upstream.read(buffer, offset, length)
+
+    override fun getUri(): Uri? = upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        upstream.responseHeaders
+
+    override fun close() = upstream.close()
 }
