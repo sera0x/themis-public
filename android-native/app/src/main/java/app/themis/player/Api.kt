@@ -376,34 +376,77 @@ data class SocialMe(
     }
 }
 
-/** One inbox note bubble (GET /social/notes, yours first server-side). */
+/** One inbox note bubble (GET /social/notes, yours first server-side).
+ *  Server sends flat {handle, display_name, picture, text, title,
+ *  artist, video_id, is_self} (+ kind: a set 24h note or a live
+ *  current-song note; following-visible is decided server-side, the
+ *  client never filters by kind or mutuals). Same field names the
+ *  iPhone client decodes. A note can carry a song, text, or both —
+ *  the tray must show whichever real content arrived, never a blank
+ *  bubble with only a music glyph. */
 data class FriendNote(
     val handle: String, val displayName: String, val picture: String?,
     val text: String, val title: String, val artist: String,
     val videoId: String, val isSelf: Boolean,
     val thumbnail: String? = null,
+    val kind: String = "",
 ) {
-    // A note is a shared song, not a thought: song wins over any
-    // legacy text the server still returns.
     val isSong: Boolean get() = title.isNotBlank() || videoId.isNotBlank()
+    /** Real note text; legacy glyph-only placeholders are no text. */
+    val noteText: String get() =
+        text.trim().takeIf { it !in setOf("", "\u266a", "\ud83c\udfb5") } ?: ""
+    /** Anything readable for the bubble (song title and/or text). */
+    val hasContent: Boolean get() = title.isNotBlank() || noteText.isNotBlank()
+    /** Bubble headline: song title, else the note text itself. */
+    val bubbleTitle: String get() =
+        title.ifBlank { noteText }.ifBlank { "Song" }
+    /** Bubble second line: artist, else text riding with a song. */
+    val bubbleSub: String get() =
+        artist.ifBlank { if (title.isNotBlank()) noteText else "" }
     val bubble: String get() =
         if (title.isNotBlank() && artist.isNotBlank()) "$title \u00b7 $artist"
-        else title.ifBlank { text }
+        else bubbleTitle
     companion object {
-        fun from(o: JSONObject) = FriendNote(
-            handle = o.optString("handle"),
-            displayName = o.optString("display_name").ifBlank { o.optString("handle") },
-            picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
-            text = o.optString("text"), title = o.optString("title"),
-            artist = cleanArtistName(o.optString("artist")),
-            videoId = o.optString("video_id"),
-            isSelf = o.optBoolean("is_self"),
-            // Server notes carry no cover; derive it from the video.
-            thumbnail = Api.mediaUrl(o.optString("thumbnail")
-                .ifBlank { o.optString("cover") }.ifBlank { null })
-                ?: o.optString("video_id").takeIf { it.isNotBlank() }
-                    ?.let { "$BASE/artwork?video_id=$it&size=240" },
-        )
+        /** First non-blank string among [keys] on [o] then [nested]. */
+        private fun str(o: JSONObject?, nested: JSONObject?,
+                        vararg keys: String): String {
+            for (src in listOf(o, nested)) {
+                if (src == null) continue
+                for (k in keys) {
+                    val v = src.opt(k)
+                    if (v is String && v.isNotBlank()) return v
+                }
+            }
+            return ""
+        }
+        fun from(o: JSONObject): FriendNote {
+            // Flat fields are the contract; a nested song/track object
+            // or song_* aliases are read defensively (same pattern as
+            // ChatMessage) so a live-note payload shape change can
+            // never blank the bubble again.
+            val song = o.optJSONObject("song") ?: o.optJSONObject("track")
+            // "id" only inside a nested song: a flat note id is not a video.
+            val videoId = str(o, null, "video_id", "videoId")
+                .ifBlank { str(song, null, "video_id", "videoId", "id") }
+            return FriendNote(
+                handle = o.optString("handle"),
+                displayName = o.optString("display_name")
+                    .ifBlank { o.optString("handle") },
+                picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+                text = str(o, null, "text", "note"),
+                title = str(o, song, "title", "song_title"),
+                artist = cleanArtistName(
+                    str(o, song, "artist", "song_artist")),
+                videoId = videoId,
+                isSelf = o.optBoolean("is_self"),
+                // Server notes carry no cover; derive it from the video.
+                thumbnail = Api.mediaUrl(
+                    str(o, song, "thumbnail", "cover").ifBlank { null })
+                    ?: videoId.takeIf { it.isNotBlank() }
+                        ?.let { "$BASE/artwork?video_id=$it&size=240" },
+                kind = o.optString("kind"),
+            )
+        }
     }
 }
 

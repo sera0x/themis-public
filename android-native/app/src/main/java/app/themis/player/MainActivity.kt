@@ -3742,11 +3742,9 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     var pickError by remember { mutableStateOf("") }
     val mine = notes.firstOrNull { it.isSelf }
     // Always show your slot first, even before you have a note.
-    // Blank legacy notes (no song, no text) never render a bubble.
-    val visible = notes.filter {
-        it.isSelf || (it.isSong && it.title.isNotBlank()) ||
-            it.text.trim() !in setOf("", "\u266a", "\ud83c\udfb5")
-    }
+    // Notes with no readable content (no song title, no real text)
+    // never render a bubble; every other note shows its content.
+    val visible = notes.filter { it.isSelf || it.hasContent }
     val shown = if (mine != null) visible else listOf(
         FriendNote(social?.handle ?: "", "Your note", social?.picture,
             "", "", "", "", true)
@@ -3891,7 +3889,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (!note.thumbnail.isNullOrBlank()) {
                                 Cover(note.thumbnail, Modifier.size(30.dp),
-                                    radius = 8, desc = note.title)
+                                    radius = 8, desc = note.bubbleTitle)
                             } else {
                                 Box(
                                     Modifier.size(30.dp)
@@ -3906,22 +3904,30 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                             }
                             Spacer(Modifier.width(7.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(note.title.ifBlank { "Song" },
+                                // Title, else the note text riding with
+                                // the song — never a blank card.
+                                Text(note.bubbleTitle,
                                     color = Color.White, fontSize = 11.sp,
                                     lineHeight = 13.sp,
                                     fontWeight = FontWeight.Bold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
-                                if (note.artist.isNotBlank())
-                                    Text(note.artist, color = Dim,
+                                if (note.bubbleSub.isNotBlank())
+                                    Text(note.bubbleSub, color = Dim,
                                         fontSize = 10.sp, lineHeight = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
                             }
                         }
                     } else {
+                        // Text note: show the actual words. Only your
+                        // own empty slot invites sharing a song.
                         Text(
-                            if (note.isSelf) "Share a song…" else "♪",
-                            color = Dim, fontSize = 11.sp, lineHeight = 14.sp,
+                            note.noteText.ifBlank { "Share a song…" },
+                            color = if (note.noteText.isBlank()) Dim
+                                    else Color.White,
+                            fontSize = 11.sp, lineHeight = 14.sp,
+                            fontWeight = if (note.noteText.isBlank())
+                                FontWeight.Normal else FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -4632,7 +4638,7 @@ fun FriendActivity(notes: List<FriendNote>, actions: Actions,
                 ) {
                     if (!note.thumbnail.isNullOrBlank()) {
                         Cover(note.thumbnail, Modifier.size(34.dp), radius = 9,
-                            desc = note.title)
+                            desc = note.bubbleTitle)
                     } else {
                         Box(Modifier.size(34.dp)
                             .clip(RoundedCornerShape(9.dp))
@@ -4644,12 +4650,12 @@ fun FriendActivity(notes: List<FriendNote>, actions: Actions,
                     }
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.widthIn(max = 130.dp)) {
-                        Text(note.title.ifBlank { "Song" },
+                        Text(note.bubbleTitle,
                             color = Color.White, fontSize = 13.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        if (note.artist.isNotBlank())
-                            Text(note.artist, color = Dim, fontSize = 11.sp,
+                        if (note.bubbleSub.isNotBlank())
+                            Text(note.bubbleSub, color = Dim, fontSize = 11.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

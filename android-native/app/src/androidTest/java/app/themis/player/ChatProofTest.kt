@@ -1,6 +1,8 @@
 package app.themis.player
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -65,6 +67,24 @@ class ChatProofTest {
             Thread.sleep(500)
         }
         return false
+    }
+
+    /** All text rendered inside a friend's note bubble/card. */
+    private fun bubbleTexts(handle: String): List<String> {
+        for (tag in listOf("note_bubble_$handle", "note_song_card_$handle")) {
+            val nodes = compose.onAllNodesWithTag(tag, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+            if (nodes.isEmpty()) continue
+            val out = mutableListOf<String>()
+            fun walk(n: SemanticsNode) {
+                n.config.getOrNull(SemanticsProperties.Text)
+                    ?.forEach { out += it.text }
+                n.children.forEach(::walk)
+            }
+            nodes.forEach(::walk)
+            return out
+        }
+        return emptyList()
     }
 
     private fun clickTag(tag: String) {
@@ -163,6 +183,14 @@ class ChatProofTest {
         dismissYtPrompt()
         println("PROOF_CHAT tray=$trayShown messages=$messagesShown")
         shot("chat-02-inbox-thread")
+        // Other-user note bubbles must show real content (song title
+        // and/or note text), never a blank bubble with only a glyph.
+        for (h in listOf("themisdemo1", "themisdemo2")) {
+            val texts = bubbleTexts(h)
+            println("PROOF_NOTE_BUBBLE $h texts=$texts")
+            assertTrue("note bubble for $h has no readable content: $texts",
+                texts.any { it.isNotBlank() && it.trim() !in setOf("\u266a", "\ud83c\udfb5") })
+        }
         assertTrue("notes tray missing in inbox", trayShown)
         assertTrue("chat messages missing in inbox", messagesShown)
 
