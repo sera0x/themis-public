@@ -52,6 +52,70 @@ fun isUsableArtistName(raw: String?): Boolean {
         !name.equals("Unknown", true)
 }
 
+
+/** Excel algo gate (client guard, server mirrors): a refill
+ *  candidate must be BPM-close to the current/seed song, a similar
+ *  artist, and genre same/close -- or it is rejected. So Bout It
+ *  (qkreign) -> SIR PART (Abukar) style jumps never enter the queue.
+ *  Unknown BPM/genre cannot prove similarity, so a different artist
+ *  with no metadata is rejected; same artist always passes. */
+private val GENRE_FAMILIES = listOf(
+    setOf("afrobeats", "afropop", "afrobeat", "afro-soul", "alte", "amapiano"),
+    setOf("hip-hop", "hip hop", "rap", "trap", "drill", "grime"),
+    setOf("r&b", "rnb", "soul", "neo-soul"),
+    setOf("pop", "dance-pop", "electropop"),
+    setOf("dancehall", "reggae", "afro-dancehall"),
+    setOf("gospel", "christian", "worship"),
+    setOf("electronic", "dance", "house", "edm", "techno"),
+    setOf("rock", "alternative", "indie", "punk", "metal"),
+    setOf("jazz", "blues", "funk"),
+    setOf("country", "folk", "americana"),
+    setOf("latin", "reggaeton", "urbano"),
+    setOf("classical", "orchestral", "soundtrack"),
+)
+
+fun genreClose(a: String?, b: String?): Boolean {
+    val x = a?.trim()?.lowercase().orEmpty()
+    val y = b?.trim()?.lowercase().orEmpty()
+    if (x.isBlank() || y.isBlank()) return false
+    if (x == y || x.contains(y) || y.contains(x)) return true
+    return GENRE_FAMILIES.any { fam ->
+        fam.any { x.contains(it) } && fam.any { y.contains(it) }
+    }
+}
+
+/** BPM distance with half/double-time equivalence (70 ~ 140). */
+fun bpmDistance(a: Int?, b: Int?): Int? {
+    if (a == null || b == null) return null
+    return minOf(
+        kotlin.math.abs(a - b),
+        kotlin.math.abs(a * 2 - b),
+        kotlin.math.abs(a - b * 2),
+    )
+}
+
+/** Higher is closer. Null = reject. */
+fun algoScore(seed: Track?, contextArtist: String, cand: Track): Int? {
+    val sameArtist = isUsableArtistName(contextArtist) &&
+        cand.displayArtist.equals(cleanArtistName(contextArtist), true)
+    val genreKnown = !seed?.genre.isNullOrBlank() &&
+        !cand.genre.isNullOrBlank()
+    val genreOk = genreClose(seed?.genre, cand.genre)
+    val dist = bpmDistance(seed?.bpm, cand.bpm)
+    if (!sameArtist) {
+        // Similar artist must be proven: genre same/close AND
+        // (BPM close when both known). Anything else is rejected.
+        if (!genreOk) return null
+        if (dist != null && dist > 16) return null
+        if (dist == null && genreKnown && !genreOk) return null
+    }
+    var score = 0
+    if (sameArtist) score += 100
+    if (genreOk) score += 40
+    if (dist != null) score += (32 - dist).coerceAtLeast(0) * 2
+    return score
+}
+
 class ApiException(val code: Int, message: String) : Exception(message)
 
 /** One playable catalogue row. Mirrors the iOS Track model: every field
@@ -66,6 +130,8 @@ data class Track(
     val thumbnail: String? = null,
     val thumbnailHd: String? = null,
     val reason: String? = null,
+    val bpm: Int? = null,
+    val genre: String? = null,
 ) {
     // Junk rows (0:01 clips/shorts) are never playable songs.
     val playable get() = !videoId.isNullOrBlank() &&
@@ -100,6 +166,8 @@ data class Track(
         put("duration_ms", durationMs ?: JSONObject.NULL)
         put("thumbnail", thumbnail ?: JSONObject.NULL)
         put("thumbnail_hd", thumbnailHd ?: JSONObject.NULL)
+        put("bpm", bpm ?: JSONObject.NULL)
+        put("genre", genre ?: JSONObject.NULL)
     }
     companion object {
         fun from(o: JSONObject): Track {
@@ -129,6 +197,12 @@ data class Track(
                 thumbnail = o.optString("thumbnail").ifBlank { null },
                 thumbnailHd = o.optString("thumbnail_hd").ifBlank { null },
                 reason = o.optString("reason").ifBlank { null },
+                bpm = listOf("bpm", "tempo").firstNotNullOfOrNull { k ->
+                    o.optDouble(k).takeIf { it in 40.0..240.0 }?.toInt()
+                },
+                genre = o.optString("genre").ifBlank {
+                    o.optJSONArray("genres")?.optString(0).orEmpty()
+                }.ifBlank { null },
             )
         }
     }

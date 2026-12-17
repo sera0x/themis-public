@@ -1501,18 +1501,21 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             }
             try {
                 val inQueue = player.queue.mapNotNull { it.videoId }.toSet()
+                // Algo gate seed: the current song (BPM-close to
+                // current first), falling back to the queue seed.
+                val seedTrack = player.current
+                    ?: player.queue.firstOrNull { it.videoId == seedVideoId }
                 fun freshOf(candidates: List<Track>, taken: Set<String>): List<Track> =
                     candidates.filter {
                         it.playable && isUsableArtistName(it.displayArtist) &&
-                            it.videoId !in inQueue && it.videoId !in taken &&
-                            // Strict context: refill stays with the
-                            // queue's artist. Generic/similar radio
-                            // drift (Cross -> Marginalia/Eja) is
-                            // rejected; a short queue beats unrelated.
-                            (!isUsableArtistName(contextArtist) ||
-                                it.displayArtist.equals(
-                                    cleanArtistName(contextArtist), true))
+                            it.videoId !in inQueue && it.videoId !in taken
                     }.distinctBy { it.videoId }
+                        .mapNotNull { t ->
+                            algoScore(seedTrack, contextArtist, t)
+                                ?.let { score -> t to score }
+                        }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
                 val fresh = mutableListOf<Track>()
                 var artistCount = 0
                 var flowCount = 0
