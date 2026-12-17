@@ -1061,7 +1061,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 val seed = cleanArtistName(
                     found?.optJSONObject("seed")?.optString("artist"))
                 if (seed.isNotBlank() && seed !in seen)
-                    seen[seed] = found.optJSONArray("results").tracks()
+                    seen[seed] = found?.optJSONArray("results").tracks()
                         .firstOrNull()?.art(240) ?: ""
                 if (seq != loadSeq) return@runCatching
                 if (seen.isNotEmpty()) {
