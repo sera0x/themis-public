@@ -26,7 +26,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -8578,11 +8577,11 @@ fun RecapStory(data: JSONObject, periodLabel: String,
                         onPress = {
                             val released =
                                 withTimeoutOrNull(250) {
-                                    waitForUpOrCancellation()
+                                    tryAwaitRelease()
                                 }
                             if (released == null) {
                                 paused = true
-                                waitForUpOrCancellation()
+                                tryAwaitRelease()
                                 paused = false
                             }
                         },
