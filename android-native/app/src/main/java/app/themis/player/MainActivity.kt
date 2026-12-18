@@ -2130,6 +2130,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         currentVideoId = player.current?.videoId,
         connectYouTube = { showYouTube = true },
         ownArtists = ownArtists,
+        currentTrack = player.current,
+        playerPlaying = player.playing,
+        playerProgress = if (player.duration > 0)
+            (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
+        togglePlayer = { if (player.playing) player.controller?.pause() else player.controller?.play() },
+        nextPlayer = { player.controller?.seekToNextMediaItem() },
     )
 
     // Share deep link: open the shared song/artist/playlist/album.
@@ -2190,7 +2196,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         val d = dest
         val onDiscover = d == null && tab == "discover"
         val bottomPad = when {
-            onDiscover || inboxThreadOpen -> 0.dp
+            inboxThreadOpen -> 0.dp
             player.current != null -> 176.dp
             else -> 108.dp
         }
@@ -2238,9 +2244,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 Spacer(Modifier.height(8.dp))
                 LaunchedEffect(toast) { delay(3500); toast = "" }
             }
-            // No mini-player over full-screen Discover (design v5) or
-            // inside a chat thread (mockup: composer owns the bottom).
-            if (!onDiscover && !inboxThreadOpen) player.current?.let { t ->
+            // Mini-player everywhere except inbox/chat thread
+            // (Excel: only inbox hides it), Discover included.
+            if (!inboxThreadOpen) player.current?.let { t ->
                 MiniPlayer(t, player.playing,
                     liked = t.videoId in likedIds,
                     progress = if (player.duration > 0)
@@ -2339,6 +2345,11 @@ class Actions(
     val currentVideoId: String?,
     val connectYouTube: () -> Unit = {},
     val ownArtists: Set<String> = emptySet(),
+    val currentTrack: Track? = null,
+    val playerPlaying: Boolean = false,
+    val playerProgress: Float = 0f,
+    val togglePlayer: () -> Unit = {},
+    val nextPlayer: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -2862,6 +2873,17 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     }
                 }
             }
+            // Modal sheet covers root mini-player: carry own footer.
+            actions.currentTrack?.let { cur ->
+                Spacer(Modifier.height(12.dp))
+                MiniPlayer(cur, actions.playerPlaying,
+                    liked = cur.videoId in actions.likedIds,
+                    progress = actions.playerProgress,
+                    onOpen = onDismiss, onToggle = actions.togglePlayer,
+                    onNext = actions.nextPlayer,
+                    onLike = { actions.toggleLike(cur) })
+            }
+
         }
     }
 }
