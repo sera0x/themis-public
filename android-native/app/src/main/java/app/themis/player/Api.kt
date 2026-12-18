@@ -1325,6 +1325,29 @@ object Api {
             }
         })
 
+    /** POST /social/block {handle, unblock} -> {blocked: [...]}.
+     *  The endpoint exists server-side (iPhone uses it from chat,
+     *  profile and Privacy); Android simply never wired it, and a
+     *  stale comment claimed no endpoint existed. Returns the
+     *  full blocked list after the change. */
+    suspend fun block(handle: String, unblock: Boolean): List<String> {
+        val o = post("social/block", JSONObject()
+            .put("handle", handle).put("unblock", unblock))
+        val arr = o.optJSONArray("blocked") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull {
+            arr.optString(it).ifBlank { null }
+        }
+    }
+
+    /** GET /social/privacy -> {privacy: {...}, blocked: [...]}. */
+    suspend fun blockedHandles(): List<String> {
+        val arr = get("social/privacy").optJSONArray("blocked")
+            ?: return emptyList()
+        return (0 until arr.length()).mapNotNull {
+            arr.optString(it).ifBlank { null }
+        }
+    }
+
     suspend fun chatMessages(k: Int = 50): List<ChatMessage> {
         val arr = get("chat/messages", mapOf("k" to k.toString()))
             .optJSONArray("items") ?: return emptyList()

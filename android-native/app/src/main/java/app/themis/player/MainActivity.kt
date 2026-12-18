@@ -6809,6 +6809,39 @@ private fun ChatThread(
             runCatching { listState.scrollToItem(msgs.size - 1) }
     }
     var menuOpen by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (confirmBlock) {
+        AlertDialog(
+            containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+            titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { confirmBlock = false },
+            title = { Text("Block @${conversation.handle}?") },
+            text = { Text("They will not be able to message you. " +
+                "You can unblock in Settings.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBlock = false
+                    scope.launch {
+                        runCatching {
+                            Api.block(conversation.handle, false)
+                        }.onSuccess {
+                            actions.toast(
+                                "Blocked @${conversation.handle}")
+                            onBack()
+                        }.onFailure {
+                            actions.toast("Could not block. Try again.")
+                        }
+                    }
+                }) { Text("Block", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBlock = false }) {
+                    Text("Cancel", color = Dim)
+                }
+            },
+        )
+    }
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -6837,16 +6870,27 @@ private fun ChatThread(
                     Icon(KubaiIcons.MoreHorizontal, "More", tint = Color.White,
                         modifier = Modifier.size(26.dp))
                 }
-                // No block endpoint exists in the client API yet; the
-                // menu carries View profile only, never a dead Block.
                 DropdownMenu(expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false }) {
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = CardRaised,
+                    shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(
-                        text = { Text("View profile") },
+                        text = { Text("View profile",
+                            color = Color.White) },
                         onClick = {
                             menuOpen = false
-                            actions.openDest(Dest.UserProfile(conversation.handle))
+                            actions.openDest(
+                                Dest.UserProfile(conversation.handle))
                         })
+                    DropdownMenuItem(
+                        text = { Text(
+                            "Block @${conversation.handle}",
+                            color = Color(0xFFFF6B6B)) },
+                        onClick = {
+                            menuOpen = false
+                            confirmBlock = true
+                        },
+                        modifier = Modifier.testTag("thread_block"))
                 }
             }
         }
@@ -7236,6 +7280,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     }
     var history by remember { mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
     var friendNotes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
+    var blockedHandles by remember {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    LaunchedEffect(socialRevealed) {
+        if (socialRevealed) runCatching { Api.blockedHandles() }
+            .onSuccess { blockedHandles = it }
+    }
     LaunchedEffect(socialRevealed) {
         if (socialRevealed) runCatching { Api.friendNotes() }
             .onSuccess { friendNotes = it }
@@ -7456,6 +7507,53 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                                 shareText(ctx, "Compare taste with me on THEMIS: $url")
                             }
                             .onFailure { actions.toast("Taste link is not available right now") }
+                    }
+                }
+            }
+        }
+        if (socialRevealed) {
+            item { SectionHeader("Blocked") }
+            item {
+                Column(Modifier.padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(Card)
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .testTag("blocked_section")) {
+                    if (blockedHandles.isEmpty()) {
+                        Text("Nobody blocked. Block from a chat " +
+                            "or profile.", color = Dim,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(vertical = 10.dp))
+                    }
+                    blockedHandles.forEach { handle ->
+                        Row(Modifier.fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                            verticalAlignment =
+                                Alignment.CenterVertically) {
+                            Text("@$handle", color = Color.White,
+                                fontSize = 15.sp,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        Api.block(handle, true)
+                                    }.onSuccess {
+                                        blockedHandles = it
+                                        actions.toast(
+                                            "Unblocked @$handle")
+                                    }.onFailure {
+                                        actions.toast(
+                                            "Could not unblock. " +
+                                                "Try again.")
+                                    }
+                                }
+                            }, modifier = Modifier
+                                .testTag("unblock_$handle")) {
+                                Text("Unblock", color = Color.White,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -7757,9 +7855,48 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
     var error by remember(handle) { mutableStateOf("") }
     var notes by remember(handle) { mutableStateOf<List<FriendNote>>(emptyList()) }
     var following by remember(handle) { mutableStateOf<Boolean?>(null) }
+    var blocked by remember(handle) { mutableStateOf<Boolean?>(null) }
+    var profileMenu by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(handle) {
         runCatching { Api.friendNotes() }.onSuccess { notes = it }
+    }
+    LaunchedEffect(handle) {
+        runCatching { Api.blockedHandles() }.onSuccess { list ->
+            blocked = list.any { it.equals(handle, true) }
+        }
+    }
+    if (confirmBlock) {
+        AlertDialog(
+            containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+            titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { confirmBlock = false },
+            title = { Text("Block @$handle?") },
+            text = { Text("They will not be able to message you. " +
+                "You can unblock in Settings.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBlock = false
+                    scope.launch {
+                        runCatching { Api.block(handle, false) }
+                            .onSuccess {
+                                blocked = true
+                                actions.toast("Blocked @$handle")
+                            }
+                            .onFailure {
+                                actions.toast(
+                                    "Could not block. Try again.")
+                            }
+                    }
+                }) { Text("Block", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBlock = false }) {
+                    Text("Cancel", color = Dim)
+                }
+            },
+        )
     }
 
     fun load() {
@@ -7776,7 +7913,56 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
     LaunchedEffect(handle) { load() }
 
     LazyColumn(Modifier.fillMaxSize().testTag("user_profile")) {
-        item { ScreenTitle("Profile", onBack = onBack) }
+        item {
+            Row(Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    ScreenTitle("Profile", onBack = onBack)
+                }
+                Box {
+                    IconButton(onClick = { profileMenu = true },
+                        Modifier.testTag("profile_menu")) {
+                        Icon(KubaiIcons.MoreHorizontal, "More",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp))
+                    }
+                    DropdownMenu(expanded = profileMenu,
+                        onDismissRequest = { profileMenu = false },
+                        containerColor = CardRaised,
+                        shape = RoundedCornerShape(16.dp)) {
+                        if (blocked == true) {
+                            DropdownMenuItem(
+                                text = { Text("Unblock @$handle",
+                                    color = Color.White) },
+                                onClick = {
+                                    profileMenu = false
+                                    scope.launch {
+                                        runCatching {
+                                            Api.block(handle, true)
+                                        }.onSuccess {
+                                            blocked = false
+                                            actions.toast(
+                                                "Unblocked @$handle")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .testTag("profile_unblock"))
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Block @$handle",
+                                    color = Color(0xFFFF6B6B)) },
+                                onClick = {
+                                    profileMenu = false
+                                    confirmBlock = true
+                                },
+                                modifier = Modifier
+                                    .testTag("profile_block"))
+                        }
+                    }
+                }
+            }
+        }
         item { LoadingOrError(loading, error) { load() } }
         profile?.let { o ->
             val name = o.optString("display_name").ifBlank { o.optString("name") }
@@ -7808,6 +7994,24 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                         },
                     )
                     Spacer(Modifier.height(14.dp))
+                    if (blocked == true) {
+                        Text("Blocked", color = Dim, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("profile_blocked"))
+                        Spacer(Modifier.height(10.dp))
+                        PillBtn("Unblock", active = false,
+                            modifier = Modifier
+                                .testTag("profile_unblock_btn")) {
+                            scope.launch {
+                                runCatching { Api.block(handle, true) }
+                                    .onSuccess {
+                                        blocked = false
+                                        actions.toast(
+                                            "Unblocked @$handle")
+                                    }
+                            }
+                        }
+                    } else {
                     val isFollowing = following ?: o.optBoolean(
                         "is_following", o.optBoolean("following", false))
                     PillBtn(if (isFollowing) "Following" else "Follow",
@@ -7827,6 +8031,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                                 load()
                             }.onFailure { following = isFollowing }
                         }
+                    }
                     }
                 }
             }
