@@ -53,13 +53,15 @@ struct Track: Identifiable, Codable, Hashable {
     let genre: String?
     let genreFamily: String?
     let gate: String?
+    /// Server match confidence 0...1, only when sent. Never invented.
+    let confidence: Double?
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, album, thumbnail, reason
         case videoId = "video_id"
         case durationMs = "duration_ms"
         case thumbnailHD = "thumbnail_hd"
-        case bpm, genre, gate
+        case bpm, genre, gate, confidence
         case genreFamily = "genre_family"
     }
 
@@ -71,7 +73,7 @@ struct Track: Identifiable, Codable, Hashable {
          thumbnail: String? = nil, thumbnailHD: String? = nil,
          reason: String? = nil, bpm: Double? = nil,
          genre: String? = nil, genreFamily: String? = nil,
-         gate: String? = nil) {
+         gate: String? = nil, confidence: Double? = nil) {
         self.id = id
         self.videoId = videoId
         self.title = title
@@ -91,6 +93,7 @@ struct Track: Identifiable, Codable, Hashable {
         self.genre = genre
         self.genreFamily = genreFamily
         self.gate = gate
+        self.confidence = confidence.flatMap { (0...1).contains($0) ? $0 : nil }
     }
 
     init(from decoder: Decoder) throws {
@@ -111,6 +114,11 @@ struct Track: Identifiable, Codable, Hashable {
         genre = try c.decodeIfPresent(String.self, forKey: .genre)
         genreFamily = try c.decodeIfPresent(String.self, forKey: .genreFamily)
         gate = try c.decodeIfPresent(String.self, forKey: .gate)
+        // Accept 0...1 or 0...100; store 0...1.
+        let rawConf = try c.decodeIfPresent(Double.self, forKey: .confidence)
+        confidence = rawConf.flatMap { v in
+            (0...1).contains(v) ? v : ((1...100).contains(v) ? v / 100 : nil)
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -200,10 +208,24 @@ struct Track: Identifiable, Codable, Hashable {
     func replacingDuration(_ ms: Int?) -> Track {
         Track(id: id, videoId: videoId, title: title, artist: artist,
               album: album, durationMs: ms, thumbnail: thumbnail,
-              thumbnailHD: thumbnailHD, reason: reason)
+              thumbnailHD: thumbnailHD, reason: reason, bpm: bpm,
+              genre: genre, genreFamily: genreFamily, gate: gate,
+              confidence: confidence)
     }
 
     var isPlayable: Bool { !(videoId ?? "").isEmpty }
+
+    /// Honest why-this-song line: only a server-sent reason, with
+    /// confidence only when the server sent it. Nil when neither
+    /// was sent -- the client never invents a reason or a score.
+    var honestReasonLine: String? {
+        let r = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if r.isEmpty { return nil }
+        if let confidence {
+            return "\(r) · \(Int(confidence * 100))% match"
+        }
+        return r
+    }
 }
 
 /// One artist in a "Your favorite artists" row: the name plus the

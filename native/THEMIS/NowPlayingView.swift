@@ -143,7 +143,7 @@ struct NowPlayingView: View {
                         // (dt/150) Why this song: the server's reason for
                         // the pick ("because you liked X"). Only when the
                         // server actually sent one.
-                        if let reason = track?.reason, !reason.isEmpty {
+                        if let reason = track?.honestReasonLine {
                             Text(reason)
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color.white.opacity(0.5))

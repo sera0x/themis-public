@@ -317,20 +317,35 @@ final class Player {
     /// value is also what saveLastPlayed keeps on disk.
     private func refreshDurationFromServer(for track: Track) {
         let trackId = track.id
+        let videoId = track.videoId
         Task { @MainActor [weak self] in
-            var fresh = try? await API.shared.track(id: trackId)
-            if fresh == nil {
-                // One retry: when the row is a stale inflated copy
-                // (Cross 4:06), this fetch is the only thing that
-                // caps the clock at the catalogue 2:47.
-                try? await Task.sleep(for: .seconds(3))
+            // Catalogue is the only duration authority. Retry when the
+            // fetch fails OR the server row still has no duration:
+            // a missing catalogue must never fall back to the stream
+            // length (extra duration), so this refresh is the only
+            // way the clock gets a total.
+            var fresh: Track?
+            for attempt in 0..<3 {
                 fresh = try? await API.shared.track(id: trackId)
+                if let ms = fresh?.durationMs, ms > 2000 { break }
+                if attempt < 2 {
+                    try? await Task.sleep(for: .seconds(attempt == 0 ? 3 : 6))
+                }
             }
-            guard let fresh, let ms = fresh.durationMs, ms > 2000 else { return }
-            guard let self, self.current?.id == trackId,
+            // Duration confirm: identity must match this song, or
+            // the value is not adopted (wrong-row protection).
+            guard let fresh, fresh.id == trackId || fresh.videoId == videoId,
+                  let ms = fresh.durationMs, ms > 2000 else { return }
+            print("[THEMIS-DURATION] confirmed id=\(trackId) cat=\(ms)")
+            guard let self,
+                  self.current?.id == trackId || self.current?.videoId == videoId,
                   self.current?.durationMs != ms else { return }
-            if self.queue.indices.contains(self.index), self.queue[self.index].id == trackId {
-                self.queue[self.index] = self.queue[self.index].replacingDuration(ms)
+            // Patch every queue row of this song, not just current:
+            // a duplicate row later in Up Next must not resurrect
+            // the missing/stale duration when it starts.
+            for i in self.queue.indices
+            where self.queue[i].id == trackId || self.queue[i].videoId == videoId {
+                self.queue[i] = self.queue[i].replacingDuration(ms)
             }
             let seconds = Double(ms) / 1000
             // Move the clock only while the playhead is still inside the
@@ -530,6 +545,13 @@ final class Player {
     /// that ends twice (end observer + crossfade + safety net) does
     /// not report twice and poison completion_ratio.
     private var completionReportedFor: String?
+    // Session habits (this session only): skipped songs/artists are
+    // suppressed in refill, liked/full-listened artists boosted.
+    private var sessionSkippedKeys: Set<String> = []
+    private var sessionSkippedArtists: [String: Int] = [:]
+    private var sessionPositiveArtists: [String: Int] = [:]
+    private var lastHorizonRefillAt: Date?
+    var upcomingCount: Int { max(0, queue.count - index - 1) }
 
     /// Day 0: report how one play session ended, once.
     /// - full_listen: played to the end, or past ~85% of the track.
@@ -541,12 +563,30 @@ final class Player {
         guard let t = current else { return }
         guard completionReportedFor != t.id else { return }
         completionReportedFor = t.id
-        let limit = catalogueDuration > 2 ? catalogueDuration : duration
+        // Classification only: with no catalogue duration the item's
+        // own length says whether this was a full listen. It is
+        // never displayed, saved, or reported as the duration.
+        let itemLimit = player.currentItem?.duration.seconds ?? 0
+        let limit = catalogueDuration > 2 ? catalogueDuration
+            : (itemLimit.isFinite && itemLimit > 2 ? itemLimit : duration)
         let ms = Int(position * 1000)
         if limit > 0, position >= limit * 0.85 {
             API.shared.markFullListen(t, msPlayed: ms, learnedDurationMs: currentLearnedDurationMs)
             print("[THEMIS-PLAY] full_listen track=\(t.id) video=\(t.videoId ?? "-") ms=\(ms) source=\(source)")
+            // Full listen = strong taste signal: top the queue tail
+            // up, seeded from the track that just finished (still
+            // current here). Append-only via enqueueNext.
+            sessionPositiveArtists[t.displayArtist.lowercased(), default: 0] += 1
+            if let vid = t.videoId {
+                topUpRadio(seed: vid, seedTrack: t, allowBeyondHorizon: true)
+            }
         } else if position < 30 || (limit > 0 && position < limit * 0.5) {
+            if source == "user" {
+                // Session habit: this song/artist is negative now.
+                let raw = "\(t.title) \(t.artist)".lowercased()
+                sessionSkippedKeys.insert(raw.filter { $0.isLetter || $0.isNumber })
+                sessionSkippedArtists[t.displayArtist.lowercased(), default: 0] += 1
+            }
             API.shared.markSkipped(t, msPlayed: ms, source: source, learnedDurationMs: currentLearnedDurationMs)
             print("[THEMIS-PLAY] skip track=\(t.id) video=\(t.videoId ?? "-") ms=\(ms) source=\(source)")
         } else {
@@ -601,7 +641,7 @@ final class Player {
         // Hard cap everywhere this is read (full player, mini,
         // lock screen via publishNowPlaying): never past the
         // catalogue length, whatever the stream claims.
-        catalogueDuration > 2 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : duration
+        catalogueDuration > 2 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : 0
     }
     var progress: Double {
         guard displayDuration > 1 else { return 0 }
@@ -942,40 +982,68 @@ final class Player {
         return try? await work()
     }
 
-    private func topUpRadio(seed: String) {
-        guard claimExtending() else { return }
+    /// Like/full-listen entry point: top up the tail seeded from
+    /// the track playing now.
+    func topUpFromCurrent(reason: String) {
+        guard let cur = current, let vid = cur.videoId else { return }
+        print("[THEMIS-QUEUE] topup trigger=\(reason) seed=\(cur.displayTitle) — \(cur.displayArtist)")
+        if reason == "like" {
+            sessionPositiveArtists[cur.displayArtist.lowercased(), default: 0] += 1
+        }
+        topUpRadio(seed: vid, seedTrack: cur, allowBeyondHorizon: true)
+    }
+
+    private func topUpRadio(seed: String, seedTrack: Track? = nil, allowBeyondHorizon: Bool = false, attempt: Int = 0) {
+        guard claimExtending() else {
+            // A refill is already in flight: a like/full-listen
+            // trigger must not be silently dropped. Retry shortly
+            // (bounded) once the slot frees.
+            if attempt < 2 {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(3))
+                    self?.topUpRadio(seed: seed, seedTrack: seedTrack, allowBeyondHorizon: allowBeyondHorizon, attempt: attempt + 1)
+                }
+            }
+            return
+        }
+        // Seeded-current top-ups follow the seed track's artist;
+        // unseeded refills keep the pinned radio context.
+        let seedArtist = seedTrack.flatMap {
+            $0.displayArtist.isUnknownArtist ? nil : $0.displayArtist.themisArtist
+        }
+        let contextArtist = seedArtist ?? radioArtist
         Task { [weak self] in
             defer { self?.releaseExtending() }
             guard let self else { return }
             let queued = self.queue.map { $0.id }
             // An artist radio is running: stay in that artist's world
             // (more of them, similar artists, same-feel tracks), endlessly.
-            if let artist = self.radioArtist,
+            if let artist = contextArtist,
                let radio = await self.retryOnce({
                    try await API.shared.artistRadio(
                        artist: artist, userId: Session.shared.userId,
                        exclude: queued)
                }),
-               !radio.isEmpty, self.enqueueNext(radio) > 0 {
+               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 // Artist radio, not automixing: the pill stays for flow.
                 return
             }
-            if !self.hasArtistContext, self.flowMixOn,
+            if self.flowMixOn, self.upcomingCount < 10,
                let flow = await self.retryOnce({
                    try await API.shared.flow(seedVideoId: seed,
                                              userId: Session.shared.userId,
                                              exclude: queued)
                }),
-               !flow.isEmpty, self.enqueueNext(flow) > 0 {
+               !flow.isEmpty, self.enqueueNext(flow, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 self.isAutomixing = true
                 return
             }
-            if !self.hasArtistContext,
+            if self.upcomingCount < 10,
                let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: seed,
                                            userId: Session.shared.userId)
             }),
-               !radio.isEmpty, self.enqueueNext(radio) > 0 {
+               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
             }
             // Every fetch failed or handed back only duplicates: fall
@@ -989,15 +1057,15 @@ final class Player {
                        artist: artist, userId: Session.shared.userId,
                        exclude: queued)
                }),
-               !radio.isEmpty, self.enqueueNext(radio) > 0 {
+               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
             }
-            if !self.hasArtistContext {
+            if self.upcomingCount < 10 {
                 for track in self.queue.reversed().prefix(3) where track.videoId != seed {
                     if let vid = track.videoId,
                        let radio = try? await API.shared.radio(seedVideoId: vid,
                                                                userId: Session.shared.userId),
-                       !radio.isEmpty, self.enqueueNext(radio) > 0 {
+                       !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                         return
                     }
                 }
@@ -1510,12 +1578,12 @@ final class Player {
         radioSeedId = nil
     }
 
-    /// Appends fresh tracks after the current one. Returns how many were
+    /// Appends fresh tracks to the queue tail. Returns how many were
     /// actually added, so the endless refill knows when the server handed
     /// back nothing new (all duplicates) and must fall back instead of
     /// stopping.
     @discardableResult
-    func enqueueNext(_ tracks: [Track]) -> Int {
+    func enqueueNext(_ tracks: [Track], allowBeyondHorizon: Bool = false, seedArtist seedArtistOverride: String? = nil) -> Int {
         // Same song, different upload is the most common duplicate: radio can
         // hand back "Let You Go" after it has just played. Compare on the
         // words, not the video id, so the queue does not repeat itself.
@@ -1555,7 +1623,7 @@ final class Player {
             while b >= 120 { b /= 2 }
             return b
         }
-        let seedArtist = (radioArtist ?? current?.displayArtist ?? "").lowercased()
+        let seedArtist = (seedArtistOverride ?? radioArtist ?? current?.displayArtist ?? "").lowercased()
         let seedFamily = current?.genreFamily
         let seedFold = foldBpm(current?.bpm)
         func bpmDistance(_ track: Track) -> Double? {
@@ -1577,12 +1645,20 @@ final class Player {
             }
             let k = key(track)
             if seen.contains(k) { continue }
+            // Session habits: skipped song never re-enters; artist
+            // skipped 2+ times suppressed unless it is the seed.
+            if sessionSkippedKeys.contains(k) { continue }
+            if (sessionSkippedArtists[track.displayArtist.lowercased()] ?? 0) >= 2,
+               track.displayArtist.lowercased() != seedArtist { continue }
             seen.insert(k)
             fresh.append(track)
         }
         // BPM-close first; unknown BPM last, server order preserved
         // inside each band (stable sort by distance only).
         fresh = fresh.enumerated().sorted { a, b in
+            let pa = sessionPositiveArtists[a.element.displayArtist.lowercased()] ?? 0
+            let pb = sessionPositiveArtists[b.element.displayArtist.lowercased()] ?? 0
+            if pa != pb { return pa > pb }
             let da = bpmDistance(a.element), db = bpmDistance(b.element)
             switch (da, db) {
             case let (x?, y?): return x == y ? a.offset < b.offset : x < y
@@ -1595,13 +1671,28 @@ final class Player {
             print("[THEMIS-QUEUE] gate rejected=\(rejected) context=\(radioArtist ?? "none")")
         }
         guard !fresh.isEmpty else { return 0 }
-        // A "Play next" pick sits right behind the current track:
-        // radio goes after it, not in front of it, or the pick the
-        // user just made would be pushed behind a fresh block of
-        // radio and would not play next at all.
-        var at = min(index + 1, queue.count)
-        while at < queue.count, userQueuedIds.contains(queue[at].id) { at += 1 }
-        queue.insert(contentsOf: fresh, at: at)
+        // Append to the TAIL, never insert behind the current
+        // track: inserting reshuffled the Up Next list the user
+        // was looking at and pushed their existing picks back.
+        // Horizon 10: fill upcoming to 10, append only, never
+        // clear/reorder existing upcoming. Like/full-listen may
+        // append a small seeded batch beyond the horizon.
+        // Diversity cap: max 3 per artist in upcoming horizon.
+        var artistCounts: [String: Int] = [:]
+        for t in queue.dropFirst(index + 1).prefix(10) {
+            artistCounts[t.displayArtist.lowercased(), default: 0] += 1
+        }
+        fresh = fresh.filter { t in
+            let a = t.displayArtist.lowercased()
+            if (artistCounts[a] ?? 0) >= 3 { return false }
+            artistCounts[a, default: 0] += 1
+            return true
+        }
+        let upcoming = upcomingCount
+        let room = allowBeyondHorizon ? max(3, 10 - upcoming) : max(0, 10 - upcoming)
+        fresh = Array(fresh.prefix(room))
+        guard !fresh.isEmpty else { return 0 }
+        queue.append(contentsOf: fresh)
         // Sequence proof in the log: what refill actually queued,
         // in order, against the artist context it must stay with.
         print("[THEMIS-QUEUE] context=\(radioArtist ?? "none") "
@@ -1807,7 +1898,7 @@ final class Player {
         // (the "starts mid-song" report). Take the real playhead.
         let incomingTime = incoming.currentTime().seconds
         position = incomingTime.isFinite && incomingTime > 0
-            ? min(incomingTime, catalogueDuration) : 0
+            ? (catalogueDuration > 2 ? min(incomingTime, catalogueDuration) : incomingTime) : 0
         resetStallClock()
         advancingFor = nil
         prefetchedFor = nil
@@ -2397,8 +2488,9 @@ final class Player {
     /// The track playing now, anything already played, user picks
     /// and the existing upcoming order are all kept untouched.
     private func reseedRadio(from videoId: String) {
-        let upcomingCount = max(0, queue.count - index - 1)
-        guard upcomingCount < 10 else { return }
+        // Horizon 10, refill at 3: only fetch when 3 or fewer
+        // upcoming remain; append to tail, never clear.
+        guard upcomingCount <= 3 else { return }
         guard claimExtending() else { return }
         let seedTrackId = current?.id
         let contextArtist = (radioArtist ?? current?.artist)?.themisArtist
@@ -2482,12 +2574,12 @@ final class Player {
             guard !upcoming.isEmpty || !kept.isEmpty else { return }
             // Keep everything up to and including the track playing now,
             // then the existing upcoming list untouched, then fresh
-            // radio only to fill up to 30 upcoming.
+            // radio only to fill the horizon of 10 upcoming.
             // (du/151) ARTIST CAP: radio used to fill 27-30/30 with one
             // seed artist. Cap each artist to 3 in the upcoming list
             // (counting the kept upcoming too), so the queue actually
             // diversifies instead of repeating one artist.
-            let want = max(0, 30 - kept.count)
+            let want = max(0, 10 - kept.count)
             var artistCounts: [String: Int] = [:]
             for t in kept { artistCounts[t.artist.lowercased(), default: 0] += 1 }
             var picked: [Track] = []
@@ -2498,7 +2590,13 @@ final class Player {
                 artistCounts[a, default: 0] += 1
                 picked.append(t)
             }
-            self.queue = Array(self.queue.prefix(self.index + 1)) + kept + picked
+            // Through the gate: reseed used to assign the queue
+            // directly, bypassing enqueueNext's BPM/genre/server-
+            // gate check, dedupe, and tail-append. Kept upcoming
+            // stays exactly as-is; picked rows must pass the same
+            // gate as every other refill before they append.
+            let added = self.enqueueNext(picked)
+            print("[THEMIS-QUEUE] reseed gate kept=\(kept.count) picked=\(picked.count) added=\(added)")
             // The warm-up ran before this reseed, for a next track that
             // may no longer be next: re-warm for the actual next track.
             self.warmNextTrack()
@@ -3037,11 +3135,12 @@ final class Player {
                     // length for a stream that runs long (Blem). So clamp
                     // DOWN to the item when it is shorter, and keep the
                     // catalogue cap when the item is longer.
-                    let d = item.duration.seconds
-                    if d.isFinite, d > 2, self.duration <= 1,
-                       self.catalogueDuration <= 2 {
-                        // Display fallback only -- NOT catalogue.
-                        self.duration = d
+                    if self.catalogueDuration <= 2, let cur = self.current {
+                        // No catalogue duration: total stays 0:00
+                        // until the server refresh lands. The stream
+                        // length is never shown (extra duration).
+                        self.duration = 0
+                        self.refreshDurationFromServer(for: cur)
                     }
                     if let resumeAt = self.pendingResumeAt {
                         self.pendingResumeAt = nil
@@ -3488,8 +3587,10 @@ final class Player {
                     // song 5:48) and must never override it. Only when
                     // there is no catalogue do we trust the file alone.
                     self.duration = self.catalogueDuration > 2
-                        ? min(itemDuration, self.catalogueDuration) : itemDuration
-                    // Never learn/save the stream length (build 90).
+                        ? min(itemDuration, self.catalogueDuration) : 0
+                    // Never learn/save/show the stream length when
+                    // the catalogue is missing (build 90+): the
+                    // server refresh supplies the only total.
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
                 // No advance here. The catalogue duration is wrong for
@@ -3604,6 +3705,16 @@ final class Player {
                 }
                 self.tickCounter += 1
                 if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true); self.saveLastPlayed() }
+                // Horizon 10 refill at 3 (queue edits can drop
+                // upcoming mid-track): append seeded from current,
+                // throttled, never clears existing upcoming.
+                if self.tickCounter % 40 == 0, self.isRadioQueue,
+                   self.upcomingCount <= 3, let cur = self.current,
+                   let vid = cur.videoId,
+                   self.lastHorizonRefillAt.map({ Date().timeIntervalSince($0) > 30 }) ?? true {
+                    self.lastHorizonRefillAt = Date()
+                    self.topUpRadio(seed: vid, seedTrack: cur)
+                }
             }
         }
     }

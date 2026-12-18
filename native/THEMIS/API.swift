@@ -1017,12 +1017,18 @@ final class API: @unchecked Sendable {
     /// away early. The advance source is tagged so a failure-driven
     /// advance never counts as a user skip.
     func markFullListen(_ track: Track, msPlayed: Int, learnedDurationMs: Int? = nil) {
-        markEvent(track, eventType: "full_listen", msPlayed: msPlayed, learnedDurationMs: learnedDurationMs)
+        markEvent(track, eventType: "full_listen", msPlayed: msPlayed, learnedDurationMs: learnedDurationMs,
+                  metadata: ["signal": "positive", "weight": 1])
     }
 
     func markSkipped(_ track: Track, msPlayed: Int, source: String, learnedDurationMs: Int? = nil) {
+        // A user skip is an explicit NEGATIVE signal. A failure-
+        // driven advance is not the user's taste: weight 0 there.
+        let isUser = source == "user"
         markEvent(track, eventType: "skip", msPlayed: msPlayed, learnedDurationMs: learnedDurationMs,
-                  metadata: ["advance_source": source])
+                  metadata: ["advance_source": source,
+                             "signal": isUser ? "negative" : "neutral",
+                             "weight": isUser ? -1 : 0])
     }
 
     /// Day 0: what the home showed, so the ranking can be measured

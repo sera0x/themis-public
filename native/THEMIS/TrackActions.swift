@@ -102,13 +102,16 @@ final class LibraryState {
         ToastCenter.shared.show(wasLiked ? "Removed from Liked Songs" : "Added to Liked Songs")
         // The Home Screen Like action becomes Remove, and vice versa.
         Task { @MainActor in ShortcutCenter.update() }
+        var saved = false
         do {
             try await API.shared.setLiked([track], liked: wantLiked)
+            saved = true
         } catch {
             // One retry: a slow server often fails the first POST.
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             do {
                 try await API.shared.setLiked([track], liked: wantLiked)
+                saved = true
             } catch {
                 // Honest revert: the server never stored it, so the
                 // heart goes back to the true state instead of lying.
@@ -121,6 +124,14 @@ final class LibraryState {
                 }
                 ToastCenter.shared.show("Couldn't save that like — try again")
             }
+        }
+        // Liking the track playing now is a strong taste signal:
+        // top the queue tail up seeded from it (append-only,
+        // through the gate). Only on a saved like, never unlike.
+        if saved, wantLiked,
+           Player.shared.current?.id == track.id
+            || Player.shared.current?.videoId == videoId {
+            Player.shared.topUpFromCurrent(reason: "like")
         }
     }
 }
