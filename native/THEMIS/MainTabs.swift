@@ -382,11 +382,18 @@ extension MainTabs {
     /// the URL was a share link (handled or deliberately ignored).
     func handleDeepLink(_ url: URL) -> Bool {
         let kind: String?
+        // Path form carries the id: /s/track/<videoId> (and
+        // themis://track/<videoId>); query form is /s/track?title=&v=.
+        var pathId = ""
         if url.scheme == "themis" {
             kind = url.host
+            pathId = String(url.path.dropFirst())
         } else if url.scheme == "https", url.host == "themis.dkit.name.ng",
                   url.path.hasPrefix("/s/") {
-            kind = String(url.path.dropFirst(3))
+            let rest = String(url.path.dropFirst(3))
+            let parts = rest.split(separator: "/", maxSplits: 1)
+            kind = parts.first.map(String.init)
+            if parts.count > 1 { pathId = String(parts[1]) }
         } else {
             kind = nil
         }
@@ -416,7 +423,7 @@ extension MainTabs {
         default: // track
             let title = (q["title"] ?? "").trimmingCharacters(in: .whitespaces)
             let artist = (q["artist"] ?? "").trimmingCharacters(in: .whitespaces)
-            let vid = (q["v"] ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+            let vid = ((q["v"]?.isEmpty == false ? q["v"]! : pathId)).filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
             if !vid.isEmpty {
                 player.playSingle(Track(
                     id: vid, videoId: vid,

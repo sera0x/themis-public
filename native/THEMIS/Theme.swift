@@ -284,13 +284,13 @@ struct TrackMenuModifier: ViewModifier {
                 ActionCenter.shared.openArtist(track.artist)
             } label: { Label("Go to artist", systemImage: "person") }
             Button {
-                if let videoId = track.videoId {
-                    UIPasteboard.general.string = "https://www.youtube.com/watch?v=\(videoId)"
-                } else {
-                    let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                    UIPasteboard.general.string = "https://music.youtube.com/search?q=\(q)"
+                // Copy link is a THEMIS link, never the YouTube source:
+                // /s/track lands on the song (Open in THEMIS / Play on
+                // web) whether or not the friend has the app.
+                if let link = ShareLinks.track(track) {
+                    UIPasteboard.general.string = link.absoluteString
+                    ToastCenter.shared.show("Link copied.")
                 }
-                ToastCenter.shared.show("Link copied.")
             } label: { Label("Copy link", systemImage: "link") }
             Button {
                 ActionCenter.shared.present(track)

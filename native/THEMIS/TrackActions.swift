@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Liked Songs and the user's playlists, shared by every row instead of being
 /// fetched once per screen. The heart has to look right on Home, in Search, in
@@ -270,6 +271,13 @@ struct TrackActionSheet: View {
                     }
                     row(.image_outline, "Share story card", "9:16 for WhatsApp / IG") {
                         share.shareStory(track: track)
+                    }
+                    row(.link, "Copy link", "themis.dkit.name.ng/s/track") {
+                        if let link = ShareLinks.track(track) {
+                            UIPasteboard.general.string = link.absoluteString
+                            ToastCenter.shared.show("Link copied.")
+                        }
+                        ActionCenter.shared.track = nil
                     }
                     // Lyrics rows: only when the track is known to have
                     // lyrics. While the check is still running they show
