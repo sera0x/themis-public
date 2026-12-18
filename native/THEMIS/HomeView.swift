@@ -157,6 +157,7 @@ struct HomeView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 14)
             }
             .screenBackground()

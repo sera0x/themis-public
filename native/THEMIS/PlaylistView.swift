@@ -113,6 +113,7 @@ struct PlaylistView: View {
                 // The floating mini player (56) + gap (8) + tab bar
                 // (~56) + bottom padding (15) cover about 135pt; 90pt of
                 // bottom padding left the last tracks hidden behind them.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 160)
             }
             .scrollIndicators(.hidden)
@@ -381,6 +382,7 @@ struct PlaylistRow: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .padding(.leading, 18)
+                    .allowsHitTesting(false)
             } else {
                 // One artist: no music art in the list, just the number.
                 Text("\(index)")
@@ -388,6 +390,7 @@ struct PlaylistRow: View {
                     .foregroundStyle(playing ? Theme.accent : Theme.dim)
                     .frame(width: 20, alignment: .trailing)
                     .padding(.leading, 18)
+                    .allowsHitTesting(false)
             }
 
             Button(action: onPlay) {

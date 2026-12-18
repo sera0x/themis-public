@@ -66,11 +66,15 @@ struct MainTabs: View {
             if !nav.isPushed {
                 TopScrim()
 
-                VStack(spacing: 0) {
-                    GlassTopBar()
-                        .padding(.top, 8)
-                    Spacer(minLength: 0)
-                }
+                // Build 103: no full-screen VStack+Spacer overlay.
+                // A Spacer leaf stretched over the whole page is a
+                // hit-test surface between the finger and every
+                // ScrollView under it; alignment frames claim no
+                // area of their own, only the bar itself taps.
+                GlassTopBar()
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .top)
             }
 
             // The web's bottom is a floating glass capsule tab bar with the
@@ -80,14 +84,16 @@ struct MainTabs: View {
             // Fade content out behind the stack instead.
             // No scrim in a thread: it dimmed the composer/messages.
             if !nav.chatPushed {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 190)
-                        .allowsHitTesting(false)
-                }
-                .ignoresSafeArea(edges: .bottom)
+                // Same build-103 rule: gradient pinned by alignment,
+                // never a Spacer stack over the scroll surface, and
+                // the whole scrim is touch-transparent.
+                LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 190)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
             }
 
             VStack(spacing: 8) {
@@ -170,6 +176,7 @@ struct MainTabs: View {
                 .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
                 .padding(.bottom, 150)
+                .allowsHitTesting(false)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
             }

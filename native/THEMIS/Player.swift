@@ -456,16 +456,12 @@ final class Player {
     /// then froze the last snapshot. Only a real change reloads it.
     private var lastWidgetTrackId: String?
     private var lastWidgetIsPlaying = false
-    /// Last state the widget timeline was reloaded with, so a seek
-    /// (progress discontinuity), a duration landing late, or a
-    /// title/artist change reloads it too -- not just track/play.
-    /// Steady progress does NOT reload: the widget timeline carries
-    /// future entries + a timer progress bar, so it advances live
-    /// without burning the WidgetKit reload budget.
-    private var lastWidgetTitle: String?
-    private var lastWidgetPosition: Double?
-    private var lastWidgetDuration: Double = 0
-    private var lastWidgetReloadAt: Date?
+    // Build 103: reload discipline is build 83's again -- reload
+    // ONLY on track change or play/pause flip (plus artwork
+    // landing). Build 102 also reloaded on title/progress-jump/
+    // duration-landing, burning the ~40-70/day WidgetKit budget
+    // until iOS froze the widget on "Nothing playing". Steady
+    // progress needs no reload: the widget's timer bar animates.
     /// Track id whose cover art was last uploaded to /nowplaying. The
     /// 2s tick reports position every time, but the ~239 KB base64
     /// cover is only (re-)sent when the track changes. (1.17do: the
@@ -3993,10 +3989,6 @@ final class Player {
             reportNowPlayingClearToServer()
             if lastWidgetTrackId != nil {
                 lastWidgetTrackId = nil
-                lastWidgetTitle = nil
-                lastWidgetPosition = nil
-                lastWidgetDuration = 0
-                lastWidgetReloadAt = nil
                 WidgetCenter.shared.reloadAllTimelines()
             }
             return
@@ -4073,29 +4065,10 @@ final class Player {
         // server; the widget fetches it from there instead.
         reportNowPlayingToServer(track: track, isPlaying: isPlaying,
                                  position: widgetPosition, duration: widgetDuration)
-        if reloadWidget {
-            // Reload on play/pause, track, title, duration landing,
-            // and progress jumps (seek / restart / repeat-one). Steady
-            // playback progress is projected by the widget timeline
-            // itself, so it must not reload here (budget).
-            let expected: Double? = lastWidgetPosition.map { last in
-                last + (lastWidgetIsPlaying
-                    ? max(0, Date().timeIntervalSince(lastWidgetReloadAt ?? Date()))
-                    : 0)
-            }
-            let progressJump = expected.map { abs(widgetPosition - $0) > 2.5 } ?? false
-            let durationLanded = widgetDuration > 0
-                && abs(widgetDuration - lastWidgetDuration) > 0.5
-            if track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying
-                || track.title != lastWidgetTitle || progressJump || durationLanded {
-                lastWidgetTrackId = track.id
-                lastWidgetIsPlaying = isPlaying
-                lastWidgetTitle = track.title
-                lastWidgetPosition = widgetPosition
-                lastWidgetDuration = widgetDuration
-                lastWidgetReloadAt = Date()
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+        if reloadWidget, (track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying) {
+            lastWidgetTrackId = track.id
+            lastWidgetIsPlaying = isPlaying
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 

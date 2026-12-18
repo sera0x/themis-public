@@ -414,7 +414,18 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showComposer) { composer }
         .sheet(item: $openedNote) { note in
-            SongNoteSheet(note: note)
+            SongNoteSheet(note: note, onChangeSong: note.isSelf == true ? {
+                // Own note: Change song swaps this sheet for the
+                // share-a-song composer (post / clear live there).
+                openedNote = nil
+                pickedTrack = myNote?.track
+                noteQuery = ""
+                noteResults = []
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    showComposer = true
+                }
+            } : nil)
                 .preferredColorScheme(.dark)
         }
     }
@@ -519,10 +530,20 @@ struct ChatView: View {
                 // Yours first, always -- empty bubble invites a tap,
                 // a posted note shows its song card.
                 Button {
-                    pickedTrack = myNote?.track
-                    noteQuery = ""
-                    noteResults = []
-                    showComposer = true
+                    // Build 103: tapping your own song note PLAYS it
+                    // (and opens its card, lyrics over the art), same
+                    // as a friend's. The composer is for an empty
+                    // note, or via Change song on the card.
+                    if let mine = myNote, let track = mine.track,
+                       track.isPlayable {
+                        Player.shared.playSingle(track)
+                        openedNote = mine
+                    } else {
+                        pickedTrack = myNote?.track
+                        noteQuery = ""
+                        noteResults = []
+                        showComposer = true
+                    }
                 } label: {
                     AvatarBubble(
                         bubble: myNote?.bubbleText ?? "Share a song…",
@@ -540,7 +561,15 @@ struct ChatView: View {
                     "Your note, \($0.title) by \($0.artist)"
                 } ?? "Share a song")
                 ForEach(others) { n in
-                    Button { openedNote = n } label: {
+                    Button {
+                        // Build 103: tapping a friend's note plays
+                        // the song at once -- no second Play tap on
+                        // the card. Text-only notes just open.
+                        if let track = n.track, track.isPlayable {
+                            Player.shared.playSingle(track)
+                        }
+                        openedNote = n
+                    } label: {
                         AvatarBubble(
                             bubble: n.bubbleText ?? n.displayName,
                             bubbleSub: n.bubbleSub,
@@ -1249,17 +1278,63 @@ struct SongCardRow: View {
     }
 }
 
-/// Tapping a friend's inbox note opens their song card: cover,
-/// title/artist, play, like button, double-tap the card to like
-/// (heart burst), and a way through to their profile/message.
+/// Tapping an inbox note (yours or a friend's) plays the song and
+/// opens this card: cover with the lyric line across its bottom
+/// when the track has lyrics, title/artist, play/pause, like
+/// button, double-tap the art to like (heart burst), single-tap
+/// the art to play/pause, and a way through to their profile --
+/// or, on your own note, Change song (the composer).
 struct SongNoteSheet: View {
     let note: FriendNote
+    var onChangeSong: (() -> Void)? = nil
     @State private var library = LibraryState.shared
+    @State private var player = Player.shared
     @State private var burst = false
+    @State private var lyricLines: [(start: Double, text: String)] = []
+    @State private var plainLyrics: String?
     @Environment(\.dismiss) private var dismiss
 
     private var track: Track? { note.track }
     private var liked: Bool { track.map { library.isLiked($0) } ?? false }
+    private var isCurrent: Bool {
+        guard let track, let current = player.current else { return false }
+        return current.id == track.id
+            || (track.videoId != nil && current.videoId == track.videoId)
+    }
+    private var isPlayingThis: Bool { isCurrent && player.isPlaying }
+
+    /// The line across the bottom of the art: the synced line being
+    /// sung while this song plays (Player already tracks it for the
+    /// lock screen), else the timed line at the playhead, else the
+    /// first lyric line. Nil when the track has no lyrics -- then
+    /// the art stays clean, no placeholder text.
+    private var lyricOverlay: String? {
+        if isCurrent, let line = player.currentLyricLine,
+           !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            return line
+        }
+        if isCurrent, !lyricLines.isEmpty {
+            var line: String?
+            for entry in lyricLines {
+                if player.position >= entry.start { line = entry.text }
+                else { break }
+            }
+            if let line, !line.isEmpty { return line }
+        }
+        if let first = lyricLines.first(where: {
+            !$0.text.trimmingCharacters(in: .whitespaces).isEmpty
+        }) { return first.text }
+        let plain = (plainLyrics ?? "")
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return plain.isEmpty ? nil : plain.prefix(2).joined(separator: "\n")
+    }
+
+    private func togglePlay() {
+        guard let track, track.isPlayable else { return }
+        if isCurrent { player.toggle() } else { player.playSingle(track) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -1285,6 +1360,30 @@ struct SongNoteSheet: View {
                         WebIcon(name: .musical_notes, size: 64)
                             .foregroundStyle(Theme.dim)
                     }
+                    if let lyricOverlay {
+                        // Lyrics across the bottom of the song art,
+                        // over a scrim so they read on any cover.
+                        VStack {
+                            Spacer(minLength: 0)
+                            Text(lyricOverlay)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                                .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
+                                .padding(.horizontal, 18)
+                                .padding(.top, 44)
+                                .padding(.bottom, 16)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    LinearGradient(
+                                        colors: [.clear, .black.opacity(0.72)],
+                                        startPoint: .top, endPoint: .bottom))
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("note_lyrics_overlay")
+                        .accessibilityLabel("Lyrics: \(lyricOverlay)")
+                    }
                     if burst {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 84, weight: .bold))
@@ -1294,8 +1393,17 @@ struct SongNoteSheet: View {
                     }
                 }
                 .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { doubleTapLike() }
+                .gesture(
+                    TapGesture(count: 2).exclusively(before: TapGesture())
+                        .onEnded { value in
+                            switch value {
+                            case .first: doubleTapLike()
+                            case .second: togglePlay()
+                            }
+                        }
+                )
                 .accessibilityIdentifier("note_card_artwork")
                 VStack(spacing: 3) {
                     Text(note.hasSong
@@ -1312,14 +1420,11 @@ struct SongNoteSheet: View {
                 }
                 if note.hasSong {
                 HStack(spacing: 14) {
-                    Button {
-                        if let track, track.isPlayable {
-                            Player.shared.playSingle(track)
-                        }
-                    } label: {
+                    Button { togglePlay() } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "play.fill")
-                            Text("Play").font(.system(size: 16, weight: .semibold))
+                            Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
+                            Text(isPlayingThis ? "Pause" : "Play")
+                                .font(.system(size: 16, weight: .semibold))
                         }
                         .foregroundStyle(.black)
                         .padding(.horizontal, 26).padding(.vertical, 13)
@@ -1342,12 +1447,24 @@ struct SongNoteSheet: View {
                     .accessibilityLabel(liked ? "Unlike" : "Like")
                 }
                 }
-                NavigationLink { OtherProfileView(handle: note.handle) } label: {
-                    Text("View profile")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
+                if let onChangeSong {
+                    Button { onChangeSong() } label: {
+                        Text("Change song")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 20).padding(.vertical, 11)
+                            .background(Theme.surfaceHi, in: Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("note_change_song")
+                } else {
+                    NavigationLink { OtherProfileView(handle: note.handle) } label: {
+                        Text("View profile")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                    }
+                    .accessibilityIdentifier("note_card_profile")
                 }
-                .accessibilityIdentifier("note_card_profile")
                 Spacer(minLength: 0)
             }
             .padding(20)
@@ -1359,7 +1476,26 @@ struct SongNoteSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task { await library.refresh() }
+            .task {
+                await library.refresh()
+                // Lyrics for the art overlay, through the shared
+                // availability cache (the player warms it too).
+                guard let track, let vid = track.videoId else { return }
+                await LyricsAvailability.shared.check(track: track)
+                var payload = LyricsAvailability.shared.payload(
+                    for: vid, translate: nil, meanings: false)
+                if payload == nil {
+                    payload = try? await API.shared.lyrics(
+                        videoId: vid, title: track.title,
+                        artist: track.artist,
+                        durationMs: track.durationMs ?? 0)
+                }
+                guard let payload, payload.available else { return }
+                lyricLines = payload.lines
+                    .map { (start: $0.startMs / 1000.0, text: $0.text) }
+                    .sorted { $0.start < $1.start }
+                plainLyrics = payload.plain
+            }
         }
         .presentationDetents([.large])
         .accessibilityIdentifier("note_card_sheet")

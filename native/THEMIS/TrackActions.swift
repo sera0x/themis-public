@@ -171,8 +171,6 @@ struct TrackActionSheet: View {
     @State private var showPlaylists = false
     @State private var showLanguages = false
     @State private var showSongPage = false
-    @State private var playlistName = ""
-    @State private var creating = false
     @State private var notice: String?
     @State private var showSendRec = false
 
@@ -221,12 +219,12 @@ struct TrackActionSheet: View {
                         Task { await library.toggleLike(track) }
                     }
                     row(.add_circle_outline, "Add to playlist", nil) {
-                        showPlaylists.toggle()
-                        if showPlaylists { Task { await library.refreshPlaylists() } }
+                        // Build 103: a real popup sheet (like playback
+                        // speed), not an inline list unfolding inside
+                        // this menu and pushing every row down.
+                        showPlaylists = true
                     }
-                    if showPlaylists {
-                        playlistPicker
-                    }
+                    .accessibilityIdentifier("add-to-playlist")
                     if downloads.isDownloaded(track.videoId) || downloads.localURL(for: track) != nil {
                         row(.trash, "Remove download", downloads.sizeText(downloads.item(for: track)?.bytes ?? 0)) {
                             downloads.remove(track.videoId ?? "")
@@ -333,6 +331,12 @@ struct TrackActionSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showPlaylists) {
+            PlaylistPickerSheet(track: track) {
+                // Added: close the action menu under the sheet too.
+                ActionCenter.shared.track = nil
+            }
+        }
         .sheet(isPresented: $showSendRec) { SendRecSheet(track: track) }
         .sheet(isPresented: $showSongPage) { SongPageView(track: track) }
         .onAppear {
@@ -401,79 +405,196 @@ struct TrackActionSheet: View {
         .opacity(disabled ? 0.55 : 1)
     }
 
-    private var playlistPicker: some View {
-        VStack(spacing: 6) {
-            ForEach(library.playlists) { playlist in
-                Button {
-                    Task {
-                        try? await API.shared.addToPlaylist(id: playlist.id, track: track)
-                        notice = "Added to \(playlist.name)."
-                        ToastCenter.shared.show("Added to \(playlist.name).")
-                        showPlaylists = false
-                    }
-                } label: {
-                    HStack {
-                        Text(playlist.name)
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.text)
-                        Spacer()
-                        Text("\(playlist.count)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    .padding(.horizontal, 20)
-                    .frame(height: 40)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainHit())
-            }
-            HStack(spacing: 8) {
-                TextField("New playlist", text: $playlistName)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                Button {
-                    createAndAdd()
-                } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Theme.accent)
-                        if creating {
-                            EqBars(color: Theme.bg, height: 9)
-                        } else {
-                            Text("Create")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.bg)
+}
+
+/// Add to playlist, as a popup in the playback-speed sheet's shape
+/// (build 103): NavigationStack + List, inline title, Done in the
+/// toolbar, full-width 44pt+ rows, glass sheet presentation.
+/// Create new playlist is the prominent first row -- a big white
+/// capsule, not a text field buried under the list. Tapping a
+/// playlist adds the song, toasts, and dismisses both sheets.
+struct PlaylistPickerSheet: View {
+    let track: Track
+    var onAdded: () -> Void = {}
+
+    @State private var library = LibraryState.shared
+    @State private var showCreate = false
+    @State private var playlistName = ""
+    @State private var creating = false
+    @State private var addingId: String?
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if showCreate {
+                        VStack(spacing: 12) {
+                            TextField("Playlist name", text: $playlistName)
+                                .font(.system(size: 17))
+                                .foregroundStyle(Theme.text)
+                                .focused($nameFocused)
+                                .submitLabel(.done)
+                                .onSubmit { createAndAdd() }
+                                .padding(.horizontal, 14)
+                                .frame(height: 50)
+                                .background(Theme.surface,
+                                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .accessibilityIdentifier("new-playlist-name")
+                            Button { createAndAdd() } label: {
+                                HStack(spacing: 8) {
+                                    if creating {
+                                        EqBars(color: .black, height: 10)
+                                    } else {
+                                        WebIcon(name: .add, size: 18)
+                                    }
+                                    Text("Create playlist")
+                                        .font(.system(size: 16, weight: .semibold))
+                                }
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                                .background(Color.white, in: Capsule())
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(PlainHit())
+                            .disabled(playlistName.trimmingCharacters(in: .whitespaces).isEmpty || creating)
+                            .opacity(playlistName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
+                            .accessibilityIdentifier("create-playlist-confirm")
                         }
+                        .padding(.vertical, 6)
+                        .listRowBackground(Color.clear)
+                    } else {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) { showCreate = true }
+                            nameFocused = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                WebIcon(name: .add, size: 20)
+                                Text("Create new playlist")
+                                    .font(.system(size: 17, weight: .semibold))
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 18)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(Color.white, in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier("create-playlist-row")
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
-                    .frame(width: 82, height: 40)
+                    if let error {
+                        Text(error)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .listRowBackground(Color.clear)
+                    }
                 }
-                .buttonStyle(PlainHit())
-                .disabled(playlistName.trimmingCharacters(in: .whitespaces).isEmpty || creating)
-                .opacity(playlistName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
+                Section {
+                    if library.playlists.isEmpty {
+                        Text("No playlists yet — create your first one above.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.dim)
+                            .frame(minHeight: 44)
+                    }
+                    ForEach(library.playlists) { playlist in
+                        Button { add(to: playlist) } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Theme.surfaceHi)
+                                        .frame(width: 44, height: 44)
+                                    if let cover = playlist.cover, !cover.isEmpty,
+                                       let url = API.mediaURL(cover) {
+                                        Artwork(url: url)
+                                            .frame(width: 44, height: 44)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    } else {
+                                        WebIcon(name: .musical_notes, size: 20)
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(playlist.name)
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text(playlist.count == 1 ? "1 song" : "\(playlist.count) songs")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Theme.dim)
+                                }
+                                Spacer(minLength: 8)
+                                if addingId == playlist.id {
+                                    EqBars(color: Theme.text, height: 10)
+                                }
+                            }
+                            .frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .disabled(addingId != nil)
+                        .accessibilityIdentifier("playlist-picker-row")
+                        .accessibilityLabel("Add to \(playlist.name)")
+                    }
+                } header: {
+                    Text("Your playlists")
+                }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .navigationTitle("Add to playlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("playlist-picker-done")
+                }
+            }
+            .task { await library.refreshPlaylists() }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(.dark)
+        .accessibilityIdentifier("playlist-picker-sheet")
+    }
+
+    private func add(to playlist: PlaylistSummary) {
+        guard addingId == nil else { return }
+        addingId = playlist.id
+        error = nil
+        Task {
+            defer { addingId = nil }
+            do {
+                try await API.shared.addToPlaylist(id: playlist.id, track: track)
+                ToastCenter.shared.show("Added to \(playlist.name).")
+                dismiss()
+                onAdded()
+            } catch {
+                self.error = "Could not add to \(playlist.name) — try again."
+            }
         }
     }
 
     private func createAndAdd() {
         let name = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty, !creating else { return }
         creating = true
+        error = nil
         Task {
             defer { creating = false }
             do {
                 let playlist = try await API.shared.createPlaylist(name: name)
                 try await API.shared.addToPlaylist(id: playlist.id, track: track)
                 await library.refreshPlaylists()
-                playlistName = ""
-                showPlaylists = false
-                notice = "Added to \(playlist.name)."
                 ToastCenter.shared.show("Added to \(playlist.name).")
+                dismiss()
+                onAdded()
             } catch {
-                notice = error.localizedDescription
+                self.error = error.localizedDescription
             }
         }
     }

@@ -230,6 +230,7 @@ struct ArtistView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.bottom, 220)
         }
@@ -571,6 +572,7 @@ private struct ArtistRow: View {
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(playing ? Theme.accent : Theme.dim)
                 .frame(width: 20, alignment: .trailing)
+                .allowsHitTesting(false)
 
             Button {
                 onPlay()

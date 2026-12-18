@@ -78,6 +78,7 @@ struct SearchView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)
             }
             .screenBackground()
@@ -616,6 +617,7 @@ struct GenreStationView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 10)
         }
         .screenBackground()

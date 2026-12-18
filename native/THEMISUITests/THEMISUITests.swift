@@ -285,13 +285,28 @@ final class THEMISUITests: XCTestCase {
                         print("[THEMIS-TEST] your_note label: \(app.buttons["your_note"].label)")
                         XCTAssertTrue(app.buttons["your_note"].label.contains("Your note,"),
                                       "Tray must show the posted song card")
-                        // Reopen and clear, restoring the account.
-                        app.buttons["your_note"].tap(); sleep(3)
-                        shot("11b5-share-song-reopen")
-                        if app.buttons["note_clear"].exists {
+                        // Build 103: tapping your OWN song note plays
+                        // it and opens its card (lyrics over the art
+                        // when available), it does not reopen the
+                        // composer. Clear via Change song -> composer,
+                        // restoring the account.
+                        app.buttons["your_note"].tap(); sleep(4)
+                        shot("11b5-own-note-playing-card")
+                        XCTAssertTrue(app.buttons["note_card_play"].waitForExistence(timeout: 10),
+                                      "own note tap must open the song card")
+                        print("[THEMIS-TEST] own note play button: \(app.buttons["note_card_play"].label) lyrics overlay: \(app.descendants(matching: .any)["note_lyrics_overlay"].firstMatch.exists) mini-player: \(app.buttons["Play or pause"].exists)")
+                        XCTAssertTrue(app.buttons["Play or pause"].exists,
+                                      "own note tap must start playback (mini-player)")
+                        if app.buttons["note_change_song"].exists {
+                            app.buttons["note_change_song"].tap(); sleep(3)
+                            shot("11b5b-own-note-change-song")
+                        }
+                        if app.buttons["note_clear"].waitForExistence(timeout: 10) {
                             app.buttons["note_clear"].tap(); sleep(3)
                         } else if app.buttons["Cancel"].exists {
                             app.buttons["Cancel"].tap(); sleep(2)
+                        } else if app.buttons["Done"].exists {
+                            app.buttons["Done"].tap(); sleep(2)
                         }
                     }
                 } else {
@@ -305,9 +320,17 @@ final class THEMISUITests: XCTestCase {
         let friendNote = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "note_card_")).firstMatch
         if friendNote.exists && friendNote.isHittable {
-            friendNote.tap(); sleep(3); shot("11b6-note-song-card-sheet")
+            friendNote.tap(); sleep(4); shot("11b6-note-song-card-sheet")
             XCTAssertTrue(app.buttons["note_card_like"].exists,
                           "Note song card must carry a like button")
+            // Build 103: the tap itself plays the song -- mini-player
+            // exists behind the sheet, card button reads Pause/Play,
+            // lyrics overlay present when the track has lyrics.
+            print("[THEMIS-TEST] friend note play button: \(app.buttons["note_card_play"].label) lyrics overlay: \(app.descendants(matching: .any)["note_lyrics_overlay"].firstMatch.exists) mini-player: \(app.buttons["Play or pause"].exists)")
+            XCTAssertTrue(app.buttons["note_card_play"].exists,
+                          "Note card must carry play/pause")
+            XCTAssertTrue(app.buttons["Play or pause"].exists,
+                          "friend note tap must start playback (mini-player)")
             if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(2) }
         }
         // HOME
@@ -356,6 +379,51 @@ final class THEMISUITests: XCTestCase {
             sleep(6)
             let row = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "track-row-")).firstMatch
             if row.waitForExistence(timeout: 15) {
+                // Build 103: search must scroll from the RIGHT side
+                // too (it only scrolled from the left -- the row's
+                // play button covered art+title only). Dismiss the
+                // keyboard, drag up starting at x=88% over the
+                // heart/'...' side, and prove the rows moved.
+                if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+                let firstRowY = row.frame.minY
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.68))
+                    .press(forDuration: 0.05, thenDragTo:
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.32)))
+                sleep(2); shot("03d-search-scroll-right-side")
+                let movedY = row.exists ? row.frame.minY : -1
+                print("[THEMIS-TEST] right-side scroll: first row y \(firstRowY) -> \(movedY)")
+                XCTAssertTrue(!row.exists || movedY < firstRowY - 40,
+                              "search must scroll from the right side")
+                // Scroll back to the top from the right side too.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.32))
+                    .press(forDuration: 0.05, thenDragTo:
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.72)))
+                sleep(2); shot("03d2-search-scroll-right-back")
+                // Build 103: Add to playlist is a popup sheet like
+                // playback speed -- Done / title / list, prominent
+                // Create new playlist first.
+                let more = app.buttons["More options"].firstMatch
+                if more.waitForExistence(timeout: 10), more.isHittable {
+                    more.tap(); sleep(2); shot("03e-track-action-sheet")
+                    let addToPlaylist = app.buttons["add-to-playlist"].firstMatch
+                    XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 10),
+                                  "action sheet must carry Add to playlist")
+                    if addToPlaylist.exists {
+                        addToPlaylist.tap(); sleep(3)
+                        shot("03f-add-to-playlist-sheet")
+                        XCTAssertTrue(app.staticTexts["Add to playlist"].waitForExistence(timeout: 10),
+                                      "playlist popup must carry its title")
+                        XCTAssertTrue(app.buttons["playlist-picker-done"].exists,
+                                      "playlist popup must carry Done")
+                        XCTAssertTrue(app.buttons["create-playlist-row"].exists,
+                                      "Create new playlist must be prominent in the popup")
+                        print("[THEMIS-TEST] playlist rows: \(app.buttons.matching(identifier: "playlist-picker-row").count)")
+                        if app.buttons["playlist-picker-done"].exists {
+                            app.buttons["playlist-picker-done"].tap(); sleep(2)
+                        }
+                    }
+                    if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
+                }
                 let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
                 let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
                 start.press(forDuration: 0.1, thenDragTo: end)
@@ -957,6 +1025,8 @@ final class THEMISUITests: XCTestCase {
                           "widget gallery must show Me & U")
             XCTAssertTrue(springboard.staticTexts["Tems"].firstMatch.exists,
                           "widget gallery must show Tems")
+            XCTAssertFalse(springboard.staticTexts["Nothing playing"].exists,
+                           "widget gallery must not show Nothing playing (build 103)")
             // Add Widget: tap by coordinate (the button query matched
             // but the tap did not land in build 102 -- 47 was still
             // the gallery). Retry once if the gallery is still up.

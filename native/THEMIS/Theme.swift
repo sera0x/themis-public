@@ -338,49 +338,64 @@ struct TrackRow: View {
         return "Song"
     }
 
+    /// Width the trailing heart / duration / '...' overlay occupies,
+    /// reserved inside the play button so the title truncates before
+    /// it instead of running underneath.
+    private var trailingReserve: CGFloat {
+        (playing || showDuration) ? 138 : 94
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
-            Button {
-                // A swipe-to-queue must never fall through to play:
-                // the row slides with the finger, so at lift the touch
-                // is still inside this Button. The gesture sets
-                // swipeQueued mid-drag; consume it here and stay put.
-                if swipeQueued {
-                    swipeQueued = false
-                    return
-                }
-                onPlay()
-            } label: {
-                HStack(spacing: 12) {
-                    Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(alignment: .bottomTrailing) {
-                            if downloads.isDownloaded(track.videoId) {
-                                WebIcon(name: .download_outline, size: 12)
-                                    .foregroundStyle(Theme.text)
-                                    .background(Circle().fill(Theme.bg).padding(-1))
-                                    .offset(x: 3, y: 3)
-                            }
-                        }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(playing ? Theme.accent : Theme.text)
-                            .lineLimit(1)
-                        Text("\(kindLabel) • \(track.artist)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.dim)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+        // Build 103: the play Button spans the FULL row width. It used
+        // to cover only art+title (the left side), with Spacer + heart
+        // + '...' outside it under the row's contentShape/contextMenu/
+        // swipe-drag -- and a vertical scroll starting on that right
+        // side never reached the ScrollView ("search only scrolls on
+        // the left"). Now the whole row surface is the same Button
+        // that always scrolled fine on the left; the trailing
+        // controls ride in an overlay and still win their own taps.
+        Button {
+            // A swipe-to-queue must never fall through to play:
+            // the row slides with the finger, so at lift the touch
+            // is still inside this Button. The gesture sets
+            // swipeQueued mid-drag; consume it here and stay put.
+            if swipeQueued {
+                swipeQueued = false
+                return
             }
-            .buttonStyle(PlainHit())
-
-            Spacer(minLength: 8)
-
+            onPlay()
+        } label: {
+            HStack(spacing: 12) {
+                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if downloads.isDownloaded(track.videoId) {
+                            WebIcon(name: .download_outline, size: 12)
+                                .foregroundStyle(Theme.text)
+                                .background(Circle().fill(Theme.bg).padding(-1))
+                                .offset(x: 3, y: 3)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(playing ? Theme.accent : Theme.text)
+                        .lineLimit(1)
+                    Text("\(kindLabel) • \(track.artist)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.vertical, 6)
+            .padding(.trailing, trailingReserve)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+        .overlay(alignment: .trailing) {
             // Trailing controls on one line: heart, duration, more.
             HStack(spacing: 10) {
                 Button {
@@ -398,11 +413,13 @@ struct TrackRow: View {
                 if playing {
                     EqBars(color: Theme.accent)
                         .frame(width: 34, alignment: .center)
+                        .allowsHitTesting(false)
                 } else if showDuration {
                     Text(track.durationMs.flatMap { $0 > 2000 ? Self.clock(Double($0) / 1000) : nil } ?? "")
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(Theme.dim)
                         .frame(minWidth: 34, alignment: .trailing)
+                        .allowsHitTesting(false)
                 }
 
                 Button {

@@ -22,110 +22,61 @@ struct NowPlayingProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NowPlayingEntry) -> Void) {
-        // Widget gallery preview: same sources as the timeline, so the
-        // gallery shows the actual song/artist/art (e.g. Tems), not a
-        // blank tile, even when the shared keychain did not survive
-        // re-signing and only the server knows the track.
-        if let snap = NowPlayingSnapshot.load() {
-            completion(keychainEntry(snapshot: snap))
-            return
-        }
-        Task {
-            if let server = await serverEntryWithTimeout() {
-                completion(server)
-            } else {
-                completion(entry())
-            }
-        }
+        // Build 83 logic, restored in 103: complete IMMEDIATELY with
+        // the local entry. Build 102 waited on a server fetch here
+        // (and in getTimeline) when the keychain snapshot was
+        // missing; on the phone that left the gallery / placed
+        // widget on "Nothing playing" / the placeholder instead of
+        // the last track. The server is a background refresh only.
+        completion(entry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        // Read the keychain first: it is local, synchronous, and needs no
-        // network, DNS, or device id -- the channel that actually works
-        // for a sideloaded app. The server is only a fallback, and the
-        // App Group snapshot after that. Never force-unwrap here: a
-        // crash or a timeout in getTimeline is what produced the pure
-        // white placeholder tile.
-        // Refresh discipline: WidgetKit gives ~40-70 timeline reloads a
-        // day, so steady progress must NOT reload. Instead the timeline
-        // carries future entries (every 10s to the track end) and the
-        // view's timer progress bar animates between them -- the widget
-        // advances live on one reload. The app reloads timelines itself
-        // on play/pause, track change, seek, and artwork landing; each
-        // such reload re-reads the snapshot (or re-fetches the server
-        // when the shared keychain is gone) and re-projects progress.
-        Task {
-            let current: NowPlayingEntry
-            if let snap = NowPlayingSnapshot.load() {
-                current = keychainEntry(snapshot: snap)
-            } else if let server = await serverEntryWithTimeout() {
-                // Server fallback (the sideload-proof channel when the
-                // keychain group does not survive re-signing): return
-                // it as THIS timeline's entry. It used to be adopted
-                // into the keychain + reloaded only when readable
-                // back -- exactly what a stripped keychain prevents --
-                // so the widget stayed "Nothing playing" forever.
-                // Short fetch timeouts in serverEntry keep this from
-                // stalling the timeline into a white placeholder.
-                current = server
-                if let snap = server.snapshot {
-                    NowPlayingSnapshot.save(snap)
-                    if let art = server.artwork,
-                       let data = art.resized(to: 320).jpegData(compressionQuality: 0.7) {
-                        ThemisKeychain.saveArtwork(data)
-                    }
+        // Build 83 logic, restored in 103 (102 drifted and the widget
+        // sat on "Nothing playing" on the phone):
+        // - Complete IMMEDIATELY with the local keychain/App Group
+        //   entry. The provider must NEVER wait on the network to
+        //   complete a timeline -- on 3G a stalled fetch is what
+        //   left the widget a placeholder / "Nothing playing".
+        // - No snapshot: return the entry now; the server is only a
+        //   background refresh -- adopt what it returns into the
+        //   keychain and reload once, ONLY if the save is readable
+        //   back (if keychain writes are denied, reloading would
+        //   loop getTimeline -> fetch -> reload and burn the
+        //   WidgetKit budget).
+        // - ONE entry per timeline. 102 carried ~20 future entries
+        //   each holding the artwork; the timer progress bar / time
+        //   label already animate live between reloads, so the
+        //   extra entries only bloated the timeline archive.
+        // Refresh at the track's expected end when playing (one
+        // reload per track at most), hourly when paused; the app
+        // reloads itself on track change / play-pause / artwork.
+        let current: NowPlayingEntry
+        if let snap = NowPlayingSnapshot.load() {
+            current = keychainEntry(snapshot: snap)
+        } else {
+            current = entry()
+            Task {
+                guard let server = await serverEntry(),
+                      let snap = server.snapshot else { return }
+                NowPlayingSnapshot.save(snap)
+                if let art = server.artwork,
+                   let data = art.resized(to: 320).jpegData(compressionQuality: 0.7) {
+                    ThemisKeychain.saveArtwork(data)
                 }
-            } else {
-                current = entry()
+                if NowPlayingSnapshot.load() != nil {
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
             }
-            completion(Self.liveTimeline(from: current))
         }
-    }
-
-    /// Server fetch raced against a hard 2.5s deadline: the provider
-    /// must ALWAYS complete promptly -- a hung fetch is what leaves
-    /// the gallery/placed widget on the redacted placeholder (CI
-    /// fix2-fix4) and the phone widget white. On timeout the caller
-    /// falls back to the local entry; the next app reload retries.
-    private func serverEntryWithTimeout() async -> NowPlayingEntry? {
-        await withTaskGroup(of: NowPlayingEntry?.self) { group in
-            group.addTask { await self.serverEntry() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        let refresh: Date
+        if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
+            let remaining = max(30, snap.duration - snap.estimatedPosition)
+            refresh = Date().addingTimeInterval(remaining)
+        } else {
+            refresh = Date().addingTimeInterval(3600)
         }
-    }
-
-    /// One entry now + projected entries every 15s until the track
-    /// ends (capped), so title/artist/art stay put while progress and
-    /// the time label advance without any reload. Paused / no track:
-    /// a single entry, refreshed hourly (the app reloads on change).
-    static func liveTimeline(from current: NowPlayingEntry) -> Timeline<NowPlayingEntry> {
-        guard let snap = current.snapshot, snap.isPlaying, snap.duration > 5 else {
-            return Timeline(entries: [current],
-                            policy: .after(Date().addingTimeInterval(3600)))
-        }
-        let now = Date()
-        let remaining = max(0, snap.duration - snap.estimatedPosition(at: now))
-        var entries = [current]
-        var offset = 15.0
-        while offset < remaining, entries.count < 20 {
-            entries.append(NowPlayingEntry(date: now.addingTimeInterval(offset),
-                                           snapshot: snap,
-                                           artwork: current.artwork))
-            offset += 15
-        }
-        // Final entry at the end: paused-at-end render, then refresh
-        // just after so the next track (or the stale guard) takes over.
-        let end = now.addingTimeInterval(max(remaining, 1))
-        entries.append(NowPlayingEntry(date: end, snapshot: snap,
-                                       artwork: current.artwork))
-        return Timeline(entries: entries,
-                        policy: .after(end.addingTimeInterval(5)))
+        completion(Timeline(entries: [current], policy: .after(refresh)))
     }
 
     /// Build an entry from a keychain snapshot. Keychain-ONLY: the
@@ -169,7 +120,7 @@ struct NowPlayingProvider: TimelineProvider {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
               let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/nowplaying?device=\(deviceId)") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 3
+        req.timeoutInterval = 8
         // A paused last track is still the widget's track: accept any
         // non-empty title. Requiring playing==true discarded the
         // paused report (the app posts is_playing:false on pause and
@@ -215,12 +166,12 @@ struct NowPlayingProvider: TimelineProvider {
                     if u != artURL { candidates.append(u) }
                 }
             }
-            // First candidate only, short timeout: a stalled art
-            // fetch must never hold the timeline hostage (white
-            // placeholder tile). The b64 cover is the normal path.
-            for candidate in candidates.prefix(1) {
+            // Background fetch (build 83): try every candidate with
+            // a real timeout. This never blocks the timeline -- it
+            // only adopts into the keychain for the next reload.
+            for candidate in candidates {
                 var req = URLRequest(url: candidate)
-                req.timeoutInterval = 2
+                req.timeoutInterval = 8
                 guard let (imgData, resp) = try? await URLSession.shared.data(for: req),
                       (resp as? HTTPURLResponse)?.statusCode == 200,
                       let img = UIImage(data: imgData) else { continue }
@@ -359,30 +310,37 @@ struct NowPlayingWidgetView: View {
         return String(format: "%d:%02d", t / 60, t % 60)
     }
 
-    // Links, not AppIntents: the intent wrote its command into the
-    // shared Keychain, which a sideload re-sign can strip (no
-    // keychain-access-groups in the free profile) -- the tap opened
-    // the app (openAppWhenRun) and the command never arrived, so
-    // nothing played and the snapshot never arrived either
-    // ("Nothing playing"). A themis:// link is delivered by iOS
-    // itself and handled in MainTabs.onOpenURL; the tap already
-    // foregrounded the app, so behaviour only gains the playback.
+    // Build 83 controls, restored in 103: AppIntent buttons, not
+    // themis:// Links. The intent writes its command into the
+    // shared keychain, flips the stored snapshot optimistically
+    // (glyph changes at once), reloads timelines, and opens the
+    // app (openAppWhenRun) so the app drains the command and
+    // actually plays/pauses/skips -- including resume-last when
+    // nothing is loaded. Build 102's Links changed that transport
+    // and the widget stopped controlling playback. Tap frames are
+    // a full 44pt so the glyphs are easy to hit; look unchanged.
     private var controls: some View {
-        HStack(spacing: 26) {
-            Link(destination: URL(string: "themis://previous")!) {
+        HStack(spacing: 14) {
+            Button(intent: PreviousTrackIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            Link(destination: URL(string: "themis://toggle-play")!) {
+            Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            Link(destination: URL(string: "themis://next")!) {
+            Button(intent: NextTrackIntent()) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
@@ -442,7 +400,7 @@ struct NowPlayingWidgetView: View {
     // MARK: - Lock screen
 
     private var circular: some View {
-        Link(destination: URL(string: "themis://toggle-play")!) {
+        Button(intent: TogglePlayIntent()) {
             ZStack {
                 filledArtwork
                 Color.black.opacity(0.28)
@@ -470,7 +428,7 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Link(destination: URL(string: "themis://toggle-play")!) {
+            Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -487,11 +445,10 @@ struct NowPlayingWidgetView: View {
 
     // MARK: - Pieces
 
-    /// Play / pause via themis://toggle-play (see controls: the
-    /// AppIntent/keychain transport does not survive sideload
-    /// re-signing, the link is delivered by iOS itself).
+    /// Play / pause in place via TogglePlayIntent (build 83
+    /// transport, see controls).
     private var playButton: some View {
-        Link(destination: URL(string: "themis://toggle-play")!) {
+        Button(intent: TogglePlayIntent()) {
             playGlyph(size: 18, box: 44)
         }
         .buttonStyle(.plain)
@@ -571,7 +528,7 @@ struct THEMISNowPlayingWidget: Widget {
 }
 
 /// Tap-to-resume lockscreen widget: just the THEMIS logo. Tapping it
-/// plays the last track (themis://resume-last -> the app resumes, or
+/// plays the last track (ResumeLastIntent -> the app resumes, or
 /// restores the last played song when nothing is loaded).
 /// Spotify's lock screen shows just the Spotify logo as its art; this
 /// is the same idea in THEMIS's own black-and-white identity -- the
@@ -606,7 +563,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Circular: just the logo, nothing else.
     private var circular: some View {
-        Link(destination: URL(string: "themis://resume-last")!) {
+        Button(intent: ResumeLastIntent()) {
             Image("ThemisLogo")
                 .renderingMode(.template)
                 .resizable()
@@ -619,7 +576,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Rectangular: logo + THEMIS + the last track, tap anywhere to resume.
     private var rectangular: some View {
-        Link(destination: URL(string: "themis://resume-last")!) {
+        Button(intent: ResumeLastIntent()) {
             HStack(spacing: 10) {
                 Image("ThemisLogo")
                     .renderingMode(.template)
