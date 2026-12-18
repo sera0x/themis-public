@@ -1229,13 +1229,17 @@ struct WrappedArtist: Codable, Hashable {
     let plays: Int
     let minutes: Int
     let thumbnail: String?
-    enum CodingKeys: String, CodingKey { case name, plays, minutes, thumbnail }
+    /// Extra candidate covers (other played tracks by this artist):
+    /// one dead/flat thumbnail left Tems/$lux as blank circles.
+    let thumbnails: [String]
+    enum CodingKeys: String, CodingKey { case name, plays, minutes, thumbnail, thumbnails }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         plays = (try c.decodeIfPresent(Int.self, forKey: .plays)) ?? 0
         minutes = (try c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 0
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+        thumbnails = (try c.decodeIfPresent([String].self, forKey: .thumbnails)) ?? []
     }
 }
 

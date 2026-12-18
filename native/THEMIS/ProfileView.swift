@@ -83,7 +83,7 @@ struct ProfileView: View {
                                 .font(.system(size: 27, weight: .semibold))
                                 .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text(verbatim: social.map { "@\($0.handle)" } ?? session.me.map { "@\($0.username)" } ?? "SIGNED IN")
+                            Text(verbatim: SocialGate.displayHandle(social: social?.handle, username: session.me?.username).map { "@\($0)" } ?? "SIGNED IN")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
@@ -150,7 +150,7 @@ struct ProfileView: View {
                                         ActionCenter.shared.openArtist(artist.name)
                                     } label: {
                                         VStack(spacing: 6) {
-                                            Artwork(url: URL(string: artist.thumbnail ?? ""), fallbacks: [API.artURL(src: artist.thumbnail ?? "", size: 160)])
+                                            Artwork(url: URL(string: artist.thumbnail ?? ""), fallbacks: artist.thumbnails.map { URL(string: $0) } + [API.artURL(src: artist.thumbnail ?? "", size: 160)], placeholderInitial: artist.name)
                                             .frame(width: 64, height: 64)
                                             .clipShape(Circle())
                                             Text(artist.name)
@@ -467,7 +467,7 @@ struct RecapView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(Theme.dim)
                                             .frame(width: 24)
-                                        Artwork(url: URL(string: artist.thumbnail ?? ""))
+                                        Artwork(url: URL(string: artist.thumbnail ?? ""), fallbacks: artist.thumbnails.map { URL(string: $0) }, placeholderInitial: artist.name)
                                         .frame(width: 48, height: 48)
                                         .clipShape(Circle())
                                         VStack(alignment: .leading, spacing: 2) {

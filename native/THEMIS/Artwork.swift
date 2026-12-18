@@ -246,11 +246,19 @@ struct Artwork: View {
     /// Tried in order when `url` fails: the server's /artwork 404s for some
     /// videos, which left a flat black square instead of the cover.
     var fallbacks: [URL?] = []
+    /// Shown when every candidate fails: a letter, never a blank disc.
+    var placeholderInitial: String? = nil
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             Color.white.opacity(0.06)
+            if image == nil, let placeholderInitial,
+               let letter = placeholderInitial.trimmingCharacters(in: .whitespaces).first {
+                Text(String(letter).uppercased())
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
             if let image {
                 Image(uiImage: image)
                     .resizable()

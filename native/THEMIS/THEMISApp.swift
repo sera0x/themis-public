@@ -158,6 +158,7 @@ final class Session {
 
     func signOut() {
         API.shared.logout()
+        SocialGate.clearCache()
         setMe(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         NowPlayingStore.clear()
