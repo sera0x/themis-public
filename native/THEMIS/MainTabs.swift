@@ -490,6 +490,15 @@ struct MiniPlayer: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            // Art + titles + the empty middle are ONE open-player
+            // button. This used to be an onTapGesture on the whole
+            // bar with the transport buttons inside it: the parent
+            // tap and a child button compete for the same touch,
+            // so taps meant to open the player landed on
+            // play/pause (and control taps could also open).
+            // Sibling buttons cannot steal each other's taps:
+            // only the controls pause/skip, everything else opens.
+            Button { onOpen() } label: {
             HStack(spacing: 12) {
                 Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [])
                     .frame(width: 40, height: 40)
@@ -512,6 +521,10 @@ struct MiniPlayer: View {
                 }
             }
             Spacer(minLength: 0)
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("miniplayer-open")
+            .accessibilityLabel("Open player, \(player.current?.title ?? "") by \(player.current?.artist ?? "")")
             // Prev / play / next. The swipe (left/right on the bar) still
             // changes the track too, but the buttons are back: the user
             // asked for them.
@@ -527,8 +540,10 @@ struct MiniPlayer: View {
                 WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
+            .accessibilityIdentifier("miniplayer-play-pause")
             .accessibilityLabel("Play or pause")
             Button { Haptics.light(); player.next() } label: {
                 WebIcon(name: .play_forward, size: 20)
@@ -546,14 +561,12 @@ struct MiniPlayer: View {
         // translucent fill under clear glass — readable, still glass.
         .barGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
-        // Any tap on the bar opens the full player, not just the artwork.
-        // The prev/play/next buttons above still win their own taps.
-        // A horizontal swipe on the bar changes the song: left for next,
-        // right for previous. The 30pt minimum keeps a plain tap opening
-        // the player instead of changing the track.
-        .contentShape(Rectangle())
-        .onTapGesture { onOpen() }
-        .gesture(
+        // A horizontal swipe on the bar changes the song: left for
+        // next, right for previous. Simultaneous, so it never
+        // blocks the open button or the transport buttons; the
+        // 30pt minimum keeps a plain tap opening the player
+        // instead of changing the track.
+        .simultaneousGesture(
             DragGesture(minimumDistance: 30, coordinateSpace: .local)
                 .onEnded { value in
                     if value.translation.width < -40 {
@@ -576,8 +589,9 @@ struct MiniPlayer: View {
         // No seek strip here any more: the 2pt bar above is display
         // only. The old 18pt clear strip over the bottom edge sought
         // on tap/drag, so tapping the mini player moved the duration.
-        // Tapping the bar now just opens the full player (onTapGesture
-        // above); seeking lives in the full player's scrubber.
+        // Tapping the bar now just opens the full player (the
+        // open button above); seeking lives in the full player's
+        // scrubber.
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
     }
 }
