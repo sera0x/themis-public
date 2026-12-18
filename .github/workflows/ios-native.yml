@@ -39,7 +39,7 @@ jobs:
       - name: Archive (no code signing)
         working-directory: native
         run: |
-          set -euo pipefail
+          set -uo pipefail
           xcodebuild \
             -project THEMIS.xcodeproj \
             -scheme THEMIS \
@@ -52,7 +52,25 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            archive
+            archive 2>&1 | tee "$GITHUB_WORKSPACE/archive.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # Surface compiler errors as annotations (public API)
+            # + the log artifact below: unauthenticated log
+            # download is 403, so a bare exit 65 is undebuggable.
+            grep -E "error:|BUILD FAILED|The following build commands failed" \
+              "$GITHUB_WORKSPACE/archive.log" | head -n 40 | \
+              while IFS= read -r line; do echo "::error::$line"; done
+            tail -n 60 "$GITHUB_WORKSPACE/archive.log"
+          fi
+          exit "$code"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: themis-archive-log
+          path: archive.log
+          if-no-files-found: ignore
 
       - name: Package .ipa
         id: package
