@@ -362,28 +362,23 @@ object KubaiIcons {
             },
         )
     }
-    val Mic: ImageVector by lazy {
-        kubai("kubai-mic", 2f, false,
+    val Lyrics: ImageVector by lazy {
+        kubai("kubai-align-left", 2f, false,
             false to {
-                moveTo(9f, 6f)
-                curveTo(9f, 4.343f, 10.343f, 3f, 12f, 3f)
-                lineTo(12f, 3f)
-                curveTo(13.657f, 3f, 15f, 4.343f, 15f, 6f)
-                lineTo(15f, 11f)
-                curveTo(15f, 12.657f, 13.657f, 14f, 12f, 14f)
-                lineTo(12f, 14f)
-                curveTo(10.343f, 14f, 9f, 12.657f, 9f, 11f)
-                close()
+                moveTo(4f, 5f)
+                lineTo(20f, 5f)
             },
             false to {
-                moveTo(19f, 10.6f)
-                arcTo(7f, 7f, 0f, false, true, 5f, 10.6f)
+                moveTo(4f, 10f)
+                lineTo(12f, 10f)
             },
             false to {
-                moveTo(12f, 17.6f)
-                lineTo(12f, 21f)
-                moveTo(9f, 21f)
-                lineTo(15f, 21f)
+                moveTo(4f, 15f)
+                lineTo(20f, 15f)
+            },
+            false to {
+                moveTo(4f, 20f)
+                lineTo(12f, 20f)
             },
         )
     }

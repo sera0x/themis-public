@@ -31,7 +31,7 @@ ICONS = [
     ("repeat", "Repeat"), ("repeat-1", "RepeatOne"), ("heart", "Heart"),
     ("share", "Share"), ("share-2", "Share2"),
     ("more-horizontal", "MoreHorizontal"), ("more-vertical", "MoreVertical"),
-    ("playlist", "Playlist"), ("mic", "Mic"), ("download", "Download"),
+    ("playlist", "Playlist"), ("align-left", "Lyrics"), ("download", "Download"),
     ("list", "List"), ("radio", "Radio"), ("user-plus", "UserPlus"),
     ("bell", "Bell"), ("chevron-left", "ChevronLeft"),
     ("chevron-down", "ChevronDown"), ("music", "Music"), ("disc", "Disc"),

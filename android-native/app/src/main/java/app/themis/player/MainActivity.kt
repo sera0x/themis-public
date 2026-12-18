@@ -5926,7 +5926,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    SolidCircleButton(KubaiIcons.Mic, "Lyrics",
+                    SolidCircleButton(KubaiIcons.Lyrics, "Lyrics",
                         active = panel == "lyrics", size = 40, iconSize = 24,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
