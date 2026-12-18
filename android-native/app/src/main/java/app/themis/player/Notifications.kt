@@ -185,7 +185,7 @@ object NotificationCentre {
             .putBoolean("baselined", true)
             .putStringSet("seen_followers", seenFollowers)
             .putStringSet("seen_shares", seenShares)
-            .putStringSet("notified", notified.takeLast(300).toSet())
+            .putStringSet("notified", notified.toList().takeLast(300).toSet())
             .apply()
         extraBadge = extra
         return rows
