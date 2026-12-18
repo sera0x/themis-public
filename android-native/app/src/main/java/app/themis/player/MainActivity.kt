@@ -22,10 +22,17 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -2519,6 +2526,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
         togglePlayer = { if (player.playing) player.controller?.pause() else player.controller?.play() },
         nextPlayer = { player.controller?.seekToNextMediaItem() },
+        prevPlayer = {
+            val c = player.controller
+            if (c != null && c.currentPosition > 3000) c.seekTo(0)
+            else c?.seekToPreviousMediaItem()
+        },
     )
 
     // Share deep link: open the shared song/artist/playlist/album.
@@ -2643,7 +2655,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // (Excel: only inbox hides it), Discover included.
             if (!inboxThreadOpen) player.current?.let { t ->
                 MiniPlayer(t, player.playing,
-                    liked = t.videoId in likedIds,
                     progress = if (player.duration > 0)
                         (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
                     onOpen = { showPlayer = true },
@@ -2651,8 +2662,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         if (player.playing) player.controller?.pause()
                         else player.controller?.play()
                     },
-                    onNext = { player.controller?.seekToNextMediaItem() },
-                    onLike = { toggleLike(t) })
+                    onPrev = {
+                        val c = player.controller
+                        if (c != null && c.currentPosition > 3000) c.seekTo(0)
+                        else c?.seekToPreviousMediaItem()
+                    },
+                    onNext = { player.controller?.seekToNextMediaItem() })
                 Spacer(Modifier.height(8.dp))
             }
             // Floating dock, tab-pill highlight, outlined/filled icons.
@@ -2745,6 +2760,7 @@ class Actions(
     val playerProgress: Float = 0f,
     val togglePlayer: () -> Unit = {},
     val nextPlayer: () -> Unit = {},
+    val prevPlayer: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -2895,16 +2911,43 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
     }
 }
 
+/** Mini-player, iPhone contract: tap anywhere on the bar opens
+ *  the full player; swipe left = next, swipe right = previous;
+ *  ONLY the prev/play/next controls touch playback. Controls are
+ *  exact-size boxes, not IconButtons: Material3 IconButton
+ *  enforces a 48dp minimum touch target, so the old 36/42dp
+ *  buttons carried invisible 48dp hit areas overlapping the bar
+ *  -- taps meant for the bar landed on pause. */
 @Composable
-fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
-               onOpen: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit,
-               onLike: () -> Unit) {
+fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
+               onOpen: () -> Unit, onToggle: () -> Unit,
+               onPrev: () -> Unit, onNext: () -> Unit) {
+    var dragX by remember(t.videoId) { mutableStateOf(0f) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp)
             .shadow(16.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
             .background(CardRaised.copy(alpha = 0.97f))
-            .clickable { onOpen() }
+            .offset { IntOffset(dragX.toInt(), 0) }
+            .pointerInput(t.videoId) {
+                detectTapGestures { onOpen() }
+            }
+            .pointerInput(t.videoId) {
+                val threshold = 40.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragX < -threshold -> onNext()
+                            dragX > threshold -> onPrev()
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                ) { change, amount ->
+                    change.consume()
+                    dragX = (dragX + amount).coerceIn(-96f, 96f)
+                }
+            }
             .testTag("mini_player"),
     ) {
         Box(Modifier.fillMaxWidth().height(2.dp)
@@ -2917,10 +2960,6 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
                 Modifier.size(44.dp), radius = 10)
             Spacer(Modifier.width(10.dp))
-            // Text column keeps a usable minimum on narrow-widthDp
-            // phones (high density / large display size): controls
-            // shrink first, title/artist ellipsise on one line with
-            // explicit line heights instead of clipping vertically.
             Column(Modifier.weight(1f).widthIn(min = 72.dp)) {
                 Text(t.title, color = Color.White, maxLines = 1,
                     fontSize = 15.sp, lineHeight = 19.sp,
@@ -2931,22 +2970,30 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
-            IconButton(onClick = onLike, Modifier.size(36.dp)) {
-                Icon(if (liked) KubaiIcons.HeartFilled else KubaiIcons.Heart,
-                    "Like", tint = Color.White, modifier = Modifier.size(20.dp))
+            Box(Modifier.size(36.dp).clip(CircleShape)
+                .clickable { onPrev() }.testTag("mini_prev"),
+                Alignment.Center) {
+                Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
+                    modifier = Modifier.size(21.dp))
             }
-            IconButton(onClick = onToggle, Modifier.size(42.dp).testTag("mini_toggle")) {
+            Box(Modifier.size(44.dp).clip(CircleShape)
+                .clickable { onToggle() }.testTag("mini_toggle"),
+                Alignment.Center) {
                 Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
-                    "Play/Pause", tint = Color.White, modifier = Modifier.size(27.dp))
+                    "Play/Pause", tint = Color.White,
+                    modifier = Modifier.size(27.dp))
             }
-            IconButton(onClick = onNext, Modifier.size(36.dp).testTag("mini_next")) {
+            Box(Modifier.size(36.dp).clip(CircleShape)
+                .clickable { onNext() }.testTag("mini_next"),
+                Alignment.Center) {
                 Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
-                    modifier = Modifier.size(24.dp))
+                    modifier = Modifier.size(21.dp))
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     t: Track, actions: Actions, onClick: () -> Unit,
@@ -2958,8 +3005,53 @@ fun TrackRow(
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
     val downloadRecords by Downloads.records.collectAsState()
     val download = downloadRecords.firstOrNull { it.key == t.videoId }
+    // iPhone row gestures: swipe right to add to queue (row slides,
+    // Queue pill fades in, past 56dp it queues and snaps back) and
+    // press-and-hold anywhere on the row for the song menu. The
+    // horizontal drag waits for horizontal slop, so vertical list
+    // scrolling is untouched.
+    var dragX by remember(t.videoId, t.id) { mutableStateOf(0f) }
+    Box(Modifier.fillMaxWidth()) {
+        if (dragX > 12f) {
+            Row(
+                Modifier.align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .clip(RoundedCornerShape(99.dp)).background(Highlight)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(KubaiIcons.ListPlus, null, tint = Color.White,
+                    modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Queue", color = Color.White, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
     Row(
-        Modifier.fillMaxWidth().clickable { onClick() }
+        Modifier.fillMaxWidth()
+            .offset { IntOffset(dragX.toInt(), 0) }
+            .background(Color.Black)
+            .combinedClickable(
+                onClick = { if (dragX == 0f) onClick() },
+                onLongClick = { menu = true },
+            )
+            .pointerInput(t.videoId, t.id) {
+                val threshold = 56.dp.toPx()
+                val cap = 110.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragX > threshold) actions.addToQueue(t)
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                ) { change, amount ->
+                    // Right only, like iPhone; left stays scroll/menu.
+                    if (dragX > 0f || amount > 0f) {
+                        change.consume()
+                        dragX = (dragX + amount).coerceIn(0f, cap)
+                    }
+                }
+            }
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .testTag("track_${t.videoId ?: t.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -3041,6 +3133,7 @@ fun TrackRow(
                 })
             }
         }
+    }
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
 }
@@ -3303,11 +3396,10 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             actions.currentTrack?.let { cur ->
                 Spacer(Modifier.height(12.dp))
                 MiniPlayer(cur, actions.playerPlaying,
-                    liked = cur.videoId in actions.likedIds,
                     progress = actions.playerProgress,
                     onOpen = onDismiss, onToggle = actions.togglePlayer,
-                    onNext = actions.nextPlayer,
-                    onLike = { actions.toggleLike(cur) })
+                    onPrev = actions.prevPlayer,
+                    onNext = actions.nextPlayer)
             }
 
         }
@@ -3324,7 +3416,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
  * now-playing header, UP NEXT count + CLEAR, tap a row to play it,
  * X removes it. (Drag reorder is iOS-only for now.)
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -3401,15 +3493,110 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp))
             } else {
+                // iPhone queue gestures: press-and-hold a row and
+                // drag to reorder, swipe left to remove. Reorder
+                // moves the real queue + controller item together;
+                // the dragged row follows the finger and swaps
+                // with each neighbour it crosses.
+                var dragIndex by remember { mutableStateOf<Int?>(null) }
+                var dragOffsetY by remember { mutableStateOf(0f) }
+                var rowHeightPx by remember { mutableStateOf(1f) }
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)
                     .testTag("queue_list")) {
-                    itemsIndexed(rest) { restIndex, t ->
+                    itemsIndexed(rest, key = { _, t ->
+                        (t.videoId ?: t.id) + "|" + t.title
+                    }) { restIndex, t ->
                         val i = restIndex + player.index + 1
+                        val dragging = dragIndex == i
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                if (value ==
+                                    SwipeToDismissBoxValue.EndToStart) {
+                                    player.queue =
+                                        player.queue.toMutableList()
+                                            .apply { removeAt(i) }
+                                    player.controller?.removeMediaItem(i)
+                                    true
+                                } else false
+                            })
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            backgroundContent = {
+                                Box(Modifier.fillMaxSize()
+                                    .background(Color(0xFF3A1518))
+                                    .padding(horizontal = 20.dp),
+                                    Alignment.CenterEnd) {
+                                    Icon(KubaiIcons.X, "Remove",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp))
+                                }
+                            },
+                            modifier = Modifier
+                                .zIndex(if (dragging) 1f else 0f)
+                                .offset {
+                                    IntOffset(0,
+                                        if (dragging)
+                                            dragOffsetY.toInt() else 0)
+                                },
+                        ) {
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable {
-                                    player.controller?.seekTo(i, 0L)
-                                    player.controller?.play()
+                                .background(
+                                    if (dragging) Highlight
+                                    else CardRaised)
+                                .onSizeChanged {
+                                    if (it.height > 0)
+                                        rowHeightPx = it.height.toFloat()
+                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        player.controller?.seekTo(i, 0L)
+                                        player.controller?.play()
+                                    },
+                                    onLongClick = { },
+                                )
+                                .pointerInput(i, rest.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            dragIndex = i
+                                            dragOffsetY = 0f
+                                        },
+                                        onDragEnd = {
+                                            dragIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            dragIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        dragOffsetY += amount.y
+                                        val from = dragIndex
+                                            ?: return@detectDragGesturesAfterLongPress
+                                        val step = when {
+                                            dragOffsetY > rowHeightPx / 2 &&
+                                                from < player.queue.size - 1 -> 1
+                                            dragOffsetY < -rowHeightPx / 2 &&
+                                                from > player.index + 1 -> -1
+                                            else -> 0
+                                        }
+                                        if (step != 0) {
+                                            val to = from + step
+                                            player.queue =
+                                                player.queue.toMutableList()
+                                                    .apply {
+                                                        val moved =
+                                                            removeAt(from)
+                                                        add(to, moved)
+                                                    }
+                                            player.controller
+                                                ?.moveMediaItem(from, to)
+                                            dragIndex = to
+                                            dragOffsetY -= step * rowHeightPx
+                                        }
+                                    }
                                 }
                                 .padding(horizontal = 20.dp, vertical = 6.dp)
                                 .testTag("queue_$i"),
@@ -3426,6 +3613,8 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                     fontSize = 13.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
+                            Icon(KubaiIcons.List, "Drag to reorder",
+                                tint = Dim, modifier = Modifier.size(18.dp))
                             IconButton(onClick = {
                                 player.queue = player.queue.toMutableList()
                                     .apply { removeAt(i) }
@@ -3434,6 +3623,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                 Icon(KubaiIcons.X, "Remove", tint = Dim,
                                     modifier = Modifier.size(18.dp))
                             }
+                        }
                         }
                     }
                 }
@@ -5219,11 +5409,33 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadRow(
     rec: DownloadRecord, actions: Actions, doneTracks: List<Track>,
 ) {
     val t = rec.track
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                Downloads.remove(rec.key)
+                actions.toast(
+                    if (rec.status == DownloadStatus.DONE)
+                        "Download deleted" else "Download cancelled")
+                true
+            } else false
+        })
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(Modifier.fillMaxSize().background(Color(0xFF3A1518))
+                .padding(horizontal = 20.dp), Alignment.CenterEnd) {
+                Icon(KubaiIcons.X, "Delete download",
+                    tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        },
+    ) {
     Column(
         Modifier.fillMaxWidth()
             .clickable {
@@ -5304,6 +5516,7 @@ fun DownloadRow(
                         .height(3.dp).background(Color.White))
             }
         }
+    }
     }
 }
 
@@ -6787,7 +7000,24 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
     val shape = if (isSelf) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
         else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
 
-    Row(Modifier.fillMaxWidth(),
+    var swipeX by remember(msg.ts, msg.text) { mutableStateOf(0f) }
+    Row(Modifier.fillMaxWidth()
+        .offset { IntOffset(swipeX.toInt(), 0) }
+        .pointerInput(msg.ts, msg.text) {
+            val threshold = 56.dp.toPx()
+            val cap = 72.dp.toPx()
+            detectHorizontalDragGestures(
+                onDragEnd = {
+                    if (kotlin.math.abs(swipeX) > threshold)
+                        onReply(msg)
+                    swipeX = 0f
+                },
+                onDragCancel = { swipeX = 0f },
+            ) { change, amount ->
+                change.consume()
+                swipeX = (swipeX + amount).coerceIn(-cap, cap)
+            }
+        },
         horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start) {
         Column(horizontalAlignment = if (isSelf) Alignment.End else Alignment.Start) {
             Box {
@@ -8054,7 +8284,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             Modifier.size(stageArt.dp)
                                 .shadow(24.dp, RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp)).background(Card)
-                                .clickable { artFull = true }
                                 .testTag("np_art"),
                         ) {
                             if (Api.animatedArt && !motionFailed) {
@@ -8095,6 +8324,49 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 Cover(track.art(720), Modifier.fillMaxSize(), radius = 16,
                                     desc = track.title)
                             }
+                            // iPhone stage gestures: swipe the art
+                            // left = next, right = previous, down =
+                            // close (60dp). Tap keeps Android's
+                            // full-screen art. Overlay sits above
+                            // the motion VideoView, which would
+                            // otherwise consume every touch.
+                            Box(Modifier.fillMaxSize()
+                                .pointerInput(track.videoId) {
+                                    detectTapGestures { artFull = true }
+                                }
+                                .pointerInput(track.videoId) {
+                                    val threshold = 60.dp.toPx()
+                                    var totalX = 0f
+                                    var totalY = 0f
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            totalX = 0f; totalY = 0f
+                                        },
+                                        onDragEnd = {
+                                            when {
+                                                totalX < -threshold ->
+                                                    player.controller
+                                                        ?.seekToNextMediaItem()
+                                                totalX > threshold -> {
+                                                    val c = player.controller
+                                                    if (c != null &&
+                                                        c.currentPosition > 3000)
+                                                        c.seekTo(0)
+                                                    else c?.seekToPreviousMediaItem()
+                                                }
+                                                totalY > threshold -> onClose()
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            totalX = 0f; totalY = 0f
+                                        },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        totalX += amount.x
+                                        totalY += amount.y
+                                    }
+                                }
+                                .testTag("np_art_gestures"))
                         }
                     }
                 }
