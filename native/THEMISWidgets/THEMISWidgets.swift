@@ -56,9 +56,8 @@ struct NowPlayingProvider: TimelineProvider {
     private func liveEntry(deadline: Double) async -> NowPlayingEntry {
         if let server = await withDeadline(deadline, { await self.serverEntry() }),
            let snap = server.snapshot {
-            NowPlayingSnapshot.save(snap)
             return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snap),
-                                   artwork: server.artwork?.resized(to: 240))
+                                   artwork: server.artwork)
         }
         return entry()
     }
