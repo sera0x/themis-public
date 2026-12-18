@@ -890,12 +890,13 @@ final class THEMISUITests: XCTestCase {
         return false
     }
 
-    /// Widget proof (build 83): seed a fake now-playing snapshot via
+    /// Widget proof: seed Tems - Me & U now playing via
     /// THEMIS_SEED_WIDGET, go to the home screen, add the THEMIS
-    /// widget through SpringBoard, and screenshot every step. Home
+    /// widget through SpringBoard, and screenshot every step. The
+    /// gallery + placed widget must show Tems / Me & U; a second
+    /// placed shot 8s later proves progress advanced live. Home
     /// screen automation is version-sensitive, so each step is
-    /// defensive and screenshotted; the shots are the deliverable,
-    /// never a hard failure (CI runs this continue-on-error).
+    /// defensive and screenshotted (CI runs this continue-on-error).
     func testWidgetOnHomeScreen() {
         app.terminate()
         app.launchEnvironment["THEMIS_SEED_WIDGET"] = "1"
@@ -944,8 +945,16 @@ final class THEMISUITests: XCTestCase {
             } else {
                 springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.235)).tap()
             }
-            sleep(2)
-            sbShot("46-widget-sizes")
+            sleep(3)
+            sbShot("46-widget-sizes-tems")
+            // Gallery preview must carry the seeded track, not a blank
+            // / "Nothing playing" tile.
+            let galleryTitle = springboard.staticTexts["Me & U"].firstMatch
+            print("[THEMIS-TEST] gallery Me & U present: \(galleryTitle.exists)")
+            XCTAssertTrue(galleryTitle.waitForExistence(timeout: 10),
+                          "widget gallery must show Me & U")
+            XCTAssertTrue(springboard.staticTexts["Tems"].firstMatch.exists,
+                          "widget gallery must show Tems")
             let add = springboard.buttons["Add Widget"].firstMatch
             if add.waitForExistence(timeout: 5) { add.tap(); sleep(2) }
             sbShot("47-widget-added-jiggle")
@@ -954,10 +963,18 @@ final class THEMISUITests: XCTestCase {
             if done.exists { done.tap() } else {
                 springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
             }
-            sleep(2)
-            sbShot("48-widget-on-home-screen")
+            sleep(3)
+            sbShot("48-widget-on-home-screen-tems")
+            let proof = springboard.staticTexts["Me & U"].firstMatch
+            print("[THEMIS-TEST] placed widget Me & U present: \(proof.exists)")
+            XCTAssertTrue(proof.waitForExistence(timeout: 15),
+                          "placed widget must show Me & U")
+            XCTAssertTrue(springboard.staticTexts["Tems"].firstMatch.exists,
+                          "placed widget must show Tems")
+            // Live progress: same widget 8s later, elapsed advanced.
+            sleep(8)
+            sbShot("48b-widget-progress-advanced-tems")
             // Tap the widget body: should open THEMIS (themis://nowplaying).
-            let proof = springboard.staticTexts["Widget Proof Track"].firstMatch
             if proof.exists {
                 proof.tap(); sleep(3)
                 shot("49-widget-tap-opened-app")

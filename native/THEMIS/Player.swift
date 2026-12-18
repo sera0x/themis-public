@@ -456,6 +456,16 @@ final class Player {
     /// then froze the last snapshot. Only a real change reloads it.
     private var lastWidgetTrackId: String?
     private var lastWidgetIsPlaying = false
+    /// Last state the widget timeline was reloaded with, so a seek
+    /// (progress discontinuity), a duration landing late, or a
+    /// title/artist change reloads it too -- not just track/play.
+    /// Steady progress does NOT reload: the widget timeline carries
+    /// future entries + a timer progress bar, so it advances live
+    /// without burning the WidgetKit reload budget.
+    private var lastWidgetTitle: String?
+    private var lastWidgetPosition: Double?
+    private var lastWidgetDuration: Double = 0
+    private var lastWidgetReloadAt: Date?
     /// Track id whose cover art was last uploaded to /nowplaying. The
     /// 2s tick reports position every time, but the ~239 KB base64
     /// cover is only (re-)sent when the track changes. (1.17do: the
@@ -1195,6 +1205,26 @@ final class Player {
         }
     }
 
+    /// Widget Next/Previous, including a cold launch from the widget.
+    /// loadCurrent(autoplay:) is gated on userPlayedThisLaunch (the
+    /// no-autoplay-on-open rule), which a widget tap that launched
+    /// the app never set -- so Next/Previous loaded the track PAUSED
+    /// and the tap looked inert. The tap IS the explicit play, so
+    /// set the flag here, exactly as resume()/play() do. Nothing
+    /// loaded (saved queue not restored): resume the last song
+    /// instead of skipping from nothing.
+    func widgetNext() {
+        consecutiveFailures = 0
+        userPlayedThisLaunch = true
+        if current == nil { restoreLastPlayed(autoplay: true) } else { next() }
+    }
+
+    func widgetPrevious() {
+        consecutiveFailures = 0
+        userPlayedThisLaunch = true
+        if current == nil { restoreLastPlayed(autoplay: true) } else { previous() }
+    }
+
     /// Act on a widget AppIntent command (toggle-play / next /
     /// previous / resume-last) written into the shared Keychain. The nonce makes
     /// each tap fire exactly once, even though the time observer
@@ -1231,8 +1261,8 @@ final class Player {
         ThemisKeychain.clearCommand()
         switch name {
         case "toggle-play": toggleOrResumeLast()
-        case "next": next()
-        case "previous": previous()
+        case "next": widgetNext()
+        case "previous": widgetPrevious()
         case "resume-last": resume()
         default: break
         }
@@ -2999,12 +3029,27 @@ final class Player {
         if !PlaybackRoute.phoneFirst, let vid = queue[index].videoId {
             ServerWarm.prepare(videoId: vid, download: true)
         }
-        // Paused unless the caller explicitly asked to play (widget
-        // resume): the cached URL still makes play instant when the
-        // user presses play.
-        // No load on launch at all: first tap on play loads it.
-        userStopped = true
-        isPlaying = false
+        if autoplay {
+            // Explicit widget/deep-link resume: actually play.
+            // autoplay used to be accepted and then ignored -- this
+            // always restored paused and never loaded an item, so
+            // toggleOrResumeLast()/resume() with nothing loaded
+            // (fresh launch, queue not yet restored) did nothing
+            // audible. userPlayedThisLaunch must be set BEFORE
+            // loadCurrent, whose autoplay is gated on it.
+            consecutiveFailures = 0
+            userPlayedThisLaunch = true
+            userStopped = false
+            loadCurrent(autoplay: true, preferProxy: true)
+        } else {
+            // Paused unless the caller explicitly asked to play
+            // (widget resume): the cached URL still makes play
+            // instant when the user presses play.
+            // No load on launch at all: first tap on play loads it.
+            // (No-autoplay-on-open rule unchanged.)
+            userStopped = true
+            isPlaying = false
+        }
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -3948,6 +3993,10 @@ final class Player {
             reportNowPlayingClearToServer()
             if lastWidgetTrackId != nil {
                 lastWidgetTrackId = nil
+                lastWidgetTitle = nil
+                lastWidgetPosition = nil
+                lastWidgetDuration = 0
+                lastWidgetReloadAt = nil
                 WidgetCenter.shared.reloadAllTimelines()
             }
             return
@@ -4010,19 +4059,43 @@ final class Player {
         if #available(iOS 13.0, *) {
             MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
         }
+        // Widget/server snapshot: catalogue duration only (never the
+        // stream length -- extra duration), position clamped to it.
+        let widgetDuration = displayDuration
+        let widgetPosition = widgetDuration > 0
+            ? min(max(position, 0), widgetDuration) : max(position, 0)
         NowPlayingStore.publish(title: track.title, artist: track.artist,
                                 album: track.album, isPlaying: isPlaying,
-                                position: position, duration: duration,
+                                position: widgetPosition, duration: widgetDuration,
                                 videoId: track.videoId)
         // The widget cannot read the App Group (the free signing profile
         // has no App Groups), so report the now-playing state to the
         // server; the widget fetches it from there instead.
         reportNowPlayingToServer(track: track, isPlaying: isPlaying,
-                                 position: position, duration: duration)
-        if reloadWidget, (track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying) {
-            lastWidgetTrackId = track.id
-            lastWidgetIsPlaying = isPlaying
-            WidgetCenter.shared.reloadAllTimelines()
+                                 position: widgetPosition, duration: widgetDuration)
+        if reloadWidget {
+            // Reload on play/pause, track, title, duration landing,
+            // and progress jumps (seek / restart / repeat-one). Steady
+            // playback progress is projected by the widget timeline
+            // itself, so it must not reload here (budget).
+            let expected: Double? = lastWidgetPosition.map { last in
+                last + (lastWidgetIsPlaying
+                    ? max(0, Date().timeIntervalSince(lastWidgetReloadAt ?? Date()))
+                    : 0)
+            }
+            let progressJump = expected.map { abs(widgetPosition - $0) > 2.5 } ?? false
+            let durationLanded = widgetDuration > 0
+                && abs(widgetDuration - lastWidgetDuration) > 0.5
+            if track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying
+                || track.title != lastWidgetTitle || progressJump || durationLanded {
+                lastWidgetTrackId = track.id
+                lastWidgetIsPlaying = isPlaying
+                lastWidgetTitle = track.title
+                lastWidgetPosition = widgetPosition
+                lastWidgetDuration = widgetDuration
+                lastWidgetReloadAt = Date()
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 

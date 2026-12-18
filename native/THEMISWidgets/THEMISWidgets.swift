@@ -22,7 +22,21 @@ struct NowPlayingProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NowPlayingEntry) -> Void) {
-        completion(entry())
+        // Widget gallery preview: same sources as the timeline, so the
+        // gallery shows the actual song/artist/art (e.g. Tems), not a
+        // blank tile, even when the shared keychain did not survive
+        // re-signing and only the server knows the track.
+        if let snap = NowPlayingSnapshot.load() {
+            completion(keychainEntry(snapshot: snap))
+            return
+        }
+        Task {
+            if let server = await serverEntry() {
+                completion(server)
+            } else {
+                completion(entry())
+            }
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
@@ -33,53 +47,67 @@ struct NowPlayingProvider: TimelineProvider {
         // crash or a timeout in getTimeline is what produced the pure
         // white placeholder tile.
         // Refresh discipline: WidgetKit gives ~40-70 timeline reloads a
-        // day. A 60s poll burned the whole budget in about an hour and
-        // iOS then froze the last snapshot. So the timeline refreshes at
-        // the track's expected end when playing (one reload per track at
-        // most), and once an hour when paused. The app calls
-        // reloadTimelines itself on a real track change / play-pause.
+        // day, so steady progress must NOT reload. Instead the timeline
+        // carries future entries (every 10s to the track end) and the
+        // view's timer progress bar animates between them -- the widget
+        // advances live on one reload. The app reloads timelines itself
+        // on play/pause, track change, seek, and artwork landing; each
+        // such reload re-reads the snapshot (or re-fetches the server
+        // when the shared keychain is gone) and re-projects progress.
         Task {
-            // Fast path first: the Keychain snapshot is local and instant.
-            // The provider must NEVER wait on the network to complete a
-            // timeline -- on 3G a stalled fetch is what left the widget a
-            // pure white placeholder. When there is no snapshot, return
-            // the "Nothing playing" entry immediately; the server is only
-            // a background refresh for the next timeline.
             let current: NowPlayingEntry
             if let snap = NowPlayingSnapshot.load() {
                 current = keychainEntry(snapshot: snap)
-            } else {
-                current = entry()
+            } else if let server = await serverEntry() {
                 // Server fallback (the sideload-proof channel when the
-                // keychain group does not survive re-signing): adopt
-                // what it returns into the keychain and reload once.
-                // The result used to be discarded, so this fallback
-                // never showed anything. Reload ONLY if the save is
-                // readable back -- if keychain writes are denied,
-                // reloading would loop getTimeline -> fetch -> reload
-                // and burn the WidgetKit budget.
-                Task {
-                    guard let server = await serverEntry(),
-                          let snap = server.snapshot else { return }
+                // keychain group does not survive re-signing): return
+                // it as THIS timeline's entry. It used to be adopted
+                // into the keychain + reloaded only when readable
+                // back -- exactly what a stripped keychain prevents --
+                // so the widget stayed "Nothing playing" forever.
+                // Short fetch timeouts in serverEntry keep this from
+                // stalling the timeline into a white placeholder.
+                current = server
+                if let snap = server.snapshot {
                     NowPlayingSnapshot.save(snap)
                     if let art = server.artwork,
                        let data = art.resized(to: 320).jpegData(compressionQuality: 0.7) {
                         ThemisKeychain.saveArtwork(data)
                     }
-                    if NowPlayingSnapshot.load() != nil {
-                        WidgetCenter.shared.reloadAllTimelines()
-                    }
                 }
-            }
-            let refresh: Date
-            if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
-                let remaining = max(30, snap.duration - snap.estimatedPosition)
-                refresh = Date().addingTimeInterval(remaining)
             } else {
-                refresh = Date().addingTimeInterval(3600)
+                current = entry()
             }
-            completion(Timeline(entries: [current], policy: .after(refresh)))
+            completion(Self.liveTimeline(from: current))
         }
+    }
+
+    /// One entry now + projected entries every 10s until the track
+    /// ends (capped), so title/artist/art stay put while progress and
+    /// the time label advance without any reload. Paused / no track:
+    /// a single entry, refreshed hourly (the app reloads on change).
+    static func liveTimeline(from current: NowPlayingEntry) -> Timeline<NowPlayingEntry> {
+        guard let snap = current.snapshot, snap.isPlaying, snap.duration > 5 else {
+            return Timeline(entries: [current],
+                            policy: .after(Date().addingTimeInterval(3600)))
+        }
+        let now = Date()
+        let remaining = max(0, snap.duration - snap.estimatedPosition(at: now))
+        var entries = [current]
+        var offset = 10.0
+        while offset < remaining, entries.count < 40 {
+            entries.append(NowPlayingEntry(date: now.addingTimeInterval(offset),
+                                           snapshot: snap,
+                                           artwork: current.artwork))
+            offset += 10
+        }
+        // Final entry at the end: paused-at-end render, then refresh
+        // just after so the next track (or the stale guard) takes over.
+        let end = now.addingTimeInterval(max(remaining, 1))
+        entries.append(NowPlayingEntry(date: end, snapshot: snap,
+                                       artwork: current.artwork))
+        return Timeline(entries: entries,
+                        policy: .after(end.addingTimeInterval(5)))
     }
 
     /// Build an entry from a keychain snapshot. Keychain-ONLY: the
@@ -120,16 +148,20 @@ struct NowPlayingProvider: TimelineProvider {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
               let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/nowplaying?device=\(deviceId)") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 8
+        req.timeoutInterval = 4
+        // A paused last track is still the widget's track: accept any
+        // non-empty title. Requiring playing==true discarded the
+        // paused report (the app posts is_playing:false on pause and
+        // title:"" on clear), leaving "Nothing playing" forever after
+        // a pause/kill. is_playing defaults false, not true.
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["playing"] as? Bool == true,
               let title = json["title"] as? String, !title.isEmpty else { return nil }
         let snapshot = NowPlayingSnapshot(
             title: title,
             artist: json["artist"] as? String ?? "",
             album: json["album"] as? String,
-            isPlaying: json["is_playing"] as? Bool ?? true,
+            isPlaying: json["is_playing"] as? Bool ?? false,
             position: (json["position"] as? Double) ?? 0,
             duration: (json["duration"] as? Double) ?? 0,
             updatedAt: Date())
@@ -164,7 +196,7 @@ struct NowPlayingProvider: TimelineProvider {
             }
             for candidate in candidates {
                 var req = URLRequest(url: candidate)
-                req.timeoutInterval = 8
+                req.timeoutInterval = 3
                 guard let (imgData, resp) = try? await URLSession.shared.data(for: req),
                       (resp as? HTTPURLResponse)?.statusCode == 200,
                       let img = UIImage(data: imgData) else { continue }
@@ -240,20 +272,55 @@ struct NowPlayingWidgetView: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
     }
 
-    private var progressBar: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.18))
-                Capsule().fill(Color.white)
-                    .frame(width: geo.size.width * progressFraction)
+    /// Live progress: while playing, a timer-interval ProgressView
+    /// animates on its own between timeline entries (no reloads);
+    /// paused, the static capsule at the snapshot position.
+    @ViewBuilder private var progressBar: some View {
+        if let interval = playInterval {
+            ProgressView(timerInterval: interval, countsDown: false)
+                .progressViewStyle(.linear)
+                .tint(.white)
+                .frame(height: 3)
+        } else {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18))
+                    Capsule().fill(Color.white)
+                        .frame(width: geo.size.width * progressFraction)
+                }
             }
+            .frame(height: 3)
         }
-        .frame(height: 3)
+    }
+
+    /// Wall-clock interval the current track occupies, for the timer
+    /// progress bar / counting time label. Nil when paused or the
+    /// duration is unknown.
+    private var playInterval: DateInterval? {
+        guard let snap = entry.snapshot, snap.isPlaying, snap.duration > 5 else { return nil }
+        let start = snap.updatedAt.addingTimeInterval(-snap.position)
+        return DateInterval(start: start, duration: snap.duration)
     }
 
     private var progressFraction: CGFloat {
         guard let snap = entry.snapshot, snap.duration > 5 else { return 0 }
-        return min(1, max(0, CGFloat(snap.estimatedPosition / snap.duration)))
+        return min(1, max(0, CGFloat(snap.estimatedPosition(at: entry.date) / snap.duration)))
+    }
+
+    /// "0:42 / 3:12" -- the elapsed side counts up live while playing.
+    @ViewBuilder private var timeRow: some View {
+        if let snap = entry.snapshot, snap.duration > 5 {
+            HStack(spacing: 4) {
+                if let interval = playInterval {
+                    Text(timerInterval: interval, countsDown: false)
+                } else {
+                    Text(timeLabel(snap.estimatedPosition(at: entry.date)))
+                }
+                Text("/ \(timeLabel(snap.duration))")
+            }
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white)
+        }
     }
 
     private func timeLabel(_ sec: Double) -> String {
@@ -261,19 +328,27 @@ struct NowPlayingWidgetView: View {
         return String(format: "%d:%02d", t / 60, t % 60)
     }
 
+    // Links, not AppIntents: the intent wrote its command into the
+    // shared Keychain, which a sideload re-sign can strip (no
+    // keychain-access-groups in the free profile) -- the tap opened
+    // the app (openAppWhenRun) and the command never arrived, so
+    // nothing played and the snapshot never arrived either
+    // ("Nothing playing"). A themis:// link is delivered by iOS
+    // itself and handled in MainTabs.onOpenURL; the tap already
+    // foregrounded the app, so behaviour only gains the playback.
     private var controls: some View {
         HStack(spacing: 26) {
-            Button(intent: PreviousTrackIntent()) {
+            Link(destination: URL(string: "themis://previous")!) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            Button(intent: TogglePlayIntent()) {
+            Link(destination: URL(string: "themis://toggle-play")!) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            Button(intent: NextTrackIntent()) {
+            Link(destination: URL(string: "themis://next")!) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -299,11 +374,7 @@ struct NowPlayingWidgetView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
             progressBar.frame(width: 70)
-            if let snap = entry.snapshot, snap.duration > 5 {
-                Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
-            }
+            timeRow
             controls
         }
         .padding(.horizontal, 10)
@@ -329,11 +400,7 @@ struct NowPlayingWidgetView: View {
                     .foregroundStyle(.white)
                     .lineLimit(2)
                 progressBar
-                if let snap = entry.snapshot, snap.duration > 5 {
-                    Text("\(timeLabel(snap.estimatedPosition)) / \(timeLabel(snap.duration))")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                }
+                timeRow
                 controls.padding(.top, 2)
             }
         }
@@ -344,7 +411,7 @@ struct NowPlayingWidgetView: View {
     // MARK: - Lock screen
 
     private var circular: some View {
-        Button(intent: TogglePlayIntent()) {
+        Link(destination: URL(string: "themis://toggle-play")!) {
             ZStack {
                 filledArtwork
                 Color.black.opacity(0.28)
@@ -372,7 +439,7 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button(intent: TogglePlayIntent()) {
+            Link(destination: URL(string: "themis://toggle-play")!) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -389,12 +456,11 @@ struct NowPlayingWidgetView: View {
 
     // MARK: - Pieces
 
-    /// Play / pause, in place. An AppIntent (Button(intent:)), not a
-    /// Link: it writes a command to the shared Keychain and the app
-    /// toggles playback without opening. The rest of the widget opens
-    /// the player on tap; this button acts instead.
+    /// Play / pause via themis://toggle-play (see controls: the
+    /// AppIntent/keychain transport does not survive sideload
+    /// re-signing, the link is delivered by iOS itself).
     private var playButton: some View {
-        Button(intent: TogglePlayIntent()) {
+        Link(destination: URL(string: "themis://toggle-play")!) {
             playGlyph(size: 18, box: 44)
         }
         .buttonStyle(.plain)
@@ -474,8 +540,8 @@ struct THEMISNowPlayingWidget: Widget {
 }
 
 /// Tap-to-resume lockscreen widget: just the THEMIS logo. Tapping it
-/// plays the last track (ResumeLastIntent -> "resume-last" -> the app
-/// resumes, or restores the last played song when nothing is loaded).
+/// plays the last track (themis://resume-last -> the app resumes, or
+/// restores the last played song when nothing is loaded).
 /// Spotify's lock screen shows just the Spotify logo as its art; this
 /// is the same idea in THEMIS's own black-and-white identity -- the
 /// waveform mark, no cover, no text. The home widget is untouched;
@@ -509,7 +575,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Circular: just the logo, nothing else.
     private var circular: some View {
-        Button(intent: ResumeLastIntent()) {
+        Link(destination: URL(string: "themis://resume-last")!) {
             Image("ThemisLogo")
                 .renderingMode(.template)
                 .resizable()
@@ -522,7 +588,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Rectangular: logo + THEMIS + the last track, tap anywhere to resume.
     private var rectangular: some View {
-        Button(intent: ResumeLastIntent()) {
+        Link(destination: URL(string: "themis://resume-last")!) {
             HStack(spacing: 10) {
                 Image("ThemisLogo")
                     .renderingMode(.template)

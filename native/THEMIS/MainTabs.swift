@@ -247,6 +247,18 @@ struct MainTabs: View {
                 // when nothing is loaded) and show the player.
                 player.toggleOrResumeLast()
                 showNowPlaying = true
+            case "play", "resume-last":
+                // Widget resume (logo / lock screen): always play the
+                // last track, never toggle off. resume() restores the
+                // last-played song when nothing is loaded.
+                player.resume()
+                showNowPlaying = true
+            case "pause":
+                player.pause()
+            case "next":
+                player.widgetNext()
+            case "previous", "prev":
+                player.widgetPrevious()
             case "nowplaying":
                 showNowPlaying = true
             case "taste":

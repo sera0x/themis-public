@@ -291,9 +291,15 @@ struct NowPlayingSnapshot: Codable, Equatable {
     /// What to show on the widget's scrub line. Playback only advances between
     /// timeline reloads, so the elapsed time since the snapshot is added while
     /// the track is playing.
-    var estimatedPosition: Double {
+    var estimatedPosition: Double { estimatedPosition(at: Date()) }
+
+    /// Position projected to an arbitrary date -- the widget timeline
+    /// carries future entries, and each must render the progress for
+    /// ITS date, not for whenever the view happens to be built.
+    func estimatedPosition(at date: Date) -> Double {
         guard isPlaying else { return position }
-        return min(duration, position + max(0, Date().timeIntervalSince(updatedAt)))
+        let projected = position + max(0, date.timeIntervalSince(updatedAt))
+        return duration > 0 ? min(duration, projected) : projected
     }
 
     var fraction: Double {

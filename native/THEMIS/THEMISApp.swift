@@ -225,13 +225,16 @@ struct RootView: View {
         }
         .task {
             // CI widget proof only: THEMIS_SEED_WIDGET=1 (set by the UI
-            // test, never in normal use) publishes a fake now-playing
-            // snapshot + cover so the home-screen widget screenshot
-            // shows a real tile without sign-in or playback.
+            // test, never in normal use) seeds a now-playing snapshot
+            // for Tems - Me & U (3:12, playing from 0:42) + cover, so
+            // the gallery / home-screen widget screenshots show the
+            // real song, artist, art and live progress without sign-in
+            // or playback. Fallback art first (instant), then the real
+            // cover from the iTunes Search API replaces it.
             if ProcessInfo.processInfo.environment["THEMIS_SEED_WIDGET"] == "1" {
-                NowPlayingStore.publish(title: "Widget Proof Track", artist: "THEMIS",
+                NowPlayingStore.publish(title: "Me & U", artist: "Tems",
                                         album: nil, isPlaying: true,
-                                        position: 42, duration: 214)
+                                        position: 42, duration: 192)
                 let size = CGSize(width: 320, height: 320)
                 let art = UIGraphicsImageRenderer(size: size).image { ctx in
                     UIColor(white: 0.12, alpha: 1).setFill()
@@ -240,11 +243,51 @@ struct RootView: View {
                     ctx.cgContext.fillEllipse(in: CGRect(x: 60, y: 60, width: 200, height: 200))
                     UIColor(white: 0.12, alpha: 1).setFill()
                     ctx.cgContext.fillEllipse(in: CGRect(x: 140, y: 140, width: 40, height: 40))
+                    let label = "TEMS" as NSString
+                    label.draw(at: CGPoint(x: 108, y: 262),
+                               withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34),
+                                                .foregroundColor: UIColor.white])
                 }
                 NowPlayingStore.publishArtwork(art)
                 WidgetCenter.shared.reloadAllTimelines()
+                Task {
+                    if let cover = await Self.fetchTemsCover() {
+                        NowPlayingStore.publishArtwork(cover)
+                        // Re-publish so updatedAt/position stay fresh
+                        // for the gallery + placed-widget screenshots.
+                        NowPlayingStore.publish(title: "Me & U", artist: "Tems",
+                                                album: nil, isPlaying: true,
+                                                position: 42, duration: 192)
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
+                }
             }
             await session.restore()
         }
+    }
+
+    /// CI seed cover only: Tems - Me & U artwork via the public
+    /// iTunes Search API (no hardcoded artwork URL / id). Nil on any
+    /// failure -- the drawn fallback art stays.
+    static func fetchTemsCover() async -> UIImage? {
+        var comps = URLComponents(string: "https://itunes.apple.com/search")
+        comps?.queryItems = [URLQueryItem(name: "term", value: "Tems Me & U"),
+                             URLQueryItem(name: "entity", value: "song"),
+                             URLQueryItem(name: "limit", value: "10")]
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]] else { return nil }
+        let match = results.first {
+            ($0["artistName"] as? String) == "Tems"
+                && ($0["trackName"] as? String) == "Me & U"
+        } ?? results.first { ($0["artistName"] as? String) == "Tems" }
+        guard let artStr = match?["artworkUrl100"] as? String else { return nil }
+        let big = artStr.replacingOccurrences(of: "100x100bb", with: "600x600bb")
+        guard let artURL = URL(string: big),
+              let (imgData, _) = try? await URLSession.shared.data(from: artURL) else { return nil }
+        return UIImage(data: imgData)
     }
 }
