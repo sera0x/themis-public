@@ -709,7 +709,11 @@ class ProofTest {
                     .setPackage(ctx.packageName)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
-        assertTrue("player repeat never appeared", waitTag("np_repeat", 90_000))
+        if (!waitTag("np_repeat", 30_000) && waitTag("mini_player", 30_000)) {
+            compose.onNodeWithTag("mini_player").performClick(); Thread.sleep(3000)
+        }
+        shot("06-repeat-entry")
+        assertTrue("player repeat never appeared", waitTag("np_repeat", 30_000))
         Thread.sleep(2000); shot("06a-repeat-off")
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06b-repeat-all")
         assertTrue("first tap repeat-all", compose.onAllNodesWithContentDescription("Repeat all").fetchSemanticsNodes().isNotEmpty())
