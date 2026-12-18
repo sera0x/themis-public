@@ -164,6 +164,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -194,6 +195,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
@@ -2495,18 +2497,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         playQueueContext = { tracks, i, artist ->
             playQueue(tracks, i, contextArtist = artist)
         },
-        playDiscover = { tracks, i, resumeMs ->
-            // First visit: land on the best part (hook, ~30% in,
-            // 20-60s). Swipe back to a song already heard in this
-            // slideshow: resume where it was left, never restart
-            // the hook over the listener.
-            val durMs = tracks.getOrNull(i)?.durationMs ?: 0L
-            val hookMs = if (durMs > 90_000) (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
-            val startMs = resumeMs?.takeIf {
-                it > 3_000 && (durMs <= 0 || it < durMs - 5_000)
-            } ?: hookMs
-            playQueue(tracks, i, startPositionMs = startMs)
-        },
         openArtist = {
             pushDest(Dest.Artist(cleanArtistName(it).ifBlank { it.trim() }))
         },
@@ -2743,7 +2733,6 @@ class Actions(
     val playQueue: (List<Track>, Int) -> Unit,
     val playQueueNoFlow: (List<Track>, Int) -> Unit,
     val playQueueContext: (List<Track>, Int, String) -> Unit,
-    val playDiscover: (List<Track>, Int, Long?) -> Unit,
     val openArtist: (String) -> Unit,
     val openDest: (Dest) -> Unit,
     val toggleLike: (Track) -> Unit,
@@ -4149,39 +4138,19 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     val pages = if (friendsMode && noteTracks.isNotEmpty()) noteTracks else songs
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    // Auto-play the settled page from its best part. No label
-    // anywhere. Positions are remembered per song for this
-    // slideshow session: swiping back resumes the previous song
-    // where it stopped instead of replaying its hook from the top.
-    var lastPlayed by remember { mutableStateOf("") }
-    val resumePositions = remember { mutableMapOf<String, Long>() }
-    // Keep the settled song's position saved while it plays.
-    LaunchedEffect(player.current?.videoId, player.position, lastPlayed) {
-        val cur = player.current ?: return@LaunchedEffect
-        val key = (if (friendsMode) "f:" else "d:") + (cur.videoId ?: cur.id)
-        if (key == lastPlayed && player.position > 3_000)
-            resumePositions[key] = player.position
-    }
+    // Browse-only slideshow, iPhone contract: swiping pages
+    // never touches Now Playing. Only the Play button starts a
+    // song, from 0:00. (Android used to auto-play every settled
+    // page from its hook, hijacking whatever was playing.)
+    // Settling on a page only warms lyrics + friend bubbles.
     LaunchedEffect(pagerState.currentPage, pages, friendsMode) {
-        val t = pages.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
-        val key = (if (friendsMode) "f:" else "d:") + (t.videoId ?: t.id)
-        if (key != lastPlayed) {
-            // Save the outgoing song before switching away from it.
-            val outgoing = player.current
-            if (outgoing != null && lastPlayed.isNotBlank() &&
-                lastPlayed.endsWith(outgoing.videoId ?: outgoing.id) &&
-                player.position > 3_000)
-                resumePositions[lastPlayed] = player.position
-            lastPlayed = key
-            actions.playDiscover(pages, pagerState.currentPage,
-                resumePositions[key])
-            // Warm lyrics while the song plays in the slideshow,
-            // so opening the player never waits on the fetch.
-            scope.launch { LyricsCache.load(t) }
-        }
+        val t = pages.getOrNull(pagerState.currentPage)
+            ?: return@LaunchedEffect
+        scope.launch { LyricsCache.load(t) }
         val vid = t.videoId
         if (vid != null && vid !in likedFriends) {
-            val bubbles = runCatching { Api.songBubbles(vid) }.getOrDefault(emptyList())
+            val bubbles = runCatching { Api.songBubbles(vid) }
+                .getOrDefault(emptyList())
             likedFriends = likedFriends + (vid to bubbles
                 .filter { it.kind == "like" }.distinctBy { it.handle })
         }
@@ -4290,31 +4259,43 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val resolving = resolvingId != null &&
                             resolvingId == t.videoId
-                        SolidCircleButton(KubaiIcons.Play, "Play",
+                        val playingThis = isCurrent && player.playing
+                        SolidCircleButton(
+                            if (playingThis) KubaiIcons.Pause
+                            else KubaiIcons.Play,
+                            if (playingThis) "Pause" else "Play",
                             active = true, size = 44, iconSize = 22,
                             modifier = Modifier.testTag("discover_play")) {
-                            // Tap Play must resolve + play, visibly:
-                            // warm the stream (awaited), then play
-                            // from 0. Autoplay-on-settle may have
-                            // failed silently; this is the retry.
+                            // iPhone playFromStart: current song
+                            // toggles pause/resume; any other song
+                            // resolves visibly, then plays from
+                            // 0:00 (never the hook).
                             val vid = t.videoId
-                            if (vid.isNullOrBlank()) {
-                                actions.toast("This song cannot play yet.")
-                            } else if (!resolving) {
-                                resolvingId = vid
-                                scope.launch {
-                                    val ok = Api.prepareAwait(vid)
-                                    Api.logProof(
-                                        "discover play resolve id=$vid ok=$ok")
-                                    resolvingId = null
-                                    actions.playQueue(pages, page)
-                                    if (!ok) actions.toast(
-                                        "Still loading ${t.title}…")
+                            when {
+                                isCurrent -> actions.togglePlayer()
+                                vid.isNullOrBlank() ->
+                                    actions.toast(
+                                        "This song cannot play yet.")
+                                !resolving -> {
+                                    resolvingId = vid
+                                    scope.launch {
+                                        val ok = Api.prepareAwait(vid)
+                                        Api.logProof(
+                                            "discover play resolve id=$vid ok=$ok")
+                                        resolvingId = null
+                                        actions.playQueue(pages, page)
+                                        if (!ok) actions.toast(
+                                            "Still loading ${t.title}\u2026")
+                                    }
                                 }
                             }
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text(if (resolving) "Loading…" else "Play",
+                        Text(when {
+                            resolving -> "Loading\u2026"
+                            playingThis -> "Pause"
+                            else -> "Play"
+                        },
                             color = Color.White, fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle,
                             modifier = Modifier.testTag("discover_play_label"))
@@ -7858,6 +7839,295 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
 
 // ---------------------------------------------------------------- recap
 
+
+/** Recap slideshow, iPhone RecapStoryView contract: full-screen
+ *  status-style cards, 6 cards x 4s, progress segments fill,
+ *  tap left/right to step, hold to pause, X or stepping past
+ *  the last card closes. Audio: the top track previews from its
+ *  best part on a SEPARATE player -- the queue is never replaced
+ *  and the previous track pauses for the slideshow and resumes
+ *  where it left off on close. Hold pauses the preview too. */
+@Composable
+fun RecapStory(data: JSONObject, periodLabel: String,
+               actions: Actions, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var index by remember { mutableIntStateOf(0) }
+    var progress by remember { mutableStateOf(0f) }
+    var paused by remember { mutableStateOf(false) }
+    val cardCount = 6
+    val topTracks = remember(data) {
+        data.optJSONArray("top_tracks").tracks()
+    }
+    val topArtists = remember(data) {
+        val arr = data.optJSONArray("top_artists")
+        val out = mutableListOf<List<String>>()
+        if (arr != null) for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += listOf(
+                cleanArtistName(o.optString("name")),
+                o.optInt("plays").toString(),
+                o.optInt("minutes").toString(),
+                Api.mediaUrl(o.optString("thumbnail")
+                    .ifBlank { null }) ?: "",
+            )
+        }
+        out
+    }
+    val topGenres = remember(data) {
+        val arr = data.optJSONArray("top_genres")
+        val out = mutableListOf<Pair<String, Int>>()
+        if (arr != null) for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += o.optString("label")
+                .ifBlank { o.optString("family") } to o.optInt("plays")
+        }
+        out
+    }
+
+    // Preview player + previous-track pause/resume.
+    val wasPlaying = remember { actions.playerPlaying }
+    val preview = remember { ExoPlayer.Builder(ctx).build() }
+    DisposableEffect(Unit) {
+        if (wasPlaying) actions.togglePlayer()
+        val top = topTracks.firstOrNull()
+        if (top != null && !top.videoId.isNullOrBlank()) {
+            val uri = Downloads.localFile(top.videoId)
+                ?.let { Uri.fromFile(it) }
+                ?: Uri.parse(Api.audioUrl(top.videoId))
+            preview.setMediaItem(
+                MediaItem.Builder().setUri(uri).build())
+            preview.prepare()
+            // Best part: ~30% in, clamped 20-60s on long songs
+            // (catalogue duration only, never stream length).
+            val durMs = top.durationMs ?: 0L
+            if (durMs > 90_000) preview.seekTo(
+                (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
+            preview.play()
+        }
+        onDispose {
+            preview.stop()
+            preview.release()
+            if (wasPlaying && !actions.playerPlaying)
+                actions.togglePlayer()
+        }
+    }
+    LaunchedEffect(paused) {
+        if (paused) preview.pause() else preview.play()
+    }
+
+    fun step(d: Int) {
+        val next = index + d
+        when {
+            next < 0 -> index = 0
+            next >= cardCount -> onClose()
+            else -> index = next
+        }
+    }
+    LaunchedEffect(index) {
+        progress = 0f
+        val steps = 80
+        for (stepI in 1..steps) {
+            delay(4_000L / steps)
+            while (paused) delay(100)
+            progress = stepI.toFloat() / steps
+        }
+        step(1)
+    }
+
+    Dialog(onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)
+            .testTag("recap_story")) {
+            Column(Modifier.fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 48.dp),
+                verticalArrangement = Arrangement.Center) {
+                when (index) {
+                    0 -> {
+                        Text(periodLabel.uppercase(), color = Dim,
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace)
+                        Spacer(Modifier.height(12.dp))
+                        Text("Your\nRecap", color = Color.White,
+                            fontSize = 64.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 66.sp)
+                        topGenres.firstOrNull()?.let { (label, _) ->
+                            Spacer(Modifier.height(12.dp))
+                            Text("It sounded like " +
+                                "${label.lowercase()}.",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    1 -> {
+                        Text("${(data.optInt("minutes") * progress).toInt()}",
+                            color = Color.White, fontSize = 96.sp,
+                            fontWeight = FontWeight.ExtraBold)
+                        Text("minutes \u00b7 ${data.optInt("plays")} plays",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        Text("${data.optInt("unique_artists")} artists, " +
+                            "${data.optInt("unique_tracks")} tracks",
+                            color = Dim, fontSize = 16.sp)
+                    }
+                    2 -> {
+                        Text("TOP ARTIST", color = Dim, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace)
+                        topArtists.firstOrNull()?.let { a ->
+                            Spacer(Modifier.height(16.dp))
+                            Cover(a[3].ifBlank { null },
+                                Modifier.size(220.dp), radius = 99,
+                                desc = a[0])
+                            Spacer(Modifier.height(16.dp))
+                            Text(a[0], color = Color.White,
+                                fontSize = 44.sp,
+                                fontWeight = FontWeight.ExtraBold)
+                            Text("${a[1]} plays \u00b7 ${a[2]} min",
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 16.sp)
+                        }
+                    }
+                    3 -> {
+                        Text("TOP 5", color = Dim, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace)
+                        Spacer(Modifier.height(16.dp))
+                        topArtists.take(5).forEachIndexed { i, a ->
+                            Row(Modifier.fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                                verticalAlignment =
+                                    Alignment.CenterVertically) {
+                                Text("${i + 1}",
+                                    color = Color.White
+                                        .copy(alpha = 0.5f),
+                                    fontSize = 20.sp)
+                                Spacer(Modifier.width(14.dp))
+                                Text(a[0], color = Color.White,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(a[1],
+                                    color = Color.White
+                                        .copy(alpha = 0.6f),
+                                    fontSize = 18.sp)
+                            }
+                        }
+                    }
+                    4 -> {
+                        Text("ON REPEAT", color = Dim, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace)
+                        topTracks.firstOrNull()?.let { t ->
+                            Spacer(Modifier.height(14.dp))
+                            Text(t.title, color = Color.White,
+                                fontSize = 40.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2)
+                            Text(t.displayArtist,
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 20.sp)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        topGenres.take(3).forEach { (label, plays) ->
+                            Row(Modifier.fillMaxWidth()
+                                .padding(vertical = 4.dp)) {
+                                Text(label, color = Color.White,
+                                    fontSize = 18.sp,
+                                    modifier = Modifier.weight(1f))
+                                Text("$plays",
+                                    color = Color.White
+                                        .copy(alpha = 0.6f),
+                                    fontSize = 18.sp)
+                            }
+                        }
+                    }
+                    else -> {
+                        Text("That's\nyour sound.",
+                            color = Color.White, fontSize = 52.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 56.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Text("Your chief music officer.",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 18.sp)
+                    }
+                }
+            }
+            // Tap halves + hold-to-pause overlay.
+            Box(Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            step(if (offset.x < size.width / 2) -1
+                                 else 1)
+                        },
+                        onPress = {
+                            val released =
+                                withTimeoutOrNull(250) {
+                                    waitForUpOrCancellation()
+                                }
+                            if (released == null) {
+                                paused = true
+                                waitForUpOrCancellation()
+                                paused = false
+                            }
+                        },
+                    )
+                }
+                .testTag("recap_story_tap"))
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement =
+                        Arrangement.spacedBy(6.dp)) {
+                    for (i in 0 until cardCount) {
+                        Box(Modifier.weight(1f).height(3.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White
+                                .copy(alpha = 0.25f))) {
+                            val fill = when {
+                                i < index -> 1f
+                                i == index -> progress
+                                else -> 0f
+                            }
+                            Box(Modifier.fillMaxWidth(fill)
+                                .fillMaxHeight()
+                                .background(Color.White))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.size(44.dp).clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.15f))
+                        .clickable { onClose() }
+                        .testTag("recap_story_close"),
+                        Alignment.Center) {
+                        Icon(KubaiIcons.X, "Close",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("THEMIS", color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.align(
+                        Alignment.CenterHorizontally)
+                        .padding(bottom = 20.dp))
+            }
+        }
+    }
+}
+
 @Composable
 fun RecapScreen(actions: Actions, onBack: () -> Unit) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
@@ -7904,8 +8174,14 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         out
     }
     val pages = 4
+    var showStory by remember { mutableStateOf(false) }
     LaunchedEffect(page, data) {
         if (data != null) { delay(4500); if (page < pages - 1) page++ }
+    }
+    if (showStory && data != null) {
+        RecapStory(data!!, "Last $days days", actions) {
+            showStory = false
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -7927,11 +8203,13 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         item { LoadingOrError(loading, error) { load(days) } }
         data?.let { o ->
             item {
-                // Slideshow card: auto-advances, tap to move on.
+                // Recap card: tap opens the full-screen story
+                // slideshow, same as iPhone.
                 Box(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp).aspectRatio(0.85f)
                         .clip(RoundedCornerShape(8.dp)).background(Card)
-                        .clickable { page = (page + 1) % pages }
+                        .clickable { showStory = true }
+                        .testTag("recap_card")
                         .padding(24.dp),
                 ) {
                     Column(Modifier.fillMaxSize()) {
