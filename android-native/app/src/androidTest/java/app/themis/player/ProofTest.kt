@@ -585,6 +585,11 @@ class ProofTest {
         assertTrue("now playing never appeared", waitTag("now_playing", 60_000))
         Thread.sleep(3000)
         shot("06-now-playing")
+        // Repeat cycle: off -> all(dot) -> one(1) -> off
+        shot("06a-repeat-off")
+        compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06b-repeat-all")
+        compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06c-repeat-one")
+        compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06d-repeat-off-again")
 
         // Position must move.
         val p1 = toSeconds(positionText())

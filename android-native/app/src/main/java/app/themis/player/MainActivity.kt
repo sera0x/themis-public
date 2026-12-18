@@ -5910,14 +5910,18 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                             else -> Player.REPEAT_MODE_OFF
                         }
-                    }, Alignment.Center) {
+                    }.testTag("np_repeat"), Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(if (player.repeat == Player.REPEAT_MODE_ONE)
                                 KubaiIcons.RepeatOne else KubaiIcons.Repeat,
-                                "Repeat", tint = Color.White,
+                                when (player.repeat) {
+                                    Player.REPEAT_MODE_ONE -> "Repeat one"
+                                    Player.REPEAT_MODE_ALL -> "Repeat all"
+                                    else -> "Repeat off"
+                                }, tint = Color.White,
                                 modifier = Modifier.size(26.dp))
-                            if (player.repeat != Player.REPEAT_MODE_OFF)
-                                Box(Modifier.size(4.dp)
+                            if (player.repeat == Player.REPEAT_MODE_ALL)
+                                Box(Modifier.size(5.dp)
                                     .clip(CircleShape).background(Color.White))
                         }
                     }
