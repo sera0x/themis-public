@@ -5830,12 +5830,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Spacer(Modifier.height(16.dp))
                 Text("Playback diagnostics", color = Color.White,
                     fontWeight = FontWeight.SemiBold)
-                Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
-                    modifier = Modifier.testTag("settings_diag"))
                 Text("This device: ${themisDeviceLabel()} \u00b7 Android " +
                     Build.VERSION.RELEASE.orEmpty(),
                     color = Dim, fontSize = 12.sp,
                     modifier = Modifier.testTag("settings_device"))
+                Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
+                    modifier = Modifier.testTag("settings_diag"))
                 Spacer(Modifier.height(20.dp))
                 PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth().testTag("connect_youtube")) {
                     actions.connectYouTube()
