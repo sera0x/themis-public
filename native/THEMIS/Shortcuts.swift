@@ -1,3 +1,4 @@
+import BackgroundTasks
 import UIKit
 
 /// Home Screen quick actions (long-press the THEMIS icon), Apple Music
@@ -76,8 +77,54 @@ enum ShortcutCenter {
 /// Receives the Home Screen quick action, whether the app was already
 /// running or the tap cold-launched it.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// BGAppRefreshTask id; must match Info.plist
+    /// BGTaskSchedulerPermittedIdentifiers.
+    static let refreshTaskId = "app.themis.player.refresh"
+
+    /// Background refresh is the closest thing to push a free-team
+    /// sideload can get (APNs needs the paid Push capability):
+    /// iOS wakes the app opportunistically, we poll unread/shares/
+    /// followers and post local banners for anything new. Timing is
+    /// iOS's choice -- minutes to hours -- never instant.
+    private func registerBackgroundRefresh() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.refreshTaskId, using: nil) { task in
+            guard let task = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false); return
+            }
+            Self.scheduleBackgroundRefresh()
+            let work = Task { @MainActor in
+                await MessageBadges.shared.refresh()
+                await NotificationCentre.shared.refresh()
+                task.setTaskCompleted(success: true)
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+        Self.scheduleBackgroundRefresh()
+    }
+
+    static func scheduleBackgroundRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: refreshTaskId)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    // APNs callbacks: live code path for a paid team. On free
+    // signing registration fails and we just log it.
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushRegistrar.didRegister(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NSLog("THEMIS push registration unavailable (free team?): %@", "\(error)")
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        registerBackgroundRefresh()
+        PushRegistrar.registerIfAuthorized()
         if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
             Task { @MainActor in ShortcutCenter.handle(item) }
             return false

@@ -564,6 +564,13 @@ final class API: @unchecked Sendable {
     func markRead() async throws {
         let _: EmptyReply = try await post("social/read", body: [:])
     }
+    /// POST /social/push-token: APNs/FCM device token for the day a
+    /// paid team / Firebase project exists. Server has no such route
+    /// yet -- failure is swallowed by design, never user-visible.
+    func registerPushToken(_ token: String, platform: String) async {
+        let _: EmptyReply? = try? await post("social/push-token",
+            body: ["token": token, "platform": platform])
+    }
     func privacy() async throws -> PrivacyState { try await get("social/privacy") }
     func setPrivacy(_ body: [String: Any]) async throws {
         let _: PrivacyState = try await post("social/privacy", body: body)

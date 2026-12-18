@@ -101,8 +101,20 @@ final class MessageBadges {
     func clearCapturedBySender() { capturedBySender = [:] }
     private(set) var latest: UnreadState.Latest?
 
+    /// New shares + new followers, owned by NotificationCentre.
+    /// The pill and app-icon badges count messages + extras: a
+    /// shared song or a new follower must badge exactly like a
+    /// message (build 113; before, only messages ever badged).
+    private(set) var extraBadge = 0
+    var totalBadge: Int { unread + extraBadge }
+    func setExtraBadge(_ n: Int) {
+        guard extraBadge != max(0, n) else { return }
+        extraBadge = max(0, n)
+        syncAppIconBadge()
+    }
+
     /// Bubble text: the count, capped at 99+.
-    var badgeText: String { unread > 99 ? "99+" : "\(unread)" }
+    var badgeText: String { totalBadge > 99 ? "99+" : "\(totalBadge)" }
 
     private let forcedUnread: Int?
     private var forcedCleared = false
@@ -217,14 +229,19 @@ final class MessageBadges {
             permissionAsked = true
             let granted = (try? await center.requestAuthorization(
                 options: [.alert, .sound, .badge])) ?? false
-            if granted { syncAppIconBadge() }
+            if granted {
+                syncAppIconBadge()
+                // APNs path, ready for a paid team; fails silently
+                // on free signing (see Notifications.swift header).
+                PushRegistrar.registerIfAuthorized()
+            }
         }
     }
 
     /// App-icon badge. Silently no-ops until badge permission is
     /// granted; re-synced after the grant and on every count change.
     private func syncAppIconBadge() {
-        UNUserNotificationCenter.current().setBadgeCount(unread) { _ in }
+        UNUserNotificationCenter.current().setBadgeCount(totalBadge) { _ in }
     }
 
     /// Unread rose while backgrounded/inactive: banner with the
@@ -241,7 +258,7 @@ final class MessageBadges {
             ?? (unread == 1 ? "You have 1 unread message"
                             : "You have \(unread) unread messages")
         content.sound = .default
-        content.badge = NSNumber(value: unread)
+        content.badge = NSNumber(value: totalBadge)
         if let from = Self.nonEmpty(latest?.from) {
             content.threadIdentifier = from
         }

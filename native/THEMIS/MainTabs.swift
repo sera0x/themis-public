@@ -310,6 +310,7 @@ struct MainTabs: View {
         }
         .task {
             await library.refresh(); await gate.refresh(); await badges.refresh()
+            await NotificationCentre.shared.refresh()
             gateSettled = true
             // Inbox already revealed from a previous session: this is
             // the permission moment. onChange(of: gate.revealed) never
@@ -326,6 +327,9 @@ struct MainTabs: View {
                 if Task.isCancelled { break }
                 await gate.refresh()  // both ways: reveal on first message, hide if server says false
                 await badges.refresh()
+                // Shares/followers ride the same 15s poll so their
+                // badge + local banner are as live as messages.
+                await NotificationCentre.shared.refresh()
                 // Reading the inbox right now: anything that just
                 // landed counts as read, badge stays cleared.
                 if nav.tab == .inbox, badges.unread > 0 { await badges.markRead() }
@@ -358,7 +362,7 @@ struct MainTabs: View {
             // Back from Instagram, a call or the lock screen: if the session
             // was taken away, this is the moment it is free again.
             if phase == .active {
-                Task { await gate.refresh(); await badges.refresh() }
+                Task { await gate.refresh(); await badges.refresh(); await NotificationCentre.shared.refresh() }
                 player.resumeIfInterrupted()
                 // Widget tap woke the app: act on its command at once
                 // instead of waiting up to 0.5s for the poll timer.
@@ -480,7 +484,7 @@ struct MiniPlayer: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                Artwork(url: player.current?.artURL(size: 240))
+                Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [])
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .matchedGeometryEffect(id: "playerArt", in: namespace)
@@ -714,7 +718,7 @@ struct CustomTabBar: View {
                     .overlay(alignment: .topTrailing) {
                         // Unread bubble on Inbox only: white bubble, black number (B/W accent),
                         // 99+ cap, hidden at zero.
-                        if tab == .inbox, badges.unread > 0 {
+                        if tab == .inbox, badges.totalBadge > 0 {
                             Text(badges.badgeText)
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.black)
@@ -739,7 +743,7 @@ struct CustomTabBar: View {
         }
         .buttonStyle(PlainHit())
         .accessibilityIdentifier("tab-\(label.lowercased())")
-        .accessibilityValue(tab == .inbox && badges.unread > 0
-                            ? "\(badges.unread) unread messages" : "")
+        .accessibilityValue(tab == .inbox && badges.totalBadge > 0
+                            ? "\(badges.totalBadge) notifications" : "")
     }
 }

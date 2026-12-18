@@ -102,6 +102,18 @@ struct ProfileView: View {
                                        identifier: "profile-following")
                     }.padding(.horizontal,16)
                     HStack(spacing: 10) {
+                        NavigationLink { NotificationsView() } label: {
+                            HStack(spacing: 6) {
+                                Text("Notifications").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                                if MessageBadges.shared.totalBadge > 0 {
+                                    Text(MessageBadges.shared.badgeText)
+                                        .font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+                                        .padding(.horizontal, 6).frame(height: 18)
+                                        .background(Color.white, in: Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 16).frame(height: 38).background(Theme.surface, in: Capsule())
+                        }
                         NavigationLink { RecsView() } label: {
                             Text("Recs").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                                 .padding(.horizontal, 16).frame(height: 38).background(Theme.surface, in: Capsule())
