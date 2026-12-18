@@ -1808,7 +1808,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     var showYouTube by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val prefs = ctx.getSharedPreferences("themis", android.content.Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("yt_prompted", false)) {
+        if (!prefs.getBoolean("yt_prompted", false) &&
+            !OnDeviceResolver.hasAuthCookies()) {
             showYtPrompt = true
             prefs.edit().putBoolean("yt_prompted", true).apply()
         }
@@ -2746,7 +2747,7 @@ private fun youTubeSignInUserAgent(): String {
 fun YouTubeConnectScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
     var blocked by remember { mutableStateOf(false) }
-    var signedIn by remember { mutableStateOf(false) }
+    var signedIn by remember { mutableStateOf(OnDeviceResolver.hasAuthCookies()) }
     var loading by remember { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().background(Color.Black)
         .testTag("youtube_connect")) {
@@ -7313,9 +7314,19 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
                     modifier = Modifier.testTag("settings_diag"))
                 Spacer(Modifier.height(20.dp))
-                PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth().testTag("connect_youtube")) {
+                // Label is cookie truth, recomputed every
+                // recomposition: it was hardcoded "Connect YouTube"
+                // so Settings said Connect while signed in.
+                val ytConnected = OnDeviceResolver.hasAuthCookies()
+                PillBtn(if (ytConnected) "YouTube connected" else "Connect YouTube",
+                    modifier = Modifier.fillMaxWidth().testTag("connect_youtube")) {
                     actions.connectYouTube()
                 }
+                Text(if (ytConnected)
+                        "Signed in — playback uses your account"
+                    else "Sign in so playback works smoothly",
+                    color = Dim, fontSize = 12.sp,
+                    modifier = Modifier.testTag("youtube_connect_label"))
                 Spacer(Modifier.height(10.dp))
                 PillBtn("Check for update", modifier = Modifier.fillMaxWidth()) {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$BASE/static/themis.apk")))

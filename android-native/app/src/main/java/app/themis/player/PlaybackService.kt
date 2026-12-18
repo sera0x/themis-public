@@ -67,8 +67,20 @@ class PlaybackService : MediaSessionService() {
         // server /audio proxy unchanged.
         val upstream = OkHttpDataSource.Factory(Api.client)
             .setUserAgent("THEMIS-Android/0.2")
+        // SimpMusic pattern: googlevideo is fetched through a
+        // dedicated clean OkHttp (no app session cookie jar, 30s
+        // timeouts), never the API client. The server-proxy
+        // fallback keeps Api.client so its session cookie reaches
+        // /audio.
+        val streamClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val streamUpstream = OkHttpDataSource.Factory(streamClient)
         val resolvingFactory = DataSource.Factory {
-            ResolvingDataSource(this@PlaybackService, upstream.createDataSource())
+            ResolvingDataSource(this@PlaybackService,
+                upstream.createDataSource(),
+                streamUpstream.createDataSource())
         }
         val dataSourceFactory = DefaultDataSource.Factory(
             this, resolvingFactory)
@@ -256,7 +268,9 @@ class PlaybackService : MediaSessionService() {
 private class ResolvingDataSource(
     private val ctx: android.content.Context,
     private val upstream: DataSource,
+    private val streamUpstream: DataSource,
 ) : DataSource {
+    private var active: DataSource = upstream
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
     }
@@ -271,24 +285,35 @@ private class ResolvingDataSource(
                 OnDeviceResolver.resolveBlocking(ctx, videoId, Api.quality)
             }.getOrNull()
             if (resolved != null) {
+                // SimpMusic chunking: cap each open at 5 MiB so
+                // ExoPlayer re-opens (and re-resolves from cache)
+                // per chunk instead of one unbounded googlevideo
+                // GET, which the CDN refuses/throttles mid-stream
+                // (ExoPlayer 2004 after a passing probe).
+                val chunk = 5L * 1024 * 1024
+                val length = if (dataSpec.length == C.LENGTH_UNSET.toLong())
+                    chunk else minOf(dataSpec.length, chunk)
                 val rewritten = dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.url))
                     .setHttpRequestHeaders(resolved.headers)
+                    .setLength(length)
                     .build()
-                return upstream.open(rewritten)
+                active = streamUpstream
+                return streamUpstream.open(rewritten)
             }
             Api.logProof("resolve fallback to server proxy id=$videoId")
         }
+        active = upstream
         return upstream.open(dataSpec)
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        upstream.read(buffer, offset, length)
+        active.read(buffer, offset, length)
 
-    override fun getUri(): Uri? = upstream.uri
+    override fun getUri(): Uri? = active.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> =
-        upstream.responseHeaders
+        active.responseHeaders
 
-    override fun close() = upstream.close()
+    override fun close() = active.close()
 }

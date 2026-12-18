@@ -9,7 +9,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -72,20 +71,25 @@ object PlaybackDiag {
  * VISIONOS 1.02 race, first plain googlevideo URL that passes the
  * ShadeTube middle-probe wins (iPhone build 64). Neither
  * client needs a PO token. playbackContext html5Preference=
- * HTML5_PREF_WANTS is required (else SABR-only). Signed-in cookies
- * from the connect WebView + SAPISIDHASH (SHA1 of
- * "<ts> <SAPISID> <origin>" — the origin is part of the hash;
- * omitting it made YouTube reject the auth and answer
- * LOGIN_REQUIRED "confirm you're not a bot" while Settings still
- * showed signed-in) go on the player request first; if every
- * signed attempt fails, the same clients retry anonymous so
- * connecting an account can never make playback worse than not
- * connecting. TVHTML5_SIMPLY_EMBEDDED_PLAYER is the third plain-URL
- * client (SimpMusic forks fall back VISIONOS/TVHTML5 after their
- * WEB_REMIX+PoToken+cipher path, which needs BotGuard/QuickJS and
- * is not ported here). The stream request carries the winning
- * client's UA + Origin + Referer. Server /audio proxy stays the
- * last fallback.
+ * HTML5_PREF_WANTS is required (else SABR-only).
+ * SimpMusic-Android comparison (2026-12-18, patterns reimplemented,
+ * no GPL code copied): its Android resolve is WEB_REMIX metadata +
+ * PipePipe/NewPipe decipher tiers, and web cookies/SAPISIDHASH go
+ * ONLY to web clients (music.youtube.com origin) and the extractor
+ * token store — native/plain clients (VISIONOS on iOS, ANDROID for
+ * live) are sent NO cookie, NO Origin/Referer, and an anonymous
+ * visitorData; SimpMusic notes ANDROID_VR is refused
+ * LOGIN_REQUIRED with the signed-in session's visitor id and
+ * ANDROID_MUSIC refuses the web cookie outright. THEMIS did the
+ * opposite: signed race first (web cookie + SAPISIDHASH on
+ * VR/VISIONOS/TV-embed, Origin youtube.com), visitorData harvested
+ * from signed responses and reused anonymous, Origin/Referer on
+ * the googlevideo fetch. That is the signed-in-only failure class:
+ * connecting made resolve worse, urls/probes refused, ExoPlayer
+ * 2004. Fix: plain clients always anonymous, anonymous-only
+ * visitorData, UA-only stream headers. TVHTML5_SIMPLY_EMBEDDED_
+ * PLAYER is the third plain-URL client. Server /audio proxy stays
+ * the last fallback.
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -149,14 +153,14 @@ object OnDeviceResolver {
     fun init(ctx: Context) {
         PlaybackDiag.init(ctx)
         visitorData = ctx.getSharedPreferences("themis_diag",
-            Context.MODE_PRIVATE).getString("visitorData", null)
+            Context.MODE_PRIVATE).getString("anonVisitorData", null)
     }
 
     private fun rememberVisitor(ctx: Context, vd: String) {
         if (vd.isBlank() || vd == visitorData) return
         visitorData = vd
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
-            .edit().putString("visitorData", vd).apply()
+            .edit().putString("anonVisitorData", vd).apply()
     }
 
     /** Signed-in cookies harvested from the connect WebView store.
@@ -194,34 +198,6 @@ object OnDeviceResolver {
             c.containsKey("__Secure-3PAPISID")
     }
 
-    private fun sapisidHash(sapisid: String, origin: String): String {
-        // SAPISIDHASH = SHA1("<ts> <SAPISID> <origin>"). The origin
-        // is part of the signed string (ytmusicapi / SimpMusic);
-        // hashing "<ts> <SAPISID>" alone is rejected as bad auth.
-        val ts = System.currentTimeMillis() / 1000
-        val digest = MessageDigest.getInstance("SHA-1")
-            .digest("$ts $sapisid $origin".toByteArray(Charsets.UTF_8))
-        val hex = digest.joinToString("") { "%02x".format(it) }
-        return "${ts}_$hex"
-    }
-
-    /** Authorization header value with every hash variant the
-     *  cookie set supports (SAPISID / 1P / 3P). */
-    private fun authorization(cookies: Map<String, String>,
-                              origin: String): String? {
-        val parts = mutableListOf<String>()
-        cookies["SAPISID"]?.let {
-            parts += "SAPISIDHASH ${sapisidHash(it, origin)}"
-        }
-        cookies["__Secure-1PAPISID"]?.let {
-            parts += "SAPISID1PHASH ${sapisidHash(it, origin)}"
-        }
-        cookies["__Secure-3PAPISID"]?.let {
-            parts += "SAPISID3PHASH ${sapisidHash(it, origin)}"
-        }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
-    }
-
     /** Blocking resolve (called from ExoPlayer's loader thread). */
     fun resolveBlocking(ctx: Context, videoId: String,
                         quality: String): Resolved? {
@@ -237,26 +213,16 @@ object OnDeviceResolver {
         val wantItag = if (quality == "low") 139 else 140
         val exclude = synchronized(cache) { bannedClient.remove(key) }
         val errors = mutableListOf<String>()
-        val signed = hasAuthCookies()
-        PlaybackDiag.signedIn = signed
-        // Signed first (account clears bot checks), then anonymous:
-        // a rejected/expired auth must never make resolve worse
-        // than never connecting. Each race probes before winning.
+        // Signed-in state is diagnostics/label truth only: plain
+        // clients never carry the web session (see class doc).
+        PlaybackDiag.signedIn = hasAuthCookies()
         var result = race(ctx, videoId, wantItag, exclude,
-            useAuth = signed, errors = errors)
-        if (result == null && signed) {
-            result = race(ctx, videoId, wantItag, exclude,
-                useAuth = false, errors = errors)
-        }
+            errors = errors)
         if (result == null && visitorData == null) {
             fetchVisitorData(ctx)
             if (visitorData != null) {
                 result = race(ctx, videoId, wantItag, exclude,
-                    useAuth = signed, errors = errors)
-                if (result == null && signed) {
-                    result = race(ctx, videoId, wantItag, exclude,
-                        useAuth = false, errors = errors)
-                }
+                    errors = errors)
             }
         }
         PlaybackDiag.lastAttempts = errors.distinct()
@@ -304,13 +270,12 @@ object OnDeviceResolver {
     private fun race(ctx: Context, videoId: String,
                      wantItag: Int,
                      excludeClient: String? = null,
-                     useAuth: Boolean = false,
                      errors: MutableList<String> = mutableListOf(),
                      ): Resolved? {
         val clients = Client.values().filter { it.tag != excludeClient }
         val futures = clients.map { client ->
             pool.submit(Callable {
-                attempt(ctx, videoId, wantItag, client, useAuth, errors)
+                attempt(ctx, videoId, wantItag, client, errors)
             })
         }
         // iPhone races both; first answer that passes the probe wins.
@@ -406,9 +371,9 @@ object OnDeviceResolver {
     }
 
     private fun attempt(ctx: Context, videoId: String, wantItag: Int,
-                        which: Client, useAuth: Boolean,
+                        which: Client,
                         errors: MutableList<String>): Resolved? {
-        val tag = which.tag + if (useAuth) "+auth" else ""
+        val tag = which.tag
         fun fail(msg: String): Resolved? {
             synchronized(errors) { errors += "$tag $msg" }
             PlaybackDiag.lastError = "$tag $msg"
@@ -456,8 +421,13 @@ object OnDeviceResolver {
             context.put("thirdParty", JSONObject()
                 .put("embedUrl", "https://www.youtube.com/"))
         }
+        val cpn = (1..16).map {
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
+                kotlin.random.Random.nextInt(64)]
+        }.joinToString("")
         val body = JSONObject()
             .put("videoId", videoId)
+            .put("cpn", cpn)
             .put("context", context)
             .put("playbackContext", JSONObject().put(
                 "contentPlaybackContext", JSONObject()
@@ -465,10 +435,10 @@ object OnDeviceResolver {
             .put("racyCheckOk", true)
             .put("contentCheckOk", true)
 
-        val origin = "https://www.youtube.com"
-        val cookies = if (useAuth) authCookies() else emptyMap()
-        val auth = if (useAuth) authorization(cookies, origin)
-                   else null
+        // Anonymous plain-client request, SimpMusic nativePlayer
+        // shape: UA + client name/version (+ anonymous visitor id).
+        // No Cookie, no Authorization, no Origin/Referer — those
+        // belong to web clients only.
         val builder = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(body.toString()
@@ -476,22 +446,8 @@ object OnDeviceResolver {
             .header("Content-Type", "application/json")
             .header("X-Youtube-Client-Name", clientName)
             .header("X-Youtube-Client-Version", clientVersion)
-            .header("Origin", origin)
-            .header("X-Origin", origin)
-            .header("Referer", "$origin/")
             .header("User-Agent", userAgent)
         visitorData?.let { builder.header("X-Goog-Visitor-Id", it) }
-        if (useAuth && auth != null) {
-            val cookieHeader = cookies.entries
-                .joinToString("; ") { "${it.key}=${it.value}" }
-            builder.header("Cookie",
-                if (cookieHeader.contains("PREF=")) cookieHeader
-                else "$cookieHeader; PREF=hl=en&tz=UTC; SOCS=CAI")
-            builder.header("Authorization", auth)
-            builder.header("X-Goog-AuthUser", "0")
-        } else {
-            builder.header("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
-        }
 
         val payload: String
         try {
@@ -506,9 +462,6 @@ object OnDeviceResolver {
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
             ?: return fail("unreadable answer")
-        json.optJSONObject("responseContext")
-            ?.optString("visitorData")?.takeIf { it.isNotBlank() }
-            ?.let { rememberVisitor(ctx, it) }
         val playability = json.optJSONObject("playabilityStatus")
         val status = playability?.optString("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
@@ -532,11 +485,10 @@ object OnDeviceResolver {
         if (link.isBlank()) return fail("ciphered (no plain url)")
         return Resolved(
             url = link,
-            headers = mapOf(
-                "User-Agent" to userAgent,
-                "Origin" to "https://www.youtube.com",
-                "Referer" to "https://www.youtube.com/",
-            ),
+            // UA only: SimpMusic fetches googlevideo with no
+            // Origin/Referer; adding web headers to a native-client
+            // URL is a refusal trigger.
+            headers = mapOf("User-Agent" to userAgent),
             client = which.tag,
             itag = pick.optInt("itag"),
         )
