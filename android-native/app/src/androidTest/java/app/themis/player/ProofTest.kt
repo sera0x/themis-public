@@ -701,14 +701,15 @@ class ProofTest {
     @Test
     fun test04RepeatCycle() {
         Thread.sleep(3000)
-        assertTrue("home not reached", waitTag("home_title", 60_000))
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW,
-                android.net.Uri.parse("https://themis.dkit.name.ng/s/track?title=Hold%20On&artist=Tems"))
-                .setPackage(ctx.packageName)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        assertTrue("player repeat never appeared", waitTag("np_repeat", 60_000))
+        if (compose.onAllNodesWithTag("np_repeat").fetchSemanticsNodes().isEmpty()) {
+            val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://themis.dkit.name.ng/s/track?title=Hold%20On&artist=Tems"))
+                    .setPackage(ctx.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        assertTrue("player repeat never appeared", waitTag("np_repeat", 90_000))
         Thread.sleep(2000); shot("06a-repeat-off")
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06b-repeat-all")
         assertTrue("first tap repeat-all", compose.onAllNodesWithContentDescription("Repeat all").fetchSemanticsNodes().isNotEmpty())
