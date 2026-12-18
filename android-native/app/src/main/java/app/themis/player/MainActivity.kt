@@ -2585,10 +2585,22 @@ fun TrackRow(
                     menu = false
                     shareText(ctx, "${t.title} \u2014 ${t.displayArtist}\n${ShareLinks.track(t)}")
                 })
+                DropdownMenuItem(text = { Text("Copy link", color = Color.White) }, onClick = {
+                    menu = false
+                    copyLink(ctx, ShareLinks.track(t))
+                    actions.toast("Link copied.")
+                })
             }
         }
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
+}
+
+/** Copy a THEMIS share link (never the YouTube source). */
+fun copyLink(ctx: android.content.Context, link: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+        as android.content.ClipboardManager
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("THEMIS link", link))
 }
 
 fun shareText(ctx: android.content.Context, text: String) {
@@ -3442,6 +3454,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 onClick = { menu = false; addToPlaylist = true })
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                                 onClick = { menu = false; actions.openArtist(t.displayArtist) })
+                            DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    copyLink(ctx, ShareLinks.track(t))
+                                    actions.toast("Link copied.")
+                                })
                             DropdownMenuItem(text = { Text("Don't recommend", color = Color.White) },
                                 onClick = {
                                     menu = false
@@ -6440,6 +6458,12 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 onClick = {
                                     menu = false
                                     shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
+                                })
+                            DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    copyLink(ctx, ShareLinks.track(track))
+                                    actions.toast("Link copied.")
                                 })
                         }
                     }

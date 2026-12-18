@@ -42,14 +42,22 @@ object ShareLinks {
         val id: String = "",
     )
 
-    /** Parse themis://<kind>?… or https://themis.dkit.name.ng/s/<kind>?… */
+    /** Parse themis://<kind>?… or https://themis.dkit.name.ng/s/<kind>?…
+     *  Path form carries the id: /s/track/<videoId>, themis://track/<videoId>. */
     fun parse(uri: Uri?): DeepLink? {
         uri ?: return null
+        var pathId = ""
         val kind = when {
-            uri.scheme == "themis" -> uri.host
+            uri.scheme == "themis" -> {
+                pathId = uri.path?.removePrefix("/") ?: ""
+                uri.host
+            }
             uri.scheme == "https" && uri.host == "themis.dkit.name.ng" &&
-                uri.path?.startsWith("/s/") == true ->
-                uri.path!!.removePrefix("/s/")
+                uri.path?.startsWith("/s/") == true -> {
+                val rest = uri.path!!.removePrefix("/s/")
+                pathId = rest.substringAfter("/", "")
+                rest.substringBefore("/")
+            }
             else -> null
         } ?: return null
         if (kind !in setOf("track", "artist", "playlist", "album")) return null
@@ -58,7 +66,8 @@ object ShareLinks {
             kind = kind,
             title = q("title"),
             artist = q("artist"),
-            videoId = q("v").filter { it.isLetterOrDigit() || it == '-' || it == '_' },
+            videoId = q("v").ifBlank { pathId }
+                .filter { it.isLetterOrDigit() || it == '-' || it == '_' },
             name = q("name"),
             id = q("id"),
         )
