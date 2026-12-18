@@ -333,6 +333,15 @@ enum NowPlayingStore {
         let snapshot = NowPlayingSnapshot(title: title, artist: artist, album: album,
                                           isPlaying: isPlaying, position: position,
                                           duration: duration, updatedAt: Date(), videoId: videoId)
+        // Artwork cache is not keyed by track: a new track must not
+        // inherit the previous cover in the keychain fallback.
+        if let prev = NowPlayingSnapshot.load(),
+           prev.title != title || prev.videoId != videoId {
+            ThemisKeychain.clearArtwork()
+            if let art = ThemisGroup.artworkURL {
+                try? FileManager.default.removeItem(at: art)
+            }
+        }
         NowPlayingSnapshot.save(snapshot)
     }
 

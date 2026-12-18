@@ -45,9 +45,12 @@ struct NowPlayingProvider: TimelineProvider {
             let current = await liveEntry(deadline: 5)
             let refresh: Date
             if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
-                refresh = Date().addingTimeInterval(max(30, snap.duration - snap.estimatedPosition))
+                // Cap at 3 min: a fetch that raced the app's report
+                // (previous track) must self-heal fast, not freeze
+                // until that track would have ended.
+                refresh = Date().addingTimeInterval(min(180, max(30, snap.duration - snap.estimatedPosition)))
             } else {
-                refresh = Date().addingTimeInterval(900)
+                refresh = Date().addingTimeInterval(300)
             }
             completion(Timeline(entries: [current], policy: .after(refresh)))
         }
@@ -56,8 +59,25 @@ struct NowPlayingProvider: TimelineProvider {
     private func liveEntry(deadline: Double) async -> NowPlayingEntry {
         if let server = await withDeadline(deadline, { await self.serverEntry() }),
            let snap = server.snapshot {
+            // Cache the server truth locally (build109 dropped this):
+            // when a later fetch fails/times out, entry() served the
+            // pre-change snapshot -- stale track on the Home Screen.
+            let cached = NowPlayingSnapshot.load()
+            let sameTrack = cached?.title == snap.title && cached?.videoId == snap.videoId
+            NowPlayingSnapshot.save(snap)
+            var art = server.artwork?.resized(to: 240)
+            if let art, let data = art.jpegData(compressionQuality: 0.7) {
+                ThemisKeychain.saveArtwork(data)
+            } else if sameTrack, let data = ThemisKeychain.loadArtwork() {
+                // Keychain art only ever for the SAME track: pairing
+                // a new title with the previous cover is the artwork
+                // fallback/wrong-art regression.
+                art = UIImage(data: data)?.resized(to: 240)
+            } else {
+                ThemisKeychain.clearArtwork()
+            }
             return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snap),
-                                   artwork: server.artwork)
+                                   artwork: art)
         }
         return entry()
     }
@@ -113,7 +133,8 @@ struct NowPlayingProvider: TimelineProvider {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
               let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/nowplaying?device=\(deviceId)") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 8
+        req.timeoutInterval = 3
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         // A paused last track is still the widget's track: accept any
         // non-empty title. Requiring playing==true discarded the
         // paused report (the app posts is_playing:false on pause and
@@ -129,13 +150,37 @@ struct NowPlayingProvider: TimelineProvider {
             isPlaying: json["is_playing"] as? Bool ?? false,
             position: (json["position"] as? Double) ?? 0,
             duration: (json["duration"] as? Double) ?? 0,
-            updatedAt: Date())
+            updatedAt: (json["updated_at"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date(),
+            videoId: (json["video_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         var image: UIImage?
-        // b64 only: URL artwork fetch blocked snapshot return past
-        // timeline deadline (build105 placed widget placeholder).
         if let b64 = json["artwork_b64"] as? String,
            let data = Data(base64Encoded: b64),
            let img = UIImage(data: data) { image = img }
+        if image == nil {
+            // Bounded URL fallback (build107 removed it entirely, so
+            // any report without embedded art -- the normal track-
+            // change race -- rendered the placeholder). Two
+            // candidates max, 2s each, inside the liveEntry deadline:
+            // the THEMIS /artwork URL the app reported, then the
+            // YouTube CDN frame for the same video id.
+            var candidates: [URL] = []
+            if let artStr = json["artwork"] as? String, let u = URL(string: artStr) {
+                candidates.append(u)
+            }
+            if let vid = snapshot.videoId,
+               let u = URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg") {
+                candidates.append(u)
+            }
+            for candidate in candidates.prefix(2) {
+                var artReq = URLRequest(url: candidate)
+                artReq.timeoutInterval = 2
+                guard let (imgData, resp) = try? await URLSession.shared.data(for: artReq),
+                      (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let img = UIImage(data: imgData) else { continue }
+                image = img
+                break
+            }
+        }
         return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
     }
 

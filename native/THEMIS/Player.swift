@@ -467,6 +467,12 @@ final class Player {
     /// cover is only (re-)sent when the track changes. (1.17do: the
     /// every-2s full-art upload was ~4.5 MB/min -- the 4.32 GB leak.)
     private var lastReportedArtworkTrackId: String?
+    /// Track id `lastArtwork` belongs to. Art is only embedded in a
+    /// /nowplaying report when this matches the reported track --
+    /// otherwise the widget got the previous song's cover (or, after
+    /// the loadCurrent reset, no cover at all and the send was still
+    /// marked done, so it never arrived: widget artwork fallback).
+    private var lastArtworkTrackId: String?
     /// Last static artwork, re-applied on every publish so a later publish
     /// can never lose the lock-screen cover.
     /// The MPMediaItemArtwork built ONCE per image (in didSet), reused by
@@ -2429,6 +2435,7 @@ final class Player {
         // under the new title while the new cover loads on 3G. The new
         // cover replaces it when loadArtwork finishes.
         lastArtwork = nil
+        lastArtworkTrackId = nil
         if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
         guard let track = current else { return }
         // Day 1 build 2: prefer a remembered winning upload. When an
@@ -4329,13 +4336,19 @@ final class Player {
         // The widget cannot read the App Group (the free signing profile
         // has no App Groups), so report the now-playing state to the
         // server; the widget fetches it from there instead.
-        reportNowPlayingToServer(track: track, isPlaying: isPlaying,
-                                 position: widgetPosition, duration: widgetDuration)
-        if reloadWidget, (track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying) {
+        let widgetChanged = reloadWidget && (track.id != lastWidgetTrackId || isPlaying != lastWidgetIsPlaying)
+        if widgetChanged {
             lastWidgetTrackId = track.id
             lastWidgetIsPlaying = isPlaying
-            WidgetCenter.shared.reloadAllTimelines()
         }
+        // Reload AFTER the report POST lands, never beside it: the
+        // old order reloaded synchronously while the POST ran
+        // detached, so the widget fetched the PREVIOUS track from
+        // the server and its timeline policy froze that stale entry
+        // (Winter/jutsu still showing after Thinking About You/VIXX).
+        reportNowPlayingToServer(track: track, isPlaying: isPlaying,
+                                 position: widgetPosition, duration: widgetDuration,
+                                 reloadWidgetAfter: widgetChanged)
     }
 
     /// Fire-and-forget: tell the server what is playing so the home
@@ -4343,11 +4356,20 @@ final class Player {
     /// Keyed by the device's identifierForVendor, which is the same
     /// value the widget extension sees, so no sign-in is needed.
     private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
-                                          position: Double, duration: Double) {
-        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else { return }
-        // Art goes up once per track. Position-only heartbeats keep the
-        // widget's progress live for ~0.3 KB instead of ~239 KB.
-        let sendArt = track.id != lastReportedArtworkTrackId
+                                          position: Double, duration: Double,
+                                          reloadWidgetAfter: Bool = false) {
+        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else {
+            if reloadWidgetAfter { WidgetCenter.shared.reloadAllTimelines() }
+            return
+        }
+        // Art goes up once per track, but only once it is actually in
+        // hand FOR THIS TRACK. At a track change publish runs before
+        // loadArtwork finishes (lastArtwork just reset to nil); the
+        // old code marked the art sent anyway, so the cover never
+        // reached the server and the widget fell back to placeholder
+        // / previous art. loadArtwork re-reports when the cover lands.
+        let artInHand = (lastArtworkTrackId == track.id) ? lastArtwork : nil
+        let sendArt = track.id != lastReportedArtworkTrackId && artInHand != nil
         if sendArt { lastReportedArtworkTrackId = track.id }
         // Serve the widget art through the THEMIS server, not
         // YouTube's CDN: the widget extension reaches the server
@@ -4367,7 +4389,7 @@ final class Player {
         // payload light. Capture lastArtwork before the detached task
         // (it cannot touch self); else fetch the art URL once here in
         // the app, where networking works.
-        let embeddedArt = lastArtwork
+        let embeddedArt = artInHand
         Task.detached(priority: .background) {
             guard let url = URL(string: "\(API.base.absoluteString)/nowplaying") else { return }
             var req = URLRequest(url: url)
@@ -4401,6 +4423,9 @@ final class Player {
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             _ = try? await URLSession.shared.data(for: req)
+            if reloadWidgetAfter {
+                await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
+            }
         }
     }
 
@@ -4453,6 +4478,11 @@ final class Player {
             }
             guard let self, token == self.artworkToken else { return }
             guard let image else {
+                self.lastArtworkTrackId = nil
+                // Still reload: this was the rescue reload after a
+                // track change; without it a widget that fetched the
+                // previous track stayed stale until its policy fired.
+                WidgetCenter.shared.reloadAllTimelines()
                 // Nothing found for this track: do not leave the previous
                 // track's cover on the lock screen. Set the blank
                 // artwork (removing the key leaves the old sleeve
@@ -4470,6 +4500,7 @@ final class Player {
                 return
             }
             self.lastArtwork = image
+            self.lastArtworkTrackId = track.id
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             // lastArtwork's didSet already built the item for this image.
             if let item = self.lastArtworkItem {
@@ -4481,7 +4512,17 @@ final class Player {
             }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             NowPlayingStore.publishArtwork(image)
-            WidgetCenter.shared.reloadAllTimelines()
+            // The cover just landed: send it to the server channel
+            // now (the track-change report had no art yet) and only
+            // then reload, so the widget fetches title+art together.
+            if let cur = self.current, cur.id == track.id {
+                self.reportNowPlayingToServer(track: cur, isPlaying: self.isPlaying,
+                                              position: self.position,
+                                              duration: self.displayDuration,
+                                              reloadWidgetAfter: true)
+            } else {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 
