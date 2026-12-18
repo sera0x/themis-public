@@ -2081,8 +2081,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         toast = "Added to queue"
     }
 
-    BackHandler(enabled = showPlayer || dest != null) {
-        if (showPlayer) showPlayer = false else popDest()
+    BackHandler(enabled = showYouTube || showPlayer || dest != null) {
+        // Overlays first: back from Connect YouTube used to exit
+        // the app entirely (no handler claimed it).
+        when {
+            showYouTube -> showYouTube = false
+            showPlayer -> showPlayer = false
+            else -> popDest()
+        }
     }
 
     val actions = Actions(
@@ -2135,13 +2141,24 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     showPlayer = true
                 } else if (link.title.isNotBlank()) {
                     // No video id in the link: resolve through catalogue
-                    // search, play the top hit (same as iOS).
-                    val hit = runCatching {
-                        Api.search("${link.title} ${link.artist}")
-                            .optJSONArray("results").tracks().firstOrNull()
-                    }.getOrNull()
-                    if (hit != null) { playQueue(listOf(hit), 0); showPlayer = true }
-                    else toast = "Could not find ${link.title} on THEMIS"
+                    // search (title+artist, then title alone), prefer
+                    // an exact title match, play it (same as iOS).
+                    var hit: Track? = null
+                    for (q in listOf("${link.title} ${link.artist}", link.title)) {
+                        val results = runCatching {
+                            Api.search(q).optJSONArray("results").tracks()
+                        }.getOrDefault(emptyList())
+                        hit = results.firstOrNull {
+                            it.title.equals(link.title, ignoreCase = true)
+                        } ?: results.firstOrNull()
+                        if (hit != null) break
+                    }
+                    Api.logProof("deeplink track title=${link.title} " +
+                        "hit=${hit?.title}/${hit?.videoId}")
+                    if (hit != null) {
+                        destStack = emptyList()
+                        playQueue(listOf(hit), 0); showPlayer = true
+                    } else toast = "Could not find ${link.title} on THEMIS"
                 }
             }
         }

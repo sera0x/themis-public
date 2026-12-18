@@ -179,7 +179,7 @@ class ChatProofTest {
         dismissYtPrompt(); clickTag("tab_inbox")
         assertTrue("inbox screen missing", waitTag("inbox_title", 30_000))
         val trayShown = waitTag("notes_tray", 30_000)
-        val messagesShown = waitTag("inbox_messages", 30_000)
+        val messagesShown = waitTag("inbox_conversations", 30_000)
         Thread.sleep(6000)
         dismissYtPrompt()
         println("PROOF_CHAT tray=$trayShown messages=$messagesShown")
