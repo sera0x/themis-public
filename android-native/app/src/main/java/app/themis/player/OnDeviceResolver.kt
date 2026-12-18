@@ -26,6 +26,7 @@ object PlaybackDiag {
     @Volatile var resolveOk: Int = 0
     @Volatile var resolveFail: Int = 0
     @Volatile var signedIn: Boolean = false
+    @Volatile var lastAttempts: String = ""
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
@@ -36,6 +37,8 @@ object PlaybackDiag {
         lastExoError = p.getString("exo", "") ?: ""
         resolveOk = p.getInt("ok", 0)
         resolveFail = p.getInt("fail", 0)
+        signedIn = p.getBoolean("signedIn", false)
+        lastAttempts = p.getString("attempts", "") ?: ""
     }
 
     fun save(ctx: Context) {
@@ -43,7 +46,9 @@ object PlaybackDiag {
             .putString("client", lastClient).putInt("itag", lastItag)
             .putString("error", lastError).putString("video", lastVideoId)
             .putString("exo", lastExoError).putInt("ok", resolveOk)
-            .putInt("fail", resolveFail).apply()
+            .putInt("fail", resolveFail)
+            .putBoolean("signedIn", signedIn)
+            .putString("attempts", lastAttempts).apply()
     }
 
     fun line(): String {
@@ -55,7 +60,9 @@ object PlaybackDiag {
             lastError.isNotBlank() -> " · $lastError"
             else -> ""
         }
-        return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err"
+        val attempts = if (lastAttempts.isNotBlank())
+            " · $lastAttempts" else ""
+        return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err$attempts"
     }
 }
 
@@ -66,10 +73,19 @@ object PlaybackDiag {
  * ShadeTube middle-probe wins (iPhone build 64). Neither
  * client needs a PO token. playbackContext html5Preference=
  * HTML5_PREF_WANTS is required (else SABR-only). Signed-in cookies
- * (SID/HSID/SSID/APISID/SAPISID from the connect WebView) +
- * SAPISIDHASH go on the player request; the stream request carries
- * the winning client's UA + Origin + Referer. Server /audio proxy
- * stays the fallback when both clients fail.
+ * from the connect WebView + SAPISIDHASH (SHA1 of
+ * "<ts> <SAPISID> <origin>" — the origin is part of the hash;
+ * omitting it made YouTube reject the auth and answer
+ * LOGIN_REQUIRED "confirm you're not a bot" while Settings still
+ * showed signed-in) go on the player request first; if every
+ * signed attempt fails, the same clients retry anonymous so
+ * connecting an account can never make playback worse than not
+ * connecting. TVHTML5_SIMPLY_EMBEDDED_PLAYER is the third plain-URL
+ * client (SimpMusic forks fall back VISIONOS/TVHTML5 after their
+ * WEB_REMIX+PoToken+cipher path, which needs BotGuard/QuickJS and
+ * is not ported here). The stream request carries the winning
+ * client's UA + Origin + Referer. Server /audio proxy stays the
+ * last fallback.
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -91,7 +107,7 @@ object OnDeviceResolver {
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
-    private val pool = Executors.newFixedThreadPool(2)
+    private val pool = Executors.newFixedThreadPool(3)
     private val cache = mutableMapOf<String, Pair<Resolved, Long>>()
     // Negative cache: a 403 (datacenter/bot-check) must not re-block
     // every ExoPlayer retry for 8-10s each. Fail fast to proxy.
@@ -109,9 +125,22 @@ object OnDeviceResolver {
         val key = "$videoId|$quality"
         synchronized(cache) {
             val evicted = cache.remove(key)?.first
+            // Always clear the negative cache too: when resolve
+            // failed and the server proxy was the URL ExoPlayer got
+            // refused (403/2004), nothing is cached here and the
+            // failCache entry would otherwise block re-resolve for
+            // minutes, sending every retry back to the dead proxy.
             failCache.remove(key)
             if (evicted != null) bannedClient[key] = evicted.client
             return evicted?.client
+        }
+    }
+
+    /** Drop every cached/negative entry (e.g. after Connect
+     *  YouTube changes the auth state resolve depends on). */
+    fun clearCaches() {
+        synchronized(cache) {
+            cache.clear(); failCache.clear(); bannedClient.clear()
         }
     }
 
@@ -130,27 +159,67 @@ object OnDeviceResolver {
             .edit().putString("visitorData", vd).apply()
     }
 
-    /** Signed-in cookies harvested from the connect WebView store. */
+    /** Signed-in cookies harvested from the connect WebView store.
+     *  Full auth set (not just the classic five): modern Google
+     *  sessions also carry __Secure-1/3PSID + __Secure-1/3PAPISID,
+     *  and YouTube can LOGIN_REQUIRED a request whose cookie set
+     *  is a partial subset of the session. Both youtube.com and
+     *  music.youtube.com stores are read and merged. */
     private fun authCookies(): Map<String, String> {
-        val raw = runCatching {
-            CookieManager.getInstance().getCookie("https://www.youtube.com")
-        }.getOrNull().orEmpty()
-        val wanted = setOf("SID", "HSID", "SSID", "APISID", "SAPISID")
+        val wanted = setOf(
+            "SID", "HSID", "SSID", "APISID", "SAPISID",
+            "__Secure-1PSID", "__Secure-3PSID",
+            "__Secure-1PAPISID", "__Secure-3PAPISID",
+            "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+            "LOGIN_INFO", "PREF", "SOCS",
+        )
         val out = mutableMapOf<String, String>()
-        for (part in raw.split(";")) {
-            val kv = part.trim().split("=", limit = 2)
-            if (kv.size == 2 && kv[0] in wanted) out[kv[0]] = kv[1]
+        for (host in listOf("https://www.youtube.com",
+                            "https://music.youtube.com")) {
+            val raw = runCatching {
+                CookieManager.getInstance().getCookie(host)
+            }.getOrNull().orEmpty()
+            for (part in raw.split(";")) {
+                val kv = part.trim().split("=", limit = 2)
+                if (kv.size == 2 && kv[0] in wanted &&
+                    kv[1].isNotBlank()) out[kv[0]] = kv[1]
+            }
         }
         return out
     }
 
-    private fun authorization(sapisid: String): String {
-        // Exact iPhone: SHA1("<timestamp> <SAPISID>").
+    fun hasAuthCookies(): Boolean {
+        val c = authCookies()
+        return c.containsKey("SAPISID") ||
+            c.containsKey("__Secure-3PAPISID")
+    }
+
+    private fun sapisidHash(sapisid: String, origin: String): String {
+        // SAPISIDHASH = SHA1("<ts> <SAPISID> <origin>"). The origin
+        // is part of the signed string (ytmusicapi / SimpMusic);
+        // hashing "<ts> <SAPISID>" alone is rejected as bad auth.
         val ts = System.currentTimeMillis() / 1000
         val digest = MessageDigest.getInstance("SHA-1")
-            .digest("$ts $sapisid".toByteArray(Charsets.UTF_8))
+            .digest("$ts $sapisid $origin".toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }
-        return "SAPISIDHASH ${ts}_$hex"
+        return "${ts}_$hex"
+    }
+
+    /** Authorization header value with every hash variant the
+     *  cookie set supports (SAPISID / 1P / 3P). */
+    private fun authorization(cookies: Map<String, String>,
+                              origin: String): String? {
+        val parts = mutableListOf<String>()
+        cookies["SAPISID"]?.let {
+            parts += "SAPISIDHASH ${sapisidHash(it, origin)}"
+        }
+        cookies["__Secure-1PAPISID"]?.let {
+            parts += "SAPISID1PHASH ${sapisidHash(it, origin)}"
+        }
+        cookies["__Secure-3PAPISID"]?.let {
+            parts += "SAPISID3PHASH ${sapisidHash(it, origin)}"
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     /** Blocking resolve (called from ExoPlayer's loader thread). */
@@ -167,26 +236,50 @@ object OnDeviceResolver {
         }
         val wantItag = if (quality == "low") 139 else 140
         val exclude = synchronized(cache) { bannedClient.remove(key) }
-        var result = race(ctx, videoId, wantItag, exclude)
+        val errors = mutableListOf<String>()
+        val signed = hasAuthCookies()
+        PlaybackDiag.signedIn = signed
+        // Signed first (account clears bot checks), then anonymous:
+        // a rejected/expired auth must never make resolve worse
+        // than never connecting. Each race probes before winning.
+        var result = race(ctx, videoId, wantItag, exclude,
+            useAuth = signed, errors = errors)
+        if (result == null && signed) {
+            result = race(ctx, videoId, wantItag, exclude,
+                useAuth = false, errors = errors)
+        }
         if (result == null && visitorData == null) {
             fetchVisitorData(ctx)
             if (visitorData != null) {
-                result = race(ctx, videoId, wantItag, exclude)
+                result = race(ctx, videoId, wantItag, exclude,
+                    useAuth = signed, errors = errors)
+                if (result == null && signed) {
+                    result = race(ctx, videoId, wantItag, exclude,
+                        useAuth = false, errors = errors)
+                }
             }
         }
+        PlaybackDiag.lastAttempts = errors.distinct()
+            .joinToString("; ").take(240)
         PlaybackDiag.lastVideoId = videoId
         if (result != null) {
             PlaybackDiag.resolveOk++
             PlaybackDiag.lastClient = result.client
             PlaybackDiag.lastItag = result.itag
             PlaybackDiag.lastError = ""
+            PlaybackDiag.lastExoError = ""
             synchronized(cache) {
                 cache[key] = result to expiryMs(result.url)
             }
         } else {
             PlaybackDiag.resolveFail++
+            PlaybackDiag.lastError =
+                errors.distinct().joinToString("; ").take(240)
             synchronized(cache) {
-                failCache[key] = System.currentTimeMillis() + 300_000
+                // Short negative cache only: auth state / IP bot
+                // flags change, and a 5-minute block sent every
+                // retry to the server proxy (the 403/2004 loop).
+                failCache[key] = System.currentTimeMillis() + 30_000
             }
         }
         PlaybackDiag.save(ctx)
@@ -203,14 +296,22 @@ object OnDeviceResolver {
         else System.currentTimeMillis() + 3_600_000
     }
 
+    private enum class Client(val tag: String) {
+        VR("ANDROID_VR"), VISION("VISIONOS"),
+        TV_EMBED("TVHTML5_SIMPLY_EMBEDDED_PLAYER"),
+    }
+
     private fun race(ctx: Context, videoId: String,
                      wantItag: Int,
-                     excludeClient: String? = null): Resolved? {
-        val clients = listOf(true, false).filter { vr ->
-            (if (vr) "ANDROID_VR" else "VISIONOS") != excludeClient
-        }
-        val futures = clients.map { vr ->
-            pool.submit(Callable { attempt(ctx, videoId, wantItag, vr) })
+                     excludeClient: String? = null,
+                     useAuth: Boolean = false,
+                     errors: MutableList<String> = mutableListOf(),
+                     ): Resolved? {
+        val clients = Client.values().filter { it.tag != excludeClient }
+        val futures = clients.map { client ->
+            pool.submit(Callable {
+                attempt(ctx, videoId, wantItag, client, useAuth, errors)
+            })
         }
         // iPhone races both; first answer that passes the probe wins.
         // (build 64, ShadeTube probe-before-play) A resolved URL is
@@ -224,7 +325,7 @@ object OnDeviceResolver {
                 if (i in checked || !f.isDone) continue
                 checked.add(i)
                 val r = runCatching { f.get() }.getOrNull()
-                if (r != null && probe(r)) {
+                if (r != null && probe(r, errors)) {
                     futures.forEach { it.cancel(true) }
                     return r
                 }
@@ -252,7 +353,8 @@ object OnDeviceResolver {
      *  first MB, so a head request proves nothing. Network trouble
      *  (no answer) hands the URL on anyway; a refusal
      *  (403/404/410) rejects it here. */
-    private fun probe(r: Resolved): Boolean {
+    private fun probe(r: Resolved,
+                      errors: MutableList<String>): Boolean {
         val httpUrl = r.url.toHttpUrlOrNull() ?: return true
         val length = httpUrl.queryParameter("clen")?.toLongOrNull() ?: 0L
         val at = if (length > 8192) length / 2 else 0L
@@ -267,6 +369,9 @@ object OnDeviceResolver {
             call.execute().use { resp ->
                 val code = resp.code
                 if (code == 403 || code == 404 || code == 410) {
+                    synchronized(errors) {
+                        errors += "${r.client} PROBE HTTP $code"
+                    }
                     PlaybackDiag.lastError = "PROBE refused HTTP $code"
                     Api.logProof("probe refused HTTP $code " +
                         "client=${r.client} itag=${r.itag}")
@@ -301,41 +406,69 @@ object OnDeviceResolver {
     }
 
     private fun attempt(ctx: Context, videoId: String, wantItag: Int,
-                        vr: Boolean): Resolved? {
-        val tag = if (vr) "ANDROID_VR" else "VISIONOS"
+                        which: Client, useAuth: Boolean,
+                        errors: MutableList<String>): Resolved? {
+        val tag = which.tag + if (useAuth) "+auth" else ""
+        fun fail(msg: String): Resolved? {
+            synchronized(errors) { errors += "$tag $msg" }
+            PlaybackDiag.lastError = "$tag $msg"
+            return null
+        }
         val client = JSONObject()
         val userAgent: String
         val clientName: String
         val clientVersion: String
-        if (vr) {
-            client.put("clientName", "ANDROID_VR")
-                .put("clientVersion", VR_VERSION)
-                .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
-                .put("osName", "Android").put("osVersion", "12L")
-                .put("androidSdkVersion", 32)
-            userAgent = VR_UA; clientName = "28"; clientVersion = VR_VERSION
-        } else {
-            client.put("clientName", "VISIONOS")
-                .put("clientVersion", VISION_VERSION)
-                .put("deviceMake", "Apple").put("deviceModel", "Vision Pro")
-                .put("osName", "iOS").put("osVersion", "26.0")
-            userAgent = VISION_UA; clientName = "101"
-            clientVersion = VISION_VERSION
+        when (which) {
+            Client.VR -> {
+                client.put("clientName", "ANDROID_VR")
+                    .put("clientVersion", VR_VERSION)
+                    .put("deviceMake", "Oculus")
+                    .put("deviceModel", "Quest 3")
+                    .put("osName", "Android").put("osVersion", "12L")
+                    .put("androidSdkVersion", 32)
+                userAgent = VR_UA; clientName = "28"
+                clientVersion = VR_VERSION
+            }
+            Client.VISION -> {
+                client.put("clientName", "VISIONOS")
+                    .put("clientVersion", VISION_VERSION)
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "Vision Pro")
+                    .put("osName", "iOS").put("osVersion", "26.0")
+                userAgent = VISION_UA; clientName = "101"
+                clientVersion = VISION_VERSION
+            }
+            Client.TV_EMBED -> {
+                // Plain-URL embedded TV client; needs the embed
+                // third-party context or it 403s.
+                client.put("clientName",
+                        "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+                    .put("clientVersion", "2.0")
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) " +
+                    "Cobalt/Version"
+                clientName = "85"; clientVersion = "2.0"
+            }
         }
         client.put("hl", "en").put("gl", "US")
         visitorData?.let { client.put("visitorData", it) }
+        val context = JSONObject().put("client", client)
+        if (which == Client.TV_EMBED) {
+            context.put("thirdParty", JSONObject()
+                .put("embedUrl", "https://www.youtube.com/"))
+        }
         val body = JSONObject()
             .put("videoId", videoId)
-            .put("context", JSONObject().put("client", client))
+            .put("context", context)
             .put("playbackContext", JSONObject().put(
                 "contentPlaybackContext", JSONObject()
                     .put("html5Preference", "HTML5_PREF_WANTS")))
             .put("racyCheckOk", true)
             .put("contentCheckOk", true)
 
-        val cookies = authCookies()
-        val signedIn = cookies.containsKey("SAPISID")
-        PlaybackDiag.signedIn = signedIn
+        val origin = "https://www.youtube.com"
+        val cookies = if (useAuth) authCookies() else emptyMap()
+        val auth = if (useAuth) authorization(cookies, origin)
+                   else null
         val builder = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(body.toString()
@@ -343,16 +476,18 @@ object OnDeviceResolver {
             .header("Content-Type", "application/json")
             .header("X-Youtube-Client-Name", clientName)
             .header("X-Youtube-Client-Version", clientVersion)
-            .header("Origin", "https://www.youtube.com")
+            .header("Origin", origin)
+            .header("X-Origin", origin)
+            .header("Referer", "$origin/")
             .header("User-Agent", userAgent)
         visitorData?.let { builder.header("X-Goog-Visitor-Id", it) }
-        if (signedIn) {
+        if (useAuth && auth != null) {
             val cookieHeader = cookies.entries
-                .joinToString("; ") { "${it.key}=${it.value}" } +
-                "; PREF=hl=en&tz=UTC; SOCS=CAI"
-            builder.header("Cookie", cookieHeader)
-            builder.header("Authorization",
-                authorization(cookies.getValue("SAPISID")))
+                .joinToString("; ") { "${it.key}=${it.value}" }
+            builder.header("Cookie",
+                if (cookieHeader.contains("PREF=")) cookieHeader
+                else "$cookieHeader; PREF=hl=en&tz=UTC; SOCS=CAI")
+            builder.header("Authorization", auth)
             builder.header("X-Goog-AuthUser", "0")
         } else {
             builder.header("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
@@ -362,36 +497,27 @@ object OnDeviceResolver {
         try {
             http.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    PlaybackDiag.lastError = "$tag HTTP ${resp.code}"
-                    return null
+                    return fail("HTTP ${resp.code}")
                 }
                 payload = resp.body?.string().orEmpty()
             }
         } catch (e: Exception) {
-            PlaybackDiag.lastError = "$tag ${e.javaClass.simpleName}: ${e.message}"
-            return null
+            return fail("${e.javaClass.simpleName}: ${e.message}")
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
-            ?: run {
-                PlaybackDiag.lastError = "$tag unreadable answer"
-                return null
-            }
+            ?: return fail("unreadable answer")
         json.optJSONObject("responseContext")
             ?.optString("visitorData")?.takeIf { it.isNotBlank() }
             ?.let { rememberVisitor(ctx, it) }
         val playability = json.optJSONObject("playabilityStatus")
         val status = playability?.optString("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
-            PlaybackDiag.lastError =
-                "$tag $status ${playability?.optString("reason").orEmpty()}"
-                    .trim()
-            return null
+            return fail("$status " +
+                playability?.optString("reason").orEmpty())
         }
         val formats: JSONArray = json.optJSONObject("streamingData")
-            ?.optJSONArray("adaptiveFormats") ?: run {
-            PlaybackDiag.lastError = "$tag no streamingData"
-            return null
-        }
+            ?.optJSONArray("adaptiveFormats")
+            ?: return fail("no streamingData")
         // AAC only (iPhone parity; ExoPlayer also handles it best here).
         val audio = (0 until formats.length())
             .mapNotNull { formats.optJSONObject(it) }
@@ -401,15 +527,9 @@ object OnDeviceResolver {
             ?: audio.firstOrNull { it.optInt("itag") == 139 }
             ?: audio.firstOrNull { it.optInt("itag") == 141 }
             ?: audio.firstOrNull()
-        if (pick == null) {
-            PlaybackDiag.lastError = "$tag no AAC format"
-            return null
-        }
+        if (pick == null) return fail("no AAC format")
         val link = pick.optString("url")
-        if (link.isBlank()) {
-            PlaybackDiag.lastError = "$tag ciphered (no plain url)"
-            return null
-        }
+        if (link.isBlank()) return fail("ciphered (no plain url)")
         return Resolved(
             url = link,
             headers = mapOf(
@@ -417,7 +537,7 @@ object OnDeviceResolver {
                 "Origin" to "https://www.youtube.com",
                 "Referer" to "https://www.youtube.com/",
             ),
-            client = tag,
+            client = which.tag,
             itag = pick.optInt("itag"),
         )
     }

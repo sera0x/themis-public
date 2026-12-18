@@ -182,6 +182,28 @@ timeout 300 adb shell am instrument -w -r \
 log "instrument_widget_exit=$?"
 grep -E "PROOF_WIDGET|FAILURES|INSTRUMENTATION" "$OUT/instrument-widget.log" | tee -a "$SUMMARY"
 
+# --- Density/insets proof: Infinix-class, default+large-font, high dpi.
+# Header must clear the status bar; mini-player/art inside display.
+log "density proof (320/420+font1.3/560 dpi)"
+for spec in "d320 720x1600 320 1.0" "d420f13 1080x2400 420 1.3" "d560 1440x3120 560 1.0"; do
+  set -- $spec
+  adb shell wm size "$2" > /dev/null
+  adb shell wm density "$3" > /dev/null
+  adb shell settings put system font_scale "$4"
+  adb shell am force-stop app.themis.player; sleep 2
+  log "density $1 size=$2 dpi=$3 font=$4 $(adb shell wm density | tr -d '\r')"
+  timeout 300 adb shell am instrument -w -r \
+    -e label "$1" \
+    -e class 'app.themis.player.DensityProofTest' \
+    app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+    > "$OUT/instrument-density-$1.log" 2>&1
+  log "instrument_density_$1_exit=$?"
+  grep -E "PROOF_DENSITY|FAILURES|INSTRUMENTATION" "$OUT/instrument-density-$1.log" | tee -a "$SUMMARY"
+done
+adb shell wm size reset > /dev/null; adb shell wm density reset > /dev/null
+adb shell settings put system font_scale 1.0
+adb shell wm size 1080x2400 > /dev/null; adb shell wm density 420 > /dev/null
+
 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
 log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
@@ -232,7 +254,9 @@ if grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \
    grep -q "PROOF_REPEAT_DONE" "$OUT/instrument4.log" && \
-   grep -q "PROOF_WIDGET_DONE" "$OUT/instrument-widget.log"; then
+   grep -q "PROOF_WIDGET_DONE" "$OUT/instrument-widget.log" && \
+   grep -q "PROOF_DENSITY_DONE label=d320" "$OUT/instrument-density-d320.log" && \
+   grep -q "PROOF_DENSITY_DONE label=d560" "$OUT/instrument-density-d560.log"; then
   log "PROOF_RESULT=PASS"
   exit 0
 else

@@ -51,6 +51,8 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -97,6 +99,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.widthIn
@@ -612,6 +617,15 @@ class MainActivity : ComponentActivity() {
     private var splashSession by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // targetSdk 35 forces edge-to-edge on Android 15+ and OEM
+        // skins (Infinix/XOS) do it earlier: opt in explicitly with
+        // light icons on black, then pad every screen by the real
+        // safe-drawing insets at the root (ThemisApp) instead of
+        // fixed dp guesses that slide under the status bar.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         Api.init(this)
         OnDeviceResolver.init(this)
@@ -710,9 +724,31 @@ fun ThemisApp(
         extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
         medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp),
         extraLarge = RoundedCornerShape(28.dp))) {
-        CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = Inter)) {
-        Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = Bg) {
+        // Density scaling, general: cap fontScale so OEM display-size
+        // / font-size settings (Infinix large-font defaults) cannot
+        // blow fixed-height chrome (mini-player, dock, headers) into
+        // clipped text, while still honouring moderate scaling.
+        // Layout dp density itself is never overridden.
+        val baseDensity = LocalDensity.current
+        val cappedDensity = Density(
+            baseDensity.density,
+            baseDensity.fontScale.coerceIn(0.85f, 1.15f),
+        )
+        CompositionLocalProvider(
+            LocalTextStyle provides TextStyle(fontFamily = Inter),
+            LocalDensity provides cappedDensity,
+        ) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+        // Every screen (login, onboarding, tabs, Connect YouTube,
+        // Now Playing, chat) inherits status-bar / cutout /
+        // navigation-bar padding from here; insets are consumed so
+        // child imePadding()/navigationBarsPadding() only add the
+        // remainder. Splash overlay below stays full-bleed.
+        Surface(
+            Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            color = Bg,
+        ) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
             var checking by remember { mutableStateOf(true) }
             var onboarded by remember { mutableStateOf(true) }
@@ -2363,6 +2399,15 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
                         if (cookies.contains("SAPISID") ||
                             cookies.contains("LOGIN_INFO") ||
                             cookies.contains("__Secure-3PAPISID")) {
+                            if (!signedIn) {
+                                // Auth state just changed: cached
+                                // anonymous URLs and negative-cache
+                                // failures must not block the first
+                                // signed resolve.
+                                OnDeviceResolver.clearCaches()
+                                PlaybackDiag.signedIn = true
+                                PlaybackDiag.save(ctx)
+                            }
                             signedIn = true
                         }
                         Api.logProof("youtube connect url=" +
@@ -2397,27 +2442,33 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Cover(t.art(240), Modifier.size(46.dp), radius = 10)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+            Cover(t.art(240), Modifier.size(44.dp), radius = 10)
+            Spacer(Modifier.width(10.dp))
+            // Text column keeps a usable minimum on narrow-widthDp
+            // phones (high density / large display size): controls
+            // shrink first, title/artist ellipsise on one line with
+            // explicit line heights instead of clipping vertically.
+            Column(Modifier.weight(1f).widthIn(min = 72.dp)) {
                 Text(t.title, color = Color.White, maxLines = 1,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp, lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold, softWrap = false,
                     overflow = TextOverflow.Ellipsis)
-                Text(t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
+                Text(t.displayArtist, color = Dim, maxLines = 1,
+                    fontSize = 13.sp, lineHeight = 17.sp, softWrap = false,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
-            IconButton(onClick = onLike, Modifier.size(40.dp)) {
+            IconButton(onClick = onLike, Modifier.size(36.dp)) {
                 Icon(if (liked) KubaiIcons.HeartFilled else KubaiIcons.Heart,
-                    "Like", tint = Color.White, modifier = Modifier.size(21.dp))
+                    "Like", tint = Color.White, modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onToggle, Modifier.size(44.dp).testTag("mini_toggle")) {
+            IconButton(onClick = onToggle, Modifier.size(42.dp).testTag("mini_toggle")) {
                 Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
-                    "Play/Pause", tint = Color.White, modifier = Modifier.size(28.dp))
+                    "Play/Pause", tint = Color.White, modifier = Modifier.size(27.dp))
             }
-            IconButton(onClick = onNext, Modifier.size(40.dp).testTag("mini_next")) {
+            IconButton(onClick = onNext, Modifier.size(36.dp).testTag("mini_next")) {
                 Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
-                    modifier = Modifier.size(25.dp))
+                    modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -6271,8 +6322,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     val wash = rememberCoverColor(track?.art(240))
-    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val artSize = minOf((screenW * 0.78f).toInt(), 312)
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    // Art is bounded by width AND height: on short / high-density
+    // screens (Infinix) a width-only 312dp square overflowed the
+    // flexible stage and crowded title/transport. The stage
+    // BoxWithConstraints below applies the final exact bound.
+    val artSize = minOf(
+        (config.screenWidthDp * 0.78f).toInt(),
+        (config.screenHeightDp * 0.38f).toInt(),
+        312,
+    ).coerceAtLeast(160)
 
     Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Color.Black) {
         if (track == null) {
@@ -6331,9 +6390,19 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 }
 
                 // Stage: art centred in the space above the titles, like iPhone.
-                Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
+                // BoxWithConstraints: art never exceeds the stage that
+                // actually remains after insets/title/transport.
+                BoxWithConstraints(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val stageArt = minOf(
+                        artSize,
+                        maxWidth.value.toInt(),
+                        maxHeight.value.toInt(),
+                    ).coerceAtLeast(120)
                     when (panel) {
-                        "lyrics" -> Box(Modifier.fillMaxWidth().height(artSize.dp)) {
+                        "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
                             LyricsPanel(track, player.position)
                         }
                         "queue" -> Column(
@@ -6382,7 +6451,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             }
                         }
                         else -> Box(
-                            Modifier.size(artSize.dp)
+                            Modifier.size(stageArt.dp)
                                 .shadow(24.dp, RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp)).background(Card)
                                 .clickable { artFull = true }

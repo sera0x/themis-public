@@ -86,7 +86,15 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) retries = 0
+                if (state == Player.STATE_READY) {
+                    retries = 0
+                    // Diag must not keep showing a stale 2004 after
+                    // playback recovered.
+                    if (PlaybackDiag.lastExoError.isNotBlank()) {
+                        PlaybackDiag.lastExoError = ""
+                        PlaybackDiag.save(this@PlaybackService)
+                    }
+                }
                 // Ready/ended flips the widget PLAYING/PAUSED truth
                 // and re-saves queue+position for resume.
                 if (state == Player.STATE_READY ||
@@ -128,9 +136,18 @@ class PlaybackService : MediaSessionService() {
                 PlaybackDiag.lastExoError =
                     "ExoPlayer ${error.errorCode} ${error.errorCodeName}"
                 PlaybackDiag.save(this@PlaybackService)
-                val cause = error.cause
+                // The HTTP refusal may be wrapped (2004
+                // BAD_HTTP_STATUS with the response code in the
+                // cause chain); walk the chain, not just .cause.
+                var cause: Throwable? = error.cause
+                while (cause != null &&
+                    cause !is HttpDataSource.InvalidResponseCodeException) {
+                    cause = cause.cause
+                }
                 if (cause is HttpDataSource.InvalidResponseCodeException &&
-                    cause.responseCode == 401
+                    cause.responseCode == 401 &&
+                    player.currentMediaItem?.localConfiguration?.uri
+                        ?.host?.contains("googlevideo") != true
                 ) {
                     // Session died mid-playback: stop and route to login.
                     player.pause()
