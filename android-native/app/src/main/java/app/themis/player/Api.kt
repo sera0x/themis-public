@@ -240,23 +240,48 @@ data class Track(
      *  even for tracks built by hand instead of via [from]. */
     val displayArtist: String
         get() = cleanArtistName(artist).ifBlank { "Unknown Artist" }
+    /** Cover art, iPhone Track.artURL contract. Original album
+     *  art (YTM/Apple square CDN) beats any video frame, rewritten
+     *  to the size the view asked for -- the payload often carries
+     *  a tiny rendition (=w120-h120, 100x100bb) and returning it
+     *  as-is stretched 120px over full screens (blurry art).
+     *  Server /artwork thumbnail URLs are NOT preferred: the
+     *  payload's thumbnail_hd is the 1280 sleeve, and pulling it
+     *  for every row timed out in bulk and left blank covers.
+     *  Otherwise build /artwork at the requested size (trimmed
+     *  square; raw ytimg frames carry baked-in bars). */
     fun art(size: Int = 480): String? {
-        // Server /artwork returns a trimmed square JPEG. Raw ytimg
-        // hqdefault/maxresdefault are 4:3 / 16:9 with baked-in bars,
-        // which is the letterbox Excel kept seeing on Android.
-        // Small rows (search/library): use the CDN thumbnail directly.
-        // Forcing every row through server /artwork generation left
-        // blank squares on phone; Crop square-fills the thumb.
-        if (size <= 480) {
-            Api.mediaUrl(thumbnailHd ?: thumbnail)?.let { return it }
+        for (t in listOf(thumbnailHd, thumbnail)) {
+            if (!t.isNullOrBlank() && !t.contains("i.ytimg.com") &&
+                !t.contains("/artwork?")) {
+                Api.mediaUrl(hiResExternal(t, size))?.let { return it }
+            }
         }
         val vid = videoId?.removePrefix("yt:")?.removePrefix("ytm:")
-        if (!vid.isNullOrBlank() && vid.matches(Regex("[A-Za-z0-9_-]{6,64}"))) {
-            val px = when { size >= 1000 -> 1280; size >= 560 -> 640; size >= 360 -> 480; else -> 240 }
+        if (!vid.isNullOrBlank() &&
+            vid.matches(Regex("[A-Za-z0-9_-]{6,64}"))) {
+            val px = when {
+                size >= 1000 -> 1280; size >= 560 -> 640
+                size >= 360 -> 480; else -> 240
+            }
             return "$BASE/artwork?video_id=$vid&size=$px"
         }
         return Api.mediaUrl(thumbnailHd ?: thumbnail)
     }
+
+    /** Covers to try when the primary has none / fails (iPhone
+     *  artFallbacks): fast CDN frame first, then the payload
+     *  thumbnails. */
+    fun artFallbacks(): List<String?> {
+        val vid = videoId?.removePrefix("yt:")?.removePrefix("ytm:")
+        return listOf(
+            vid?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,64}")) }
+                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
+            Api.mediaUrl(thumbnail),
+            Api.mediaUrl(thumbnailHd),
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("video_id", videoId ?: JSONObject.NULL)
         put("title", title); put("artist", displayArtist)
@@ -280,6 +305,18 @@ data class Track(
         put("genre_family", genreFamily ?: JSONObject.NULL)
     }
     companion object {
+        /** External square CDNs encode the rendition in the URL;
+         *  rewrite to the wanted size (capped at the 3000px
+         *  master), iPhone hiResExternal. */
+        fun hiResExternal(t: String, size: Int): String {
+            val want = size.coerceIn(64, 3000)
+            var out = t
+            out = out.replace(Regex("=w\\d+-h\\d+"), "=w$want-h$want")
+            out = out.replace(Regex("=s\\d+"), "=s$want")
+            out = out.replace(Regex("/\\d+x\\d+bb"), "/${want}x${want}bb")
+            return out
+        }
+
         fun from(o: JSONObject): Track {
             val vid = o.optString("video_id").ifBlank { null }
             return Track(

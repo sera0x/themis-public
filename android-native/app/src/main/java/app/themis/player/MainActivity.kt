@@ -2947,7 +2947,8 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
-                Modifier.size(44.dp), radius = 10)
+                Modifier.size(44.dp), radius = 10,
+                fallbacks = t.artFallbacks())
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).widthIn(min = 72.dp)) {
                 Text(t.title, color = Color.White, maxLines = 1,
@@ -3046,7 +3047,8 @@ fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
-            Modifier.size(48.dp), radius = 8)
+            Modifier.size(48.dp), radius = 8,
+            fallbacks = t.artFallbacks())
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5907,7 +5909,9 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         val o = raw.optJSONObject("extras") ?: raw.optJSONObject("artist") ?: raw
         val img = listOf("image", "thumbnail", "cover", "artwork")
             .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
-        if (img != null) image = Api.mediaUrl(img)
+        if (img != null && image == null) {
+            image = Api.mediaUrl(Track.hiResExternal(img, 1280))
+        }
         val b = listOf("bio", "description", "about")
             .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
         if (b != null) bio = b
@@ -5939,8 +5943,10 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 val entry = arr.optJSONObject(i) ?: continue
                 val n = cleanArtistName(entry.optString("name"))
                 if (n.isNotBlank()) sim += n to Api.mediaUrl(
-                    entry.optString("thumbnail").ifBlank { entry.optString("image") }
-                        .ifBlank { null })
+                    listOf("thumbnail", "image", "cover", "artwork")
+                        .firstNotNullOfOrNull {
+                            entry.optString(it).ifBlank { null }
+                        }?.let { Track.hiResExternal(it, 480) })
             }
         }
         if (sim.isNotEmpty()) similar = sim
@@ -6022,20 +6028,43 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Box(Modifier.fillMaxWidth().aspectRatio(1.4f).background(Card)) {
-                Cover(image, Modifier.fillMaxSize(), radius = 0, desc = displayName)
-                // Solid scrim circle: bare white arrow vanished on
-                // light artwork.
-                Box(Modifier.padding(16.dp).size(40.dp).clip(CircleShape)
+            // HERO, iPhone artist page: art full-bleed 370dp and
+            // fades into the page background; name sits below on
+            // the background, not on the photo. Payload image
+            // first, else the top track's art at 1280 (Android
+            // used to show a blank card when the payload carried
+            // no artist image).
+            val heroArt = image ?: tracks.firstOrNull()?.art(1280)
+            Box(Modifier.fillMaxWidth().height(370.dp)
+                .background(Card)) {
+                Cover(heroArt, Modifier.fillMaxSize(), radius = 0,
+                    desc = displayName,
+                    fallbacks = tracks.take(3)
+                        .flatMap { it.artFallbacks() })
+                Box(Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.55f to Color.Black.copy(alpha = 0.55f),
+                        1f to Color.Black)))
+                Box(Modifier.padding(16.dp).size(40.dp)
+                    .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.55f))
                     .clickable { onBack() }.testTag("artist_back"),
                     Alignment.Center) {
-                    Icon(KubaiIcons.ChevronLeft, "Back", tint = Color.White,
+                    Icon(KubaiIcons.ChevronLeft, "Back",
+                        tint = Color.White,
                         modifier = Modifier.size(24.dp))
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-                    Text(displayName, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("${tracks.size} songs", color = Color.White.copy(alpha = 0.85f))
+            }
+            Column(Modifier.padding(horizontal = 18.dp)
+                .padding(top = 14.dp)) {
+                Text(displayName, color = Color.White, fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp)
+                if (tracks.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("${tracks.size} songs", color = Dim,
+                        fontSize = 13.sp)
                 }
             }
         }
