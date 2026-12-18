@@ -91,10 +91,31 @@ struct LibraryView: View {
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showTaste) {
-                TasteMatchView { bump() }.sheetMiniPlayer()
+                // TasteMatchView carries no stack of its own (it is
+                // pushed from Profile); the sheet supplies one.
+                NavigationStack {
+                    TasteMatchView { bump() }
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { showTaste = false }
+                            }
+                        }
+                }
+                .sheetMiniPlayer()
             }
             .sheet(isPresented: $showImport) {
-                ImportPlaylistsView { bump() }.sheetMiniPlayer()
+                // Same: Import is pushed from Library too, so the
+                // sheet supplies the stack + Done (it had neither:
+                // no title bar, swipe-down was the only way out).
+                NavigationStack {
+                    ImportPlaylistsView { bump() }
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { showImport = false }
+                            }
+                        }
+                }
+                .sheetMiniPlayer()
             }
             .sheet(item: $smartOpened) { smart in
                 SmartPlaylistView(smart: smart).sheetMiniPlayer()

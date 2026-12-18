@@ -296,8 +296,15 @@ struct MainTabs: View {
             .preferredColorScheme(.dark)
         }
         .sheet(item: $tasteCode) { ref in
-            TasteMatchView(initialCode: ref.value)
-                .preferredColorScheme(.dark)
+            NavigationStack {
+                TasteMatchView(initialCode: ref.value)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { tasteCode = nil }
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
         }
         .sheet(item: $collabCode) { ref in
             CollabJoinView(initialCode: ref.value) { playlist in

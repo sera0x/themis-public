@@ -138,36 +138,31 @@ struct TasteMatchView: View {
     @State private var noticeGood = true
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    intro
+        // No NavigationStack of its own: pushed from Profile it
+        // nested inside Profile's stack, giving back chevron +
+        // Done (two ways out, double chrome). Sheet call sites
+        // wrap it in a stack and supply Done there.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                intro
 
-                    if let match {
-                        result(match)
-                    }
+                if let match {
+                    result(match)
+                }
 
-                    codeCard
-                    joinCard
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                codeCard
+                joinCard
             }
-            .screenBackground()
-            .navigationTitle("Taste match")
-            .navigationBarTitleDisplayMode(.inline)
-            // Pushed from Profile (and sheet-presented from
-            // links): signal the push + real bar background,
-            // like every detail page (build 104).
-            .pushedDetailChrome()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                }
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
+        .screenBackground()
+        .navigationTitle("Taste match")
+        .navigationBarTitleDisplayMode(.inline)
+        // Pushed from Profile (and sheet-presented from
+        // links): signal the push + real bar background,
+        // like every detail page (build 104).
+        .pushedDetailChrome()
         .preferredColorScheme(.dark)
         .task {
             // Always load the viewer's own code, even when the screen opened

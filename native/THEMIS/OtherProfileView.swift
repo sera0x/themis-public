@@ -5,6 +5,7 @@ struct OtherProfileView: View {
     @State private var profile: SocialProfile?
     @State private var activity: [FriendActivity] = []
     @State private var state = ""
+    @State private var loadError: String?
 
     var body: some View {
         ScrollView {
@@ -77,8 +78,18 @@ struct OtherProfileView: View {
                             }
                         }
                     }
+                } else if let loadError {
+                    ErrorNote(message: loadError) {
+                        Task { await load() }
+                    }
+                    .padding(.top, 40)
                 } else {
+                    // Full-width centred: the bare loader in this
+                    // leading-aligned stack rendered as a narrow
+                    // 27pt vertical strip at the left edge -- the
+                    // "loading strip" screenshot.
                     WavyLoader()
+                        .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }.padding(16)
         }
@@ -90,17 +101,37 @@ struct OtherProfileView: View {
         // the avatar cannot bleed under the back button.
         .pushedDetailChrome()
         .task {
-            profile = try? await API.shared.socialUser(handle)
-            activity = (try? await API.shared.friendActivity()) ?? []
+            await load()
             // Keep the bubble live: song changes and stops show up
-            // without leaving the profile.
-            while !Task.isCancelled {
+            // without leaving the profile. Only after a first
+            // success -- a failed first load shows the error and
+            // its Try again, never an endless loader (the old
+            // try? left profile nil and the strip spinning
+            // forever on any failure, e.g. an empty handle).
+            while !Task.isCancelled, profile != nil {
                 try? await Task.sleep(for: .seconds(12))
                 if Task.isCancelled { break }
                 if let fresh = try? await API.shared.socialUser(handle) {
                     profile = fresh
                 }
             }
+        }
+    }
+}
+
+extension OtherProfileView {
+    fileprivate func load() async {
+        loadError = nil
+        let clean = handle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            loadError = "This profile link is missing its handle."
+            return
+        }
+        do {
+            profile = try await API.shared.socialUser(clean)
+            activity = (try? await API.shared.friendActivity()) ?? []
+        } catch {
+            if profile == nil { loadError = error.localizedDescription }
         }
     }
 }

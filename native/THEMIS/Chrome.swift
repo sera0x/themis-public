@@ -145,8 +145,12 @@ struct GlassTopBar: View {
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Cancel search")
             } else {
+                // The avatar goes to your profile. It used to open
+                // Settings -- the same action as the gear beside
+                // it, two icons doing one job.
                 Button {
-                    nav.showSettings = true
+                    searchFocused = false
+                    nav.tab = .you
                 } label: {
                     avatar
                 }
