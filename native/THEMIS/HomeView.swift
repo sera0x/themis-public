@@ -718,17 +718,17 @@ struct Mood: Identifiable {
     var id: String { key }
 
     static let all: [Mood] = [
-        Mood(key: "slow_morning", name: "Slow Morning", sub: "soft start",
+        Mood(key: "slow-morning", name: "Slow Morning", sub: "soft start",
              kind: .mosaic, pattern: .waves, pairIndex: 0),
-        Mood(key: "locked_in", name: "Locked In", sub: "focus flow",
+        Mood(key: "locked-in", name: "Locked In", sub: "focus flow",
              kind: .heroBlur, pattern: .stripes, pairIndex: 1),
-        Mood(key: "night_drive", name: "Night Drive", sub: "after dark",
+        Mood(key: "night-drive", name: "Night Drive", sub: "after dark",
              kind: .filmStrip, pattern: .dots, pairIndex: 2),
         Mood(key: "heartbreak", name: "Heartbreak", sub: "in your feelings",
              kind: .diagonal, pattern: .halftone, pairIndex: 3),
-        Mood(key: "gym_mode", name: "Gym Mode", sub: "no skips",
+        Mood(key: "gym-mode", name: "Gym Mode", sub: "no skips",
              kind: .waveform, pattern: .grid, pairIndex: 4),
-        Mood(key: "afrobeats_heat", name: "Afrobeats Heat", sub: "outside energy",
+        Mood(key: "afrobeats-heat", name: "Afrobeats Heat", sub: "outside energy",
              kind: .diagonal, pattern: .checker, pairIndex: 5),
     ]
 }
