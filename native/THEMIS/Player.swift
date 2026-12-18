@@ -1626,6 +1626,15 @@ final class Player {
         resume()
     }
 
+    /// Note-popup preview: the same best-part preview engine as
+    /// the Recap slideshow, under a name that says what it does.
+    /// Runs on its own AVPlayer from the hook; the current song
+    /// is paused (never replaced) and resumes on stop, and the
+    /// queue / index / radio context are never touched.
+    func startSongPreview(track: Track) { startRecapPreview(track: track) }
+    func setSongPreviewHeld(_ held: Bool) { setRecapPreviewHeld(held) }
+    func stopSongPreview() { stopRecapPreview() }
+
     func toggleShuffle() {
         isShuffled.toggle()
         if isShuffled {

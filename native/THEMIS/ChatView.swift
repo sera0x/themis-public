@@ -530,13 +530,14 @@ struct ChatView: View {
                 // Yours first, always -- empty bubble invites a tap,
                 // a posted note shows its song card.
                 Button {
-                    // Build 103: tapping your own song note PLAYS it
-                    // (and opens its card, lyrics over the art), same
-                    // as a friend's. The composer is for an empty
-                    // note, or via Change song on the card.
-                    if let mine = myNote, let track = mine.track,
-                       track.isPlayable {
-                        Player.shared.playSingle(track)
+                    // Tapping a note opens its small popup, which
+                    // previews the song's best part on a separate
+                    // player. It must NEVER playSingle: that
+                    // replaced the listener's queue with a radio
+                    // queue seeded from the note and stopped their
+                    // song for good. The composer is for an empty
+                    // note, or via Change song on the popup.
+                    if let mine = myNote, mine.track?.isPlayable == true {
                         openedNote = mine
                     } else {
                         pickedTrack = myNote?.track
@@ -562,12 +563,9 @@ struct ChatView: View {
                 } ?? "Share a song")
                 ForEach(others) { n in
                     Button {
-                        // Build 103: tapping a friend's note plays
-                        // the song at once -- no second Play tap on
-                        // the card. Text-only notes just open.
-                        if let track = n.track, track.isPlayable {
-                            Player.shared.playSingle(track)
-                        }
+                        // Popup + best-part preview only (see your
+                        // note above): the current song/queue keep
+                        // their place and resume when it closes.
                         openedNote = n
                     } label: {
                         AvatarBubble(
@@ -1278,18 +1276,22 @@ struct SongCardRow: View {
     }
 }
 
-/// Tapping an inbox note (yours or a friend's) plays the song and
-/// opens this card: cover with the lyric line across its bottom
-/// when the track has lyrics, title/artist, play/pause, like
-/// button, double-tap the art to like (heart burst), single-tap
-/// the art to play/pause, and a way through to their profile --
-/// or, on your own note, Change song (the composer).
+/// Tapping an inbox note (yours or a friend's) opens this small
+/// popup: cover with the lyric line across its bottom when the
+/// track has lyrics, title/artist, like button, double-tap the
+/// art to like (heart burst), and a way through to their profile
+/// -- or, on your own note, Change song (the composer). The song
+/// PREVIEWS from its best part on Player's separate preview
+/// player while the popup is up; the listener's current song is
+/// paused, never replaced, their queue is untouched, and closing
+/// the popup stops the preview and resumes their song.
 struct SongNoteSheet: View {
     let note: FriendNote
     var onChangeSong: (() -> Void)? = nil
     @State private var library = LibraryState.shared
     @State private var player = Player.shared
     @State private var burst = false
+    @State private var previewPaused = false
     @State private var lyricLines: [(start: Double, text: String)] = []
     @State private var plainLyrics: String?
     @Environment(\.dismiss) private var dismiss
@@ -1301,7 +1303,9 @@ struct SongNoteSheet: View {
         return current.id == track.id
             || (track.videoId != nil && current.videoId == track.videoId)
     }
-    private var isPlayingThis: Bool { isCurrent && player.isPlaying }
+    private var isPlayingThis: Bool {
+        track?.isPlayable == true && !previewPaused
+    }
 
     /// The line across the bottom of the art: the synced line being
     /// sung while this song plays (Player already tracks it for the
@@ -1331,9 +1335,13 @@ struct SongNoteSheet: View {
         return plain.isEmpty ? nil : plain.prefix(2).joined(separator: "\n")
     }
 
+    /// Play/pause here is the PREVIEW's, never the queue's:
+    /// holding the preview leaves the paused current song and
+    /// its queue exactly where they were.
     private func togglePlay() {
         guard let track, track.isPlayable else { return }
-        if isCurrent { player.toggle() } else { player.playSingle(track) }
+        previewPaused.toggle()
+        player.setSongPreviewHeld(previewPaused)
     }
 
     var body: some View {
@@ -1393,6 +1401,7 @@ struct SongNoteSheet: View {
                     }
                 }
                 .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: 264)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contentShape(Rectangle())
                 .gesture(
@@ -1423,7 +1432,7 @@ struct SongNoteSheet: View {
                     Button { togglePlay() } label: {
                         HStack(spacing: 8) {
                             Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
-                            Text(isPlayingThis ? "Pause" : "Play")
+                            Text(isPlayingThis ? "Pause preview" : "Play preview")
                                 .font(.system(size: 16, weight: .semibold))
                         }
                         .foregroundStyle(.black)
@@ -1497,8 +1506,22 @@ struct SongNoteSheet: View {
                 plainLyrics = payload.plain
             }
         }
-        .presentationDetents([.large])
+        // A small popup, not a full-screen takeover.
+        .presentationDetents([.height(600), .large])
+        .presentationDragIndicator(.visible)
         .accessibilityIdentifier("note_card_sheet")
+        .onAppear {
+            previewPaused = false
+            if let track, track.isPlayable {
+                player.startSongPreview(track: track)
+            }
+        }
+        .onDisappear {
+            // Close, swipe-down, Change song, or pushing their
+            // profile: stop the preview and resume the song that
+            // was playing before the popup opened.
+            player.stopSongPreview()
+        }
     }
 
     private func doubleTapLike() {
