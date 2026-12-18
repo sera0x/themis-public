@@ -696,10 +696,14 @@ class ProofTest {
         assertTrue("seek did not jump: $p2 -> $p3", p3 > p2 + 20)
         shot("08-after-seek")
 
-        // Queue: open it, then next.
+        // Queue: solid bottom sheet (add-to-playlist shape). Open,
+        // prove it presented, Done-dismiss, then next.
         compose.onNodeWithTag("np_queue_btn").performClick()
+        assertTrue("queue sheet must present", waitTag("queue_sheet", 15_000))
         Thread.sleep(2000)
         shot("09-queue")
+        compose.onNodeWithTag("queue_done").performClick()
+        Thread.sleep(1000)
         val titleBefore = compose.onNodeWithTag("np_title").fetchSemanticsNode()
             .config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?: ""
         compose.onNodeWithTag("np_next").performClick()

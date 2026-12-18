@@ -2850,6 +2850,132 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
 }
 
 
+/**
+ * Up Next as a bottom sheet in the add-to-playlist shape -- the
+ * Android-distinct solid equivalent of the iOS Liquid Glass sheet:
+ * opaque CardRaised (0xFF1A1A1C), B/W, custom drag handle, Done.
+ * No translucency/glass, no dynamic colour (the scheme is fixed
+ * darkColorScheme, never Material You). Same content as iOS:
+ * now-playing header, UP NEXT count + CLEAR, tap a row to play it,
+ * X removes it. (Drag reorder is iOS-only for now.)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val now = player.current
+    val rest = player.queue.drop(player.index + 1)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CardRaised,
+        contentColor = Color.White,
+        dragHandle = {
+            Box(
+                Modifier.padding(top = 10.dp).size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.25f)))
+        },
+        modifier = Modifier.testTag("queue_sheet"),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(bottom = 20.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Up next", color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss,
+                    modifier = Modifier.testTag("queue_done")) {
+                    Text("Done", color = Color.White,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (now != null) {
+                Row(Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Cover(now.art(240), Modifier.size(46.dp), radius = 8,
+                        desc = now.title)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(now.title, color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(now.displayArtist, color = Dim, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    WavyLoader()
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    .height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            }
+            Row(Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("UP NEXT  ${rest.size}", color = Dim, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold, letterSpacing = 1.7.sp,
+                    modifier = Modifier.weight(1f))
+                if (rest.isNotEmpty()) {
+                    Text("CLEAR", color = Dim, fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp,
+                        modifier = Modifier.clickable {
+                            // iOS clearQueue: drop everything after the
+                            // current track, keep playing it.
+                            val from = player.index + 1
+                            (player.queue.size - 1 downTo from).forEach {
+                                player.controller?.removeMediaItem(it)
+                            }
+                            player.queue = player.queue.take(from)
+                        }.padding(8.dp).testTag("queue_clear"))
+                }
+            }
+            if (rest.isEmpty()) {
+                Text("Nothing up next — songs you queue will show here.",
+                    color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp))
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)
+                    .testTag("queue_list")) {
+                    itemsIndexed(rest) { restIndex, t ->
+                        val i = restIndex + player.index + 1
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    player.controller?.seekTo(i, 0L)
+                                    player.controller?.play()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .testTag("queue_$i"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Cover(t.art(240), Modifier.size(44.dp), radius = 8)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(t.title, color = Color.White,
+                                    maxLines = 1, fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(t.displayArtist, color = Dim,
+                                    fontSize = 13.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = {
+                                player.queue = player.queue.toMutableList()
+                                    .apply { removeAt(i) }
+                                player.controller?.removeMediaItem(i)
+                            }) {
+                                Icon(KubaiIcons.X, "Remove", tint = Dim,
+                                    modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null) {
     Row(
@@ -6387,7 +6513,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     // Next-up card -- queue lives behind the top-right list button.
     val ctx = LocalContext.current
     val track = player.current
-    var panel by remember { mutableStateOf("none") } // none | queue | lyrics
+    var panel by remember { mutableStateOf("none") } // none | lyrics
+    var showQueue by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf<Float?>(null) }
     var motionFailed by remember(track?.videoId) { mutableStateOf(false) }
     var motionReady by remember(track?.videoId) { mutableStateOf(false) }
@@ -6433,9 +6560,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         size = 40, iconSize = 22) { onClose() }
                     Spacer(Modifier.weight(1f))
                     SolidCircleButton(KubaiIcons.Playlist, "Queue",
-                        active = panel == "queue", size = 40, iconSize = 22,
+                        active = showQueue, size = 40, iconSize = 22,
                         modifier = Modifier.testTag("np_queue_btn")) {
-                        panel = if (panel == "queue") "none" else "queue"
+                        showQueue = true
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
@@ -6484,51 +6611,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     when (panel) {
                         "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
                             LyricsPanel(track, player.position)
-                        }
-                        "queue" -> Column(
-                            Modifier.fillMaxSize().padding(vertical = 16.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Card.copy(alpha = 0.92f))
-                                .padding(vertical = 8.dp)) {
-                            Text("Queue", color = Color.White, fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 16.dp,
-                                    vertical = 8.dp))
-                            LazyColumn(Modifier.fillMaxSize()) {
-                                itemsIndexed(player.queue) { i, t ->
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable {
-                                                player.controller?.seekTo(i, 0L)
-                                                player.controller?.play()
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                                            .testTag("queue_$i"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Cover(t.art(240), Modifier.size(44.dp), radius = 8)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(t.title, color = Color.White,
-                                                maxLines = 1, fontSize = 15.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                overflow = TextOverflow.Ellipsis)
-                                            Text((if (i == player.index)
-                                                "Now playing · " else "") + t.displayArtist,
-                                                color = Dim, fontSize = 13.sp, maxLines = 1)
-                                        }
-                                        if (i == player.index) WavyLoader()
-                                        else IconButton(onClick = {
-                                            player.queue = player.queue.toMutableList()
-                                                .apply { removeAt(i) }
-                                            player.controller?.removeMediaItem(i)
-                                        }) {
-                                            Icon(KubaiIcons.X, "Remove", tint = Dim,
-                                                modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
                         }
                         else -> Box(
                             Modifier.size(stageArt.dp)
@@ -6752,6 +6834,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         if (addToPlaylist) AddToPlaylistSheet(track, actions) {
             addToPlaylist = false
         }
+        if (showQueue) QueueSheet(player) { showQueue = false }
         if (artFull) {
             // Full-screen artwork: black, edge-to-edge cover,
             // title/artist under it, tap anywhere or X to close.
