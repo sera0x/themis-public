@@ -230,8 +230,8 @@ struct ArtistView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 220)
         }
         .scrollIndicators(.hidden)
