@@ -132,47 +132,11 @@ struct NowPlayingProvider: TimelineProvider {
             duration: (json["duration"] as? Double) ?? 0,
             updatedAt: Date())
         var image: UIImage?
-        // The cover rides inside the payload now: decode it straight
-        // out of the JSON, no download. URL fetch is only a fallback.
+        // b64 only: URL artwork fetch blocked snapshot return past
+        // timeline deadline (build105 placed widget placeholder).
         if let b64 = json["artwork_b64"] as? String,
            let data = Data(base64Encoded: b64),
-           let img = UIImage(data: data) {
-            image = img
-        } else if let artStr = json["artwork"] as? String, let artURL = URL(string: artStr) {
-            // Try the reported art first. The app reports the THEMIS
-            // server /artwork URL (the widget reaches the server but
-            // not YouTube's CDN reliably). If that fails, fall back to
-            // the YouTube CDN sizes for the same video id.
-            var candidates: [URL] = [artURL]
-            if let vid = URLComponents(url: artURL, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "video_id" })?.value,
-               !vid.isEmpty {
-                for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
-                    if let u = URL(string: "https://i.ytimg.com/vi/\(vid)/\(size)") {
-                        candidates.append(u)
-                    }
-                }
-            } else {
-                // A raw YouTube URL: try the other sizes for the same video.
-                let base = artURL.deletingLastPathComponent()
-                for size in ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"] {
-                    let u = base.appendingPathComponent(size)
-                    if u != artURL { candidates.append(u) }
-                }
-            }
-            // Background fetch (build 83): try every candidate with
-            // a real timeout. This never blocks the timeline -- it
-            // only adopts into the keychain for the next reload.
-            for candidate in candidates {
-                var req = URLRequest(url: candidate)
-                req.timeoutInterval = 8
-                guard let (imgData, resp) = try? await URLSession.shared.data(for: req),
-                      (resp as? HTTPURLResponse)?.statusCode == 200,
-                      let img = UIImage(data: imgData) else { continue }
-                image = img
-                break
-            }
-        }
+           let img = UIImage(data: data) { image = img }
         return NowPlayingEntry(date: Date(), snapshot: snapshot, artwork: image)
     }
 
