@@ -2105,10 +2105,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         playQueueContext = { tracks, i, artist ->
             playQueue(tracks, i, contextArtist = artist)
         },
-        playDiscover = { tracks, i ->
-            // Land on the hook (~30% in, 20-60s) automatically.
+        playDiscover = { tracks, i, resumeMs ->
+            // First visit: land on the best part (hook, ~30% in,
+            // 20-60s). Swipe back to a song already heard in this
+            // slideshow: resume where it was left, never restart
+            // the hook over the listener.
             val durMs = tracks.getOrNull(i)?.durationMs ?: 0L
-            val startMs = if (durMs > 90_000) (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
+            val hookMs = if (durMs > 90_000) (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
+            val startMs = resumeMs?.takeIf {
+                it > 3_000 && (durMs <= 0 || it < durMs - 5_000)
+            } ?: hookMs
             playQueue(tracks, i, startPositionMs = startMs)
         },
         openArtist = {
@@ -2321,7 +2327,7 @@ class Actions(
     val playQueue: (List<Track>, Int) -> Unit,
     val playQueueNoFlow: (List<Track>, Int) -> Unit,
     val playQueueContext: (List<Track>, Int, String) -> Unit,
-    val playDiscover: (List<Track>, Int) -> Unit,
+    val playDiscover: (List<Track>, Int, Long?) -> Unit,
     val openArtist: (String) -> Unit,
     val openDest: (Dest) -> Unit,
     val toggleLike: (Track) -> Unit,
@@ -2688,6 +2694,9 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
         sheetState = sheetState,
         containerColor = CardRaised,
         contentColor = Color.White,
+        // Dim the screen behind the sheet so the sheet reads as
+        // the foreground surface (explicit, not theme-default).
+        scrimColor = Color.Black.copy(alpha = 0.62f),
         dragHandle = {
             Box(
                 Modifier.padding(top = 10.dp).size(width = 36.dp, height = 4.dp)
@@ -2884,6 +2893,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.25f)))
         },
+        scrimColor = Color.Black.copy(alpha = 0.62f),
         modifier = Modifier.testTag("queue_sheet"),
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
@@ -3400,14 +3410,35 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     val pages = if (friendsMode && noteTracks.isNotEmpty()) noteTracks else songs
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    // Auto-play the settled page from its hook. No label anywhere.
+    // Auto-play the settled page from its best part. No label
+    // anywhere. Positions are remembered per song for this
+    // slideshow session: swiping back resumes the previous song
+    // where it stopped instead of replaying its hook from the top.
     var lastPlayed by remember { mutableStateOf("") }
+    val resumePositions = remember { mutableMapOf<String, Long>() }
+    // Keep the settled song's position saved while it plays.
+    LaunchedEffect(player.current?.videoId, player.position, lastPlayed) {
+        val cur = player.current ?: return@LaunchedEffect
+        val key = (if (friendsMode) "f:" else "d:") + (cur.videoId ?: cur.id)
+        if (key == lastPlayed && player.position > 3_000)
+            resumePositions[key] = player.position
+    }
     LaunchedEffect(pagerState.currentPage, pages, friendsMode) {
         val t = pages.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         val key = (if (friendsMode) "f:" else "d:") + (t.videoId ?: t.id)
         if (key != lastPlayed) {
+            // Save the outgoing song before switching away from it.
+            val outgoing = player.current
+            if (outgoing != null && lastPlayed.isNotBlank() &&
+                lastPlayed.endsWith(outgoing.videoId ?: outgoing.id) &&
+                player.position > 3_000)
+                resumePositions[lastPlayed] = player.position
             lastPlayed = key
-            actions.playDiscover(pages, pagerState.currentPage)
+            actions.playDiscover(pages, pagerState.currentPage,
+                resumePositions[key])
+            // Warm lyrics while the song plays in the slideshow,
+            // so opening the player never waits on the fetch.
+            scope.launch { LyricsCache.load(t) }
         }
         val vid = t.videoId
         if (vid != null && vid !in likedFriends) {
@@ -6530,6 +6561,14 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var addToPlaylist by remember { mutableStateOf(false) }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
+    // Preload lyrics for this song and the next one as soon as the
+    // player shows / the track changes -- tapping the lyrics
+    // button must never start the fetch from cold.
+    LaunchedEffect(track?.videoId) {
+        val cur = track ?: return@LaunchedEffect
+        LyricsCache.load(cur)
+        player.queue.getOrNull(player.index + 1)?.let { LyricsCache.load(it) }
+    }
     val wash = rememberCoverColor(track?.art(240))
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     // Art is bounded by width AND height: on short / high-density
@@ -6878,38 +6917,85 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     }
 }
 
-@Composable
-fun LyricsPanel(track: Track, positionMs: Long) {
-    var lines by remember(track.videoId) { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
-    var plain by remember(track.videoId) { mutableStateOf<String?>(null) }
-    var status by remember(track.videoId) { mutableStateOf("Loading lyrics…") }
-    val listState = rememberLazyListState()
+/** Lyrics preload cache. Root cause of the slow lyrics button:
+ *  the fetch only started when LyricsPanel first composed, i.e.
+ *  after the tap. Now Discover (on settle) and Now Playing (on
+ *  show / track change, current + next) warm this cache, and the
+ *  panel renders from it instantly. One in-flight fetch per song;
+ *  failures are not cached, so a later tap can retry. */
+object LyricsCache {
+    data class Entry(val lines: List<Pair<Long, String>>, val plain: String?)
+    private val cache = mutableMapOf<String, Entry>()
+    private val inFlight = mutableSetOf<String>()
+    fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
 
-    LaunchedEffect(track.videoId) {
-        val vid = track.videoId ?: return@LaunchedEffect
-        runCatching {
-            Api.get("lyrics", mapOf(
+    suspend fun load(track: Track): Entry? {
+        val vid = track.videoId?.takeIf { it.isNotBlank() } ?: return null
+        cache[vid]?.let { return it }
+        // Another caller (preload) is already fetching: wait for it
+        // instead of firing a duplicate request.
+        var waited = 0
+        while (vid in inFlight && cache[vid] == null && waited < 100) {
+            delay(100); waited++
+        }
+        cache[vid]?.let { return it }
+        if (vid in inFlight) return null
+        inFlight += vid
+        try {
+            val o = Api.get("lyrics", mapOf(
                 "video_id" to vid,
                 "title" to track.title,
                 "artist" to track.displayArtist,
                 "duration_ms" to (track.durationMs ?: 0L).toString(),
             ))
-        }.onSuccess { o ->
             val arr = o.optJSONArray("lines")
             val out = mutableListOf<Pair<Long, String>>()
             if (arr != null) for (i in 0 until arr.length()) {
                 val l = arr.optJSONObject(i) ?: continue
                 val text = l.optString("text")
-                if (text.isNotBlank()) out += l.optDouble("startMs", l.optDouble("start_ms", 0.0)).toLong() to text
+                if (text.isNotBlank()) out += l.optDouble(
+                    "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
             }
-            lines = out
-            plain = o.optString("plain").ifBlank { null }
+            val entry = Entry(out, o.optString("plain").ifBlank { null })
+            // Bound the cache: a long session must not grow forever.
+            if (cache.size >= 40) cache.keys.firstOrNull()?.let { cache.remove(it) }
+            cache[vid] = entry
+            return entry
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        } finally {
+            inFlight -= vid
+        }
+    }
+}
+
+@Composable
+fun LyricsPanel(track: Track, positionMs: Long) {
+    val cached = LyricsCache.peek(track.videoId)
+    var lines by remember(track.videoId) {
+        mutableStateOf(cached?.lines ?: emptyList()) }
+    var plain by remember(track.videoId) { mutableStateOf(cached?.plain) }
+    var status by remember(track.videoId) {
+        mutableStateOf(if (cached != null) "" else "Loading lyrics…") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(track.videoId) {
+        if (LyricsCache.peek(track.videoId) != null) return@LaunchedEffect
+        val entry = LyricsCache.load(track)
+        if (entry == null) {
+            if (lines.isEmpty() && plain == null)
+                status = "Lyrics could not load."
+        } else {
+            lines = entry.lines
+            plain = entry.plain
             status = when {
-                out.isNotEmpty() -> ""
-                plain != null -> ""
+                entry.lines.isNotEmpty() -> ""
+                entry.plain != null -> ""
                 else -> "No lyrics for this one."
             }
-        }.onFailure { status = "Lyrics could not load." }
+        }
     }
 
     val active = lines.indexOfLast { it.first <= positionMs }
