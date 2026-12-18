@@ -167,6 +167,13 @@ timeout 300 adb shell am instrument -w -r \
   > "$OUT/instrument3.log" 2>&1
 log "instrument3_exit=$?"
 grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument3.log" | tee -a "$SUMMARY"
+log "running test04 repeat cycle"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.ProofTest#test04RepeatCycle' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument4.log" 2>&1
+log "instrument4_exit=$?"
+grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument4.log" | tee -a "$SUMMARY"
 log "running widget proof (render medium+small, next/toggle/prev broadcasts)"
 timeout 300 adb shell am instrument -w -r \
   -e class 'app.themis.player.WidgetProofTest#widgetRenderAndControls' \
