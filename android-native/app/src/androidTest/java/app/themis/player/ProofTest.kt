@@ -701,20 +701,26 @@ class ProofTest {
     @Test
     fun test04RepeatCycle() {
         Thread.sleep(3000)
+        // Close any empty player, go Home, tap first track.
+        runCatching { compose.onNodeWithText("Close").performClick() }
+        Thread.sleep(2000)
         if (compose.onAllNodesWithTag("np_repeat").fetchSemanticsNodes().isEmpty()) {
-            val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-            ctx.startActivity(
-                Intent(Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://themis.dkit.name.ng/s/track?title=Hold%20On&artist=Tems"))
-                    .setPackage(ctx.packageName)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }
-        if (!waitTag("np_repeat", 30_000) && waitTag("mini_player", 30_000)) {
-            compose.onNodeWithTag("mini_player").performClick(); Thread.sleep(3000)
+            runCatching { compose.onNodeWithTag("tab_home").performClick() }
+            Thread.sleep(3000)
+            if (waitTracks(60_000)) {
+                compose.onAllNodes(trackMatcher())[0]
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            }
+            if (waitTag("mini_player", 60_000)) {
+                Thread.sleep(2000)
+                compose.onNodeWithTag("mini_player")
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                Thread.sleep(3000)
+            }
         }
         shot("06-repeat-entry")
         assertTrue("player repeat never appeared", waitTag("np_repeat", 30_000))
-        Thread.sleep(2000); shot("06a-repeat-off")
+        Thread.sleep(1000); shot("06a-repeat-off")
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06b-repeat-all")
         assertTrue("first tap repeat-all", compose.onAllNodesWithContentDescription("Repeat all").fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06c-repeat-one")
