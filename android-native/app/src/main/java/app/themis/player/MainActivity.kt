@@ -409,17 +409,25 @@ fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|l
 
 @Composable
 fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
-          desc: String? = null, shadowDp: Int = 0) {
+          desc: String? = null, shadowDp: Int = 0,
+          fallbacks: List<String?> = emptyList()) {
     val ctx = LocalContext.current
     // Empty-cover fallback: if the server /artwork request fails or
     // times out in a bulk Home load, retry once from Google's CDN
     // frame for the same video instead of staying a blank card.
-    var failed by remember(url) { mutableStateOf(false) }
+    // Candidates in order: primary, caller fallbacks (other tracks by
+    // the same artist), then the CDN frame. One dead/flat thumbnail
+    // left top-artist circles blank.
+    val candidates = remember(url, fallbacks) {
+        (listOf(url) + fallbacks).filterNotNull().filter { it.isNotBlank() }.distinct()
+    }
+    var attempt by remember(url, fallbacks) { mutableIntStateOf(0) }
     val fallback = remember(url) {
         url?.let { Regex("video_id=([A-Za-z0-9_-]{6,64})").find(it)?.groupValues?.get(1) }
             ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
     }
-    val effective = if (failed && fallback != null) fallback else url
+    val effective = candidates.getOrNull(attempt)
+        ?: if (attempt > candidates.size) null else fallback
     val req = remember(effective) {
         ImageRequest.Builder(ctx).data(effective).crossfade(200).build()
     }
@@ -432,7 +440,7 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
             color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         AsyncImage(req, desc, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            onError = { if (!failed && fallback != null) failed = true })
+            onError = { attempt++ })
     }
 }
 
@@ -1707,13 +1715,20 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // and You only once social is revealed, shifting every index.
     var tab by remember { mutableStateOf("home") }
     var social by remember { mutableStateOf<SocialMe?>(null) }
+    // Last good /social/me gate, persisted per account: Inbox stayed
+    // hidden + profile showed the email handle on every cold launch
+    // until the fetch landed, though the server said revealed.
+    val gatePrefs = remember { ctx.getSharedPreferences("themis", Context.MODE_PRIVATE) }
+    var cachedRevealed by remember(userId) {
+        mutableStateOf(gatePrefs.getBoolean("social_revealed_$userId", false))
+    }
     var unread by remember { mutableIntStateOf(0) }
     // Per-sender unread captured BEFORE markRead so inbox rows can
     // badge each conversation; opening the inbox clears the tab badge.
     var inboxUnreadBySender by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var inboxThreadOpen by remember { mutableStateOf(false) }
     val socialRevealed = chatProofDemo ||
-        (!forceSocialHidden && social?.revealed == true)
+        (!forceSocialHidden && (social?.revealed ?: cachedRevealed))
     LaunchedEffect(chatProofDemo) {
         if (chatProofDemo) { tab = "inbox"; unread = 4 }
     }
@@ -1723,7 +1738,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Reveal check, refreshed so following/interacting elsewhere
         // surfaces Inbox without an app restart. Hidden until proven.
         while (true) {
-            runCatching { Api.socialMe() }.onSuccess { social = it }
+            runCatching { Api.socialMe() }.onSuccess {
+                social = it
+                cachedRevealed = it.revealed
+                gatePrefs.edit()
+                    .putBoolean("social_revealed_$userId", it.revealed)
+                    .putString("social_handle_$userId", it.handle)
+                    .apply()
+            }
             // Unread rides the same 15s poll: tab badge + local
             // notification on increase. No push/FCM, no WorkManager
             // dependency in the build, so this only runs while the
@@ -1735,7 +1757,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 // Read fresh state, not the composition-time val:
                 // this effect outlives many recompositions.
                 val revealedNow = chatProofDemoNow ||
-                    (!forceSocialHidden && social?.revealed == true)
+                    (!forceSocialHidden && (social?.revealed ?: cachedRevealed))
                 val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                 when {
                     tab == "inbox" && revealedNow -> {
@@ -7115,8 +7137,14 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     Text(displayName.ifBlank { me.optString("username") },
                         color = Color.White, fontSize = 20.sp,
                         fontWeight = FontWeight.Bold)
-                    Text("@" + (social?.handle?.ifBlank { null }
-                        ?: me.optString("username")), color = Dim, fontSize = 13.sp)
+                    val rawHandle = social?.handle?.ifBlank { null }
+                        ?: ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+                            .getString("social_handle_${me.optString("username")}", null)
+                            ?.ifBlank { null }
+                        ?: me.optString("username").substringBefore("@")
+                    Text("@" + rawHandle.substringBefore("@")
+                        .lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+                        .ifBlank { "listener" }, color = Dim, fontSize = 13.sp)
                 }
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
             }
@@ -7580,11 +7608,16 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
 
     val topArtists = remember(data) {
         val arr = data?.optJSONArray("top_artists")
-        val out = mutableListOf<Triple<String, Int, String?>>()
+        val out = mutableListOf<Triple<String, Int, List<String?>>>()
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out += Triple(cleanArtistName(o.optString("name")), o.optInt("plays"),
+            val thumbs = mutableListOf<String?>(
                 Api.mediaUrl(o.optString("thumbnail").ifBlank { null }))
+            o.optJSONArray("thumbnails")?.let { t ->
+                for (j in 0 until t.length())
+                    thumbs += Api.mediaUrl(t.optString(j).ifBlank { null })
+            }
+            out += Triple(cleanArtistName(o.optString("name")), o.optInt("plays"), thumbs)
         }
         out
     }
@@ -7653,9 +7686,10 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                             }
                             1 -> {
                                 Text("Top artist", color = Dim, fontSize = 16.sp)
-                                topArtists.firstOrNull()?.let { (name, plays, img) ->
+                                topArtists.firstOrNull()?.let { (name, plays, imgs) ->
                                     Spacer(Modifier.height(16.dp))
-                                    Cover(img, Modifier.size(140.dp), radius = 99, desc = name)
+                                    Cover(imgs.firstOrNull(), Modifier.size(140.dp), radius = 99, desc = name,
+                                        fallbacks = imgs.drop(1))
                                     Spacer(Modifier.height(16.dp))
                                     Text(name, color = Color.White, fontSize = 34.sp,
                                         fontWeight = FontWeight.ExtraBold)
@@ -7692,13 +7726,14 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
             }
             if (topArtists.isNotEmpty()) {
                 item { SectionHeader("Top artists") }
-                items(topArtists) { (name, plays, img) ->
+                items(topArtists) { (name, plays, imgs) ->
                     Row(
                         Modifier.fillMaxWidth().clickable { actions.openArtist(name) }
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Cover(img, Modifier.size(54.dp), radius = 99, desc = name)
+                        Cover(imgs.firstOrNull(), Modifier.size(54.dp), radius = 99, desc = name,
+                            fallbacks = imgs.drop(1))
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(name, color = Color.White, fontWeight = FontWeight.SemiBold)
