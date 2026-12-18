@@ -227,12 +227,15 @@ timeout 20 adb emu kill || true
 sleep 5
 kill $EMU_PID 2>/dev/null
 
-if grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
+if grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
+   grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \
+   grep -q "PROOF_REPEAT_DONE" "$OUT/instrument4.log" && \
    grep -q "PROOF_WIDGET_DONE" "$OUT/instrument-widget.log"; then
   log "PROOF_RESULT=PASS"
+  exit 0
 else
   log "PROOF_RESULT=FAIL see instrument logs"
+  exit 1
 fi
-exit 0

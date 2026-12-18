@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.graphics.drawable.BitmapDrawable
 import android.widget.VideoView
 import android.webkit.CookieManager
@@ -1703,8 +1704,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 if (toAppend.isNotEmpty() && generation == player.queueGeneration &&
                     (player.queue.any { it.videoId == seedVideoId } ||
                         player.queue.any { it.videoId == player.contextSeedVideoId })) {
-                    player.queue = player.queue + toAppend
-                    player.controller?.addMediaItems(toAppend.map { mediaItemOf(it) })
+                    withContext(Dispatchers.Main) {
+                        player.queue = player.queue + toAppend
+                        player.controller?.addMediaItems(
+                            toAppend.map { mediaItemOf(it) })
+                    }
                     appended = toAppend.size
                     Api.logProof(
                         "refill horizon10 context=$contextArtist artistRadio=$artistCount " +
@@ -1874,6 +1878,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 
     fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true,
                   startPositionMs: Long = 0L, contextArtist: String? = null) {
+        // MediaController is main-thread only. Callers resume from
+        // IO coroutines (Discover resolve, deeplink search, note
+        // tap) -- marshal generally here, never crash playback.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main) {
+                playQueue(tracks, start, appendFlow, startPositionMs, contextArtist)
+            }
+            return
+        }
         val playable = tracks.filter { it.playable }
         if (playable.isEmpty()) { toast = "Nothing playable there."; return }
         val startTrack = tracks.getOrNull(start)
@@ -1996,6 +2009,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
 
     fun playNext(t: Track) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main) { playNext(t) }
+            return
+        }
         val c = player.controller ?: return
         if (player.queue.isEmpty()) { playQueue(listOf(t), 0); return }
         if (player.current?.let { isSameSong(it, t) } == true) {
@@ -2013,6 +2030,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
 
     fun addToQueue(t: Track) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main) { addToQueue(t) }
+            return
+        }
         val c = player.controller ?: return
         if (player.queue.isEmpty()) { playQueue(listOf(t), 0); return }
         if (player.current?.let { isSameSong(it, t) } == true) {
@@ -6503,6 +6524,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     Box(Modifier.size(46.dp).clickable {
                         val c = player.controller ?: return@clickable
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
+                        player.shuffle = c.shuffleModeEnabled
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(KubaiIcons.Shuffle, "Shuffle", tint = Color.White,
@@ -6542,6 +6564,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                             else -> Player.REPEAT_MODE_OFF
                         }
+                        // Reflect the tap now; the 500ms poll is
+                        // truth-sync, not the UI update path.
+                        player.repeat = c.repeatMode
                     }.testTag("np_repeat"), Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(if (player.repeat == Player.REPEAT_MODE_ONE)
