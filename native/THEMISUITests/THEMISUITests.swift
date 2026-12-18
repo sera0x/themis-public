@@ -955,13 +955,24 @@ final class THEMISUITests: XCTestCase {
                           "widget gallery must show Me & U")
             XCTAssertTrue(springboard.staticTexts["Tems"].firstMatch.exists,
                           "widget gallery must show Tems")
+            // Add Widget: tap by coordinate (the button query matched
+            // but the tap did not land in build 102 -- 47 was still
+            // the gallery). Retry once if the gallery is still up.
             let add = springboard.buttons["Add Widget"].firstMatch
-            if add.waitForExistence(timeout: 5) { add.tap(); sleep(2) }
+            _ = add.waitForExistence(timeout: 5)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.915)).tap()
+            sleep(3)
+            if springboard.buttons["Add Widget"].firstMatch.exists {
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.915)).tap()
+                sleep(3)
+            }
             sbShot("47-widget-added-jiggle")
             // Tap empty space / Done to leave edit mode.
             let done = springboard.buttons["Done"]
             if done.exists { done.tap() } else {
-                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                // Leave jiggle mode via the top-right Done area; a
+                // mid-screen tap can hit the widget/gallery instead.
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.055)).tap()
             }
             sleep(3)
             sbShot("48-widget-on-home-screen-tems")

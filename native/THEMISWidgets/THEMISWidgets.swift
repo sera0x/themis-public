@@ -277,10 +277,16 @@ struct NowPlayingWidgetView: View {
     /// paused, the static capsule at the snapshot position.
     @ViewBuilder private var progressBar: some View {
         if let interval = playInterval {
+            // labelsHidden: the timer ProgressView otherwise renders
+            // its own elapsed label under the bar (duplicate time,
+            // overlapping the title in the small widget -- build 102
+            // gallery shot).
             ProgressView(timerInterval: interval, countsDown: false)
                 .progressViewStyle(.linear)
                 .tint(.white)
-                .frame(height: 3)
+                .labelsHidden()
+                .frame(height: 4)
+                .clipped()
         } else {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -320,6 +326,7 @@ struct NowPlayingWidgetView: View {
             }
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white)
+            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -358,10 +365,10 @@ struct NowPlayingWidgetView: View {
     }
 
     private var small: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             disc.frame(width: 150, height: 150)
-                .offset(x: 26, y: -52)
-                .frame(height: 58)
+                .offset(x: 26, y: -56)
+                .frame(height: 50)
             Image(systemName: "waveform")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.gray)
