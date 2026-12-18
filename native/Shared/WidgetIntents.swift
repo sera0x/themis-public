@@ -2,14 +2,17 @@ import AppIntents
 import Foundation
 import WidgetKit
 
-/// Interactive widget controls. The widget play button used to be a
-/// Link (themis://toggle-play), which opened the app. These AppIntents
-/// write a command into the shared Keychain and the app polls it and
-/// acts. Polling alone cannot wake a suspended or killed app -- iOS
-/// suspends THEMIS soon after it backgrounds while paused, so a tap
-/// then wrote a command nobody read -- so the intents open the app
-/// (openAppWhenRun) and the app drains the command on launch / on
-/// becoming active. Each tap carries a fresh nonce so a stale command
+/// Interactive widget controls (build 111). Root cause of "every tap
+/// opens the app": the controls were themis:// Links, and these
+/// intents had openAppWhenRun = true with a Keychain command the app
+/// only drained on launch. Now they conform to AudioPlaybackIntent:
+/// iOS runs perform() in the APP process in the background (launching
+/// it silently if killed, audio background mode), openAppWhenRun =
+/// false, and perform() drives Player.shared directly -- no UI, no
+/// Keychain round-trip, no double-fire from the poll drain. The
+/// Keychain command path stays only as the widget-extension compile
+/// fallback (the extension needs the intent types for Button(intent:)
+/// but never runs them) and for any stale command already written. Each tap carries a fresh nonce so a stale command
 /// is never executed twice, and a Unix timestamp so a command left
 /// over from a previous session (tapped while the app was dead, then
 /// the app opened later on its own) is ignored after ~60s instead of
@@ -40,29 +43,41 @@ enum WidgetCommand {
     }
 }
 
-struct TogglePlayIntent: AppIntent {
+struct TogglePlayIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Toggle Play"
-    static var openAppWhenRun: Bool = true
+    static var openAppWhenRun: Bool = false
     func perform() async throws -> some IntentResult {
+        #if THEMIS_APP
+        await MainActor.run { Player.shared.toggleOrResumeLast() }
+        #else
         WidgetCommand.send("toggle-play")
+        #endif
         return .result()
     }
 }
 
-struct NextTrackIntent: AppIntent {
+struct NextTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Next Track"
-    static var openAppWhenRun: Bool = true
+    static var openAppWhenRun: Bool = false
     func perform() async throws -> some IntentResult {
+        #if THEMIS_APP
+        await MainActor.run { Player.shared.widgetNext() }
+        #else
         WidgetCommand.send("next")
+        #endif
         return .result()
     }
 }
 
-struct PreviousTrackIntent: AppIntent {
+struct PreviousTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Previous Track"
-    static var openAppWhenRun: Bool = true
+    static var openAppWhenRun: Bool = false
     func perform() async throws -> some IntentResult {
+        #if THEMIS_APP
+        await MainActor.run { Player.shared.widgetPrevious() }
+        #else
         WidgetCommand.send("previous")
+        #endif
         return .result()
     }
 }
@@ -71,11 +86,15 @@ struct PreviousTrackIntent: AppIntent {
 /// toggles. The app's resume() plays when paused, restores the last
 /// played song when nothing is loaded, and is a no-op when already
 /// playing -- so a tap on the logo just plays.
-struct ResumeLastIntent: AppIntent {
+struct ResumeLastIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Last Track"
-    static var openAppWhenRun: Bool = true
+    static var openAppWhenRun: Bool = false
     func perform() async throws -> some IntentResult {
+        #if THEMIS_APP
+        await MainActor.run { Player.shared.resume() }
+        #else
         WidgetCommand.send("resume-last")
+        #endif
         return .result()
     }
 }

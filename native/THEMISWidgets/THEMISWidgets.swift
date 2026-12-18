@@ -267,32 +267,29 @@ struct NowPlayingWidgetView: View {
         return String(format: "%d:%02d", t / 60, t % 60)
     }
 
-    // Build 83 controls, restored in 103: AppIntent buttons, not
-    // themis:// Links. The intent writes its command into the
-    // shared keychain, flips the stored snapshot optimistically
-    // (glyph changes at once), reloads timelines, and opens the
-    // app (openAppWhenRun) so the app drains the command and
-    // actually plays/pauses/skips -- including resume-last when
-    // nothing is loaded. Build 102's Links changed that transport
-    // and the widget stopped controlling playback. Tap frames are
-    // a full 44pt so the glyphs are easy to hit; look unchanged.
+    // Build 111: AudioPlaybackIntent buttons. Root cause of "every
+    // tap opens the app" was these being themis:// Links (and the
+    // intents' openAppWhenRun). iOS now runs perform() in the app
+    // process in the background and drives Player directly; the
+    // system reloads this timeline when perform() returns, and
+    // Player publishes the new snapshot. Tap frames stay 44pt.
     private var controls: some View {
         HStack(spacing: 14) {
-            Link(destination: URL(string: "themis://previous")!) {
+            Button(intent: PreviousTrackIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            Link(destination: URL(string: "themis://toggle-play")!) {
+            Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            Link(destination: URL(string: "themis://next")!) {
+            Button(intent: NextTrackIntent()) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -337,7 +334,7 @@ struct NowPlayingWidgetView: View {
     // MARK: - Lock screen
 
     private var circular: some View {
-        Link(destination: URL(string: "themis://toggle-play")!) {
+        Button(intent: TogglePlayIntent()) {
             ZStack {
                 filledArtwork
                 Color.black.opacity(0.28)
@@ -365,7 +362,7 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Link(destination: URL(string: "themis://toggle-play")!) {
+            Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -385,7 +382,7 @@ struct NowPlayingWidgetView: View {
     /// Play / pause in place via TogglePlayIntent (build 83
     /// transport, see controls).
     private var playButton: some View {
-        Link(destination: URL(string: "themis://toggle-play")!) {
+        Button(intent: TogglePlayIntent()) {
             playGlyph(size: 18, box: 44)
         }
         .buttonStyle(.plain)
@@ -500,7 +497,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Circular: just the logo, nothing else.
     private var circular: some View {
-        Link(destination: URL(string: "themis://resume-last")!) {
+        Button(intent: ResumeLastIntent()) {
             Image("ThemisLogo")
                 .renderingMode(.template)
                 .resizable()
@@ -513,7 +510,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Rectangular: logo + THEMIS + the last track, tap anywhere to resume.
     private var rectangular: some View {
-        Link(destination: URL(string: "themis://resume-last")!) {
+        Button(intent: ResumeLastIntent()) {
             HStack(spacing: 10) {
                 Image("ThemisLogo")
                     .renderingMode(.template)
