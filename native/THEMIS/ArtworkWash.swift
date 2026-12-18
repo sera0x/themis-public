@@ -60,6 +60,11 @@ struct ArtworkWash: View {
 /// Big square cover used by playlist headers and the now playing screen.
 struct HeroArtwork: View {
     let url: URL?
+    /// Tried when `url` fails (the track's CDN frame / raw
+    /// thumbnails): the now-playing square had NO fallback, so a
+    /// dead /artwork left it blank -- or, before the reset below,
+    /// showing the previous song's cover.
+    var fallbacks: [URL?] = []
     var size: CGFloat
     @Binding var color: Color?
 
@@ -79,10 +84,22 @@ struct HeroArtwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
-        .task(id: url) {
-            guard let image = await ImageStore.shared.image(for: url) else { return }
-            loaded = image
-            color = image.averageColor
+        .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {
+            // Clear first: a track change must never keep the
+            // previous cover (or its wash colour) on screen while
+            // the new art loads, or after it fails.
+            loaded = nil
+            color = nil
+            for candidate in [url] + fallbacks {
+                if Task.isCancelled { return }
+                if let image = await ImageStore.shared.image(for: candidate) {
+                    if !Task.isCancelled {
+                        loaded = image
+                        color = image.averageColor
+                    }
+                    return
+                }
+            }
         }
     }
 

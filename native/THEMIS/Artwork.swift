@@ -267,7 +267,15 @@ struct Artwork: View {
             }
         }
         .clipped()
-        .task(id: url) {
+        // Keyed on url AND fallbacks, and the old image is cleared
+        // the moment the candidate set changes: @State survives
+        // row reuse / track changes, so without the reset the
+        // previous song's (or artist's) cover stayed on screen
+        // while the new one loaded -- and forever when every
+        // candidate failed, because the old task only assigned
+        // on completion. Wrong art is worse than a placeholder.
+        .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {
+            image = nil
             var loaded: UIImage?
             for candidate in [url] + fallbacks {
                 if Task.isCancelled { return }

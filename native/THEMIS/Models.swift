@@ -211,12 +211,30 @@ struct Track: Identifiable, Codable, Hashable {
         // /artwork URL at the size the view actually asked for.
         for t in [thumbnailHD, thumbnail] {
             if let t, !t.contains("i.ytimg.com"), !t.contains("/artwork?"),
+               !Self.isArtistPhoto(t),
                let u = URL(string: Self.hiResExternal(t, size: size)) { return u }
         }
         guard let videoId, !videoId.isEmpty else {
             return thumbnailHD.flatMap(URL.init(string:)) ?? thumbnail.flatMap(URL.init(string:))
         }
         return API.artURL(videoId: videoId, size: size)
+    }
+
+    /// A channel-avatar / artist-photo URL riding in a track's
+    /// thumbnail fields (Tems "Replay" showed her photo, not the
+    /// song art): Google avatar renditions are "=sNN..." / "-c-k-"
+    /// / "/ytc/", never the "=wNN-hNN" square album form. Reject
+    /// those as song art so artURL falls through to the
+    /// song-specific /artwork?video_id cover. Only when a videoId
+    /// exists to fall through to -- with none, the photo is still
+    /// better than a blank square (handled by the guard below,
+    /// which returns the raw thumbnail).
+    static func isArtistPhoto(_ t: String) -> Bool {
+        let lower = t.lowercased()
+        if lower.contains("/ytc/") || lower.contains("-c-k-") { return true }
+        // "=s88", "=s88-c-k-..." avatar sizing, but not "=w..-h..".
+        return lower.range(of: #"=s\d+"#, options: .regularExpression) != nil
+            && !lower.contains("-h")
     }
 
     /// External square CDNs encode the rendition in the URL and the

@@ -273,7 +273,13 @@ struct ArtistView: View {
             // circle. The name sits on the background, not on the photo.
             ZStack(alignment: .bottomLeading) {
                 if let artURL {
-                    Artwork(url: artURL)
+                    // Hero is the artist photo when the server sent
+                    // one; fall back to the top song's cover, never
+                    // a blank 370pt block.
+                    Artwork(url: artURL,
+                            fallbacks: [tracks.first?.artURL(size: 1280)]
+                                + (tracks.first?.artFallbacks ?? []),
+                            placeholderInitial: name)
                         .frame(maxWidth: .infinity)
                         .frame(height: 370)
                         .clipped()
@@ -585,7 +591,7 @@ private struct ArtistRow: View {
                 onPlay()
             } label: {
                 HStack(spacing: 12) {
-                    Artwork(url: track.artURL(size: 240))
+                    Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {

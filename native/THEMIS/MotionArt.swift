@@ -216,7 +216,7 @@ struct NowPlayingArtwork: View {
 
     var body: some View {
         ZStack {
-            HeroArtwork(url: track?.artURL(size: 1280), size: size, color: $color)
+            HeroArtwork(url: track?.artURL(size: 1280), fallbacks: track?.artFallbacks ?? [], size: size, color: $color)
 
             // (1.17dn) Motion in the square: the video fills the
             // square over the static cover. Same source the
