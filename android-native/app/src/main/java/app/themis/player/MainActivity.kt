@@ -3001,6 +3001,9 @@ fun TrackRow(
     // horizontal drag waits for horizontal slop, so vertical list
     // scrolling is untouched.
     var dragX by remember(t.videoId, t.id) { mutableStateOf(0f) }
+    var suppressClickUntil by remember(t.videoId, t.id) {
+        mutableStateOf(0L)
+    }
     Box(Modifier.fillMaxWidth()) {
         if (dragX > 12f) {
             Row(
@@ -3022,7 +3025,10 @@ fun TrackRow(
             .offset { IntOffset(dragX.toInt(), 0) }
             .background(Color.Black)
             .combinedClickable(
-                onClick = { if (dragX == 0f) onClick() },
+                onClick = {
+                    if (System.currentTimeMillis() >=
+                        suppressClickUntil) onClick()
+                },
                 onLongClick = { menu = true },
             )
             .pointerInput(t.videoId, t.id) {
@@ -3030,6 +3036,8 @@ fun TrackRow(
                 val cap = 110.dp.toPx()
                 detectHorizontalDragGestures(
                     onDragEnd = {
+                        if (dragX > 12f) suppressClickUntil =
+                            System.currentTimeMillis() + 400
                         if (dragX > threshold) actions.addToQueue(t)
                         dragX = 0f
                     },
@@ -3503,10 +3511,18 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                             confirmValueChange = { value ->
                                 if (value ==
                                     SwipeToDismissBoxValue.EndToStart) {
-                                    player.queue =
-                                        player.queue.toMutableList()
-                                            .apply { removeAt(i) }
-                                    player.controller?.removeMediaItem(i)
+                                    // Fresh index: a reorder may
+                                    // have moved this row since it
+                                    // composed.
+                                    val at = player.queue
+                                        .indexOfFirst { it === t }
+                                    if (at > player.index) {
+                                        player.queue =
+                                            player.queue.toMutableList()
+                                                .apply { removeAt(at) }
+                                        player.controller
+                                            ?.removeMediaItem(at)
+                                    }
                                     true
                                 } else false
                             })
@@ -3542,15 +3558,26 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                 }
                                 .combinedClickable(
                                     onClick = {
-                                        player.controller?.seekTo(i, 0L)
-                                        player.controller?.play()
+                                        val at = player.queue
+                                            .indexOfFirst { it === t }
+                                        if (at >= 0) {
+                                            player.controller
+                                                ?.seekTo(at, 0L)
+                                            player.controller?.play()
+                                        }
                                     },
                                     onLongClick = { },
                                 )
-                                .pointerInput(i, rest.size) {
+                                // Keyed by track identity, NOT index:
+                                // keying by index restarted the
+                                // gesture after the first swap and
+                                // killed the drag one step in.
+                                .pointerInput(t.videoId, t.id, t.title) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
-                                            dragIndex = i
+                                            dragIndex = player.queue
+                                                .indexOfFirst { it === t }
+                                                .takeIf { it >= 0 }
                                             dragOffsetY = 0f
                                         },
                                         onDragEnd = {
@@ -3607,9 +3634,15 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                             Icon(KubaiIcons.List, "Drag to reorder",
                                 tint = Dim, modifier = Modifier.size(18.dp))
                             IconButton(onClick = {
-                                player.queue = player.queue.toMutableList()
-                                    .apply { removeAt(i) }
-                                player.controller?.removeMediaItem(i)
+                                val at = player.queue
+                                    .indexOfFirst { it === t }
+                                if (at > player.index) {
+                                    player.queue =
+                                        player.queue.toMutableList()
+                                            .apply { removeAt(at) }
+                                    player.controller
+                                        ?.removeMediaItem(at)
+                                }
                             }) {
                                 Icon(KubaiIcons.X, "Remove", tint = Dim,
                                     modifier = Modifier.size(18.dp))
@@ -8378,8 +8411,10 @@ fun RecapStory(data: JSONObject, periodLabel: String,
         onDispose {
             preview.stop()
             preview.release()
-            if (wasPlaying && !actions.playerPlaying)
-                actions.togglePlayer()
+            // togglePlayer reads live player state; the captured
+            // actions.playerPlaying snapshot never flips, so
+            // gating on it would never resume.
+            if (wasPlaying) actions.togglePlayer()
         }
     }
     LaunchedEffect(paused) {
