@@ -31,7 +31,7 @@ struct NowPlayingProvider: TimelineProvider {
             return
         }
         Task {
-            if let server = await serverEntry() {
+            if let server = await serverEntryWithTimeout() {
                 completion(server)
             } else {
                 completion(entry())
@@ -58,7 +58,7 @@ struct NowPlayingProvider: TimelineProvider {
             let current: NowPlayingEntry
             if let snap = NowPlayingSnapshot.load() {
                 current = keychainEntry(snapshot: snap)
-            } else if let server = await serverEntry() {
+            } else if let server = await serverEntryWithTimeout() {
                 // Server fallback (the sideload-proof channel when the
                 // keychain group does not survive re-signing): return
                 // it as THIS timeline's entry. It used to be adopted
@@ -79,6 +79,24 @@ struct NowPlayingProvider: TimelineProvider {
                 current = entry()
             }
             completion(Self.liveTimeline(from: current))
+        }
+    }
+
+    /// Server fetch raced against a hard 2.5s deadline: the provider
+    /// must ALWAYS complete promptly -- a hung fetch is what leaves
+    /// the gallery/placed widget on the redacted placeholder (CI
+    /// fix2-fix4) and the phone widget white. On timeout the caller
+    /// falls back to the local entry; the next app reload retries.
+    private func serverEntryWithTimeout() async -> NowPlayingEntry? {
+        await withTaskGroup(of: NowPlayingEntry?.self) { group in
+            group.addTask { await self.serverEntry() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 
@@ -123,7 +141,10 @@ struct NowPlayingProvider: TimelineProvider {
         if image == nil, let url = ThemisGroup.artworkURL {
             image = UIImage(contentsOfFile: url.path)
         }
-        return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snapshot), artwork: image)
+        // Downscale for the extension's tight memory budget; the
+        // widget shows at most ~170pt of art.
+        return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snapshot),
+                               artwork: image?.resized(to: 240))
     }
 
     /// A snapshot that says "playing" long after the track must have

@@ -947,7 +947,7 @@ final class THEMISUITests: XCTestCase {
             } else {
                 springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.235)).tap()
             }
-            sleep(3)
+            sleep(8)
             sbShot("46-widget-sizes-tems")
             // Gallery preview must carry the seeded track, not a blank
             // / "Nothing playing" tile.
@@ -976,7 +976,7 @@ final class THEMISUITests: XCTestCase {
                 // mid-screen tap can hit the widget/gallery instead.
                 springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.055)).tap()
             }
-            sleep(3)
+            sleep(8)
             sbShot("48-widget-on-home-screen-tems")
             let proof = springboard.staticTexts["Me & U"].firstMatch
             print("[THEMIS-TEST] placed widget Me & U present: \(proof.exists)")
