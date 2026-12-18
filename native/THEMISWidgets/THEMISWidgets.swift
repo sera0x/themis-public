@@ -28,55 +28,49 @@ struct NowPlayingProvider: TimelineProvider {
         // missing; on the phone that left the gallery / placed
         // widget on "Nothing playing" / the placeholder instead of
         // the last track. The server is a background refresh only.
-        completion(entry())
+        Task { completion(await liveEntry(deadline: 4)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        // Build 83 logic, restored in 103 (102 drifted and the widget
-        // sat on "Nothing playing" on the phone):
-        // - Complete IMMEDIATELY with the local keychain/App Group
-        //   entry. The provider must NEVER wait on the network to
-        //   complete a timeline -- on 3G a stalled fetch is what
-        //   left the widget a placeholder / "Nothing playing".
-        // - No snapshot: return the entry now; the server is only a
-        //   background refresh -- adopt what it returns into the
-        //   keychain and reload once, ONLY if the save is readable
-        //   back (if keychain writes are denied, reloading would
-        //   loop getTimeline -> fetch -> reload and burn the
-        //   WidgetKit budget).
-        // - ONE entry per timeline. 102 carried ~20 future entries
-        //   each holding the artwork; the timer progress bar / time
-        //   label already animate live between reloads, so the
-        //   extra entries only bloated the timeline archive.
-        // Refresh at the track's expected end when playing (one
-        // reload per track at most), hourly when paused; the app
-        // reloads itself on track change / play-pause / artwork.
-        let current: NowPlayingEntry
-        if let snap = NowPlayingSnapshot.load() {
-            current = keychainEntry(snapshot: snap)
-        } else {
-            current = entry()
-            Task {
-                guard let server = await serverEntry(),
-                      let snap = server.snapshot else { return }
-                NowPlayingSnapshot.save(snap)
-                if let art = server.artwork,
-                   let data = art.resized(to: 320).jpegData(compressionQuality: 0.7) {
-                    ThemisKeychain.saveArtwork(data)
-                }
-                if NowPlayingSnapshot.load() != nil {
-                    WidgetCenter.shared.reloadAllTimelines()
-                }
+        // Root cause build104: sideload re-sign strips App Group +
+        // keychain sharing, and GET /nowplaying required auth the
+        // widget cannot present (401). Server is now device-keyed
+        // (identifierForVendor is the unguessable key, POST stays
+        // authed). Wait for it BEFORE completing -- a background
+        // Task after completion() is killed when the extension
+        // suspends, which is why 103/104 stayed "Nothing playing".
+        // Deadline-bounded so 3G cannot stall the timeline; local
+        // snapshot is the fallback, never the only source.
+        Task {
+            let current = await liveEntry(deadline: 5)
+            let refresh: Date
+            if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
+                refresh = Date().addingTimeInterval(max(30, snap.duration - snap.estimatedPosition))
+            } else {
+                refresh = Date().addingTimeInterval(900)
             }
+            completion(Timeline(entries: [current], policy: .after(refresh)))
         }
-        let refresh: Date
-        if let snap = current.snapshot, snap.isPlaying, snap.duration > 5 {
-            let remaining = max(30, snap.duration - snap.estimatedPosition)
-            refresh = Date().addingTimeInterval(remaining)
-        } else {
-            refresh = Date().addingTimeInterval(3600)
+    }
+
+    private func liveEntry(deadline: Double) async -> NowPlayingEntry {
+        if let server = await withDeadline(deadline, { await self.serverEntry() }),
+           let snap = server.snapshot {
+            NowPlayingSnapshot.save(snap)
+            return NowPlayingEntry(date: Date(), snapshot: Self.normalized(snap),
+                                   artwork: server.artwork?.resized(to: 240))
         }
-        completion(Timeline(entries: [current], policy: .after(refresh)))
+        return entry()
+    }
+
+    private func withDeadline<T>(_ seconds: Double, _ work: @escaping () async -> T?) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await work() }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     /// Build an entry from a keychain snapshot. Keychain-ONLY: the
@@ -321,21 +315,21 @@ struct NowPlayingWidgetView: View {
     // a full 44pt so the glyphs are easy to hit; look unchanged.
     private var controls: some View {
         HStack(spacing: 14) {
-            Button(intent: PreviousTrackIntent()) {
+            Link(destination: URL(string: "themis://previous")!) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            Button(intent: TogglePlayIntent()) {
+            Link(destination: URL(string: "themis://toggle-play")!) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            Button(intent: NextTrackIntent()) {
+            Link(destination: URL(string: "themis://next")!) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -400,7 +394,7 @@ struct NowPlayingWidgetView: View {
     // MARK: - Lock screen
 
     private var circular: some View {
-        Button(intent: TogglePlayIntent()) {
+        Link(destination: URL(string: "themis://toggle-play")!) {
             ZStack {
                 filledArtwork
                 Color.black.opacity(0.28)
@@ -428,7 +422,7 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button(intent: TogglePlayIntent()) {
+            Link(destination: URL(string: "themis://toggle-play")!) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
@@ -448,7 +442,7 @@ struct NowPlayingWidgetView: View {
     /// Play / pause in place via TogglePlayIntent (build 83
     /// transport, see controls).
     private var playButton: some View {
-        Button(intent: TogglePlayIntent()) {
+        Link(destination: URL(string: "themis://toggle-play")!) {
             playGlyph(size: 18, box: 44)
         }
         .buttonStyle(.plain)
@@ -563,7 +557,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Circular: just the logo, nothing else.
     private var circular: some View {
-        Button(intent: ResumeLastIntent()) {
+        Link(destination: URL(string: "themis://resume-last")!) {
             Image("ThemisLogo")
                 .renderingMode(.template)
                 .resizable()
@@ -576,7 +570,7 @@ struct THEMISResumeWidgetView: View {
 
     /// Rectangular: logo + THEMIS + the last track, tap anywhere to resume.
     private var rectangular: some View {
-        Button(intent: ResumeLastIntent()) {
+        Link(destination: URL(string: "themis://resume-last")!) {
             HStack(spacing: 10) {
                 Image("ThemisLogo")
                     .renderingMode(.template)
