@@ -259,9 +259,13 @@ struct RootView: View {
                     // the server /nowplaying channel (the widget's
                     // sideload-proof fallback) a few times while the
                     // test is still in the app, cover included.
+                    // Publish FIRST with fallback art; fetching the
+                    // real cover first let the player's restore
+                    // publish win and the loop then ran suspended in
+                    // the background (placeholder/white widget, CI
+                    // fix2/fix3). Cover swaps in when it lands.
                     var cover = art
-                    if let real = await Self.fetchTemsCover() { cover = real }
-                    for i in 0..<6 {
+                    for i in 0..<8 {
                         NowPlayingStore.publishArtwork(cover)
                         NowPlayingStore.publish(title: "Me & U", artist: "Tems",
                                                 album: nil, isPlaying: true,
@@ -270,6 +274,9 @@ struct RootView: View {
                         WidgetCenter.shared.reloadAllTimelines()
                         await Self.postSeedToServer(cover: cover,
                                                     position: 42 + Double(i * 2))
+                        if i == 0, let real = await Self.fetchTemsCover() {
+                            cover = real
+                        }
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
                     }
                 }

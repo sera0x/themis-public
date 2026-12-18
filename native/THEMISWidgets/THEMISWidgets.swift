@@ -82,7 +82,7 @@ struct NowPlayingProvider: TimelineProvider {
         }
     }
 
-    /// One entry now + projected entries every 10s until the track
+    /// One entry now + projected entries every 15s until the track
     /// ends (capped), so title/artist/art stay put while progress and
     /// the time label advance without any reload. Paused / no track:
     /// a single entry, refreshed hourly (the app reloads on change).
@@ -94,12 +94,12 @@ struct NowPlayingProvider: TimelineProvider {
         let now = Date()
         let remaining = max(0, snap.duration - snap.estimatedPosition(at: now))
         var entries = [current]
-        var offset = 10.0
-        while offset < remaining, entries.count < 40 {
+        var offset = 15.0
+        while offset < remaining, entries.count < 20 {
             entries.append(NowPlayingEntry(date: now.addingTimeInterval(offset),
                                            snapshot: snap,
                                            artwork: current.artwork))
-            offset += 10
+            offset += 15
         }
         // Final entry at the end: paused-at-end render, then refresh
         // just after so the next track (or the stale guard) takes over.
@@ -148,7 +148,7 @@ struct NowPlayingProvider: TimelineProvider {
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
               let url = URL(string: "\(ThemisServer.baseURL.absoluteString)/nowplaying?device=\(deviceId)") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 4
+        req.timeoutInterval = 3
         // A paused last track is still the widget's track: accept any
         // non-empty title. Requiring playing==true discarded the
         // paused report (the app posts is_playing:false on pause and
@@ -194,9 +194,12 @@ struct NowPlayingProvider: TimelineProvider {
                     if u != artURL { candidates.append(u) }
                 }
             }
-            for candidate in candidates {
+            // First candidate only, short timeout: a stalled art
+            // fetch must never hold the timeline hostage (white
+            // placeholder tile). The b64 cover is the normal path.
+            for candidate in candidates.prefix(1) {
                 var req = URLRequest(url: candidate)
-                req.timeoutInterval = 3
+                req.timeoutInterval = 2
                 guard let (imgData, resp) = try? await URLSession.shared.data(for: req),
                       (resp as? HTTPURLResponse)?.statusCode == 200,
                       let img = UIImage(data: imgData) else { continue }
