@@ -1292,10 +1292,8 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
     func toggleRepeat() {
-        // Single song (Search/Home): one tap = repeat-one, no repeat-all step.
-        // Playlist/list: off -> all -> one -> off.
-        if isRadioQueue { repeatMode = repeatMode == .one ? .off : .one }
-        else { repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off) }
+        // All queues: off -> all (dot) -> one (1 badge) -> off.
+        repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
         // Turning repeat-one ON must stop an advance already running: a
         // crossfade triggered before the tap would otherwise finish and
         // move to the next track even though repeat-one is now on.

@@ -573,15 +573,15 @@ struct NowPlayingView: View {
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.repeatMode == .one {
-                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.white).offset(y: 8)
+                        Text("1").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white).offset(y: 8)
                     } else if player.repeatMode == .all {
-                        Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8)
+                        Circle().fill(.white).frame(width: 5, height: 5).offset(y: 9)
                     }
                 }
                 .frame(width: 46, height: 46)
             }
             .buttonStyle(PressScale(scale: 0.9))
-            .accessibilityLabel("Repeat")
+            .accessibilityLabel(player.repeatMode == .one ? "Repeat one" : (player.repeatMode == .all ? "Repeat all" : "Repeat off"))
         }
         .tint(.white)
         // (1.17dl) Dock removed at the user's request: the transport

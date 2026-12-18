@@ -755,6 +755,16 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
         XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
         dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
+        // Repeat cycle all queues: off -> all(dot) -> one(1) -> off
+        if app.buttons["Repeat off"].exists {
+            shot("05g-repeat-off")
+            app.buttons["Repeat off"].tap(); sleep(1); shot("05h-repeat-all")
+            XCTAssertTrue(app.buttons["Repeat all"].exists, "first tap must be repeat-all")
+            app.buttons["Repeat all"].tap(); sleep(1); shot("05i-repeat-one")
+            XCTAssertTrue(app.buttons["Repeat one"].exists, "second tap must be repeat-one")
+            app.buttons["Repeat one"].tap(); sleep(1); shot("05j-repeat-off-again")
+            XCTAssertTrue(app.buttons["Repeat off"].exists, "third tap must be off")
+        }
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
         XCUIDevice.shared.orientation = .portrait; sleep(2)
