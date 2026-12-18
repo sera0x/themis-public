@@ -296,10 +296,10 @@ struct NowPlayingWidgetView: View {
     /// Wall-clock interval the current track occupies, for the timer
     /// progress bar / counting time label. Nil when paused or the
     /// duration is unknown.
-    private var playInterval: DateInterval? {
+    private var playInterval: ClosedRange<Date>? {
         guard let snap = entry.snapshot, snap.isPlaying, snap.duration > 5 else { return nil }
         let start = snap.updatedAt.addingTimeInterval(-snap.position)
-        return DateInterval(start: start, duration: snap.duration)
+        return start...start.addingTimeInterval(snap.duration)
     }
 
     private var progressFraction: CGFloat {
