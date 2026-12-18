@@ -502,7 +502,9 @@ class ProofTest {
             assertTrue("demo thread missing", threadShown)
             val songCard = compose.onAllNodesWithTag("song_card")
                 .fetchSemanticsNodes().isNotEmpty()
-            val replyQuote = compose.onAllNodesWithTag("reply_quote")
+            // Bubble merges semantics; the quote tag lives in the
+            // unmerged tree.
+            val replyQuote = compose.onAllNodesWithTag("reply_quote", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
             val composer = compose.onAllNodesWithTag("thread_field")
                 .fetchSemanticsNodes().isNotEmpty()

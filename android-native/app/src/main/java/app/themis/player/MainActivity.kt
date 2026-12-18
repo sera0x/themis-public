@@ -2144,7 +2144,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     // search (title+artist, then title alone), prefer
                     // an exact title match, play it (same as iOS).
                     var hit: Track? = null
-                    for (q in listOf("${link.title} ${link.artist}", link.title)) {
+                    // Retry: a server flap must not drop a shared song.
+                    for (attempt in 0..2) {
+                      if (attempt > 0) kotlinx.coroutines.delay(3000)
+                      for (q in listOf("${link.title} ${link.artist}", link.title)) {
                         val results = runCatching {
                             Api.search(q).optJSONArray("results").tracks()
                         }.getOrDefault(emptyList())
@@ -2152,6 +2155,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             it.title.equals(link.title, ignoreCase = true)
                         } ?: results.firstOrNull()
                         if (hit != null) break
+                      }
+                      if (hit != null) break
                     }
                     Api.logProof("deeplink track title=${link.title} " +
                         "hit=${hit?.title}/${hit?.videoId}")
