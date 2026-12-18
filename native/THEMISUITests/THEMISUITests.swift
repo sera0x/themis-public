@@ -901,7 +901,9 @@ final class THEMISUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["THEMIS_SEED_WIDGET"] = "1"
         app.launch()
-        sleep(3)
+        // Let the seed loop publish locally + post to the server
+        // channel before going to the home screen.
+        sleep(9)
         shot("40-widget-seeded-app")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)

@@ -251,19 +251,56 @@ struct RootView: View {
                 NowPlayingStore.publishArtwork(art)
                 WidgetCenter.shared.reloadAllTimelines()
                 Task {
-                    if let cover = await Self.fetchTemsCover() {
+                    // Harden the seed against the two races seen in CI:
+                    // (1) the player's launch restore republishing its
+                    // own track over the seed, (2) the shared keychain
+                    // not being readable by the widget in the simulator
+                    // (placeholder tile). Re-publish locally AND post to
+                    // the server /nowplaying channel (the widget's
+                    // sideload-proof fallback) a few times while the
+                    // test is still in the app, cover included.
+                    var cover = art
+                    if let real = await Self.fetchTemsCover() { cover = real }
+                    for i in 0..<6 {
                         NowPlayingStore.publishArtwork(cover)
-                        // Re-publish so updatedAt/position stay fresh
-                        // for the gallery + placed-widget screenshots.
                         NowPlayingStore.publish(title: "Me & U", artist: "Tems",
                                                 album: nil, isPlaying: true,
-                                                position: 42, duration: 192)
+                                                position: 42 + Double(i * 2),
+                                                duration: 192)
                         WidgetCenter.shared.reloadAllTimelines()
+                        await Self.postSeedToServer(cover: cover,
+                                                    position: 42 + Double(i * 2))
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
                     }
                 }
             }
             await session.restore()
         }
+    }
+
+    /// CI seed only: post Tems - Me & U to the same /nowplaying
+    /// channel the player reports to, keyed by identifierForVendor
+    /// (the value the widget extension fetches with).
+    static func postSeedToServer(cover: UIImage, position: Double) async {
+        guard let deviceId = UIDevice.current.identifierForVendor?.uuidString,
+              let url = URL(string: "\(API.base.absoluteString)/nowplaying") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = API.sessionToken() {
+            req.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+        }
+        req.timeoutInterval = 8
+        let artB64 = cover.resized(to: 320).jpegData(compressionQuality: 0.7)?
+            .base64EncodedString()
+        let body: [String: Any] = [
+            "device_id": deviceId, "title": "Me & U", "artist": "Tems",
+            "album": NSNull(), "video_id": "", "is_playing": true,
+            "position": position, "duration": 192,
+            "artwork": NSNull(), "artwork_b64": artB64 as Any,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        _ = try? await URLSession.shared.data(for: req)
     }
 
     /// CI seed cover only: Tems - Me & U artwork via the public
