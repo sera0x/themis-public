@@ -23,11 +23,15 @@ final class Navigation {
     var showSettings = false
     /// Bumped when settings closes, so Library picks up imports and likes.
     var libraryVersion = 0
-    /// A playlist (or other detail) is pushed on top of the Library tab.
-    /// Set by the pushed page itself, on appear and disappear.
-    var libraryPushed = false
+    /// (Build 104) libraryPushed, a Bool only PlaylistView set,
+    /// is gone: every pushed detail signals detailDepth through
+    /// pushedDetailChrome() below, so a page pushed from ANY tab
+    /// (Library artist, Profile Recs/Taste match, ...) hides the
+    /// floating chrome the same way. The Bool also reset when a
+    /// playlist was covered by the next push, letting the scrim
+    /// and avatar bleed back over that page's back button.
     /// A chat thread is pushed (from the inbox rows or a profile's
-    /// Message button). Set by the thread itself, like libraryPushed:
+    /// Message button). Set by the thread itself:
     /// the floating top/search bar, tab pill and mini player all hide,
     /// the composer owns the bottom, and the keyboard safe area applies
     /// again so the composer rides above the keyboard. A depth count,
@@ -60,9 +64,10 @@ final class Navigation {
         switch tab {
         case .home: return !homePath.isEmpty
         case .search: return !searchPath.isEmpty
-        case .library: return libraryPushed
-        case .inbox, .you: return false
-        default: return false
+        // Library / Inbox / You pushes are value-less links: they
+        // signal through detailDepth (pushedDetailChrome), which
+        // is checked above for every tab.
+        case .library, .inbox, .you, .discover: return false
         }
     }
 
@@ -265,5 +270,40 @@ struct TopScrim: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
+    }
+}
+
+
+extension View {
+    /// The one treatment for every pushed detail page (build
+    /// 104). Root cause of the dim profile back button + avatar
+    /// bleed: only OtherProfile/SocialList signalled
+    /// detailDepth, so pages pushed from Profile (Recs, Taste
+    /// match) and Library (artist) never told MainTabs a detail
+    /// was open -- TopScrim stayed over the navigation bar,
+    /// dimming the system back button to almost nothing, and
+    /// GlassTopBar's avatar floated over the page. Per-page
+    /// onAppear signalling is how that class kept recurring, so
+    /// it lives here once:
+    /// - appear/disappear drive detailDepth (depth, not Bool:
+    ///   profile -> list -> profile stacks, and a covered page's
+    ///   onDisappear must not un-hide the chrome);
+    /// - the navigation bar gets a real background, so scrolled
+    ///   content (the profile avatar, artwork) cannot bleed
+    ///   under the back button and wash it out. Hero pages whose
+    ///   art runs full-bleed under the bar (artist, release,
+    ///   playlist) pass barBackground: false and keep their
+    ///   hidden bar -- they still signal, which is the part
+    ///   that was missing.
+    func pushedDetailChrome(barBackground: Bool = true) -> some View {
+        self
+            .onAppear { Navigation.shared.detailAppeared() }
+            .onDisappear { Navigation.shared.detailDisappeared() }
+            .toolbarBackground(
+                barBackground ? Theme.bg.opacity(0.92) : Color.clear,
+                for: .navigationBar)
+            .toolbarBackground(barBackground ? .visible : .hidden,
+                               for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }

@@ -156,7 +156,10 @@ struct TasteMatchView: View {
             .screenBackground()
             .navigationTitle("Taste match")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
+            // Pushed from Profile (and sheet-presented from
+            // links): signal the push + real bar background,
+            // like every detail page (build 104).
+            .pushedDetailChrome()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }

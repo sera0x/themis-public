@@ -93,20 +93,54 @@ final class LyricsAvailability {
         payloadCache["\(videoId)|\(translate ?? "")|\(meanings)"] = payload
     }
 
-    /// Ask the server once per track (cached after). A failed fetch
-    /// stays unknown -- the rows show disabled, never a wrong answer.
-    func check(track: Track) async {
-        guard let vid = track.videoId else { return }
-        guard cache[vid] == nil else { return }
+    /// Tracks with a preload already in flight, so the current
+    /// track, the next track and a panel open never fetch the
+    /// same song twice at once.
+    private var preloadInFlight: Set<String> = []
+
+    /// Preload one track's lyrics into the payload cache (build
+    /// 104: current AND next, so opening the panel -- and the
+    /// track change itself -- never waits on the provider chain).
+    /// Fetches the variant the panel will actually ask for (the
+    /// live Translate/Meanings settings), and stores it under the
+    /// plain key too: a translated/meanings payload carries the
+    /// same timed lines, so the lock screen and the three-dot
+    /// menu read it without a second fetch. One fetch per track
+    /// per variant; a cached variant is never re-fetched. A
+    /// failed fetch stays unknown and may retry on a later
+    /// preload -- it never records "no lyrics".
+    func preload(track: Track) async {
+        guard let vid = track.videoId, !vid.isEmpty else { return }
+        let settings = LyricsSettings.shared
+        let translate = settings.translateOn ? settings.translateLanguage : nil
+        let meanings = settings.meaningsOn
+        if let cached = payload(for: vid, translate: translate, meanings: meanings) {
+            // Keep the plain key warm from the richer variant.
+            if payload(for: vid, translate: nil, meanings: false) == nil {
+                store(payload: cached, videoId: vid, translate: nil, meanings: false)
+            }
+            return
+        }
+        guard !preloadInFlight.contains(vid) else { return }
+        preloadInFlight.insert(vid)
+        defer { preloadInFlight.remove(vid) }
         do {
             let payload = try await API.shared.lyrics(
                 videoId: vid, title: track.title, artist: track.artist,
-                durationMs: track.durationMs ?? 0)
-            let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                durationMs: track.durationMs ?? 0,
+                translate: translate, meanings: meanings)
+            store(payload: payload, videoId: vid, translate: translate, meanings: meanings)
             store(payload: payload, videoId: vid, translate: nil, meanings: false)
+            let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             record(videoId: vid, hasLyrics: payload.available && (!payload.lines.isEmpty || !text.isEmpty))
         } catch {
             // Stay unknown; the menu rows stay disabled.
         }
+    }
+
+    /// Ask the server once per track (cached after). A failed fetch
+    /// stays unknown -- the rows show disabled, never a wrong answer.
+    func check(track: Track) async {
+        await preload(track: track)
     }
 }

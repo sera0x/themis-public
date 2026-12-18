@@ -95,7 +95,7 @@ struct ImportPlaylistsView: View {
         .screenBackground()
         .navigationTitle("Import playlists")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .pushedDetailChrome()
         .sheet(isPresented: $showHelp) {
             TransferHelpView(services: services) { picked in
                 showHelp = false

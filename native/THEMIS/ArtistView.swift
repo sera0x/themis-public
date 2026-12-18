@@ -248,6 +248,10 @@ struct ArtistView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .hideTopScrollEdge()
+        // Hero art keeps the hidden bar, but the push still
+        // signals: an artist opened from Library used to keep
+        // the floating scrim/avatar over its back button.
+        .pushedDetailChrome(barBackground: false)
 
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .navigationDestination(item: $openRelease) { rel in
@@ -771,6 +775,7 @@ struct ReleaseView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .hideTopScrollEdge()
+        .pushedDetailChrome(barBackground: false)
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
     }
 }
@@ -795,6 +800,7 @@ struct ArtistLikedView: View {
         }
         .scrollIndicators(.hidden).screenBackground()
         .navigationTitle("Liked Songs").navigationBarTitleDisplayMode(.inline)
+        .pushedDetailChrome()
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
     }
 }

@@ -625,8 +625,7 @@ struct GenreStationView: View {
         .contentMargins(.bottom, 190, for: .scrollContent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .pushedDetailChrome()
         .task { await load() }
     }
 

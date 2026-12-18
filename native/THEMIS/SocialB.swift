@@ -174,6 +174,10 @@ struct RecsView: View {
         }
         .screenBackground()
         .navigationTitle("Recs").navigationBarTitleDisplayMode(.inline)
+        // Pushed from Profile: without this the floating scrim
+        // dimmed the back button and the top-bar avatar bled
+        // over the page (build 104 general fix).
+        .pushedDetailChrome()
         .task { await load() }
         .refreshable { await load() }
     }

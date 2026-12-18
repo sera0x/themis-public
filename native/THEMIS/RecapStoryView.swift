@@ -3,6 +3,13 @@ import SwiftUI
 /// Status-style Recap slideshow: full-screen cards, progress segments,
 /// auto-advance, tap left/right, hold to pause. Landing-page model
 /// (Dec 11) brought into the app.
+///
+/// Audio (build 104): the top track previews from its best part
+/// (the hook) on Player's separate preview player. The previous
+/// track pauses for the slideshow and resumes where it left off
+/// on close AND on advancing past the last card; the queue is
+/// never replaced (this used to playSingle(), which swapped the
+/// whole queue for a radio queue and kept it after close).
 struct RecapStoryView: View {
     let wrapped: WrappedPayload
     let periodLabel: String
@@ -54,9 +61,17 @@ struct RecapStoryView: View {
                     .onChanged { _ in paused = true }
                     .onEnded { _ in paused = false }
             )
-            VStack { HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16).padding(.top, 28); Spacer() }
+            VStack { HStack { Spacer(); Button { finish() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(Circle().fill(Color.white.opacity(0.15))) } }.padding(.horizontal, 16).padding(.top, 28); Spacer() }
         }
-        .onAppear { if let top = wrapped.topTracks.first { Player.shared.playSingle(top) } }
+        .onAppear { if let top = wrapped.topTracks.first { Player.shared.startRecapPreview(track: top) } }
+        // Any exit route (X, advance past the end, swipe/system
+        // dismissal) lands here: stop the preview, resume the
+        // previous track. stopRecapPreview is idempotent, so
+        // finish() calling it first is safe.
+        .onDisappear { Player.shared.stopRecapPreview() }
+        .onChange(of: paused) { _, held in
+            Player.shared.setRecapPreviewHeld(held)
+        }
         .task(id: index) {
             progress = 0
             let steps = 80
@@ -79,10 +94,18 @@ struct RecapStoryView: View {
         return 0
     }
 
+    /// Close the slideshow: stop the preview and resume the
+    /// previous track, then dismiss. Used by the X and by
+    /// advancing past the last card alike.
+    private func finish() {
+        Player.shared.stopRecapPreview()
+        dismiss()
+    }
+
     private func step(_ d: Int) {
         let next = index + d
         if next < 0 { withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { index = 0 }; return }
-        if next >= cardCount { dismiss(); return }
+        if next >= cardCount { finish(); return }
         withAnimation(.easeInOut(duration: 0.25)) { withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { index = next } }
     }
 

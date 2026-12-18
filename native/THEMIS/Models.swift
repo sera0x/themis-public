@@ -271,16 +271,58 @@ struct Track: Identifiable, Codable, Hashable {
 
     var isPlayable: Bool { !(videoId ?? "").isEmpty }
 
-    /// Honest why-this-song line: only a server-sent reason, with
-    /// confidence only when the server sent it. Nil when neither
-    /// was sent -- the client never invents a reason or a score.
+    /// Honest why-this-song line, human words only (build 104).
+    /// The server reason sometimes carries the recommender's own
+    /// plumbing -- "gated fallback", a confidence percentage, a
+    /// gate/score verdict -- and that used to render verbatim under
+    /// the title, plus a "% match" the client appended itself.
+    /// None of that is a reason a listener can use, so: no
+    /// percentage is ever shown, internal segments are dropped,
+    /// and a reason that is ONLY plumbing shows nothing at all
+    /// rather than an invented line. A human reason ("because
+    /// you liked X", "more from Tems") passes through untouched.
     var honestReasonLine: String? {
-        let r = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if r.isEmpty { return nil }
-        if let confidence {
-            return "\(r) · \(Int(confidence * 100))% match"
+        let raw = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.isEmpty { return nil }
+        // Internal vocabulary: a segment naming the mechanism
+        // instead of the music is not shown.
+        let internalMarkers = [
+            "gated", "fallback", "confidence", "score",
+            "bpm", "camelot", "genre family", "coherent",
+            "radio seed", "seed track", "horizon", "refill",
+            "similarity", "match %", "% match",
+        ]
+        // Reasons arrive as one line, sometimes "human · internal"
+        // or "internal: human". Split on the separators the server
+        // uses and keep only the human segments.
+        var segments: [String] = [raw]
+        for separator in [" · ", " | "] {
+            segments = segments.flatMap { $0.components(separatedBy: separator) }
         }
-        return r
+        let human = segments.compactMap { segment -> String? in
+            var s = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            // "fallback: more from Tems" -- drop the label, keep
+            // the words after it when they are human.
+            if let colon = s.firstIndex(of: ":") {
+                let label = s[..<colon].lowercased()
+                if internalMarkers.contains(where: { label.contains($0) }) {
+                    s = String(s[s.index(after: colon)...])
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            // A bare percentage ("73%", "73% match") is a score,
+            // not a reason.
+            s = s.replacingOccurrences(
+                of: "\\(?\\d+(\\.\\d+)?\\s*%\\s*(match)?\\)?",
+                with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.isEmpty { return nil }
+            let lower = s.lowercased()
+            if internalMarkers.contains(where: { lower.contains($0) }) { return nil }
+            return s
+        }
+        if human.isEmpty { return nil }
+        return human.joined(separator: " · ")
     }
 }
 

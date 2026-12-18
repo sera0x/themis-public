@@ -126,8 +126,10 @@ struct PlaylistView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
 
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
-        .onAppear { nav.libraryPushed = true }
-        .onDisappear { nav.libraryPushed = false }
+        // Depth-counted push signal (build 104), replacing the
+        // libraryPushed Bool that reset when another page was
+        // pushed on top and let the chrome bleed back.
+        .pushedDetailChrome(barBackground: false)
         .task { if tracks.isEmpty { await load() } }
     }
 

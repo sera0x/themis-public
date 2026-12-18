@@ -1403,6 +1403,229 @@ final class Player {
         }
     }
 
+    // MARK: - Recap slideshow preview (build 104)
+
+    /// The Recap slideshow used to playSingle() its top track:
+    /// opening a 24-second slideshow REPLACED the listener's
+    /// queue with a radio queue seeded from that song, and
+    /// closing it left the replacement playing. The preview now
+    /// runs on its own AVPlayer: the previous track is paused,
+    /// the top track previews from its best part (the hook), and
+    /// closing the slideshow -- or advancing past its last card
+    /// -- stops the preview and resumes the previous track
+    /// exactly where it was. Queue, index, radio context and
+    /// saved last-played are never touched.
+    private var previewPlayer: AVPlayer?
+    private var previewToken = 0
+    private var previewWasPlaying = false
+    private var previewPreviousTrackId: String?
+    /// Preview track IS the current track: no second player,
+    /// just honour the snapshot (play for the slideshow,
+    /// restore the prior play/pause state after).
+    private var previewIsCurrentTrack = false
+    /// Hold-to-pause on the slideshow holds the preview too.
+    private var previewHeld = false
+
+    func startRecapPreview(track: Track) {
+        // A preview already running is replaced, never stacked,
+        // and its resume snapshot is discarded (the new start
+        // takes a fresh one from the still-paused previous).
+        stopRecapPreview(resumePrevious: false)
+        guard track.isPlayable, let videoId = track.videoId else { return }
+        previewToken += 1
+        let token = previewToken
+        previewHeld = false
+        previewWasPlaying = isPlaying || player.rate > 0
+        previewPreviousTrackId = current?.id
+        previewIsCurrentTrack = current?.id == track.id
+        if previewIsCurrentTrack {
+            if !previewWasPlaying { resume() }
+            return
+        }
+        // Pause the previous track before the preview makes a
+        // sound. pause() also stops the mid-song retry loop, so
+        // nothing restarts the old song under the slideshow.
+        if previewWasPlaying || isLoading { pause() }
+        let quality = isDataSaver ? "low" : "high"
+        Task { @MainActor [weak self] in
+            guard let self, self.previewToken == token else { return }
+            let start = await self.recapHookStart(track: track, videoId: videoId)
+            guard self.previewToken == token else { return }
+            // Same route order as loadCurrent: local file, a
+            // fresh prefetched URL, phone-first resolve with the
+            // proxy as safety net, else the proxy. The safety net
+            // is 6s, not loadCurrent's 10s: the whole slideshow
+            // is ~24s, so a slow resolve must not eat half of it.
+            if let local = DownloadStore.shared.localURL(for: track)
+                ?? StreamCache.shared.localURL(for: track, wantHigh: !self.isDataSaver) {
+                self.installRecapPreview(url: local, headers: nil, start: start, token: token)
+                return
+            }
+            if let cached = self.prefetchedURLs[videoId],
+               Self.urlHasFreshExpiry(cached.url) {
+                self.installRecapPreview(url: cached.url, headers: cached.headers,
+                                         start: start, token: token)
+                return
+            }
+            let proxy = API.audioURL(videoId: videoId, quality: quality)
+            guard PlaybackRoute.phoneFirst else {
+                if let proxy {
+                    self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
+                }
+                return
+            }
+            final class Installed { var done = false }
+            let installed = Installed()
+            if let proxy {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    guard let self, self.previewToken == token, !installed.done else { return }
+                    installed.done = true
+                    self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
+                }
+            }
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+                // Remember it for the real queue either way.
+                self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+                guard self.previewToken == token, !installed.done else { return }
+                installed.done = true
+                self.installRecapPreview(url: direct.url, headers: direct.headers,
+                                         start: start, token: token)
+            } else if let proxy, !installed.done {
+                installed.done = true
+                self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
+            }
+        }
+    }
+
+    /// Where the preview starts: the best part, not 0:00. The
+    /// automix structure the server already measures names the
+    /// intro end (where the song proper / first hook lands) and
+    /// the last chorus; prefer the intro end, then the chorus,
+    /// each only when enough song remains after it for the
+    /// slideshow. No structure (or a slow meta fetch -- 2s cap,
+    /// the slideshow does not wait on it): a quarter into the
+    /// catalogue length, capped, still leaving the tail.
+    private func recapHookStart(track: Track, videoId: String) async -> Double {
+        let duration = Double(track.durationMs ?? 0) / 1000
+        func usable(_ seconds: Double) -> Bool {
+            seconds >= 3 && (duration <= 0 || seconds <= duration - 12)
+        }
+        var meta = autoMixMeta[videoId]
+        if meta == nil {
+            meta = await withTaskGroup(of: AutoMix.Meta?.self) { group in
+                group.addTask { try? await API.shared.automixMeta(videoId: videoId) }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            if let meta { autoMixMeta[videoId] = meta }
+        }
+        if let structure = meta?.structure {
+            if let introEnd = structure.introEndMs {
+                let start = Double(introEnd) / 1000
+                if usable(start) { return start }
+            }
+            if let chorus = structure.lastChorusStartMs {
+                let start = Double(chorus) / 1000
+                if usable(start) { return start }
+            }
+        }
+        if duration > 40 { return min(duration * 0.25, 45) }
+        return 0
+    }
+
+    private func installRecapPreview(url: URL, headers: [String: String]?,
+                                     start: Double, token: Int) {
+        guard previewToken == token else { return }
+        let item: AVPlayerItem
+        if let headers {
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            item = AVPlayerItem(asset: asset)
+        } else {
+            item = AVPlayerItem(url: url)
+        }
+        item.preferredForwardBufferDuration = 10
+        let preview = AVPlayer(playerItem: item)
+        preview.volume = 1
+        previewPlayer = preview
+        // Seek to the hook once the item can take it (a seek
+        // issued before readyToPlay is dropped, the same trap
+        // pendingSeek exists for), then play. Poll, bounded:
+        // a wedged item just stays silent and the slideshow
+        // still closes cleanly into the resume.
+        Task { @MainActor [weak self] in
+            var waited = 0.0
+            while waited < 15 {
+                guard let self, self.previewToken == token,
+                      self.previewPlayer === preview else { return }
+                if item.status == .readyToPlay { break }
+                if item.status == .failed { return }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                waited += 0.2
+            }
+            guard let self, self.previewToken == token,
+                  self.previewPlayer === preview,
+                  item.status == .readyToPlay else { return }
+            if start > 1 {
+                _ = await preview.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                                   toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600),
+                                   toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600))
+            }
+            guard self.previewToken == token, self.previewPlayer === preview else { return }
+            self.activateSession()
+            if !self.previewHeld { preview.play() }
+        }
+    }
+
+    /// Hold-to-pause on the slideshow: hold/release the preview
+    /// with the cards. The previous track stays paused either way.
+    func setRecapPreviewHeld(_ held: Bool) {
+        previewHeld = held
+        if previewIsCurrentTrack {
+            // The preview is the current track itself: hold
+            // pauses it, release restores slideshow playback.
+            if held { if isPlaying { pause() } }
+            else if !isPlaying { resume() }
+            return
+        }
+        if held { previewPlayer?.pause() } else { previewPlayer?.play() }
+    }
+
+    /// Stop the preview and, unless told otherwise, resume the
+    /// previous track where it paused. Idempotent: the X, the
+    /// advance-past-the-end and onDisappear can all call it.
+    /// Resumes only when the queue still holds the track that
+    /// was paused -- if something else started meanwhile, that
+    /// choice wins and nothing is restarted under it.
+    func stopRecapPreview(resumePrevious: Bool = true) {
+        previewToken += 1
+        previewPlayer?.pause()
+        previewPlayer?.replaceCurrentItem(with: nil)
+        previewPlayer = nil
+        previewHeld = false
+        let wasPlaying = previewWasPlaying
+        let previousId = previewPreviousTrackId
+        let wasCurrent = previewIsCurrentTrack
+        previewWasPlaying = false
+        previewPreviousTrackId = nil
+        previewIsCurrentTrack = false
+        guard resumePrevious else { return }
+        if wasCurrent {
+            // Restore the snapshot: playing stays playing, a
+            // paused track the slideshow woke goes back to rest.
+            if !wasPlaying, isPlaying { pause() }
+            return
+        }
+        guard wasPlaying, let previousId, current?.id == previousId,
+              !isPlaying else { return }
+        resume()
+    }
+
     func toggleShuffle() {
         isShuffled.toggle()
         if isShuffled {
@@ -1566,6 +1789,7 @@ final class Player {
         queue.insert(track, at: min(index + 1, queue.count))
         userQueuedIds.insert(track.id)
         publishNowPlaying()
+        preloadLyricsAroundCurrent()
     }
 
     func seek(_ seconds: Double) {
@@ -1909,6 +2133,9 @@ final class Player {
         print("[THEMIS-QUEUE] familiar70/30 familiar=\(pickedFamiliar.count) discovery=\(pickedDiscovery.count) room=\(room)")
         guard !fresh.isEmpty else { return 0 }
         queue.append(contentsOf: fresh)
+        // A refill can be what creates "next" (queue was down to
+        // the current track): warm its lyrics with the append.
+        preloadLyricsAroundCurrent()
         // Sequence proof in the log: what refill actually queued,
         // in order, against the artist context it must stay with.
         print("[THEMIS-QUEUE] context=\(radioArtist ?? "none") "
@@ -2484,6 +2711,10 @@ final class Player {
             if startedIndex + 1 < self.queue.count {
                 self.prewarmMotion(for: self.queue[startedIndex + 1])
             }
+            // Lyrics for the next track, warmed with the rest of
+            // the PLAY FIRST work (never against the first byte):
+            // by the track change its payload is already cached.
+            self.preloadLyricsAroundCurrent()
             if self.index + 1 >= self.queue.count, let seed = startedVideoId {
                 self.topUpRadio(seed: seed)
             }
@@ -3072,6 +3303,7 @@ final class Player {
         queue.removeSubrange((index + 1)...)
         userQueuedIds = []
         publishNowPlaying(reloadWidget: true)
+        preloadLyricsAroundCurrent()
         if let vid = current?.videoId { reseedRadio(from: vid) }
     }
     func moveQueue(from source: IndexSet, to destination: Int) {
@@ -3084,6 +3316,7 @@ final class Player {
         if let cur = current, let found = queue.firstIndex(where: { $0.id == cur.id }) { index = found }
         saveLastPlayed()
         publishNowPlaying()
+        preloadLyricsAroundCurrent()
     }
 
     func removeFromQueue(at offsets: IndexSet) {
@@ -3094,6 +3327,7 @@ final class Player {
         else if !queue.isEmpty { index = min(index, queue.count - 1) }
         saveLastPlayed()
         publishNowPlaying()
+        preloadLyricsAroundCurrent()
     }
 
     // MARK: - Sleep timer
@@ -3964,14 +4198,32 @@ final class Player {
         guard let vid = track.videoId else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await LyricsAvailability.shared.check(track: track)
-            var payload = LyricsAvailability.shared.payload(for: vid, translate: nil, meanings: false)
-            if payload == nil {
-                payload = try? await API.shared.lyrics(videoId: vid, title: track.title, artist: track.artist, durationMs: track.durationMs ?? 0)
-            }
+            // preload() fetches the panel's variant and stores it
+            // under the plain key too, so this read is the cache
+            // the panel will hit -- no second fetch for the same
+            // song (the old code fetched again on a cache miss
+            // that check() had just failed on).
+            await LyricsAvailability.shared.preload(track: track)
+            let payload = LyricsAvailability.shared.payload(for: vid, translate: nil, meanings: false)
             guard self.timedLyricsTrackId == track.id, let payload else { return }
             self.timedLyricLines = payload.lines.map { (start: $0.startMs / 1000.0, text: $0.text) }.sorted { $0.start < $1.start }
             self.updateCurrentLyricLine()
+        }
+    }
+    /// Lyrics preload, current + next (build 104). The current
+    /// track loads in loadCurrent; this keeps the NEXT track's
+    /// payload cached too, so a track change (or opening the
+    /// panel on the new song) is instant instead of a provider
+    /// chain wait. Cache + in-flight dedupe in
+    /// LyricsAvailability make repeat calls free, so every queue
+    /// edit that changes what is next can call this safely.
+    func preloadLyricsAroundCurrent() {
+        if let cur = current {
+            Task { await LyricsAvailability.shared.preload(track: cur) }
+        }
+        if queue.indices.contains(index + 1) {
+            let next = queue[index + 1]
+            Task { await LyricsAvailability.shared.preload(track: next) }
         }
     }
     func updateCurrentLyricLine() {

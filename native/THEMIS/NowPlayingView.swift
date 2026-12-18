@@ -228,14 +228,6 @@ struct NowPlayingView: View {
         }
         .screenBackground()
         .statusBarHidden(false)
-        .overlay(alignment: .bottom) {
-            if showQueue {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-                    .onTapGesture { withAnimation { showQueue = false } }
-                QueuePanel(onClose: { withAnimation { showQueue = false } })
-            }
-        }
         .overlay {
             // The ··· sheet. It used to live only in MainTabs, which sits
             // behind this full-screen player, so tapping ··· here did
@@ -292,6 +284,12 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
+        // Up next as a system sheet, like Playback speed (build
+        // 104): the old hand-rolled overlay panel (dim scrim +
+        // painted rounded rect + fixed 220pt list) never got the
+        // system's Liquid Glass sheet material, drag-to-dismiss
+        // or detents, and read as a flat card over the player.
+        .sheet(isPresented: $showQueue) { QueueSheet() }
         .task(id: track?.id) { player.refreshAutoMixMeta() }
         .alert("Sign in with YouTube?", isPresented: $showYouTubePrompt) {
             Button("Sign in with YouTube") { showYouTubeLogin = true }
@@ -381,7 +379,7 @@ struct NowPlayingView: View {
             Spacer()
 
             HStack(spacing: 10) {
-                Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showQueue.toggle() } } label: {
+                Button { showQueue = true } label: {
                     WebIcon(name: .list, size: 26)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 40)
@@ -615,157 +613,144 @@ struct NowPlayingView: View {
         .padding(.top, 8)
     }
 
-    // Queue overlay, like the web's np-queue: "Up next" + count + Close,
-    // the whole remaining queue, tap to play, drag to reorder (long-press
-    // handle, like the web's "Press and hold to reorder"), swipe to remove.
-    // (The old inline next-4 list had none of that.)
     private var upNext: some View { EmptyView() }
 }
 
-/// Drag reorder for the queue without edit mode, so the red minus
-/// circles never appear. The row being dragged is held in state by onDrag.
-struct QueuePanel: View {
+/// Up next as a system sheet in the Playback-speed sheet's
+/// shape (build 104): NavigationStack + List, inline title,
+/// Done in the toolbar, medium/large detents, drag indicator.
+/// The system presents it in Liquid Glass on iOS 26; nothing
+/// here paints its own background, scrim or corner radius --
+/// that hand-rolled overlay is what made the old queue read
+/// as a flat card instead of a sheet. Now-playing row on top,
+/// the whole remaining queue under it: tap to play, swipe to
+/// remove, long-press drag to reorder (native List onMove,
+/// so no red minus circles and no custom drop delegate).
+struct QueueSheet: View {
     @State private var player = Player.shared
-    var onClose: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let rest = Array(player.queue.dropFirst(player.index + 1))
-        return VStack(alignment: .leading, spacing: 0) {
-            // The song playing right now, at the top of the queue like
-            // Apple Music's Up Next (the mod's layout). Tapping it does
-            // nothing — it is already playing; the bars show that.
-            if let now = player.current {
-                HStack(spacing: 10) {
-                    Artwork(url: now.artURL(size: 240))
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(now.title)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(now.artist)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                            .lineLimit(1)
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                    EqBars(color: Theme.accent)
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-                .padding(.bottom, 10)
-                .trackMenu(now)
-                Divider()
-                    .background(Theme.dim.opacity(0.3))
-                    .padding(.horizontal, 20)
-            }
-            HStack(spacing: 6) {
-                Text("UP NEXT")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .tracking(1.7)
-                    .foregroundStyle(Theme.text)
-                Text("\(rest.count)")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .tracking(0)
-                    .foregroundStyle(Theme.dim)
-                Spacer()
-                if !rest.isEmpty {
-                    Button("CLEAR") { player.clearQueue() }
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .tracking(1.2)
-                        .foregroundStyle(Theme.dim)
-                }
-                Button("CLOSE") { onClose() }
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundStyle(Theme.dim)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+        return NavigationStack {
             List {
-                ForEach(Array(rest.enumerated()), id: \.element.id) { restIndex, track in
-                    HStack(spacing: 10) {
-                            Artwork(url: track.artURL(size: 240))
-                                .frame(width: 36, height: 36)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                if let now = player.current {
+                    Section {
+                        HStack(spacing: 12) {
+                            Artwork(url: now.artURL(size: 240), fallbacks: now.artFallbacks)
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(track.title)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.white)
+                                Text(now.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
                                     .lineLimit(1)
-                                Text(track.artist)
-                                    .font(.system(size: 11.5))
+                                Text(now.artist)
+                                    .font(.system(size: 13))
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                            WebIcon(name: .reorder_three_outline, size: 18)
-                                .foregroundStyle(Theme.dim)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                            if player.isPlaying {
+                                EqBars(color: Theme.accent)
+                            } else {
+                                WebIcon(name: .pause24, size: 18)
+                                    .foregroundStyle(Theme.dim)
+                            }
                         }
-                        .contentShape(Rectangle())
-                    .onTapGesture { player.skip(to: track) }
-                    .listRowBackground(Color.clear)
-                    // (du/151) Tighten the Up Next rows — the sheet read
-                    // as spaced out with 2pt top/bottom insets on every
-                    // row. 0 keeps the rows driven by their content.
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .trackMenu(track)
-                    // Swipe left to remove, the way Spotify does it — no red
-                    // minus circles sitting on every row.
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            player.removeFromQueue(at: IndexSet([restIndex + player.index + 1]))
+                        .frame(minHeight: 52)
+                        .trackMenu(now)
+                        .accessibilityIdentifier("queue-now-playing")
+                    } header: {
+                        Text("Now playing")
+                    }
+                }
+                Section {
+                    if rest.isEmpty {
+                        Text("Nothing up next yet.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.dim)
+                            .frame(minHeight: 44)
+                    }
+                    ForEach(Array(rest.enumerated()), id: \.element.id) { restIndex, track in
+                        Button {
+                            player.skip(to: track)
                         } label: {
-                            Label {
-                                Text("Remove")
-                            } icon: {
-                                WebIcon(name: .trash, size: 16)
+                            HStack(spacing: 12) {
+                                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(track.title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text(track.artist)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.dim)
+                                        .lineLimit(1)
+                                }
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                WebIcon(name: .reorder_three_outline, size: 18)
+                                    .foregroundStyle(Theme.dim)
+                            }
+                            .frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier("queue-row")
+                        .trackMenu(track)
+                        // Swipe left to remove, the way Spotify
+                        // does it -- no red minus circles.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                player.removeFromQueue(at: IndexSet([restIndex + player.index + 1]))
+                            } label: {
+                                Label {
+                                    Text("Remove")
+                                } icon: {
+                                    WebIcon(name: .trash, size: 16)
+                                }
                             }
                         }
                     }
-                }
-                // Native List reorder: long-press a row and drag it. The
-                // List owns the drag preview, the insertion point and the
-                // index math, so there is no duplicate ghost row and no
-                // wrong song removed. (The custom drop delegate fired its
-                // move with stale indices when the List re-rendered
-                // mid-drag, which is how a drag deleted the wrong song.)
-                // source / destination are indices into `rest` (Up Next);
-                // the queue holds the current track first, so shift by
-                // player.index + 1. moveQueue removes then inserts, which
-                // matches onMove's destination (the index in the list
-                // after the source rows are removed).
-                .onMove { source, destination in
-                    let from = IndexSet(source.map { $0 + player.index + 1 })
-                    let to = destination + player.index + 1
-                    player.moveQueue(from: from, to: to)
+                    // Native List reorder: long-press a row and
+                    // drag it. source / destination are indices
+                    // into `rest` (Up Next); the queue holds the
+                    // current track first, so shift by
+                    // player.index + 1. moveQueue removes then
+                    // inserts, matching onMove's destination.
+                    .onMove { source, destination in
+                        let from = IndexSet(source.map { $0 + player.index + 1 })
+                        let to = destination + player.index + 1
+                        player.moveQueue(from: from, to: to)
+                    }
+                } header: {
+                    HStack {
+                        Text(rest.isEmpty ? "Up next" : "Up next · \(rest.count)")
+                        Spacer()
+                        if !rest.isEmpty {
+                            Button("Clear") { player.clearQueue() }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.dim)
+                                .accessibilityIdentifier("queue-clear")
+                        }
+                    }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .frame(height: 220)
+            .navigationTitle("Up next")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("queue-done")
+                }
+            }
         }
-        // (1.17dn) Finite width cap, the same guarantee that fixed
-        // the main player in 1.17dk: a long queue title (lineLimit(1)
-        // in the rows) reports its full unwrapped ideal width and
-        // inflated this sheet ~190pt past the screen, clipping the
-        // title. The cap clamps the sheet to the screen; rows
-        // truncate inside it.
-        .frame(maxWidth: UIScreen.main.bounds.width - 24)
-        .background(Color(red: 0x0C / 255, green: 0x0A / 255, blue: 0x08 / 255), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Theme.glassLine, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.5), radius: 24, y: -6)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 12)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(.dark)
+        .accessibilityIdentifier("queue-sheet")
     }
 }
 
