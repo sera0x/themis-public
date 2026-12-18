@@ -57,6 +57,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         Api.init(this)
         OnDeviceResolver.init(this)
+        Downloads.init(this)
         // DefaultDataSource wraps OkHttp: http(s) keeps the session
         // cookie jar, file/content URIs (downloads, proof queue) work too.
         // Device-first: /audio?video_id=… items resolve on-device
@@ -127,6 +128,7 @@ class PlaybackService : MediaSessionService() {
                 val next = player.currentMediaItemIndex + 1
                 if (next < player.mediaItemCount) {
                     player.getMediaItemAt(next).mediaId.takeIf { it.isNotBlank() }
+                        ?.takeUnless { Downloads.isDownloaded(it) }
                         ?.let { Api.prepare(it) }
                 }
             }

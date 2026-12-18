@@ -956,6 +956,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Api.init(this)
         OnDeviceResolver.init(this)
+        // Offline downloads: load records, repair from disk, resume
+        // anything queued/downloading when the process last died.
+        Downloads.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
@@ -1625,6 +1628,7 @@ sealed interface Dest {
     data class UserProfile(val handle: String) : Dest
     data object Recap : Dest
     data object Import : Dest
+    data object Downloads : Dest
 }
 
 class PlayerUi {
@@ -1660,7 +1664,10 @@ class PlayerUi {
 
 fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
     .setMediaId(t.videoId ?: t.id)
-    .setUri(Api.audioUrl(t.videoId ?: ""))
+    // Downloaded songs play from disk (offline); everything else
+    // streams through the server proxy as before.
+    .setUri(Downloads.localFile(t.videoId)?.let { Uri.fromFile(it) }
+        ?: Uri.parse(Api.audioUrl(t.videoId ?: "")))
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.displayArtist).setAlbumTitle(t.album)
@@ -1784,6 +1791,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
     var showPlayer by remember { mutableStateOf(false) }
     val player = remember { PlayerUi() }
+    val downloadRecords by Downloads.records.collectAsState()
+    val downloadsActive = downloadRecords.any {
+        it.status == DownloadStatus.QUEUED ||
+            it.status == DownloadStatus.DOWNLOADING
+    }
+    val downloadsPaused = !downloadsActive && downloadRecords.any {
+        it.status == DownloadStatus.PAUSED
+    }
+    val showDownloadPill = (downloadsActive || downloadsPaused) &&
+        dest !is Dest.Downloads && !inboxThreadOpen
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var ownArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var toast by remember { mutableStateOf("") }
@@ -2284,11 +2301,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         player.duration = 0L
         player.pendingHookMs = startPositionMs
         player.hookAppliedFor = ""
-        playable.getOrNull(startIdx)?.videoId?.let { Api.prepare(it) }
+        playable.getOrNull(startIdx)?.videoId
+            ?.takeUnless { Downloads.isDownloaded(it) }
+            ?.let { Api.prepare(it) }
         c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, 0L)
         c.prepare()
         c.play()
-        playable.getOrNull(startIdx + 1)?.videoId?.let { Api.prepare(it) }
+        playable.getOrNull(startIdx + 1)?.videoId
+            ?.takeUnless { Downloads.isDownloaded(it) }
+            ?.let { Api.prepare(it) }
         Api.logProof("playQueue n=${playable.size} start=$startIdx id=${playable[startIdx].videoId}")
         // No immediate generic append after a chosen list (that tail
         // was the unrelated jump). Refill fires only when upcoming
@@ -2518,7 +2539,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             inboxThreadOpen -> 0.dp
             player.current != null -> 176.dp
             else -> 108.dp
-        }
+        } + if (showDownloadPill) 60.dp else 0.dp
         Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
             when {
                 d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
@@ -2530,6 +2551,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.UserProfile -> UserProfileScreen(d.handle, actions) { popDest() }
                 d is Dest.Recap -> RecapScreen(actions) { popDest() }
                 d is Dest.Import -> ImportScreen(actions) { popDest() }
+                d is Dest.Downloads -> DownloadsScreen(actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
@@ -2562,6 +2584,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 Spacer(Modifier.height(8.dp))
                 LaunchedEffect(toast) { delay(3500); toast = "" }
+            }
+            // Download queue pill (Inkmic queue control): live
+            // aggregate progress + pause/resume, tap opens Downloads.
+            if (showDownloadPill) {
+                DownloadQueuePill(
+                    records = downloadRecords,
+                    active = downloadsActive,
+                    onOpen = { pushDest(Dest.Downloads) },
+                )
+                Spacer(Modifier.height(8.dp))
             }
             // Mini-player everywhere except inbox/chat thread
             // (Excel: only inbox hides it), Discover included.
@@ -2838,7 +2870,8 @@ fun MiniPlayer(t: Track, playing: Boolean, liked: Boolean, progress: Float,
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Cover(t.art(240), Modifier.size(44.dp), radius = 10)
+            Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+                Modifier.size(44.dp), radius = 10)
             Spacer(Modifier.width(10.dp))
             // Text column keeps a usable minimum on narrow-widthDp
             // phones (high density / large display size): controls
@@ -2879,13 +2912,16 @@ fun TrackRow(
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
+    val downloadRecords by Downloads.records.collectAsState()
+    val download = downloadRecords.firstOrNull { it.key == t.videoId }
     Row(
         Modifier.fillMaxWidth().clickable { onClick() }
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .testTag("track_${t.videoId ?: t.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(t.art(240), Modifier.size(48.dp), radius = 8)
+        Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+            Modifier.size(48.dp), radius = 8)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2904,6 +2940,30 @@ fun TrackRow(
                 modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
+        when (download?.status) {
+            DownloadStatus.DONE -> {
+                Icon(KubaiIcons.Download, "Downloaded", tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                        .testTag("downloaded_${t.videoId}"))
+                Spacer(Modifier.width(4.dp))
+            }
+            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                Text(
+                    if (download.status == DownloadStatus.DOWNLOADING)
+                        "${download.percent}%" else "Queued",
+                    color = Dim, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("downloading_${t.videoId}"))
+                Spacer(Modifier.width(4.dp))
+            }
+            DownloadStatus.PAUSED, DownloadStatus.ERROR -> {
+                Icon(KubaiIcons.Download, "Download paused",
+                    tint = Dim.copy(alpha = 0.6f),
+                    modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            null -> {}
+        }
         Box {
             IconButton(onClick = { menu = true },
                 Modifier.testTag("track_more_${t.videoId ?: t.id}")) {
@@ -2918,6 +2978,7 @@ fun TrackRow(
                     onClick = { menu = false; actions.addToQueue(t) })
                 DropdownMenuItem(text = { Text("Add to playlist", color = Color.White) },
                     onClick = { menu = false; addToPlaylist = true })
+                DownloadMenuItem(t, download, actions) { menu = false }
                 DropdownMenuItem(
                     text = { Text(if (t.videoId in actions.likedIds) "Unlike" else "Like",
                         color = Color.White) },
@@ -4061,6 +4122,16 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 onClick = { menu = false; actions.addToQueue(t) })
                             DropdownMenuItem(text = { Text("Add to playlist", color = Color.White) },
                                 onClick = { menu = false; addToPlaylist = true })
+                            run {
+                                val downloadRecords by
+                                    Downloads.records.collectAsState()
+                                DownloadMenuItem(
+                                    t,
+                                    downloadRecords.firstOrNull {
+                                        it.key == t.videoId
+                                    },
+                                    actions) { menu = false }
+                            }
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                                 onClick = { menu = false; actions.openArtist(t.displayArtist) })
                             DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
@@ -4593,6 +4664,46 @@ fun LibraryScreen(actions: Actions) {
                 }
             }
         }
+        item {
+            val downloadRecords by Downloads.records.collectAsState()
+            val doneCount = downloadRecords.count {
+                it.status == DownloadStatus.DONE
+            }
+            val activeCount = downloadRecords.count {
+                it.status == DownloadStatus.QUEUED ||
+                    it.status == DownloadStatus.DOWNLOADING
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    actions.openDest(Dest.Downloads)
+                }.padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("library_downloads"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Highlight), Alignment.Center) {
+                    Icon(KubaiIcons.Download, null, tint = Color.White,
+                        modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Downloads", color = Color.White,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        when {
+                            activeCount > 0 ->
+                                "$doneCount downloaded \u00b7 $activeCount in queue \u00b7 ${fmtBytes(Downloads.storageBytes())}"
+                            doneCount > 0 ->
+                                "$doneCount songs \u00b7 ${fmtBytes(Downloads.storageBytes())} \u00b7 plays offline"
+                            downloadRecords.isNotEmpty() ->
+                                "${downloadRecords.size} paused or failed"
+                            else -> "Songs saved on this phone"
+                        },
+                        color = Dim, fontSize = 13.sp)
+                }
+                Text("\u203a", color = Dim, fontSize = 22.sp)
+            }
+        }
         if (!loading && playlists.isEmpty() && shared.isEmpty() && follows.isEmpty()
             && smartLists.isEmpty() && likedCount == 0) {
             item {
@@ -4726,6 +4837,416 @@ fun PlaylistCardRow(pair: List<PlaylistSummary>, playingKey: String?,
     }
 }
 
+
+// ---------------------------------------------------------------- downloads
+
+/** Per-song download control in track menus (Inkmic control states):
+ *  Download / Pause / Resume / Retry / Remove download. */
+@Composable
+fun DownloadMenuItem(
+    t: Track, download: DownloadRecord?, actions: Actions,
+    onDone: () -> Unit,
+) {
+    val key = t.videoId ?: return
+    val label = when (download?.status) {
+        null -> "Download"
+        DownloadStatus.QUEUED -> "Queued \\u00b7 tap to pause"
+        DownloadStatus.DOWNLOADING ->
+            "Downloading ${download.percent}% \\u00b7 tap to pause"
+        DownloadStatus.PAUSED -> "Resume download"
+        DownloadStatus.ERROR -> "Retry download"
+        DownloadStatus.DONE -> "Remove download"
+    }
+    DropdownMenuItem(
+        text = { Text(label, color = Color.White) },
+        leadingIcon = {
+            Icon(KubaiIcons.Download, null, tint = Color.White,
+                modifier = Modifier.size(20.dp))
+        },
+        onClick = {
+            onDone()
+            when (download?.status) {
+                null -> {
+                    Downloads.enqueue(t)
+                    actions.toast("Downloading ${t.title}")
+                }
+                DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+                    Downloads.pause(key)
+                    actions.toast("Download paused")
+                }
+                DownloadStatus.PAUSED, DownloadStatus.ERROR -> {
+                    Downloads.resume(key)
+                    actions.toast("Downloading ${t.title}")
+                }
+                DownloadStatus.DONE -> {
+                    Downloads.remove(key)
+                    actions.toast("Download removed")
+                }
+            }
+        },
+        modifier = Modifier.testTag("download_menu_$key"),
+    )
+}
+
+/** Floating queue pill above the mini-player while downloads run
+ *  (or sit paused): aggregate progress + pause/resume; tap opens
+ *  the Downloads screen. */
+@Composable
+fun DownloadQueuePill(
+    records: List<DownloadRecord>, active: Boolean, onOpen: () -> Unit,
+) {
+    val queued = records.count { it.status == DownloadStatus.QUEUED }
+    val downloading = records.count {
+        it.status == DownloadStatus.DOWNLOADING
+    }
+    val paused = records.count { it.status == DownloadStatus.PAUSED }
+    val done = records.count { it.status == DownloadStatus.DONE }
+    val totalBytes = records.filter {
+        it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.QUEUED
+    }.sumOf { it.totalBytes }
+    val gotBytes = records.filter {
+        it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.QUEUED
+    }.sumOf { it.bytesDownloaded }
+    val fraction = if (totalBytes > 0)
+        (gotBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .shadow(16.dp, RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(99.dp))
+            .background(CardRaised.copy(alpha = 0.97f))
+            .clickable { onOpen() }
+            .testTag("download_queue_pill"),
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(KubaiIcons.Download, null, tint = Color.White,
+                modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (active) "Downloading ${downloading + queued} " +
+                        "${if (downloading + queued == 1) "song" else "songs"}"
+                    else "Downloads paused",
+                    color = Color.White, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(
+                    when {
+                        active && totalBytes > 0 ->
+                            "${(fraction * 100).toInt()}% \\u00b7 " +
+                                "${fmtBytes(gotBytes)} of ${fmtBytes(totalBytes)}" +
+                                if (done > 0) " \\u00b7 $done done" else ""
+                        active -> "$downloading downloading \\u00b7 $queued queued" +
+                            if (done > 0) " \\u00b7 $done done" else ""
+                        else -> "$paused paused \\u00b7 tap to manage"
+                    },
+                    color = Dim, fontSize = 11.sp, maxLines = 1)
+            }
+            Box(
+                Modifier.clip(CircleShape).background(Highlight)
+                    .clickable {
+                        if (active) Downloads.pauseAll()
+                        else Downloads.resumeAll()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("download_pill_pause"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (active) KubaiIcons.Pause else KubaiIcons.Play,
+                        if (active) "Pause downloads" else "Resume downloads",
+                        tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (active) "Pause" else "Resume",
+                        color = Color.White, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (active) {
+            Box(Modifier.fillMaxWidth().height(2.dp)
+                .background(Color.White.copy(alpha = 0.16f))) {
+                Box(Modifier.fillMaxWidth(fraction).height(2.dp)
+                    .background(Color.White))
+            }
+        }
+    }
+}
+
+private fun downloadStatusLine(rec: DownloadRecord): String =
+    when (rec.status) {
+        DownloadStatus.QUEUED -> "Queued"
+        DownloadStatus.DOWNLOADING ->
+            if (rec.totalBytes > 0)
+                "Downloading ${rec.percent}% \\u00b7 " +
+                    "${fmtBytes(rec.bytesDownloaded)} of ${fmtBytes(rec.totalBytes)}"
+            else "Downloading \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+        DownloadStatus.PAUSED ->
+            if (rec.totalBytes > 0)
+                "Paused \\u00b7 ${rec.percent}% \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+            else "Paused"
+        DownloadStatus.ERROR ->
+            if (rec.bytesDownloaded > 0)
+                "Failed \\u00b7 ${fmtBytes(rec.bytesDownloaded)} saved" +
+                    if (rec.error.isNotBlank()) " \\u2014 ${rec.error}" else ""
+            else "Failed" +
+                if (rec.error.isNotBlank()) " \\u2014 ${rec.error}" else ""
+        DownloadStatus.DONE ->
+            "Downloaded \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+    }
+
+/** Downloads: queue, paused/failed with resume/retry/cancel,
+ *  downloaded songs (play offline), storage used/free, delete all. */
+@Composable
+fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
+    val records by Downloads.records.collectAsState()
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    val active = records.filter {
+        it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.QUEUED
+    }
+    val paused = records.filter { it.status == DownloadStatus.PAUSED }
+    val failed = records.filter { it.status == DownloadStatus.ERROR }
+    val done = records.filter { it.status == DownloadStatus.DONE }
+    val used = Downloads.storageBytes()
+    val free = Downloads.freeBytes()
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+            titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("Delete all downloads?") },
+            text = {
+                Text("${records.size} songs \\u00b7 ${fmtBytes(used)} " +
+                    "will be removed from this phone.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteAll = false
+                    Downloads.removeAll()
+                    actions.toast("Downloads deleted")
+                }) { Text("Delete all", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) {
+                    Text("Cancel", color = Dim)
+                }
+            },
+        )
+    }
+
+    LazyColumn(Modifier.fillMaxSize().testTag("downloads_screen")) {
+        item {
+            ScreenTitle(
+                "Downloads",
+                "${done.size} downloaded \\u00b7 ${fmtBytes(used)} used" +
+                    if (free > 0) " \\u00b7 ${fmtBytes(free)} free" else "",
+                onBack)
+        }
+        if (records.isEmpty()) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(72.dp).clip(CircleShape)
+                        .background(Card), Alignment.Center) {
+                        Icon(KubaiIcons.Download, null, tint = Dim,
+                            modifier = Modifier.size(32.dp))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("No downloads yet", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Download a song from its menu, or a whole " +
+                        "playlist with Download all. Downloaded songs " +
+                        "play offline.",
+                        color = Dim, fontSize = 14.sp)
+                }
+            }
+        }
+        if (done.isNotEmpty() || active.isNotEmpty() ||
+            paused.isNotEmpty() || failed.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (done.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                actions.playQueueNoFlow(
+                                    done.map { it.track }, 0)
+                            },
+                            modifier = Modifier.weight(1f).height(46.dp)
+                                .testTag("downloads_play_all"),
+                        ) {
+                            Icon(KubaiIcons.Play, null,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Play offline", maxLines = 1,
+                                softWrap = false)
+                        }
+                    }
+                    if (active.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { Downloads.pauseAll() },
+                            modifier = Modifier.weight(1f).height(46.dp)
+                                .testTag("downloads_pause_all"),
+                        ) { Text("Pause all", maxLines = 1, softWrap = false) }
+                    } else if (paused.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { Downloads.resumeAll() },
+                            modifier = Modifier.weight(1f).height(46.dp)
+                                .testTag("downloads_resume_all"),
+                        ) { Text("Resume all", maxLines = 1, softWrap = false) }
+                    }
+                    if (failed.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { Downloads.retryFailed() },
+                            modifier = Modifier.weight(1f).height(46.dp)
+                                .testTag("downloads_retry_failed"),
+                        ) {
+                            Text("Retry ${failed.size}", maxLines = 1,
+                                softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+        if (active.isNotEmpty()) {
+            item { SectionHeader("Downloading") }
+            items(active, key = { it.key }) { rec ->
+                DownloadRow(rec, actions, doneTracks = done.map { it.track })
+            }
+        }
+        if (paused.isNotEmpty() || failed.isNotEmpty()) {
+            item { SectionHeader("Paused and failed") }
+            items(paused + failed, key = { it.key }) { rec ->
+                DownloadRow(rec, actions, doneTracks = done.map { it.track })
+            }
+        }
+        if (done.isNotEmpty()) {
+            item { SectionHeader("Downloaded") }
+            items(done, key = { it.key }) { rec ->
+                DownloadRow(rec, actions, doneTracks = done.map { it.track })
+            }
+        }
+        if (records.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = { confirmDeleteAll = true },
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp).height(46.dp)
+                        .testTag("downloads_delete_all"),
+                ) {
+                    Text("Delete all downloads \\u00b7 ${fmtBytes(used)}",
+                        maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadRow(
+    rec: DownloadRecord, actions: Actions, doneTracks: List<Track>,
+) {
+    val t = rec.track
+    Column(
+        Modifier.fillMaxWidth()
+            .clickable {
+                if (rec.status == DownloadStatus.DONE) {
+                    val idx = doneTracks.indexOfFirst {
+                        it.videoId == t.videoId
+                    }.takeIf { it >= 0 } ?: 0
+                    actions.playQueueNoFlow(doneTracks, idx)
+                }
+            }
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .testTag("download_row_${rec.key}"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+                Modifier.size(48.dp), radius = 8)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(t.title, color = Color.White, maxLines = 1,
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    overflow = TextOverflow.Ellipsis)
+                Text(t.displayArtist, color = Dim, maxLines = 1,
+                    fontSize = 13.sp, overflow = TextOverflow.Ellipsis)
+                Text(downloadStatusLine(rec), color = Dim, maxLines = 1,
+                    fontSize = 12.sp, overflow = TextOverflow.Ellipsis)
+            }
+            when (rec.status) {
+                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                    IconButton(
+                        onClick = { Downloads.pause(rec.key) },
+                        modifier = Modifier.testTag(
+                            "download_pause_${rec.key}"),
+                    ) {
+                        Icon(KubaiIcons.Pause, "Pause download",
+                            tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+                DownloadStatus.PAUSED, DownloadStatus.ERROR -> {
+                    IconButton(
+                        onClick = { Downloads.resume(rec.key) },
+                        modifier = Modifier.testTag(
+                            "download_resume_${rec.key}"),
+                    ) {
+                        Icon(KubaiIcons.Play,
+                            if (rec.status == DownloadStatus.ERROR)
+                                "Retry download" else "Resume download",
+                            tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+                DownloadStatus.DONE -> {
+                    Icon(KubaiIcons.Check, "Downloaded",
+                        tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+            IconButton(
+                onClick = {
+                    Downloads.remove(rec.key)
+                    actions.toast(
+                        if (rec.status == DownloadStatus.DONE)
+                            "Download deleted" else "Download cancelled")
+                },
+                modifier = Modifier.testTag("download_remove_${rec.key}"),
+            ) {
+                Icon(KubaiIcons.X,
+                    if (rec.status == DownloadStatus.DONE)
+                        "Delete download" else "Cancel download",
+                    tint = Dim, modifier = Modifier.size(18.dp))
+            }
+        }
+        if (rec.status == DownloadStatus.DOWNLOADING ||
+            rec.status == DownloadStatus.PAUSED ||
+            rec.status == DownloadStatus.ERROR) {
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(3.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White.copy(alpha = 0.14f))) {
+                Box(
+                    Modifier.fillMaxWidth(
+                        (rec.percent / 100f).coerceIn(0f, 1f))
+                        .height(3.dp).background(Color.White))
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- detail screens
 
 @Composable
@@ -4743,18 +5264,62 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions, onBack
 @Composable
 fun PlayAllRow(tracks: List<Track>, actions: Actions) {
     if (tracks.isEmpty()) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { actions.playQueue(tracks, 0) }, Modifier.weight(1f).height(48.dp)) {
-            Icon(KubaiIcons.Play, null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp)); Text("Play", maxLines = 1, softWrap = false)
+    val downloadRecords by Downloads.records.collectAsState()
+    val downloadable = tracks.filter { it.playable }
+    val doneCount = downloadable.count { t ->
+        downloadRecords.any {
+            it.key == t.videoId && it.status == DownloadStatus.DONE
         }
+    }
+    val activeCount = downloadable.count { t ->
+        downloadRecords.any {
+            it.key == t.videoId &&
+                (it.status == DownloadStatus.QUEUED ||
+                    it.status == DownloadStatus.DOWNLOADING)
+        }
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { actions.playQueue(tracks, 0) }, Modifier.weight(1f).height(48.dp)) {
+                Icon(KubaiIcons.Play, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp)); Text("Play", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(
+                onClick = { actions.playQueue(tracks.shuffled(), 0) },
+                Modifier.weight(1f).height(48.dp),
+            ) {
+                Icon(KubaiIcons.Shuffle, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp)); Text("Shuffle", maxLines = 1, softWrap = false)
+            }
+        }
+        // Bulk download: queue every song here (3 at a time,
+        // resumable). Already-downloaded songs are skipped.
         OutlinedButton(
-            onClick = { actions.playQueue(tracks.shuffled(), 0) },
-            Modifier.weight(1f).height(48.dp),
+            onClick = {
+                val queued = Downloads.enqueueAll(downloadable)
+                actions.toast(when {
+                    queued > 0 -> "Downloading $queued songs"
+                    doneCount == downloadable.size ->
+                        "All ${downloadable.size} songs downloaded"
+                    else -> "Already in the download queue"
+                })
+            },
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 2.dp)
+                .height(44.dp).testTag("download_all"),
         ) {
-            Icon(KubaiIcons.Shuffle, null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp)); Text("Shuffle", maxLines = 1, softWrap = false)
+            Icon(KubaiIcons.Download, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(when {
+                doneCount == downloadable.size && downloadable.isNotEmpty() ->
+                    "Downloaded \u00b7 $doneCount songs"
+                activeCount > 0 ->
+                    "Downloading \u00b7 $doneCount of ${downloadable.size}"
+                doneCount > 0 ->
+                    "Download all \u00b7 $doneCount of ${downloadable.size} done"
+                else -> "Download all \u00b7 ${downloadable.size} songs"
+            }, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -7352,6 +7917,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 onClick = { menu = false; actions.addToQueue(track) })
                             DropdownMenuItem(text = { Text("Add to playlist", color = Color.White) },
                                 onClick = { menu = false; addToPlaylist = true })
+                            run {
+                                val downloadRecords by
+                                    Downloads.records.collectAsState()
+                                DownloadMenuItem(
+                                    track,
+                                    downloadRecords.firstOrNull {
+                                        it.key == track.videoId
+                                    },
+                                    actions) { menu = false }
+                            }
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                                 onClick = {
                                     menu = false; onClose(); actions.openArtist(track.displayArtist)

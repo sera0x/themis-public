@@ -261,9 +261,15 @@ class NowPlayingWidget : AppWidgetProvider() {
                 val uri = o.optString("uri")
                 if (uri.isBlank()) continue
                 val trackJson = o.optString("track_json")
+                // Downloaded songs restore from disk, so the widget
+                // resumes offline even if the saved proxy uri's
+                // session token has aged out.
+                Downloads.init(context)
+                val local = Downloads.localFile(o.optString("media_id"))
                 items += MediaItem.Builder()
                     .setMediaId(o.optString("media_id"))
-                    .setUri(Uri.parse(uri))
+                    .setUri(local?.let { Uri.fromFile(it) }
+                        ?: Uri.parse(uri))
                     .setMediaMetadata(MediaMetadata.Builder()
                         .setTitle(o.optString("title"))
                         .setArtist(o.optString("artist"))
