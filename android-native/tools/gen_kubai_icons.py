@@ -41,7 +41,7 @@ ICONS = [
     ("message-circle", "MessageCircle"), ("settings", "Settings"),
     ("plus", "Plus"), ("check", "Check"), ("x", "X"),
     ("arrow-up", "ArrowUp"), ("circle-plus", "CirclePlus"),
-    ("list-plus", "ListPlus"),
+    ("list-plus", "ListPlus"), ("pencil", "Pencil"),
 ]
 # Selected-tab variants at Kubai stroke 2.5 geometry.
 BOLD = ["home", "compass", "search", "library", "inbox", "user-round"]

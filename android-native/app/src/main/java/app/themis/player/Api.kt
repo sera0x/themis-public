@@ -443,14 +443,42 @@ data class ChartsHome(
 data class PlaylistSummary(
     val id: String, val name: String, val count: Int,
     val cover: String?, val collab: Boolean, val owner: Boolean,
+    // Built-in cover preset chosen on another client (sunset/ocean/…),
+    // if any. An uploaded photo arrives in [cover] instead.
+    val preset: String? = null,
 ) {
     companion object {
         fun from(o: JSONObject) = PlaylistSummary(
             id = o.optString("id"), name = o.optString("name").ifBlank { "Playlist" },
             count = o.optInt("count"), cover = Api.mediaUrl(o.optString("cover").ifBlank { null }),
             collab = o.optBoolean("collab"), owner = o.optBoolean("owner", true),
+            preset = o.optString("preset").ifBlank { null },
         )
     }
+}
+
+/** GET /smart {lists:[{key,name,sub,count,cover}]} — the smart mixes
+ *  iOS shows in Library. Tap opens GET /smart/{key} {items:[tracks]}. */
+data class SmartSummary(
+    val key: String, val name: String, val sub: String?,
+    val count: Int, val cover: String?,
+) {
+    companion object {
+        fun from(o: JSONObject) = SmartSummary(
+            key = o.optString("key"),
+            name = o.optString("name").ifBlank { "Smart playlist" },
+            sub = o.optString("sub").ifBlank { null },
+            count = o.optInt("count"),
+            cover = Api.mediaUrl(o.optString("cover").ifBlank { null }),
+        )
+    }
+}
+
+fun JSONArray?.smartLists(): List<SmartSummary> {
+    if (this == null) return emptyList()
+    val out = ArrayList<SmartSummary>(length())
+    for (i in 0 until length()) optJSONObject(i)?.let { out += SmartSummary.from(it) }
+    return out.filter { it.key.isNotBlank() }
 }
 
 fun JSONArray?.playlists(): List<PlaylistSummary> {

@@ -12,7 +12,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.widget.VideoView
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -31,6 +35,16 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import java.io.File
+import kotlin.math.sin
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.palette.graphics.Palette
@@ -455,6 +469,311 @@ fun rememberCoverColor(url: String?): Color {
     }
     val animated by animateColorAsState(target, tween(600), label = "coverColor")
     return animated
+}
+
+
+// ---------------------------------------------------------------- playlist covers
+//
+// Generated playlist / smart / mood covers (Android solid design, no
+// Material You, no glass). Five styles mixed across playlists —
+// diagonal, hero-blur, film-strip, waveform, mosaic (never stacked) —
+// picked deterministically from a stable hash of the playlist id +
+// name, so the same playlist always keeps its style, stock colour
+// pair and pattern (waves / stripes / dots / halftone / grid /
+// checker) on every launch and every phone. An uploaded cover photo
+// wins outright; a preset chosen on iOS keeps its colours; track art
+// fills the art-based styles where available, stock colour fills
+// the rest.
+
+enum class CoverStyle { DIAGONAL, HERO_BLUR, FILM_STRIP, WAVEFORM, MOSAIC }
+enum class CoverPattern { WAVES, STRIPES, DOTS, HALFTONE, GRID, CHECKER }
+
+data class CoverLook(
+    val style: CoverStyle, val pattern: CoverPattern,
+    val a: Color, val b: Color, val seedHash: Int,
+)
+
+/** Stock colour pairs, mockup first: sand/terracotta, mint/teal,
+ *  indigo/navy, pink/burgundy, yellow/ember, green/orange. */
+private val CoverPairs = listOf(
+    Color(0xFFF2C078) to Color(0xFFB85C38),
+    Color(0xFF3FE0B0) to Color(0xFF14505C),
+    Color(0xFF5B5BF0) to Color(0xFF14143C),
+    Color(0xFFFF5C8A) to Color(0xFF57122E),
+    Color(0xFFFFC81E) to Color(0xFFC23A12),
+    Color(0xFF3ED957) to Color(0xFFE07B12),
+    Color(0xFF7A5CFF) to Color(0xFF241447),
+    Color(0xFF38B6E8) to Color(0xFF0E3A5C),
+    Color(0xFFFF7A45) to Color(0xFF6E1E3C),
+    Color(0xFFB8E62E) to Color(0xFF2E5C14),
+    Color(0xFFF5F0E6) to Color(0xFF2B2B30),
+    Color(0xFFE84A6F) to Color(0xFF3C1024),
+)
+
+/** iOS built-in presets keep their colours inside the new styles. */
+private val CoverPresetPairs = mapOf(
+    "sunset" to (Color(0xFFFA8F4F) to Color(0xFFA3336B)),
+    "ocean" to (Color(0xFF2685A8) to Color(0xFF0D244D)),
+    "bloom" to (Color(0xFFD970AD) to Color(0xFF5C297A)),
+    "ember" to (Color(0xFFC23829) to Color(0xFF29171A)),
+    "midnight" to (Color(0xFF333D61) to Color(0xFF0A0D1A)),
+    "citrus" to (Color(0xFFE0C738) to Color(0xFF386B2E)),
+    "candy" to (Color(0xFF6BA1F5) to Color(0xFFBF6BDE)),
+    "mono" to (Color(0xFFF5F5F5) to Color(0xFF2B2B30)),
+)
+
+/** FNV-1a: stable across launches/phones, unlike identity hashes. */
+fun stableCoverHash(seed: String): Int {
+    var h = 0x811C9DC5.toInt() // FNV offset basis
+    for (c in seed) {
+        h = h xor c.code
+        h *= 16777619
+    }
+    return h and Int.MAX_VALUE
+}
+
+fun coverLookFor(seed: String, preset: String? = null): CoverLook {
+    val h = stableCoverHash(seed)
+    val styles = CoverStyle.values()
+    val patterns = CoverPattern.values()
+    val pair = CoverPresetPairs[preset?.lowercase()]
+        ?: CoverPairs[(h / (styles.size * patterns.size)) % CoverPairs.size]
+    return CoverLook(
+        style = styles[h % styles.size],
+        pattern = patterns[(h / styles.size) % patterns.size],
+        a = pair.first, b = pair.second, seedHash = h,
+    )
+}
+
+/** Locally saved cover photo (upload fallback / cache), per playlist. */
+fun localCoverFile(ctx: Context, playlistId: String): File =
+    File(File(ctx.filesDir, "playlist-covers"), "$playlistId.jpg")
+
+fun DrawScope.drawCoverPattern(pattern: CoverPattern, color: Color) {
+    val w = size.width; val h = size.height
+    if (w <= 0f || h <= 0f) return
+    when (pattern) {
+        CoverPattern.WAVES -> {
+            val rows = 6
+            for (r in 0..rows) {
+                val base = h * r / rows
+                val path = Path()
+                var x = 0f
+                while (x <= w) {
+                    val y = base + sin(x / w * 9.42f + r * 0.9f) * h * 0.028f
+                    if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                    x += w / 24f
+                }
+                drawPath(path, color, style = Stroke(width = maxOf(2f, w * 0.012f)))
+            }
+        }
+        CoverPattern.STRIPES -> {
+            val step = w / 9f
+            var x = -h
+            while (x < w + h) {
+                drawLine(color, Offset(x, h), Offset(x + h * 0.62f, 0f),
+                    strokeWidth = maxOf(2f, w * 0.02f))
+                x += step
+            }
+        }
+        CoverPattern.DOTS, CoverPattern.HALFTONE -> {
+            val cols = 7; val rows = 7
+            for (cx in 0 until cols) for (cy in 0 until rows) {
+                val radius = if (pattern == CoverPattern.DOTS) w * 0.024f
+                    else w * (0.008f + 0.038f * (cx + cy).toFloat() / (cols + rows - 2))
+                drawCircle(color, radius,
+                    Offset(w * (cx + 0.5f) / cols, h * (cy + 0.5f) / rows))
+            }
+        }
+        CoverPattern.GRID -> {
+            val step = w / 7f
+            var x = step
+            while (x < w) {
+                drawLine(color, Offset(x, 0f), Offset(x, h),
+                    strokeWidth = maxOf(1.5f, w * 0.008f)); x += step
+            }
+            var y = h / 7f
+            while (y < h) {
+                drawLine(color, Offset(0f, y), Offset(w, y),
+                    strokeWidth = maxOf(1.5f, w * 0.008f)); y += h / 7f
+            }
+        }
+        CoverPattern.CHECKER -> {
+            val cols = 6; val rows = 6
+            val cw = w / cols; val ch = h / rows
+            for (cx in 0 until cols) for (cy in 0 until rows) {
+                if ((cx + cy) % 2 == 0)
+                    drawRect(color, Offset(cx * cw, cy * ch), Size(cw, ch))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverPatternOverlay(pattern: CoverPattern, alpha: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        drawCoverPattern(pattern, Color.White.copy(alpha = alpha))
+    }
+}
+
+/** White solid play disc overlapping a cover's bottom-right corner. */
+@Composable
+fun CoverPlayButton(name: String, size: Int = 40, tag: String? = null,
+                    onPlay: () -> Unit) {
+    Box(
+        Modifier.size(size.dp).shadow(6.dp, CircleShape).clip(CircleShape)
+            .background(Color.White).clickable { onPlay() }
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        Alignment.Center,
+    ) {
+        Icon(KubaiIcons.Play, "Play $name", tint = Color.Black,
+            modifier = Modifier.size((size * 0.55f).dp))
+    }
+}
+
+/**
+ * One generated cover. [seed] is "playlist:{id}:{name}" /
+ * "smart:{key}:{name}" / "mood:{key}" — style, colours and pattern
+ * derive from it alone. [customCover] (uploaded photo) and then a
+ * locally saved photo win over the generated art; [artUrls] (track
+ * art, best first) fills hero-blur / film-strip / mosaic.
+ */
+@Composable
+fun PlaylistCover(
+    seed: String, name: String, modifier: Modifier = Modifier,
+    radius: Int = 16, customCover: String? = null, preset: String? = null,
+    artUrls: List<String?> = emptyList(), forcedLook: CoverLook? = null,
+    onPlay: (() -> Unit)? = null, playSize: Int = 40,
+    playTag: String? = null, loading: Boolean = false,
+    coverVersion: Int = 0,
+) {
+    val ctx = LocalContext.current
+    val rememberedLook = remember(seed, preset) { coverLookFor(seed, preset) }
+    val look = forcedLook ?: rememberedLook
+    val local = remember(seed, customCover, coverVersion) {
+        val id = seed.removePrefix("playlist:").substringBefore(":")
+        if (seed.startsWith("playlist:") && customCover.isNullOrBlank()) {
+            val f = localCoverFile(ctx, id)
+            if (f.exists() && f.length() > 0) "file://${f.absolutePath}?v=${f.lastModified()}"
+            else null
+        } else null
+    }
+    val arts = artUrls.filterNotNull().filter { it.isNotBlank() }.distinct()
+    val shape = RoundedCornerShape(radius.dp)
+    Box(modifier.clip(shape).background(look.b).border(1.dp, Hairline, shape)) {
+        val photo = customCover?.takeIf { it.isNotBlank() } ?: local
+        if (photo != null) {
+            Cover(photo, Modifier.fillMaxSize(), radius = radius, desc = name)
+        } else when (look.style) {
+            CoverStyle.DIAGONAL -> {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(look.a)
+                    val tri = Path().apply {
+                        moveTo(0f, size.height)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width, size.height)
+                        close()
+                    }
+                    drawPath(tri, look.b)
+                    drawCoverPattern(look.pattern, Color.White.copy(alpha = 0.30f))
+                }
+            }
+            CoverStyle.WAVEFORM -> {
+                Box(Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(listOf(look.a, look.b))))
+                CoverPatternOverlay(look.pattern, 0.16f)
+                Canvas(Modifier.fillMaxSize()) {
+                    val bars = 26
+                    val slot = size.width / bars
+                    for (i in 0 until bars) {
+                        val frac = kotlin.random.Random(look.seedHash + i * 97)
+                            .nextFloat()
+                        val barH = size.height * (0.22f + 0.58f * frac)
+                        val x = slot * i + slot / 2f
+                        drawLine(Color.White.copy(alpha = 0.92f),
+                            Offset(x, (size.height - barH) / 2f),
+                            Offset(x, (size.height + barH) / 2f),
+                            strokeWidth = maxOf(2.5f, slot * 0.42f),
+                            cap = StrokeCap.Round)
+                    }
+                }
+            }
+            CoverStyle.HERO_BLUR -> {
+                if (arts.isNotEmpty()) {
+                    Cover(arts[0], Modifier.fillMaxSize()
+                        .graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }
+                        .blur(28.dp), radius = radius, desc = name)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                        listOf(look.a.copy(alpha = 0.38f),
+                            look.b.copy(alpha = 0.62f)))))
+                    Cover(arts[0], Modifier.fillMaxSize(0.60f).align(Alignment.Center),
+                        radius = 12, desc = name, shadowDp = 12)
+                } else {
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                        listOf(look.a, look.b))))
+                    CoverPatternOverlay(look.pattern, 0.22f)
+                    Icon(KubaiIcons.Music, null,
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(44.dp).align(Alignment.Center))
+                }
+            }
+            CoverStyle.FILM_STRIP -> {
+                Row(Modifier.fillMaxSize()) {
+                    for (i in 0 until 3) {
+                        if (i > 0) Spacer(Modifier.width(2.dp).fillMaxHeight()
+                            .background(Color.Black))
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (arts.isNotEmpty()) {
+                                Cover(arts[i % arts.size], Modifier.fillMaxSize(),
+                                    radius = 0, desc = name)
+                                Box(Modifier.fillMaxSize().background(
+                                    Color.Black.copy(alpha = 0.10f * i)))
+                            } else {
+                                Box(Modifier.fillMaxSize().background(
+                                    when (i) { 0 -> look.a; 1 -> look.b; else -> look.a }
+                                        .copy(alpha = 1f - 0.16f * i)))
+                            }
+                        }
+                    }
+                }
+                if (arts.isEmpty()) CoverPatternOverlay(look.pattern, 0.20f)
+            }
+            CoverStyle.MOSAIC -> {
+                // Full-bleed 2x2, no gaps (the floating-boxes fix).
+                Column(Modifier.fillMaxSize()) {
+                    for (r in 0 until 2) {
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            for (c in 0 until 2) {
+                                val idx = r * 2 + c
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    if (arts.isNotEmpty()) {
+                                        Cover(arts[idx % arts.size],
+                                            Modifier.fillMaxSize(), radius = 0,
+                                            desc = name)
+                                    } else {
+                                        Box(Modifier.fillMaxSize().background(
+                                            if (idx % 2 == 0) look.a else look.b))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (arts.isEmpty()) CoverPatternOverlay(look.pattern, 0.20f)
+            }
+        }
+        if (loading) {
+            Box(Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f)), Alignment.Center) {
+                WavyLoader()
+            }
+        }
+        if (onPlay != null) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+                CoverPlayButton(name, playSize, playTag, onPlay)
+            }
+        }
+    }
 }
 
 @Composable
@@ -2852,8 +3171,10 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                 .testTag("add_playlist_row_${p.id}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Cover(p.cover, Modifier.size(42.dp), radius = 9,
-                                desc = p.name)
+                            PlaylistCover(
+                                seed = "playlist:${p.id}:${p.name}", name = p.name,
+                                modifier = Modifier.size(42.dp), radius = 9,
+                                customCover = p.cover, preset = p.preset)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, color = Color.White,
@@ -3172,6 +3493,106 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
     }
 }
 
+
+// ---------------------------------------------------------------- mood row
+
+/** One Home mood card. The look is fixed per mood (mockup order):
+ *  mosaic / hero-blur / film-strip / diagonal / diagonal-grid /
+ *  waveform — the stacked style is deliberately not used. */
+data class Mood(val key: String, val name: String, val sub: String,
+                val look: CoverLook)
+
+private fun moodLook(key: String, style: CoverStyle, pattern: CoverPattern,
+                     a: Color, b: Color) =
+    CoverLook(style, pattern, a, b, stableCoverHash("mood:$key"))
+
+private val Moods = listOf(
+    Mood("slow-morning", "Slow Morning", "soft start",
+        moodLook("slow-morning", CoverStyle.MOSAIC, CoverPattern.WAVES,
+            Color(0xFFF2C078), Color(0xFFB85C38))),
+    Mood("locked-in", "Locked In", "focus flow",
+        moodLook("locked-in", CoverStyle.HERO_BLUR, CoverPattern.DOTS,
+            Color(0xFF5B7BF0), Color(0xFF14143C))),
+    Mood("night-drive", "Night Drive", "after dark",
+        moodLook("night-drive", CoverStyle.FILM_STRIP, CoverPattern.STRIPES,
+            Color(0xFF3A3A7A), Color(0xFF8A8AD0))),
+    Mood("heartbreak", "Heartbreak", "in your feelings",
+        moodLook("heartbreak", CoverStyle.DIAGONAL, CoverPattern.HALFTONE,
+            Color(0xFFFF5C8A), Color(0xFF57122E))),
+    Mood("gym-mode", "Gym Mode", "no skips",
+        moodLook("gym-mode", CoverStyle.DIAGONAL, CoverPattern.GRID,
+            Color(0xFFFFC81E), Color(0xFFC23A12))),
+    Mood("afrobeats-heat", "Afrobeats Heat", "outside energy",
+        moodLook("afrobeats-heat", CoverStyle.WAVEFORM, CoverPattern.CHECKER,
+            Color(0xFF1FA85C), Color(0xFF0B4A2E))),
+)
+
+/** "Pick a mood. Press play." Tap (card or its overlapping play
+ *  button) fetches GET /mood/{key} {name, items:[tracks]} and plays
+ *  the queue from the top. Fetched track art then fills the card. */
+@Composable
+fun MoodRow(actions: Actions) {
+    val scope = rememberCoroutineScope()
+    var loadingKey by remember { mutableStateOf<String?>(null) }
+    var artByKey by remember { mutableStateOf<Map<String, List<String?>>>(emptyMap()) }
+    fun play(mood: Mood) {
+        if (loadingKey != null) return
+        loadingKey = mood.key
+        scope.launch {
+            runCatching { Api.get("mood/${mood.key}") }
+                .onSuccess { o ->
+                    val tracks = o.optJSONArray("items").tracks()
+                    if (tracks.isEmpty()) {
+                        actions.toast("No songs for ${mood.name} yet")
+                    } else {
+                        artByKey = artByKey + (mood.key to
+                            tracks.take(4).map { it.art(480) })
+                        actions.playQueue(tracks, 0)
+                    }
+                }
+                .onFailure {
+                    actions.toast((it as? ApiException)?.message
+                        ?: "Could not load ${mood.name}")
+                }
+            loadingKey = null
+        }
+    }
+    Column(Modifier.padding(bottom = 24.dp).testTag("mood_row")) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text("Pick a mood. Press play.", color = Color.White,
+                fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                modifier = Modifier.testTag("mood_title"))
+            Text("Model queues songs for each mood", color = Dim, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(Moods, key = { it.key }) { mood ->
+                Column(Modifier.width(140.dp).clickable { play(mood) }
+                    .testTag("mood_${mood.key}")) {
+                    PlaylistCover(
+                        seed = "mood:${mood.key}", name = mood.name,
+                        modifier = Modifier.size(140.dp), radius = 16,
+                        artUrls = artByKey[mood.key].orEmpty(),
+                        forcedLook = mood.look,
+                        onPlay = { play(mood) }, playSize = 38,
+                        playTag = "mood_play_${mood.key}",
+                        loading = loadingKey == mood.key,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(mood.name, color = Color.White, maxLines = 1,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(mood.sub, color = Dim, fontSize = 13.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- home
 
 @Composable
@@ -3274,6 +3695,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 Spacer(Modifier.height(14.dp))
             }
         }
+        item { MoodRow(actions) }
         // Chart rows in server order: THEMIS, global, country.
         // Empty charts are already dropped by Api.chartsHome.
         items(charts, key = { it.key }) { row ->
@@ -4048,6 +4470,8 @@ fun LibraryScreen(actions: Actions) {
     var likedCount by remember { mutableIntStateOf(0) }
     var playlists by remember { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
     var shared by remember { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
+    var smartLists by remember { mutableStateOf<List<SmartSummary>>(emptyList()) }
+    var playingKey by remember { mutableStateOf<String?>(null) }
     var follows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
@@ -4078,9 +4502,41 @@ fun LibraryScreen(actions: Actions) {
                 follows = fl
             }.onFailure { error = (it as? ApiException)?.message ?: "Could not load your library." }
             loading = false
+            // Smart mixes are additive: a failure hides the cards,
+            // never the library (same rule as Home charts).
+            runCatching { Api.get("smart").optJSONArray("lists").smartLists() }
+                .onSuccess { smartLists = it }
         }
     }
     LaunchedEffect(Unit) { load() }
+
+    // Card play buttons: fetch the tracks, then play the queue.
+    fun playPlaylist(p: PlaylistSummary) {
+        if (playingKey != null) return
+        playingKey = "playlist:${p.id}"
+        scope.launch {
+            runCatching { Api.get("playlists/${p.id}").optJSONArray("items").tracks() }
+                .onSuccess {
+                    if (it.isEmpty()) actions.toast("${p.name} has no songs yet")
+                    else actions.playQueue(it, 0)
+                }
+                .onFailure { actions.toast("Could not play ${p.name}") }
+            playingKey = null
+        }
+    }
+    fun playSmart(smart: SmartSummary) {
+        if (playingKey != null) return
+        playingKey = "smart:${smart.key}"
+        scope.launch {
+            runCatching { Api.get("smart/${smart.key}").optJSONArray("items").tracks() }
+                .onSuccess {
+                    if (it.isEmpty()) actions.toast("${smart.name} has no songs yet")
+                    else actions.playQueue(it, 0)
+                }
+                .onFailure { actions.toast("Could not play ${smart.name}") }
+            playingKey = null
+        }
+    }
 
     if (showCreate) {
         AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp), titleContentColor = Color.White, textContentColor = Dim,
@@ -4138,7 +4594,7 @@ fun LibraryScreen(actions: Actions) {
             }
         }
         if (!loading && playlists.isEmpty() && shared.isEmpty() && follows.isEmpty()
-            && likedCount == 0) {
+            && smartLists.isEmpty() && likedCount == 0) {
             item {
                 Column(Modifier.fillMaxWidth().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -4156,13 +4612,44 @@ fun LibraryScreen(actions: Actions) {
                 }
             }
         }
+        if (smartLists.isNotEmpty()) {
+            item { SectionHeader("Smart mixes") }
+            items(smartLists.chunked(2)) { pair ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { smart ->
+                        LibraryCoverCard(
+                            name = smart.name,
+                            sub = smart.sub ?: "${smart.count} songs",
+                            seed = "smart:${smart.key}:${smart.name}",
+                            customCover = null, artUrls = listOf(smart.cover),
+                            loading = playingKey == "smart:${smart.key}",
+                            tag = "smart_card_${smart.key}",
+                            playTag = "smart_play_${smart.key}",
+                            modifier = Modifier.weight(1f),
+                            onOpen = { actions.openDest(Dest.Smart(smart.key, smart.name)) },
+                            onPlay = { playSmart(smart) },
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
         if (playlists.isNotEmpty()) {
             item { SectionHeader("Your playlists") }
-            items(playlists) { p -> PlaylistRow(p) { actions.openDest(Dest.Playlist(p.id, p.name)) } }
+            items(playlists.chunked(2)) { pair ->
+                PlaylistCardRow(pair, playingKey,
+                    onOpen = { actions.openDest(Dest.Playlist(it.id, it.name)) },
+                    onPlay = { playPlaylist(it) })
+            }
         }
         if (shared.isNotEmpty()) {
             item { SectionHeader("Shared with you") }
-            items(shared) { p -> PlaylistRow(p) { actions.openDest(Dest.Playlist(p.id, p.name)) } }
+            items(shared.chunked(2)) { pair ->
+                PlaylistCardRow(pair, playingKey,
+                    onOpen = { actions.openDest(Dest.Playlist(it.id, it.name)) },
+                    onPlay = { playPlaylist(it) })
+            }
         }
         if (follows.isNotEmpty()) {
             item { SectionHeader("Artists you follow") }
@@ -4185,20 +4672,57 @@ Box(Modifier.size(54.dp).clip(CircleShape).background(Highlight.copy(alpha = 0.9
     }
 }
 
+/** One Library cover card (playlist or smart mix): generated cover
+ *  with the play button overlapping its bottom-right corner; tapping
+ *  the card opens it, tapping play plays it. */
 @Composable
-fun PlaylistRow(p: PlaylistSummary, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Cover(p.cover, Modifier.size(54.dp), radius = 12)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(p.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text("${p.count} songs" + if (p.collab) " · shared" else "", color = Dim, fontSize = 13.sp)
+fun LibraryCoverCard(
+    name: String, sub: String, seed: String, customCover: String?,
+    preset: String? = null, artUrls: List<String?> = emptyList(),
+    loading: Boolean = false,
+    tag: String? = null, playTag: String? = null,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit, onPlay: () -> Unit,
+) {
+    Column(modifier.clickable { onOpen() }
+        .then(if (tag != null) Modifier.testTag(tag) else Modifier)) {
+        PlaylistCover(
+            seed = seed, name = name,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f), radius = 16,
+            customCover = customCover, preset = preset, artUrls = artUrls,
+            onPlay = onPlay, playSize = 38, playTag = playTag,
+            loading = loading,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(name, color = Color.White, fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Text(sub, color = Dim, fontSize = 13.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PlaylistCardRow(pair: List<PlaylistSummary>, playingKey: String?,
+                    onOpen: (PlaylistSummary) -> Unit,
+                    onPlay: (PlaylistSummary) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        pair.forEach { p ->
+            LibraryCoverCard(
+                name = p.name,
+                sub = "${p.count} songs" + if (p.collab) " \u00b7 shared" else "",
+                seed = "playlist:${p.id}:${p.name}",
+                customCover = p.cover, preset = p.preset,
+                loading = playingKey == "playlist:${p.id}",
+                tag = "playlist_card_${p.id}",
+                playTag = "playlist_play_${p.id}",
+                modifier = Modifier.weight(1f),
+                onOpen = { onOpen(p) },
+                onPlay = { onPlay(p) },
+            )
         }
-        Icon(KubaiIcons.Play, null, tint = Dim, modifier = Modifier.size(22.dp))
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
     }
 }
 
@@ -4235,14 +4759,48 @@ fun PlayAllRow(tracks: List<Track>, actions: Actions) {
     }
 }
 
+/** Decode a picked photo to a square JPEG (max 1024px, quality 86,
+ *  same as iOS) ready for POST playlists/{id}/cover {image: base64}.
+ *  Bounds-first decode with sampling so a huge photo never OOMs. */
+fun encodeCoverJpeg(ctx: Context, uri: Uri): ByteArray? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    ctx.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, bounds)
+    } ?: return null
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 1024 &&
+        bounds.outHeight / (sample * 2) >= 1024) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, opts)
+    } ?: return null
+    val side = minOf(bmp.width, bmp.height)
+    var square = Bitmap.createBitmap(bmp, (bmp.width - side) / 2,
+        (bmp.height - side) / 2, side, side)
+    if (side > 1024) square = Bitmap.createScaledBitmap(square, 1024, 1024, true)
+    val out = ByteArrayOutputStream()
+    if (!square.compress(Bitmap.CompressFormat.JPEG, 86, out)) return null
+    return out.toByteArray()
+}
+
 @Composable
 fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Unit) {
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var title by remember { mutableStateOf(name) }
+    var cover by remember { mutableStateOf<String?>(null) }
+    var preset by remember { mutableStateOf<String?>(null) }
+    var canEdit by remember { mutableStateOf(true) }
+    var coverVersion by remember { mutableIntStateOf(0) }
+    var uploading by remember { mutableStateOf(false) }
+    var coverMenu by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hasLocalCover = remember(coverVersion, cover) {
+        localCoverFile(ctx, id).let { it.exists() && it.length() > 0 }
+    }
     fun load() {
         loading = true; error = ""
         scope.launch {
@@ -4250,15 +4808,145 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                 .onSuccess {
                     title = it.optString("name").ifBlank { name }
                     tracks = it.optJSONArray("items").tracks()
+                    cover = Api.mediaUrl(it.optString("cover").ifBlank { null })
+                    preset = it.optString("preset").ifBlank { null }
+                    canEdit = when {
+                        it.has("canEdit") -> it.optBoolean("canEdit", true)
+                        it.has("can_edit") -> it.optBoolean("can_edit", true)
+                        else -> it.optBoolean("owner", true)
+                    }
                 }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load playlist." }
             loading = false
         }
     }
     LaunchedEffect(id) { load() }
+
+    // Pencil beside the cover: upload your own photo. Saved locally
+    // first (shows immediately, survives an upload failure), then
+    // POSTed to the existing server endpoint iOS uses; on success
+    // the server copy wins and the local file is dropped.
+    fun uploadCover(uri: Uri) {
+        if (uploading) return
+        uploading = true
+        scope.launch {
+            val jpeg = withContext(Dispatchers.IO) {
+                runCatching { encodeCoverJpeg(ctx, uri) }.getOrNull()
+            }
+            if (jpeg == null) {
+                uploading = false
+                actions.toast("That photo could not be read")
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = localCoverFile(ctx, id)
+                    f.parentFile?.mkdirs()
+                    f.writeBytes(jpeg)
+                }
+            }
+            coverVersion++
+            runCatching {
+                Api.post("playlists/$id/cover", JSONObject().put("image",
+                    Base64.encodeToString(jpeg, Base64.NO_WRAP)))
+            }.onSuccess { resp ->
+                val root = resp.optJSONObject("playlist") ?: resp
+                val saved = Api.mediaUrl(root.optString("cover").ifBlank { null })
+                if (saved != null) {
+                    cover = saved
+                    preset = null
+                    withContext(Dispatchers.IO) {
+                        runCatching { localCoverFile(ctx, id).delete() }
+                    }
+                    coverVersion++
+                }
+                actions.toast("Cover photo saved")
+            }.onFailure {
+                actions.toast("Cover saved on this phone — upload failed")
+            }
+            uploading = false
+        }
+    }
+    fun removeCover() {
+        scope.launch {
+            if (cover == null && preset == null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { localCoverFile(ctx, id).delete() }
+                }
+                coverVersion++
+                actions.toast("Using generated cover")
+                return@launch
+            }
+            runCatching { Api.post("playlists/$id/cover", JSONObject()) }
+                .onSuccess {
+                    cover = null; preset = null
+                    withContext(Dispatchers.IO) {
+                        runCatching { localCoverFile(ctx, id).delete() }
+                    }
+                    coverVersion++
+                    actions.toast("Using generated cover")
+                }
+                .onFailure { actions.toast("Could not remove cover") }
+        }
+    }
+    val coverPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) uploadCover(uri)
+    }
+
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle(title, "${tracks.size} songs", onBack) }
         item { LoadingOrError(loading, error) { load() } }
+        item {
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                PlaylistCover(
+                    seed = "playlist:$id:$title", name = title,
+                    modifier = Modifier.size(168.dp), radius = 20,
+                    customCover = cover, preset = preset,
+                    artUrls = tracks.take(4).map { it.art(480) },
+                    coverVersion = coverVersion, loading = uploading,
+                )
+                if (tracks.isNotEmpty()) {
+                    Box(Modifier.align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 12.dp)) {
+                        CoverPlayButton(title, 52, "playlist_page_play") {
+                            actions.playQueue(tracks, 0)
+                        }
+                    }
+                }
+                if (canEdit) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                        Box(Modifier.size(36.dp).clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(1.dp, Hairline, CircleShape)
+                            .clickable { coverMenu = true }
+                            .testTag("playlist_cover_edit"),
+                            Alignment.Center) {
+                            Icon(KubaiIcons.Pencil, "Edit cover",
+                                tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                        DropdownMenu(expanded = coverMenu,
+                            onDismissRequest = { coverMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Upload photo", color = Color.White) },
+                                onClick = {
+                                    coverMenu = false
+                                    coverPicker.launch("image/*")
+                                })
+                            if (cover != null || preset != null || hasLocalCover) {
+                                DropdownMenuItem(
+                                    text = { Text("Remove photo", color = Color.White) },
+                                    onClick = {
+                                        coverMenu = false
+                                        removeCover()
+                                    })
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
         item { PlayAllRow(tracks, actions) }
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
@@ -4351,6 +5039,24 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle(name, "${tracks.size} songs", onBack) }
         item { LoadingOrError(loading, error) { load() } }
+        item {
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                PlaylistCover(
+                    seed = "smart:$key:$name", name = name,
+                    modifier = Modifier.size(168.dp), radius = 20,
+                    artUrls = tracks.take(4).map { it.art(480) },
+                )
+                if (tracks.isNotEmpty()) {
+                    Box(Modifier.align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 12.dp)) {
+                        CoverPlayButton(name, 52, "smart_page_play") {
+                            actions.playQueue(tracks, 0)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
         item { PlayAllRow(tracks, actions) }
         itemsIndexed(tracks) { i, t ->
             TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })

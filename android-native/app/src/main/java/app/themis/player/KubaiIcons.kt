@@ -1130,4 +1130,26 @@ object KubaiIcons {
             },
         )
     }
+    val Pencil: ImageVector by lazy {
+        kubai("kubai-pencil", 2f, false,
+            false to {
+                moveTo(6.049f, 20.061f)
+                curveTo(4.584f, 20.655f, 3.919f, 20.925f, 3.497f, 20.503f)
+                curveTo(3.075f, 20.081f, 3.345f, 19.416f, 3.939f, 17.951f)
+                lineTo(4.621f, 16.267f)
+                lineTo(16.996f, 3.893f)
+                curveTo(17.206f, 3.683f, 17.806f, 3.083f, 18.551f, 3.083f)
+                curveTo(19.297f, 3.083f, 19.897f, 3.683f, 20.107f, 3.893f)
+                lineTo(20.107f, 3.893f)
+                curveTo(20.317f, 4.103f, 20.917f, 4.703f, 20.917f, 5.449f)
+                curveTo(20.917f, 6.194f, 20.317f, 6.794f, 20.107f, 7.004f)
+                lineTo(7.733f, 19.379f)
+                close()
+            },
+            false to {
+                moveTo(15.794f, 5.095f)
+                lineTo(18.905f, 8.206f)
+            },
+        )
+    }
 }
