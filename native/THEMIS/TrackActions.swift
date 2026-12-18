@@ -233,7 +233,7 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Download removed.")
                         }
                     } else {
-                    row(.download_outline, "Download",
+                    row(.download_outline, downloads.menuLabel(for: track),
                             connectivity.isOffline ? "needs internet" : "keep offline",
                             disabled: connectivity.isOffline) {
                             // This sheet is a custom overlay, not a system
@@ -648,7 +648,7 @@ struct TrackMenu: View {
             Button {
                 downloads.download(track)
                 ToastCenter.shared.show("Downloading…")
-            } label: { Label { Text("Download") } icon: { WebIcon(name: .download_outline, size: 16) } }
+            } label: { Label { Text(downloads.menuLabel(for: track)) } icon: { WebIcon(name: .download_outline, size: 16) } }
                 .disabled(connectivity.isOffline)
         }
 

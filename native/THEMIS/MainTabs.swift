@@ -11,6 +11,7 @@ struct MainTabs: View {
     @State private var showNowPlaying = false
     @Namespace private var playerNamespace
     @State private var showDownloads = false
+    @State private var downloads = DownloadStore.shared
     @State private var actions = ActionCenter.shared
     @State private var library = LibraryState.shared
     @StateObject private var share = ShareCenter.shared
@@ -97,6 +98,13 @@ struct MainTabs: View {
             }
 
             VStack(spacing: 8) {
+                // Global download queue pill (Inkmic pattern): progress
+                // + pause/resume for the whole queue, on every tab,
+                // above the mini player. A chat thread owns the bottom
+                // (composer), so it hides there like the mini player.
+                if !nav.chatPushed, downloads.hasPending || !downloads.failedItems.isEmpty {
+                    DownloadQueuePill { showDownloads = true }
+                }
                 // Mini-player everywhere except inbox/chat thread
                 // (Excel: only inbox hides it), Discover included.
                 // No mini player in a chat thread: it stacked
@@ -148,7 +156,7 @@ struct MainTabs: View {
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                 }
                 .buttonStyle(PlainHit())
-                .padding(.bottom, 150)
+                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 215 : 150)
             }
 
             // The confirmation toast: "Added to X", "Downloaded", ...
@@ -174,7 +182,7 @@ struct MainTabs: View {
                 .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
                 .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                .padding(.bottom, 150)
+                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 215 : 150)
                 .allowsHitTesting(false)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
@@ -241,6 +249,7 @@ struct MainTabs: View {
                 .preferredColorScheme(.dark)
         }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: downloads.hasPending)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showNowPlaying)
         .onOpenURL { url in
             if handleDeepLink(url) { return }

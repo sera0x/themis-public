@@ -272,7 +272,7 @@ struct TrackMenuModifier: ViewModifier {
             Button {
                 downloads.download(track)
                 ToastCenter.shared.show("Downloading…")
-            } label: { Label("Download", systemImage: "arrow.down") }
+            } label: { Label(downloads.menuLabel(for: track), systemImage: "arrow.down") }
                 .disabled(connectivity.isOffline)
             Button {
                 share.shareArtwork(track: track)

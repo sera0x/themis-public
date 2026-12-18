@@ -48,7 +48,9 @@ final class Connectivity {
 
 /// The downloaded songs, as a playlist: playable from the local file,
 /// no network needed. Shown from the Library card and from the offline
-/// banner.
+/// banner. Above the finished songs sits the queue itself --
+/// downloading, queued, paused and failed -- each with its own
+/// pause/resume/retry/cancel, plus the storage the downloads take.
 struct DownloadsView: View {
     @State private var downloads = DownloadStore.shared
     @State private var player = Player.shared
@@ -57,9 +59,9 @@ struct DownloadsView: View {
 
     private var tracks: [Track] {
         downloads.downloaded.map { item in
-            Track(id: item.videoId, videoId: item.videoId, title: item.title,
+            Track(id: item.trackId ?? item.videoId, videoId: item.videoId, title: item.title,
                   artist: item.artist, album: nil, durationMs: item.durationMs,
-                  thumbnail: nil, thumbnailHD: nil, reason: nil)
+                  thumbnail: item.thumbnail, thumbnailHD: item.thumbnail, reason: nil)
         }
     }
 
@@ -74,7 +76,7 @@ struct DownloadsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if tracks.isEmpty {
+                if tracks.isEmpty && downloads.pendingItems.isEmpty {
                     VStack(spacing: 12) {
                         WebIcon(name: .download_outline, size: 44)
                             .foregroundStyle(Theme.dim)
@@ -90,7 +92,14 @@ struct DownloadsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
-                        Section(header: Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s") on this iPhone")
+                        if !downloads.pendingItems.isEmpty {
+                            Section(header: queueHeader) {
+                                ForEach(downloads.pendingItems) { item in
+                                    pendingRow(item)
+                                }
+                            }
+                        }
+                        Section(header: Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s") on this iPhone · \(downloads.sizeText(downloads.totalBytes))")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.dim)) {
                             ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { offset, track in
@@ -116,7 +125,10 @@ struct DownloadsView: View {
                                 .trackMenu(track)
                             }
                             .onDelete { indexSet in
-                                for idx in indexSet { downloads.remove(tracks[idx].videoId ?? "") }
+                                // filteredTracks, not tracks: deleting
+                                // from a search result used to remove
+                                // a different song than the one shown.
+                                for idx in indexSet { downloads.remove(filteredTracks[idx].videoId ?? "") }
                             }
                         }
                     }
@@ -140,8 +152,201 @@ struct DownloadsView: View {
                     .buttonStyle(PressScale(scale: 0.9))
                     .accessibilityLabel("Back")
                 }
+                if downloads.hasPending {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            if downloads.queuePaused { downloads.resumeAll() }
+                            else { downloads.pauseAll() }
+                        } label: {
+                            Text(downloads.queuePaused ? "Resume all" : "Pause all")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                        }
+                        .buttonStyle(PlainHit())
+                    }
+                }
             }
             .navigationBarBackButtonHidden(true)
         }
+    }
+
+    private var queueHeader: some View {
+        HStack {
+            Text(queueSummary)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.dim)
+            Spacer()
+            if downloads.hasPending {
+                Text("\(Int(downloads.queueProgress * 100))%")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+    }
+
+    private var queueSummary: String {
+        var parts: [String] = []
+        if downloads.activeCount > 0 { parts.append("\(downloads.activeCount) downloading") }
+        if downloads.queuedCount > 0 { parts.append("\(downloads.queuedCount) queued") }
+        if downloads.pausedCount > 0 { parts.append("\(downloads.pausedCount) paused") }
+        if !downloads.failedItems.isEmpty { parts.append("\(downloads.failedItems.count) failed") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func statusText(_ item: DownloadStore.Item) -> String {
+        switch item.state {
+        case .downloading(let p):
+            return p > 0 ? "Downloading… \(Int(p * 100))%" : "Preparing download…"
+        case .queued:
+            return downloads.queuePaused ? "Queued — downloads paused" : "Queued"
+        case .paused(let p):
+            return p > 0 ? "Paused at \(Int(p * 100))%" : "Paused"
+        case .failed(let message):
+            return message
+        case .done:
+            return "Downloaded"
+        }
+    }
+
+    private func pendingRow(_ item: DownloadStore.Item) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text("\(item.artist) · \(statusText(item))")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+                    .lineLimit(1)
+                if item.state.isPending {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.12))
+                            Capsule().fill(Color.white.opacity(0.85))
+                                .frame(width: geo.size.width * item.state.progress)
+                        }
+                    }
+                    .frame(height: 3)
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+            switch item.state {
+            case .downloading, .queued:
+                iconButton(.pause, "Pause \(item.title)") { downloads.pause(item.videoId) }
+            case .paused:
+                iconButton(.play, "Resume \(item.title)") { downloads.resume(item.videoId) }
+            case .failed:
+                iconButton(.sync, "Retry \(item.title)") { downloads.retry(item.videoId) }
+            case .done:
+                EmptyView()
+            }
+            iconButton(.close, "Cancel \(item.title)") { downloads.cancel(item.videoId) }
+        }
+        .padding(.vertical, 4)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) { downloads.cancel(item.videoId) } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func iconButton(_ icon: WebIconName, _ label: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            WebIcon(name: icon, size: 16)
+                .foregroundStyle(Theme.text)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.white.opacity(0.06)))
+                .overlay(Circle().stroke(Theme.glassLine, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScale(scale: 0.9))
+        .accessibilityLabel(label)
+    }
+}
+
+/// The global download queue pill (Inkmic pattern): wherever you are
+/// in the app, active downloads show as one small pill above the tab
+/// bar with overall progress and a pause/resume for the whole queue.
+/// Tapping the pill opens Downloads. Hidden when nothing is pending;
+/// failed-only queues show too, so a failure is never silent.
+struct DownloadQueuePill: View {
+    @State private var downloads = DownloadStore.shared
+    var onOpen: () -> Void
+
+    var body: some View {
+        if downloads.hasPending || !downloads.failedItems.isEmpty {
+            HStack(spacing: 10) {
+                Button(action: onOpen) {
+                    HStack(spacing: 8) {
+                        WebIcon(name: .download_outline, size: 15)
+                            .foregroundStyle(Theme.text)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(summary)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            if downloads.hasPending {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.15))
+                                        Capsule().fill(Color.white.opacity(0.9))
+                                            .frame(width: geo.size.width * downloads.queueProgress)
+                                    }
+                                }
+                                .frame(width: 110, height: 3)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Open downloads")
+
+                if downloads.hasPending {
+                    Button {
+                        Haptics.light()
+                        if downloads.queuePaused || downloads.activeCount == 0 {
+                            downloads.resumeAll()
+                        } else {
+                            downloads.pauseAll()
+                        }
+                    } label: {
+                        WebIcon(name: (downloads.queuePaused || downloads.activeCount == 0) ? .play : .pause,
+                                size: 15)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressScale(scale: 0.9))
+                    .accessibilityLabel(downloads.queuePaused ? "Resume downloads" : "Pause downloads")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .liquidGlass(Capsule())
+            .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
+            .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
+            .shadow(color: .black.opacity(0.3), radius: 12, y: 4)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private var summary: String {
+        if !downloads.hasPending {
+            let n = downloads.failedItems.count
+            return "\(n) download\(n == 1 ? "" : "s") failed — tap to retry"
+        }
+        if downloads.queuePaused {
+            return "Downloads paused · \(downloads.pausedCount + downloads.queuedCount) waiting"
+        }
+        var parts: [String] = []
+        if downloads.activeCount > 0 { parts.append("Downloading \(downloads.activeCount)") }
+        if downloads.queuedCount > 0 { parts.append("\(downloads.queuedCount) queued") }
+        if downloads.pausedCount > 0 { parts.append("\(downloads.pausedCount) paused") }
+        return parts.joined(separator: " · ") + " · \(Int(downloads.queueProgress * 100))%"
     }
 }

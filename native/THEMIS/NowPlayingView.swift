@@ -446,11 +446,17 @@ struct NowPlayingView: View {
 
     /// The current track's download progress (0-1) while it is
     /// downloading, nil otherwise. Shown in the scrubber times row.
-    private var downloadProgress: Double? {
+    private var downloadStatus: String? {
         guard let vid = track?.videoId,
-              let item = downloads.items[vid],
-              case .downloading(let p) = item.state else { return nil }
-        return p
+              let item = downloads.items[vid] else { return nil }
+        switch item.state {
+        case .downloading(let p):
+            return p > 0 ? "Downloading… \(Int(p * 100))%" : "Preparing download…"
+        case .queued: return "Queued for download"
+        case .paused(let p): return p > 0 ? "Download paused at \(Int(p * 100))%" : "Download paused"
+        case .failed: return "Download failed — retry in Downloads"
+        case .done: return nil
+        }
     }
 
     private var scrubber: some View {
@@ -494,8 +500,8 @@ struct NowPlayingView: View {
                 Spacer()
                 // The download status lives here, between the two times.
                 // The like is back in the title row, where it belongs.
-                if let progress = downloadProgress {
-                    Text(progress > 0 ? "Downloading… \(Int(progress * 100))%" : "Preparing download…")
+                if let status = downloadStatus {
+                    Text(status)
                         .font(.system(size: 12))
                         .foregroundStyle(Color.white.opacity(0.75))
                 }

@@ -34,10 +34,35 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     static let backgroundIdentifier = "app.themis.downloads"
 
     enum State: Equatable {
+        /// Waiting for a free slot (at most `maxConcurrent` transfers
+        /// run at once; a bulk playlist download used to start every
+        /// song at the same time and they starved each other).
+        case queued
         case downloading(Double)
+        /// Held by the user, progress kept; resume data on disk lets
+        /// it continue instead of restarting.
+        case paused(Double)
         case done
         case failed(String)
+
+        var progress: Double {
+            switch self {
+            case .downloading(let p), .paused(let p): return p
+            case .done: return 1
+            case .queued, .failed: return 0
+            }
+        }
+        var isPending: Bool {
+            switch self {
+            case .queued, .downloading, .paused: return true
+            case .done, .failed: return false
+            }
+        }
     }
+
+    /// Inkmic pattern: a small fixed number of transfers at a time,
+    /// the rest wait in the queue.
+    static let maxConcurrent = 3
 
     struct Item: Identifiable, Equatable {
         var id: String { videoId }
@@ -54,6 +79,12 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         /// duration offline (the Downloads list builds its Tracks from
         /// this index, not from the server).
         var durationMs: Int?
+        /// Cover URL kept so the Downloads list still has artwork
+        /// offline (it builds its Tracks from this index).
+        var thumbnail: String? = nil
+        /// FIFO position in the queue; bulk downloads keep playlist
+        /// order instead of dictionary order.
+        var order: Int64 = 0
         var state: State
     }
 
@@ -62,6 +93,19 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var retryAttempts: [String: Int] = [:]
     private var lastProgressAt: [String: Date] = [:]
+    /// Earliest time a queued retry may start (bounded backoff).
+    private var retryAfter: [String: Date] = [:]
+    /// Transfers the user just paused: their cancel error must not be
+    /// read as a failure (or trigger the auto-retry).
+    private var pausing: Set<String> = []
+    private var nextOrder: Int64 = 1
+    /// False until the first reconcile has re-attached background
+    /// transfers; pumping before that could start a second transfer
+    /// for a song iOS is already downloading.
+    private var reconciled = false
+    /// Global pause (the queue pill). Persisted: reopening the app
+    /// must not undo an explicit pause. Queued songs stay queued.
+    private(set) var queuePaused = UserDefaults.standard.bool(forKey: "downloads.queuePaused")
 
     private let directory: URL
     private let indexURL: URL
@@ -76,6 +120,13 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         var durationMs: Int?
         /// Optional so an index written before this existed still decodes.
         var track_id: String?
+        var thumbnail: String?
+        var order: Int64?
+        /// Pending state: queued / downloading / paused / failed.
+        /// Absent in rows written before the queue existed.
+        var state: String?
+        var progress: Double?
+        var error: String?
     }
 
     /// Created in init, not lazy: @Observable cannot track a lazy
@@ -166,7 +217,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     func localURL(_ videoId: String?) -> URL? {
         guard let videoId, !videoId.isEmpty else { return nil }
         let url = Self.destination(videoId)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        // Verify before playback trusts it offline: a truncated or
+        // error-body file (the old 0 MB "downloads") must not shadow
+        // the network route. Same floor the finish path enforces.
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+        return size > 100_000 ? url : nil
     }
 
     /// (1.17ds) Find a downloaded file for a track, by the track
@@ -196,6 +251,19 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         return items[videoId]?.state
     }
 
+    /// Menu label for a track's download row, so every song menu
+    /// tells the truth about the queue instead of always saying
+    /// "Download" (queued/paused/failed included).
+    func menuLabel(for track: Track) -> String {
+        switch item(for: track)?.state {
+        case .queued: return "Queued for download"
+        case .downloading(let p): return p > 0 ? "Downloading… \(Int(p * 100))%" : "Preparing download…"
+        case .paused: return "Resume download"
+        case .failed: return "Retry download"
+        case .done, nil: return "Download"
+        }
+    }
+
     var downloaded: [Item] {
         items.values
             .filter { $0.state == .done }
@@ -210,6 +278,37 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         items.values.filter { if case .downloading = $0.state { return true }; return false }.count
     }
 
+    var queuedCount: Int {
+        items.values.filter { $0.state == .queued }.count
+    }
+
+    var pausedCount: Int {
+        items.values.filter { if case .paused = $0.state { return true }; return false }.count
+    }
+
+    var failedItems: [Item] {
+        items.values
+            .filter { if case .failed = $0.state { return true }; return false }
+            .sorted { $0.order < $1.order }
+    }
+
+    /// Everything not finished, in queue order: the Downloads list's
+    /// active/queued/paused/failed section and the global pill.
+    var pendingItems: [Item] {
+        items.values
+            .filter { $0.state != .done }
+            .sorted { $0.order < $1.order }
+    }
+
+    /// Mean progress across pending songs, for the queue pill.
+    var queueProgress: Double {
+        let pending = items.values.filter { $0.state.isPending }
+        guard !pending.isEmpty else { return 0 }
+        return pending.reduce(0) { $0 + $1.state.progress } / Double(pending.count)
+    }
+
+    var hasPending: Bool { items.values.contains { $0.state.isPending } }
+
     func sizeText(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -219,14 +318,148 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
 
     // MARK: - Downloading
 
+    /// Enqueue only: at most `maxConcurrent` transfers run, the rest
+    /// wait their turn in playlist order. Re-tapping Download on a
+    /// paused/failed song resumes/retries it.
     func download(_ track: Track) {
         guard let videoId = track.videoId, !videoId.isEmpty else { return }
         if isDownloaded(videoId) {
-            items[videoId]?.state = .done
+            if items[videoId] != nil {
+                items[videoId]?.state = .done
+            } else {
+                // File on disk but no index row (cancel raced the
+                // finish): adopt it instead of losing the song.
+                items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title,
+                                      artist: track.artist, bytes: 0, durationMs: track.durationMs,
+                                      thumbnail: track.thumbnailHD ?? track.thumbnail,
+                                      order: nextOrder, state: .done)
+                nextOrder += 1
+            }
+            save()
             return
         }
-        if tasks[videoId] != nil { return }
-        startTask(videoId: videoId, track: track, resumeData: Self.loadResumeData(videoId))
+        if let existing = items[videoId] {
+            switch existing.state {
+            case .queued, .downloading: return
+            case .paused, .failed: resume(videoId); return
+            case .done:
+                // Marked done but the file is gone: queue it again.
+                var again = existing
+                again.state = .queued
+                items[videoId] = again
+                save()
+                pump()
+                return
+            }
+        }
+        items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title,
+                              artist: track.artist, bytes: 0, durationMs: track.durationMs,
+                              thumbnail: track.thumbnailHD ?? track.thumbnail,
+                              order: nextOrder, state: .queued)
+        nextOrder += 1
+        save()
+        pump()
+    }
+
+    /// Start queued transfers while a slot is free. The one place
+    /// transfers begin, so the concurrency cap holds for single,
+    /// bulk, retry and relaunch-resume alike.
+    private func pump() {
+        guard reconciled, !queuePaused else { return }
+        while tasks.count < Self.maxConcurrent {
+            let now = Date()
+            guard let next = items.values
+                .filter({ $0.state == .queued && tasks[$0.videoId] == nil
+                          && (retryAfter[$0.videoId] ?? .distantPast) <= now })
+                .sorted(by: { $0.order < $1.order }).first else { return }
+            let track = Track(id: next.trackId ?? next.videoId, videoId: next.videoId,
+                              title: next.title, artist: next.artist,
+                              durationMs: next.durationMs, thumbnail: next.thumbnail)
+            startTask(videoId: next.videoId, track: track,
+                      resumeData: Self.loadResumeData(next.videoId))
+            // startTask can bail (unbuildable URL): don't spin on it.
+            if tasks[next.videoId] == nil {
+                items[next.videoId]?.state = .failed("Download failed — tap to retry.")
+                save()
+            }
+        }
+    }
+
+    /// Hold one song: the transfer is cancelled WITH resume data, so
+    /// resuming continues the bytes already fetched. Frees its slot
+    /// for the next queued song.
+    func pause(_ videoId: String) {
+        guard var item = items[videoId] else { return }
+        switch item.state {
+        case .queued:
+            item.state = .paused(item.state.progress)
+        case .downloading(let progress):
+            item.state = .paused(progress)
+            if let task = tasks[videoId] {
+                pausing.insert(videoId)
+                tasks[videoId] = nil
+                task.cancel(byProducingResumeData: { data in
+                    if let data { Self.saveResumeData(data, videoId: videoId) }
+                })
+            }
+        case .paused, .done, .failed:
+            return
+        }
+        items[videoId] = item
+        save()
+        pump()
+    }
+
+    /// Resume a paused song, or retry a failed one (fresh attempt
+    /// budget). Goes back through the queue, so the cap still holds.
+    /// Resuming one song also lifts a global pause -- otherwise the
+    /// tap would visibly do nothing.
+    func resume(_ videoId: String) {
+        guard var item = items[videoId] else { return }
+        switch item.state {
+        case .paused, .failed:
+            if case .failed = item.state { retryAttempts[videoId] = nil }
+            retryAfter[videoId] = nil
+            item.state = .queued
+            items[videoId] = item
+            if queuePaused { setQueuePaused(false) }
+            save()
+            pump()
+        case .queued, .downloading, .done:
+            return
+        }
+    }
+
+    func retry(_ videoId: String) { resume(videoId) }
+
+    /// The queue pill's pause: hold every running transfer (resume
+    /// data kept) and stop the queue advancing. Queued songs stay
+    /// queued, paused songs stay paused.
+    func pauseAll() {
+        setQueuePaused(true)
+        for item in items.values {
+            if case .downloading = item.state { pause(item.videoId) }
+        }
+        save()
+    }
+
+    /// The queue pill's resume: paused songs rejoin the queue in
+    /// their original order and the pump restarts.
+    func resumeAll() {
+        setQueuePaused(false)
+        for (videoId, var item) in items {
+            if case .paused = item.state {
+                item.state = .queued
+                items[videoId] = item
+            }
+        }
+        save()
+        pump()
+    }
+
+    private func setQueuePaused(_ paused: Bool) {
+        queuePaused = paused
+        UserDefaults.standard.set(paused, forKey: "downloads.queuePaused")
     }
 
     /// Create (or resume) the transfer for a track. A fresh transfer
@@ -254,8 +487,18 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             request.timeoutInterval = 45
             task = session.downloadTask(with: request)
         }
-        items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title, artist: track.artist,
-                              bytes: 0, durationMs: track.durationMs, state: .downloading(0))
+        if var existing = items[videoId] {
+            // Keep queue order, cover and bytes-so-far across a
+            // pause/resume or retry; only the state changes.
+            existing.state = .downloading(existing.state.progress)
+            if existing.thumbnail == nil { existing.thumbnail = track.thumbnail }
+            items[videoId] = existing
+        } else {
+            items[videoId] = Item(videoId: videoId, trackId: track.id, title: track.title, artist: track.artist,
+                                  bytes: 0, durationMs: track.durationMs, thumbnail: track.thumbnail,
+                                  order: nextOrder, state: .downloading(0))
+            nextOrder += 1
+        }
         save()
         // The delegate callbacks carry only the task, so the video id
         // rides here -- it is also how a relaunched app re-attaches a
@@ -282,11 +525,15 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    /// Re-attach to transfers that outlived the app, and resume the
-    /// ones iOS dropped. Runs at launch and when iOS wakes the app for
-    /// background events. A transfer with neither a live task nor resume
-    /// data cannot be continued, so it is marked failed (tap to retry)
-    /// instead of silently vanishing or restarting from zero unasked.
+    /// Re-attach to transfers that outlived the app, and re-queue
+    /// the ones iOS dropped. Runs at launch and when iOS wakes the
+    /// app for background events. A dropped transfer is NOT marked
+    /// failed any more: it rejoins the queue and resumes from its
+    /// resume data when it has some, or restarts cleanly when it has
+    /// none -- reopening the app finishes the downloads the user
+    /// asked for. Paused stays paused (an explicit hold, and a
+    /// global pause, survive relaunch); failed stays failed until
+    /// the user retries it.
     func reconcile() {
         session.getAllTasks { [weak self] all in
             Task { @MainActor in
@@ -295,31 +542,36 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 for task in all {
                     guard let task = task as? URLSessionDownloadTask,
                           let videoId = task.taskDescription, !videoId.isEmpty else { continue }
+                    // A paused/cancelled song's dying task must not
+                    // resurrect it as downloading.
+                    if self.pausing.contains(videoId) { continue }
+                    if let item = self.items[videoId], case .paused = item.state { continue }
                     live[videoId] = task
                     self.tasks[videoId] = task
-                    if self.items[videoId] == nil {
+                    if var item = self.items[videoId] {
+                        if item.state != .done {
+                            item.state = .downloading(item.state.progress)
+                            self.items[videoId] = item
+                        }
+                    } else {
                         self.items[videoId] = Item(videoId: videoId, title: videoId, artist: "",
-                                                   bytes: 0, durationMs: nil, state: .downloading(0))
-                    } else if case .downloading = self.items[videoId]?.state ?? .done {
-                        // Keep the downloading state; progress resumes on
-                        // the next delegate callback.
-                    } else {
-                        self.items[videoId]?.state = .downloading(0)
+                                                   bytes: 0, durationMs: nil,
+                                                   order: self.nextOrder, state: .downloading(0))
+                        self.nextOrder += 1
                     }
                 }
-                for (videoId, item) in self.items {
-                    guard case .downloading = item.state, live[videoId] == nil else { continue }
-                    if let resumeData = Self.loadResumeData(videoId) {
-                        let track = Track(id: item.videoId, videoId: item.videoId, title: item.title,
-                                          artist: item.artist, durationMs: item.durationMs)
-                        self.startTask(videoId: videoId, track: track, resumeData: resumeData)
-                    } else {
-                        var failed = item
-                        failed.state = .failed("Download interrupted — tap to retry.")
-                        self.items[videoId] = failed
-                    }
+                for (videoId, var item) in self.items {
+                    // Downloading on paper but no live task and none
+                    // started this process: iOS dropped it while the
+                    // app was away. Back to the queue.
+                    guard case .downloading = item.state,
+                          live[videoId] == nil, self.tasks[videoId] == nil else { continue }
+                    item.state = .queued
+                    self.items[videoId] = item
                 }
+                self.reconciled = true
                 self.save()
+                self.pump()
             }
         }
     }
@@ -344,7 +596,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             value = max(0.01, min(0.99, Double(totalBytesWritten) / 3_500_000))
         } else { value = 0 }
         Task { @MainActor in
-            DownloadStore.shared.progress(videoId, value, bytes: totalBytesWritten)
+            DownloadStore.shared.progress(videoId, value, bytes: totalBytesWritten, task: downloadTask)
         }
     }
 
@@ -358,7 +610,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
         guard (status == 200 || status == 206), size > 100_000 else {
-            Task { @MainActor in DownloadStore.shared.finish(videoId: videoId, moved: false, failure: "Download failed — tap to retry.") }
+            Task { @MainActor in DownloadStore.shared.finish(videoId: videoId, moved: false, failure: "Download failed — tap to retry.", task: downloadTask) }
             return
         }
         let destination = Self.destination(videoId)
@@ -374,7 +626,8 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         let finished = moved
         Task { @MainActor in
             DownloadStore.shared.finish(videoId: videoId, moved: finished,
-                                        failure: finished ? nil : "Could not save the file.")
+                                        failure: finished ? nil : "Could not save the file.",
+                                        task: downloadTask)
         }
     }
 
@@ -390,48 +643,77 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         }
         let message = error.localizedDescription
         Task { @MainActor in
-            DownloadStore.shared.finish(videoId: videoId, moved: false, failure: message)
+            DownloadStore.shared.finish(videoId: videoId, moved: false, failure: message,
+                                        task: task as? URLSessionDownloadTask)
         }
     }
 
-    private func progress(_ videoId: String, _ value: Double, bytes: Int64) {
+    private func progress(_ videoId: String, _ value: Double, bytes: Int64,
+                          task: URLSessionDownloadTask) {
+        // A cancelled/paused transfer's late callbacks must not move
+        // the row (or the stall clock) of its replacement.
+        if let current = tasks[videoId], current !== task { return }
+        if pausing.contains(videoId) { return }
         lastProgressAt[videoId] = Date()
         guard var item = items[videoId] else { return }
         if case .done = item.state { return }
+        if case .paused = item.state { return }
         item.bytes = bytes
         item.state = .downloading(min(0.99, max(0, value)))
         items[videoId] = item
     }
 
-    private func finish(videoId: String, moved: Bool, failure: String?) {
+    private func finish(videoId: String, moved: Bool, failure: String?,
+                        task: URLSessionDownloadTask?) {
+        // Stale callback from a replaced transfer (cancel + re-download
+        // of the same song): it must not clear the live task's slot or
+        // fail the new attempt. A nil slot is the relaunch case, where
+        // the delegate fires before reconcile re-attaches.
+        if let task, let current = tasks[videoId], current !== task { return }
         tasks[videoId] = nil
-        guard items[videoId] != nil else { return }
+        // The user paused it: the cancel error is expected, not a
+        // failure, and must not auto-retry behind their back.
+        if pausing.remove(videoId) != nil { pump(); return }
+        guard let existing = items[videoId] else { pump(); return }
+        if case .paused = existing.state {
+            // A transfer that finished anyway (pause raced the last
+            // bytes, or finished while the app was away): the file
+            // is on disk, so it is done, not paused.
+            if moved, isDownloaded(videoId) {
+                var done = existing
+                done.state = .done
+                items[videoId] = done
+                save()
+            }
+            pump(); return
+        }
         if !moved {
             let attempt = (retryAttempts[videoId] ?? 0) + 1
-            if attempt <= 3, let item = items[videoId] {
+            if attempt <= 3 {
+                // Back into the queue with backoff, not straight into
+                // a transfer: the retry obeys the concurrency cap and
+                // a global pause like everything else.
                 retryAttempts[videoId] = attempt
-                var retrying = item
-                retrying.state = .downloading(0)
+                var retrying = existing
+                retrying.state = .queued
                 items[videoId] = retrying
+                let delay = [2.0, 5.0, 10.0][attempt - 1]
+                retryAfter[videoId] = Date().addingTimeInterval(delay)
                 save()
-                let track = Track(id: item.trackId ?? item.videoId, videoId: item.videoId,
-                                  title: item.title, artist: item.artist, durationMs: item.durationMs)
-                let delay = UInt64([2, 5, 10][attempt - 1]) * 1_000_000_000
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: delay)
-                    guard let self, self.tasks[videoId] == nil,
-                          let cur = self.items[videoId], case .downloading = cur.state else { return }
-                    self.startTask(videoId: videoId, track: track, resumeData: Self.loadResumeData(videoId))
+                    try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+                    self?.pump()
                 }
+                pump()
                 return
             }
             retryAttempts[videoId] = nil
+            retryAfter[videoId] = nil
         } else {
             retryAttempts[videoId] = nil
+            retryAfter[videoId] = nil
         }
-        var item = items[videoId]
-            ?? Item(videoId: videoId, title: videoId, artist: "", bytes: 0,
-                    durationMs: nil, state: .downloading(0))
+        var item = existing
         if moved {
             let url = Self.destination(videoId)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -444,37 +726,54 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         }
         items[videoId] = item
         save()
+        pump()
     }
 
+    /// Cancel a queued/paused/failed/downloading song outright: the
+    /// row, the partial transfer and its resume data all go, and the
+    /// freed slot starts the next queued song. (Pause is the
+    /// keep-my-bytes version.) Done songs are deleted with remove().
     func cancel(_ videoId: String) {
-        // Capture resume data first: cancelling outright would throw
-        // away the bytes already fetched.
+        if let item = items[videoId], case .done = item.state { return }
         if let task = tasks[videoId] {
-            task.cancel { data in
-                if let data { Self.saveResumeData(data, videoId: videoId) }
-            }
+            tasks[videoId] = nil
+            task.cancel()
         }
-        tasks[videoId] = nil
-        if case .done = items[videoId]?.state ?? .done { return }
+        pausing.remove(videoId)
+        retryAttempts[videoId] = nil
+        retryAfter[videoId] = nil
+        Self.clearResumeData(videoId)
         items[videoId] = nil
         save()
+        pump()
     }
 
+    /// Delete a downloaded song (or cancel one still in flight).
     func remove(_ videoId: String) {
-        cancel(videoId)
+        if let task = tasks[videoId] {
+            tasks[videoId] = nil
+            task.cancel()
+        }
+        pausing.remove(videoId)
+        retryAttempts[videoId] = nil
+        retryAfter[videoId] = nil
         Self.clearResumeData(videoId)
         try? FileManager.default.removeItem(at: Self.destination(videoId))
         items[videoId] = nil
         save()
+        pump()
     }
 
     func removeAll() {
-        for (videoId, _) in items {
-            remove(videoId)
-        }
+        for (_, task) in tasks { task.cancel() }
+        tasks.removeAll()
+        pausing.removeAll()
+        retryAttempts.removeAll()
+        retryAfter.removeAll()
+        setQueuePaused(false)
+        items.removeAll()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        items.removeAll()
         save()
     }
 
@@ -497,35 +796,73 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             let diskBytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? row.bytes
             items[row.video_id] = Item(videoId: row.video_id, trackId: row.track_id, title: row.title,
                                        artist: row.artist, bytes: diskBytes,
-                                       durationMs: row.durationMs, state: .done)
+                                       durationMs: row.durationMs, thumbnail: row.thumbnail,
+                                       order: row.order ?? 0, state: .done)
+            nextOrder = max(nextOrder, (row.order ?? 0) + 1)
         }
         loadPending()
     }
 
-    /// Transfers that were in flight when the app last went away.
-    /// Without this, a relaunch would forget the download entirely.
+    /// The queue as it was when the app last went away: queued,
+    /// downloading, paused and failed songs all come back, in order.
+    /// Downloading rows are re-queued by reconcile if iOS dropped
+    /// their transfer, or re-attached if it kept running. Rows from
+    /// before the queue existed have no state and were in flight.
     private func loadPending() {
         guard let data = try? Data(contentsOf: pendingURL),
               let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return }
         for row in stored where items[row.video_id] == nil {
+            // Already on disk (finished while away, index not yet
+            // rewritten): it is done, not pending.
+            if localURL(row.video_id) != nil {
+                items[row.video_id] = Item(videoId: row.video_id, trackId: row.track_id, title: row.title,
+                                           artist: row.artist, bytes: row.bytes,
+                                           durationMs: row.durationMs, thumbnail: row.thumbnail,
+                                           order: row.order ?? nextOrder, state: .done)
+                nextOrder = max(nextOrder, (row.order ?? 0) + 1)
+                continue
+            }
+            let state: State
+            switch row.state {
+            case "queued": state = .queued
+            case "paused": state = .paused(row.progress ?? 0)
+            case "failed": state = .failed(row.error ?? "Download failed — tap to retry.")
+            default: state = .downloading(row.progress ?? 0)
+            }
             items[row.video_id] = Item(videoId: row.video_id, trackId: row.track_id, title: row.title,
                                        artist: row.artist, bytes: row.bytes,
-                                       durationMs: row.durationMs, state: .downloading(0))
+                                       durationMs: row.durationMs, thumbnail: row.thumbnail,
+                                       order: row.order ?? nextOrder, state: state)
+            nextOrder = max(nextOrder, (row.order ?? 0) + 1)
         }
     }
 
     private func save() {
         let rows = downloaded.map {
             Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
-                   durationMs: $0.durationMs, track_id: $0.trackId)
+                   durationMs: $0.durationMs, track_id: $0.trackId,
+                   thumbnail: $0.thumbnail, order: $0.order,
+                   state: nil, progress: nil, error: nil)
         }
         guard let data = try? JSONEncoder().encode(rows) else { return }
         try? data.write(to: indexURL, options: .atomic)
-        let pending = items.values.filter {
-            if case .downloading = $0.state { return true }; return false
-        }.map {
-            Stored(video_id: $0.videoId, title: $0.title, artist: $0.artist, bytes: $0.bytes,
-                   durationMs: $0.durationMs, track_id: $0.trackId)
+        // The whole queue persists, not just in-flight transfers:
+        // queued/paused/failed songs survive a relaunch too.
+        let pending = pendingItems.map { item -> Stored in
+            let state: String
+            var error: String?
+            switch item.state {
+            case .queued: state = "queued"
+            case .downloading: state = "downloading"
+            case .paused: state = "paused"
+            case .failed(let message): state = "failed"; error = message
+            case .done: state = "done"
+            }
+            return Stored(video_id: item.videoId, title: item.title, artist: item.artist,
+                          bytes: item.bytes, durationMs: item.durationMs,
+                          track_id: item.trackId, thumbnail: item.thumbnail,
+                          order: item.order, state: state,
+                          progress: item.state.progress, error: error)
         }
         guard let pendingData = try? JSONEncoder().encode(pending) else { return }
         try? pendingData.write(to: pendingURL, options: .atomic)

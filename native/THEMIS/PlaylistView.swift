@@ -269,7 +269,7 @@ struct PlaylistView: View {
                 Button(action: downloadAll) {
                     ZStack {
                         Circle().fill(Theme.surfaceHi)
-                        if downloads.activeCount > 0 {
+                        if downloads.hasPending {
                             EqBars(color: .white, height: 11)
                         } else {
                             WebIcon(name: .download_outline, size: 17)
@@ -393,7 +393,15 @@ struct PlaylistView: View {
     /// Downloads every song that is not already on disk. Copies go through the
     /// same store the row menu uses, so progress shows in both places.
     private func downloadAll() {
-        let pending = tracks.filter { !downloads.isDownloaded($0.videoId) }
+        // Skip songs already done or already in the queue; paused and
+        // failed ones rejoin via download()'s resume/retry.
+        let pending = tracks.filter { track in
+            if downloads.isDownloaded(track.videoId) { return false }
+            switch downloads.state(of: track.videoId) {
+            case .queued, .downloading: return false
+            default: return true
+            }
+        }
         guard !pending.isEmpty else {
             ToastCenter.shared.show("Already downloaded.")
             return
@@ -401,7 +409,7 @@ struct PlaylistView: View {
         for track in pending {
             downloads.download(track)
         }
-        ToastCenter.shared.show("Downloading \(pending.count) song\(pending.count == 1 ? "" : "s")…")
+        ToastCenter.shared.show("Queued \(pending.count) song\(pending.count == 1 ? "" : "s") for download…")
     }
 
     private func load() async {
