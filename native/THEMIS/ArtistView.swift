@@ -240,7 +240,10 @@ struct ArtistView: View {
         // nav bar (whose background is already hidden), so there is no
         // dark strip across the top.
         .ignoresSafeArea(edges: .top)
-        .navigationTitle(name)
+        // No nav title: the hero already sets the artist name large.
+        // The inline title duplicated it and overlapped the status
+        // bar time on the full-bleed hero.
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -338,10 +341,10 @@ struct ArtistView: View {
                 } label: {
                     ZStack {
                         Circle().fill(Color.white)
-                        WebIcon(name: .play, size: 26)
+                        WebIcon(name: .play, size: 22)
                             .foregroundStyle(Color.black)
                     }
-                    .frame(width: 72, height: 72)
+                    .frame(width: 56, height: 56)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
                 }
                 .buttonStyle(PlainHit())
