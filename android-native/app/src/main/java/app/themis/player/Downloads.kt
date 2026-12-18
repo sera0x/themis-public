@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.StatFs
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
+import java.util.concurrent.TimeUnit
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,6 +76,14 @@ object Downloads {
     private var initialized = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Api.client with a 45s read timeout: a stalled transfer
+     *  fails into the bounded retry (partial kept) instead of
+     *  hanging at one percent for the shared client's 90s. */
+    private val downloadClient by lazy {
+        Api.client.newBuilder()
+            .readTimeout(45, TimeUnit.SECONDS).build()
+    }
     private val gate = Semaphore(CONCURRENCY)
     private val lock = Any()
     private val running = mutableMapOf<String, Job>()
@@ -321,11 +331,47 @@ object Downloads {
         }
     }
 
-    private fun downloadOne(key: String) {
+    /** One song, iOS retry contract: a transient failure (cold
+     *  resolve 502, non-audio error body, dropped connection,
+     *  interrupted body) is NOT terminal -- it retries up to 3
+     *  times with 2/5/10s backoff, partial file kept, state stays
+     *  DOWNLOADING so the queue pill / row bar never blink closed
+     *  between attempts. Only a 401 (sign in again) or the last
+     *  retry lands in ERROR. Before this, the first cold failure
+     *  was terminal: tap Retry, pill expanded, download failed
+     *  instantly again, pill closed -- "expands quickly and
+     *  closes". Each attempt also warms the server file first
+     *  (prepare download=1, like iOS startTask). */
+    private suspend fun downloadOne(key: String) {
+        val backoffMs = longArrayOf(2_000, 5_000, 10_000)
+        var attempt = 0
+        while (true) {
+            val videoId = recordFor(key)?.track?.videoId ?: key
+            Api.prepareDownload(videoId)
+            val error = downloadAttempt(key) ?: return
+            if (attempt >= backoffMs.size) {
+                fail(key, error)
+                return
+            }
+            Log.i(TAG, "retry key=$key attempt=${attempt + 1} $error")
+            delay(backoffMs[attempt])
+            attempt++
+            // Paused/cancelled during the backoff: their state
+            // already says so; never resurrect behind the user.
+            if (!stillDownloading(key)) return
+        }
+    }
+
+    /** A single transfer attempt. Returns null when the song is
+     *  done, paused, removed, or terminally failed (401, already
+     *  recorded); returns the error message for a transient
+     *  failure the caller may retry, record still DOWNLOADING. */
+    private fun downloadAttempt(key: String): String? {
         val rec = synchronized(lock) {
             val cur = _records.value.firstOrNull { it.key == key }
-                ?: return
-            if (cur.status != DownloadStatus.QUEUED) return
+                ?: return null
+            if (cur.status != DownloadStatus.QUEUED &&
+                cur.status != DownloadStatus.DOWNLOADING) return null
             val started = cur.copy(
                 status = DownloadStatus.DOWNLOADING, error = "",
                 bytesDownloaded = partFile(key).length(),
@@ -345,7 +391,7 @@ object Downloads {
                     if (have > 0) header("Range", "bytes=$have-")
                 }
                 .build()
-            val call = Api.client.newCall(req)
+            val call = downloadClient.newCall(req)
             synchronized(lock) { calls[key] = call }
             try {
                 call.execute().use { resp ->
@@ -353,7 +399,7 @@ object Downloads {
                         resp.code == 401 -> {
                             Api.onUnauthorized()
                             fail(key, "Sign in again to download")
-                            return
+                            return null
                         }
                         resp.code == 416 && have > 0 && !restartedFresh -> {
                             // Partial is longer than the stream the
@@ -363,19 +409,14 @@ object Downloads {
                             return@use
                         }
                         !resp.isSuccessful -> {
-                            fail(key, "Server answered ${resp.code}")
-                            return
+                            return "Server answered ${resp.code}"
                         }
                     }
-                    val body = resp.body ?: run {
-                        fail(key, "Empty response")
-                        return
-                    }
+                    val body = resp.body ?: return "Empty response"
                     val type = body.contentType()?.toString().orEmpty()
                     if (type.startsWith("text/") ||
                         type.contains("json")) {
-                        fail(key, "Server did not return audio")
-                        return
+                        return "Server did not return audio"
                     }
                     // 206 = range honoured, append. 200 = proxy
                     // ignored the range, start the file over.
@@ -400,7 +441,7 @@ object Downloads {
                         FileOutputStream(part, append).use { out ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
-                                if (!stillDownloading(key)) return
+                                if (!stillDownloading(key)) return null
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -419,11 +460,12 @@ object Downloads {
                             out.flush()
                         }
                     }
-                    if (!stillDownloading(key)) return
-                    if (written <= 0L ||
+                    if (!stillDownloading(key)) return null
+                    // iOS finish floor: an error body saved as audio
+                    // (the 0 MB "downloads") must never mark done.
+                    if (written <= 100_000L ||
                         (total > 0 && written < total)) {
-                        fail(key, "Download interrupted")
-                        return
+                        return "Download interrupted"
                     }
                     val dest = audioFile(key)
                     if (dest.exists()) dest.delete()
@@ -441,13 +483,13 @@ object Downloads {
                             updatedAt = System.currentTimeMillis())
                     }
                     Log.i(TAG, "done key=$key bytes=${dest.length()}")
-                    return
+                    return null
                 }
                 // Only the 416 path falls through to here: loop once
                 // more with a clean partial.
-                if (!restartedFresh) return
+                if (!restartedFresh) return null
                 restartedFresh = false
-                if (!stillDownloading(key)) return
+                if (!stillDownloading(key)) return null
             } catch (e: IOException) {
                 // Pause/cancel cancels the call: the record already
                 // says paused (or is gone), the .part stays for
@@ -455,10 +497,10 @@ object Downloads {
                 // partial kept, so Retry resumes instead of
                 // restarting from zero.
                 if (stillDownloading(key)) {
-                    fail(key, e.message?.takeIf { it.isNotBlank() }
-                        ?: "Network error")
+                    return e.message?.takeIf { it.isNotBlank() }
+                        ?: "Network error"
                 }
-                return
+                return null
             } finally {
                 synchronized(lock) {
                     if (calls[key] === call) calls.remove(key)

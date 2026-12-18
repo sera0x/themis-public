@@ -1018,6 +1018,22 @@ object Api {
         })
     }
 
+    /** Download warm (iOS prepare(download: true)): download=1 makes
+     *  the server fetch the audio to its own disk in parallel, so the
+     *  phone's GET is served from a finished file instead of waiting
+     *  behind a cold resolve -- the cold GET is what answered 502 /
+     *  non-audio and failed the download on the first try. Fire and
+     *  forget; the download itself is the proof. */
+    fun prepareDownload(videoId: String) {
+        val req = Request.Builder()
+            .url("$BASE/audio/prepare?video_id=${enc(videoId)}" +
+                "&kind=m4a&download=1").build()
+        client.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) { response.close() }
+        })
+    }
+
     fun event(track: Track, type: String, msPlayed: Long,
               source: String? = null) {
         val vid = track.videoId ?: return

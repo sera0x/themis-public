@@ -1836,8 +1836,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     val downloadsPaused = !downloadsActive && downloadRecords.any {
         it.status == DownloadStatus.PAUSED
     }
-    val showDownloadPill = (downloadsActive || downloadsPaused) &&
-        dest !is Dest.Downloads && !inboxThreadOpen
+    // Failed-only queues show the pill too (iOS): a failure is
+    // never silent, and Retry expanding then instantly closing
+    // the pill was the reported blink.
+    val downloadsFailed = !downloadsActive && !downloadsPaused &&
+        downloadRecords.any { it.status == DownloadStatus.ERROR }
+    val showDownloadPill = (downloadsActive || downloadsPaused ||
+        downloadsFailed) && dest !is Dest.Downloads && !inboxThreadOpen
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var ownArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var toast by remember { mutableStateOf("") }
@@ -4889,9 +4894,9 @@ fun DownloadMenuItem(
     val key = t.videoId ?: return
     val label = when (download?.status) {
         null -> "Download"
-        DownloadStatus.QUEUED -> "Queued \\u00b7 tap to pause"
+        DownloadStatus.QUEUED -> "Queued \u00b7 tap to pause"
         DownloadStatus.DOWNLOADING ->
-            "Downloading ${download.percent}% \\u00b7 tap to pause"
+            "Downloading ${download.percent}% \u00b7 tap to pause"
         DownloadStatus.PAUSED -> "Resume download"
         DownloadStatus.ERROR -> "Retry download"
         DownloadStatus.DONE -> "Remove download"
@@ -4939,6 +4944,8 @@ fun DownloadQueuePill(
         it.status == DownloadStatus.DOWNLOADING
     }
     val paused = records.count { it.status == DownloadStatus.PAUSED }
+    val failed = records.count { it.status == DownloadStatus.ERROR }
+    val failedOnly = !active && paused == 0 && failed > 0
     val done = records.count { it.status == DownloadStatus.DONE }
     val totalBytes = records.filter {
         it.status == DownloadStatus.DOWNLOADING ||
@@ -4968,28 +4975,36 @@ fun DownloadQueuePill(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (active) "Downloading ${downloading + queued} " +
-                        "${if (downloading + queued == 1) "song" else "songs"}"
-                    else "Downloads paused",
+                    when {
+                        failedOnly -> "$failed download" +
+                            "${if (failed == 1) "" else "s"} failed"
+                        active -> "Downloading ${downloading + queued} " +
+                            "${if (downloading + queued == 1) "song" else "songs"}"
+                        else -> "Downloads paused"
+                    },
                     color = Color.White, fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text(
                     when {
                         active && totalBytes > 0 ->
-                            "${(fraction * 100).toInt()}% \\u00b7 " +
+                            "${(fraction * 100).toInt()}% \u00b7 " +
                                 "${fmtBytes(gotBytes)} of ${fmtBytes(totalBytes)}" +
-                                if (done > 0) " \\u00b7 $done done" else ""
-                        active -> "$downloading downloading \\u00b7 $queued queued" +
-                            if (done > 0) " \\u00b7 $done done" else ""
-                        else -> "$paused paused \\u00b7 tap to manage"
+                                if (done > 0) " \u00b7 $done done" else ""
+                        active -> "$downloading downloading \u00b7 $queued queued" +
+                            if (done > 0) " \u00b7 $done done" else ""
+                        failedOnly -> "Tap to retry"
+                        else -> "$paused paused \u00b7 tap to manage"
                     },
                     color = Dim, fontSize = 11.sp, maxLines = 1)
             }
             Box(
                 Modifier.clip(CircleShape).background(Highlight)
                     .clickable {
-                        if (active) Downloads.pauseAll()
-                        else Downloads.resumeAll()
+                        when {
+                            failedOnly -> Downloads.retryFailed()
+                            active -> Downloads.pauseAll()
+                            else -> Downloads.resumeAll()
+                        }
                     }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("download_pill_pause"),
@@ -4998,10 +5013,18 @@ fun DownloadQueuePill(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (active) KubaiIcons.Pause else KubaiIcons.Play,
-                        if (active) "Pause downloads" else "Resume downloads",
+                        when {
+                            failedOnly -> "Retry downloads"
+                            active -> "Pause downloads"
+                            else -> "Resume downloads"
+                        },
                         tint = Color.White, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text(if (active) "Pause" else "Resume",
+                    Text(when {
+                        failedOnly -> "Retry"
+                        active -> "Pause"
+                        else -> "Resume"
+                    },
                         color = Color.White, fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold)
                 }
@@ -5022,21 +5045,21 @@ private fun downloadStatusLine(rec: DownloadRecord): String =
         DownloadStatus.QUEUED -> "Queued"
         DownloadStatus.DOWNLOADING ->
             if (rec.totalBytes > 0)
-                "Downloading ${rec.percent}% \\u00b7 " +
+                "Downloading ${rec.percent}% \u00b7 " +
                     "${fmtBytes(rec.bytesDownloaded)} of ${fmtBytes(rec.totalBytes)}"
-            else "Downloading \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+            else "Downloading \u00b7 ${fmtBytes(rec.bytesDownloaded)}"
         DownloadStatus.PAUSED ->
             if (rec.totalBytes > 0)
-                "Paused \\u00b7 ${rec.percent}% \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+                "Paused \u00b7 ${rec.percent}% \u00b7 ${fmtBytes(rec.bytesDownloaded)}"
             else "Paused"
         DownloadStatus.ERROR ->
             if (rec.bytesDownloaded > 0)
-                "Failed \\u00b7 ${fmtBytes(rec.bytesDownloaded)} saved" +
-                    if (rec.error.isNotBlank()) " \\u2014 ${rec.error}" else ""
+                "Failed \u00b7 ${fmtBytes(rec.bytesDownloaded)} saved" +
+                    if (rec.error.isNotBlank()) " \u2014 ${rec.error}" else ""
             else "Failed" +
-                if (rec.error.isNotBlank()) " \\u2014 ${rec.error}" else ""
+                if (rec.error.isNotBlank()) " \u2014 ${rec.error}" else ""
         DownloadStatus.DONE ->
-            "Downloaded \\u00b7 ${fmtBytes(rec.bytesDownloaded)}"
+            "Downloaded \u00b7 ${fmtBytes(rec.bytesDownloaded)}"
     }
 
 /** Downloads: queue, paused/failed with resume/retry/cancel,
@@ -5062,7 +5085,7 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
             onDismissRequest = { confirmDeleteAll = false },
             title = { Text("Delete all downloads?") },
             text = {
-                Text("${records.size} songs \\u00b7 ${fmtBytes(used)} " +
+                Text("${records.size} songs \u00b7 ${fmtBytes(used)} " +
                     "will be removed from this phone.")
             },
             confirmButton = {
@@ -5084,8 +5107,8 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
         item {
             ScreenTitle(
                 "Downloads",
-                "${done.size} downloaded \\u00b7 ${fmtBytes(used)} used" +
-                    if (free > 0) " \\u00b7 ${fmtBytes(free)} free" else "",
+                "${done.size} downloaded \u00b7 ${fmtBytes(used)} used" +
+                    if (free > 0) " \u00b7 ${fmtBytes(free)} free" else "",
                 onBack)
         }
         if (records.isEmpty()) {
@@ -5187,7 +5210,7 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
                         .padding(horizontal = 20.dp).height(46.dp)
                         .testTag("downloads_delete_all"),
                 ) {
-                    Text("Delete all downloads \\u00b7 ${fmtBytes(used)}",
+                    Text("Delete all downloads \u00b7 ${fmtBytes(used)}",
                         maxLines = 1, softWrap = false)
                 }
                 Spacer(Modifier.height(24.dp))
@@ -5270,9 +5293,7 @@ fun DownloadRow(
                     tint = Dim, modifier = Modifier.size(18.dp))
             }
         }
-        if (rec.status == DownloadStatus.DOWNLOADING ||
-            rec.status == DownloadStatus.PAUSED ||
-            rec.status == DownloadStatus.ERROR) {
+        if (rec.status != DownloadStatus.DONE) {
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(3.dp)
                 .clip(RoundedCornerShape(99.dp))
