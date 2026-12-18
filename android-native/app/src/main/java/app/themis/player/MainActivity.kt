@@ -307,20 +307,28 @@ suspend fun googleIdToken(ctx: Context): String {
  *  honest explore/country line, never a fake play history. */
 fun honestReason(t: Track, ownArtists: Set<String>): String {
     val own = ownArtists.map { it.lowercase() }.toSet()
-    val r = t.reason?.trim().orEmpty()
+    // One human server reason or none: internal pipeline labels
+    // (gated/fallback/model/confidence/match %/lane/BPM/key jargon)
+    // are never shown, including reasons saved by older builds.
+    val internalBits = listOf("gated", "fallback", "catalogue pick",
+        "genre unverified", "own model", "key compatible", "bpm close",
+        "you skip this artist", "% match", "more like this")
+    val r = t.reason.orEmpty().split("\u2022").map { it.trim() }
+        .firstOrNull { bit ->
+            val low = bit.lowercase()
+            bit.isNotBlank() && internalBits.none { low.contains(it) } &&
+                !((low.startsWith("same ") || low.startsWith("close ") ||
+                    low.startsWith("in the ")) && low.endsWith(" lane"))
+        }.orEmpty()
     val claimsPlay = Regex("(?i)because you (play|played|listen|liked)").containsMatchIn(r)
     // Only a server reason is shown as a reason, and a personal
     // claim ("because you play/liked X") only when X is verifiably
-    // in the user's own artists. Confidence is shown only when the
-    // server sent it -- never invented, never rounded up to a claim.
-    val base = if (r.isNotBlank() && (!claimsPlay ||
+    // in the user's own artists. No match % is ever shown.
+    return if (r.isNotBlank() && (!claimsPlay ||
             t.displayArtist.lowercase() in own ||
             own.any { it.isNotBlank() && r.lowercase().contains(it) }))
         r.replace(Regex("(?i)\\s*[-\u2013\u2014]\\s*(topic|vevo)\\b"), "")
     else "Explore ${t.displayArtist}"
-    val conf = t.confidence
-    return if (conf != null && r.isNotBlank())
-        "$base · ${(conf * 100).toInt()}% match" else base
 }
 
 /** One song identity for dedupe/session habits: title+artist,
