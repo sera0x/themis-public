@@ -308,6 +308,15 @@ class ProofTest {
                         androidx.compose.ui.semantics.SemanticsProperties.Text]
                         .firstOrNull()?.text
                 }.getOrNull())
+            println("PROOF_DEVICE shown=" +
+                compose.onAllNodesWithTag("settings_device")
+                    .fetchSemanticsNodes().isNotEmpty() + " line=" +
+                runCatching {
+                    compose.onNodeWithTag("settings_device")
+                        .fetchSemanticsNode().config[
+                        androidx.compose.ui.semantics.SemanticsProperties.Text]
+                        .firstOrNull()?.text
+                }.getOrNull())
             if (diagShown) {
                 runCatching { compose.onNodeWithTag("settings_diag").performScrollTo() }
                 Thread.sleep(1200); shot("03d6-settings-diag")

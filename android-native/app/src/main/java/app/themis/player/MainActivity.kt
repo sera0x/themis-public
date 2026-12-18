@@ -2322,6 +2322,39 @@ class Actions(
     val ownArtists: Set<String> = emptySet(),
 )
 
+/** THEMIS own-device label (Settings + Google sign-in session).
+ *  This is deliberately separate from the OnDeviceResolver client
+ *  identity (ANDROID_VR / VISIONOS deviceModel), which Excel said
+ *  to leave exactly as is. The label is the real phone: e.g. an
+ *  Infinix reports its own manufacturer/model, never a hardcoded
+ *  Pixel. */
+fun themisDeviceLabel(): String {
+    val maker = Build.MANUFACTURER.orEmpty().trim()
+    val model = Build.MODEL.orEmpty().trim()
+    return when {
+        model.isBlank() -> maker.ifBlank { "Android" }
+        maker.isBlank() ||
+            model.startsWith(maker, ignoreCase = true) -> model
+        else -> "$maker $model"
+    }
+}
+
+/** Sign-in WebView UA: same mobile-Chrome shape as before (no
+ *  WebView "wv" token, so Google serves the full-size sign-in),
+ *  but carrying this phone's real Android release + model, so the
+ *  Google session/device label matches the phone in hand. */
+private fun youTubeSignInUserAgent(): String {
+    fun clean(v: String, fallback: String): String =
+        v.replace(Regex("[^A-Za-z0-9 ._-]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+            .ifBlank { fallback }
+    val release = clean(Build.VERSION.RELEASE.orEmpty(), "14")
+    val model = clean(Build.MODEL.orEmpty(), "Android")
+    return "Mozilla/5.0 (Linux; Android $release; $model) " +
+        "AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/126.0.0.0 Mobile Safari/537.36"
+}
+
 /** Connect YouTube inside THEMIS: full-screen WebView straight to
  *  Google's sign-in page (never the YouTube home tiny sign-in bar,
  *  never the YouTube app). Mobile UA (no WebView "wv" token, no
@@ -2392,10 +2425,7 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
                 settings.builtInZoomControls = false
                 settings.displayZoomControls = false
                 settings.setSupportZoom(false)
-                settings.userAgentString =
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) " +
-                    "AppleWebKit/537.36 (KHTML, like Gecko) " +
-                    "Chrome/126.0.0.0 Mobile Safari/537.36"
+                settings.userAgentString = youTubeSignInUserAgent()
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webChromeClient = WebChromeClient()
@@ -5797,6 +5827,10 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     fontWeight = FontWeight.SemiBold)
                 Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
                     modifier = Modifier.testTag("settings_diag"))
+                Text("This device: ${themisDeviceLabel()} \u00b7 Android " +
+                    Build.VERSION.RELEASE.orEmpty(),
+                    color = Dim, fontSize = 12.sp,
+                    modifier = Modifier.testTag("settings_device"))
                 Spacer(Modifier.height(20.dp))
                 PillBtn("Connect YouTube", modifier = Modifier.fillMaxWidth().testTag("connect_youtube")) {
                     actions.connectYouTube()
