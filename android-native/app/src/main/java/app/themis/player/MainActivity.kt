@@ -6191,6 +6191,210 @@ Cover(picture, Modifier.size(size.dp), radius = 99)
     }
 }
 
+/** Note popup card (iPhone SongNoteSheet): who shared it, big
+ *  art with lyric line, Play/Pause (stop) for the preview,
+ *  Add to queue / Play next, Like, Change song (own) or View
+ *  profile (friend). Art tap toggles play, double-tap likes. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongNoteSheet(note: FriendNote, track: Track?,
+                  actions: Actions?,
+                  onChangeSong: (() -> Unit)?,
+                  onViewProfile: (() -> Unit)?,
+                  onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true)
+    val isCurrent = track != null && track.videoId != null &&
+        track.videoId == actions?.currentVideoId
+    val playingThis = isCurrent && actions?.playerPlaying == true
+    val liked = track?.videoId in (actions?.likedIds ?: emptySet())
+    var lyricLine by remember(track?.videoId) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(track?.videoId) {
+        val t = track ?: return@LaunchedEffect
+        val entry = LyricsCache.load(t) ?: return@LaunchedEffect
+        lyricLine = entry.lines.firstOrNull { it.second.isNotBlank() }
+            ?.second
+            ?: entry.plain?.lines()
+                ?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?.take(2)?.joinToString("\n")
+    }
+    fun togglePlay() {
+        val acts = actions ?: return
+        val t = track ?: return
+        if (isCurrent) acts.togglePlayer()
+        else acts.playQueue(listOf(t), 0)
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheetState,
+        containerColor = Color.Black, contentColor = Color.White,
+        modifier = Modifier.testTag("note_card_sheet"),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                NoteAvatar(note.picture, note.displayName, size = 44)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(note.displayName, color = Color.White,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (note.handle.isNotBlank())
+                        Text("@${note.handle}", color = Dim,
+                            fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = onDismiss,
+                    modifier = Modifier.testTag("note_card_done")) {
+                    Text("Done", color = Color.White,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)
+                .clip(RoundedCornerShape(18.dp)).background(Card)
+                .pointerInput(track?.videoId) {
+                    detectTapGestures(
+                        onTap = { togglePlay() },
+                        onDoubleTap = {
+                            if (track != null && !liked)
+                                actions?.toggleLike(track)
+                        },
+                    )
+                }
+                .testTag("note_card_artwork")) {
+                if (!note.thumbnail.isNullOrBlank() ||
+                    track?.art(720) != null) {
+                    Cover(track?.art(720) ?: note.thumbnail,
+                        Modifier.fillMaxSize(), radius = 18,
+                        desc = note.bubbleTitle)
+                } else {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Icon(KubaiIcons.Music, null, tint = Dim,
+                            modifier = Modifier.size(64.dp))
+                    }
+                }
+                lyricLine?.let { line ->
+                    Box(Modifier.fillMaxSize()
+                        .background(Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f))),
+                        Alignment.BottomCenter) {
+                        Text(line, color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 18.dp)
+                                .padding(bottom = 16.dp)
+                                .testTag("note_lyrics_overlay"))
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(if (note.isSong) note.bubbleTitle else note.noteText,
+                color = Color.White, fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            if (note.isSong && note.artist.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(note.artist, color = Dim, fontSize = 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (note.isSong) {
+                Spacer(Modifier.height(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Color.White)
+                        .clickable { togglePlay() }
+                        .padding(horizontal = 26.dp, vertical = 13.dp)
+                        .testTag("note_card_play")) {
+                        Row(verticalAlignment =
+                            Alignment.CenterVertically) {
+                            Icon(if (playingThis) KubaiIcons.Pause
+                                 else KubaiIcons.Play,
+                                if (playingThis) "Pause" else "Play",
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (playingThis) "Pause" else "Play",
+                                color = Color.Black, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Box(Modifier.size(50.dp).clip(CircleShape)
+                        .background(Highlight)
+                        .clickable {
+                            if (track != null)
+                                actions?.toggleLike(track)
+                        }
+                        .testTag("note_card_like"), Alignment.Center) {
+                        Icon(if (liked) KubaiIcons.HeartFilled
+                             else KubaiIcons.Heart,
+                            if (liked) "Unlike" else "Like",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp))
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement =
+                    Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Highlight)
+                        .clickable {
+                            if (track != null)
+                                actions?.playNext(track)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 11.dp)
+                        .testTag("note_card_play_next")) {
+                        Text("Play next", color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Highlight)
+                        .clickable {
+                            if (track != null)
+                                actions?.addToQueue(track)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 11.dp)
+                        .testTag("note_card_queue")) {
+                        Text("Add to queue", color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when {
+                onChangeSong != null -> Box(
+                    Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Highlight)
+                        .clickable { onChangeSong() }
+                        .padding(horizontal = 20.dp, vertical = 11.dp)
+                        .testTag("note_change_song")) {
+                    Text("Change song", color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                onViewProfile != null -> TextButton(
+                    onClick = onViewProfile,
+                    modifier = Modifier.testTag("note_card_profile")) {
+                    Text("View profile", color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
 /** Notes tray: avatar + song-card bubble, yours first. A note is a
  *  shared song (Share a song…), never a thought/text note.
  *  Tap semantics (own and other alike): tapping the SONG CARD plays
@@ -6208,6 +6412,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     var results by remember { mutableStateOf<List<Track>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var pickError by remember { mutableStateOf("") }
+    var openedNote by remember { mutableStateOf<FriendNote?>(null) }
+    var openedTrack by remember { mutableStateOf<Track?>(null) }
     val mine = notes.firstOrNull { it.isSelf }
     // Always show your slot first, even before you have a note.
     // Notes with no readable content (no song title, no real text)
@@ -6234,13 +6440,22 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
         }
     }
 
+    /** Tap a song note: play it AND open its popup card, iPhone
+     *  contract. Android used to just play with no popup, so
+     *  there was no stop/pause, queue or like control for the
+     *  preview. Text-only notes open the card without playing. */
     fun playNote(note: FriendNote) {
         val acts = actions ?: return
+        openedNote = note
+        openedTrack = null
+        if (!note.isSong) return
         if (note.videoId.isNotBlank()) {
-            acts.playQueue(listOf(Track(
+            val track = Track(
                 id = note.videoId, videoId = note.videoId,
                 title = note.title.ifBlank { note.bubbleTitle },
-                artist = note.artist, thumbnail = note.thumbnail)), 0)
+                artist = note.artist, thumbnail = note.thumbnail)
+            openedTrack = track
+            acts.playQueue(listOf(track), 0)
             return
         }
         // Title-only note (no video id): resolve through catalogue
@@ -6251,9 +6466,32 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                     .optJSONArray("results").tracks()
                     .firstOrNull { it.playable }
             }.getOrNull()
-            if (hit != null) acts.playQueue(listOf(hit), 0)
-            else acts.toast("Could not find ${note.bubbleTitle} on THEMIS")
+            if (hit != null) {
+                openedTrack = hit
+                acts.playQueue(listOf(hit), 0)
+            } else acts.toast(
+                "Could not find ${note.bubbleTitle} on THEMIS")
         }
+    }
+
+    openedNote?.let { note ->
+        SongNoteSheet(
+            note = note, track = openedTrack, actions = actions,
+            onChangeSong = if (note.isSelf) {
+                {
+                    openedNote = null
+                    query = ""; results = emptyList(); picking = true
+                }
+            } else null,
+            onViewProfile = if (!note.isSelf &&
+                note.handle.isNotBlank()) {
+                {
+                    openedNote = null
+                    actions?.openDest(Dest.UserProfile(note.handle))
+                }
+            } else null,
+            onDismiss = { openedNote = null },
+        )
     }
 
     if (picking) {
@@ -6371,8 +6609,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                                     query = ""; results = emptyList()
                                     picking = true
                                 }
-                                note.handle.isNotBlank() ->
-                                    onNoteClick?.invoke(note.handle)
+                                else -> playNote(note)
                             }
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
