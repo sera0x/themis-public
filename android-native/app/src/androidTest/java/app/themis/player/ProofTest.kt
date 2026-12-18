@@ -97,7 +97,8 @@ class ProofTest {
     }
 
     private fun trackMatcher() = SemanticsMatcher("track row") { node ->
-        node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("track_") == true
+        val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+        tag?.startsWith("track_") == true && !tag.startsWith("track_more_")
     }
 
     private fun waitTracks(timeoutMs: Long = 45_000): Boolean {
@@ -459,12 +460,28 @@ class ProofTest {
             println("PROOF_CHAT_DEMO inbox_rows=$rowsShown")
             Thread.sleep(1500); shot("03f2-inbox-demo")
             assertTrue("demo conversation rows missing", rowsShown)
-            // Note = shared song: friend notes render song cards, your
-            // slot says Share a song and opens the song picker.
+            // Note = shared song: friend notes render song cards.
+            // Tapping a note card (other, then own) PLAYS it; tapping
+            // your avatar still opens the song picker.
             val noteSong = waitTag("note_song_card_themisdemo1", 10_000)
             println("PROOF_NOTE_SONG card=$noteSong")
             assertTrue("friend note is not a song card", noteSong)
-            compose.onNodeWithText("Share a song\u2026").performClick()
+            clickTag("note_song_card_themisdemo1")
+            val otherPlayed = waitTag("mini_player", 30_000) &&
+                compose.onAllNodesWithText("Mine")
+                    .fetchSemanticsNodes().isNotEmpty()
+            println("PROOF_NOTE_TAP other_plays=$otherPlayed")
+            assertTrue("tapping other note did not play it", otherPlayed)
+            shot("03f41-note-other-plays")
+            clickTag("note_song_card_self")
+            Thread.sleep(2500)
+            val ownPlayed = compose.onAllNodesWithText("Essence")
+                .fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("mini_player")
+                    .fetchSemanticsNodes().isNotEmpty()
+            println("PROOF_NOTE_TAP own_plays=$ownPlayed")
+            shot("03f42-note-own-plays")
+            clickTag("note_avatar_self")
             assertTrue("song picker missing", waitTag("note_search", 15_000))
             Thread.sleep(1500); shot("03f5-note-song-picker")
             compose.onNodeWithText("Cancel").performClick()
@@ -576,6 +593,53 @@ class ProofTest {
         assertTrue("no search results", waitTracks(240_000))
         Thread.sleep(2000)
         shot("04-search-results")
+        // Search scroll surface spans the full width: bounds cover
+        // >=95% of the display and an edge-margin drag scrolls it.
+        val listBounds = compose.onNodeWithTag("search_list")
+            .fetchSemanticsNode().boundsInRoot
+        val widthFrac = listBounds.width / device.displayWidth.toFloat()
+        println("PROOF_SEARCH_SCROLL width_frac=$widthFrac " +
+            "bounds=$listBounds display_w=${device.displayWidth}")
+        assertTrue("search list not full width: $widthFrac", widthFrac >= 0.95f)
+        val firstBefore = compose.onAllNodes(trackMatcher())
+            .fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        device.swipe(24, (device.displayHeight * 0.75).toInt(),
+            24, (device.displayHeight * 0.35).toInt(), 24)
+        Thread.sleep(2000)
+        val firstAfter = compose.onAllNodes(trackMatcher())
+            .fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        println("PROOF_SEARCH_SCROLL edge_drag top_before=$firstBefore " +
+            "top_after=$firstAfter")
+        shot("04b-search-edge-scroll")
+        device.swipe(24, (device.displayHeight * 0.35).toInt(),
+            24, (device.displayHeight * 0.75).toInt(), 24)
+        Thread.sleep(2000)
+        // Add to playlist: speed-sheet-shaped bottom sheet, create-new
+        // prominent at the top. Render + expand create only; adding
+        // would mutate the test account's playlists.
+        val moreMatcher = SemanticsMatcher("track more") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)
+                ?.startsWith("track_more_") == true
+        }
+        assertTrue("track more button missing",
+            compose.onAllNodes(moreMatcher, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty())
+        compose.onAllNodes(moreMatcher, useUnmergedTree = true)[0]
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        Thread.sleep(1500)
+        compose.onNodeWithText("Add to playlist").performClick()
+        assertTrue("add-to-playlist sheet missing",
+            waitTag("add_playlist_sheet", 15_000))
+        assertTrue("create-new button missing",
+            waitTag("add_playlist_create", 15_000))
+        Thread.sleep(3000); shot("04c-add-to-playlist-sheet")
+        clickTag("add_playlist_create")
+        assertTrue("create name field missing",
+            waitTag("add_playlist_new_name", 15_000))
+        Thread.sleep(1000); shot("04d-add-to-playlist-create")
+        println("PROOF_ADD_PLAYLIST sheet=true create=true")
+        clickTag("add_playlist_done")
+        Thread.sleep(1500)
         compose.onAllNodes(trackMatcher())[0].performClick()
 
         assertTrue("mini player never appeared", waitTag("mini_player", 120_000))
@@ -585,6 +649,18 @@ class ProofTest {
         assertTrue("now playing never appeared", waitTag("now_playing", 60_000))
         Thread.sleep(3000)
         shot("06-now-playing")
+        // Tap art -> full-screen artwork (lyrics stay on the bottom
+        // button); X closes it back to the player.
+        clickTag("np_art")
+        val artFull = waitTag("np_art_fullscreen", 15_000)
+        println("PROOF_ART_FULLSCREEN shown=$artFull")
+        assertTrue("tap art did not open full-screen artwork", artFull)
+        Thread.sleep(1500); shot("06e-art-fullscreen")
+        clickTag("np_art_close")
+        Thread.sleep(1200)
+        assertTrue("art fullscreen did not close",
+            compose.onAllNodesWithTag("np_art_fullscreen")
+                .fetchSemanticsNodes().isEmpty())
         // Repeat cycle: off -> all(dot) -> one(1) -> off
         shot("06a-repeat-off")
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06b-repeat-all")
@@ -625,6 +701,10 @@ class ProofTest {
         // Lyrics panel (content may legitimately be empty for a track).
         compose.onNodeWithTag("np_lyrics_btn").performClick()
         Thread.sleep(6000)
+        val lyricsShown = compose.onAllNodesWithTag("np_lyrics_panel")
+            .fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_LYRICS panel=$lyricsShown")
+        assertTrue("lyrics panel missing", lyricsShown)
         shot("11-lyrics")
 
         // Background: home, then notification shade must show playback.

@@ -38,6 +38,9 @@ class PlaybackService : MediaSessionService() {
     private val proofTicker = object : Runnable {
         override fun run() {
             session?.player?.let { p ->
+                // Keep the widget resume position honest (<=5s stale)
+                // without re-rendering the widget every tick.
+                NowPlayingWidget.publishPosition(this@PlaybackService, p)
                 if (p.isPlaying) {
                     Api.logProof(
                         "pos=${p.currentPosition} dur=${p.duration} " +
@@ -84,10 +87,27 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) retries = 0
+                // Ready/ended flips the widget PLAYING/PAUSED truth
+                // and re-saves queue+position for resume.
+                if (state == Player.STATE_READY ||
+                    state == Player.STATE_ENDED) {
+                    NowPlayingWidget.publish(
+                        this@PlaybackService, player,
+                        playingOverride = if (state == Player.STATE_ENDED)
+                            false else null)
+                }
                 Api.logProof("state=$state pos=${player.currentPosition} id=${player.currentMediaItem?.mediaId}")
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                NowPlayingWidget.publish(this@PlaybackService, player)
+            }
+
+            override fun onMediaMetadataChanged(
+                metadata: androidx.media3.common.MediaMetadata,
+            ) {
+                // Late metadata (title/art) must reach the widget,
+                // not just track transitions.
                 NowPlayingWidget.publish(this@PlaybackService, player)
             }
 
@@ -190,6 +210,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
+        // Paused + swiped away: service stops below, but the saved
+        // queue/position lets the widget resume the last track.
+        player?.let { NowPlayingWidget.publish(this, it) }
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }

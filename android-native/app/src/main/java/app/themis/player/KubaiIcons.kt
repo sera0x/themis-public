@@ -1056,4 +1056,78 @@ object KubaiIcons {
             },
         )
     }
+    val Plus: ImageVector by lazy {
+        kubai("kubai-plus", 2f, false,
+            false to {
+                moveTo(12f, 4f)
+                lineTo(12f, 20f)
+                moveTo(4f, 12f)
+                lineTo(20f, 12f)
+            },
+        )
+    }
+    val Check: ImageVector by lazy {
+        kubai("kubai-check", 2f, false,
+            false to {
+                moveTo(4f, 11.785f)
+                lineTo(9.617f, 17.402f)
+                lineTo(20f, 5.998f)
+            },
+        )
+    }
+    val X: ImageVector by lazy {
+        kubai("kubai-x", 2f, false,
+            false to {
+                moveTo(6f, 6f)
+                lineTo(18f, 18f)
+                moveTo(18f, 6f)
+                lineTo(6f, 18f)
+            },
+        )
+    }
+    val ArrowUp: ImageVector by lazy {
+        kubai("kubai-arrow-up", 2f, false,
+            false to {
+                moveTo(12f, 20.7f)
+                lineTo(12f, 4.7f)
+                moveTo(7f, 9.7f)
+                lineTo(12f, 4.7f)
+                lineTo(17f, 9.7f)
+            },
+        )
+    }
+    val CirclePlus: ImageVector by lazy {
+        kubai("kubai-circle-plus", 2f, false,
+            false to {
+                moveTo(3f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 21f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 3f, 12f)
+                close()
+            },
+            false to {
+                moveTo(12f, 7.025f)
+                lineTo(12f, 16.975f)
+                moveTo(7.025f, 12f)
+                lineTo(16.975f, 12f)
+            },
+        )
+    }
+    val ListPlus: ImageVector by lazy {
+        kubai("kubai-list-plus", 2f, false,
+            false to {
+                moveTo(4f, 4f)
+                lineTo(14f, 4f)
+                moveTo(4f, 12f)
+                lineTo(10f, 12f)
+                moveTo(4f, 20f)
+                lineTo(14f, 20f)
+            },
+            false to {
+                moveTo(14f, 12f)
+                lineTo(20f, 12f)
+                moveTo(17f, 9f)
+                lineTo(17f, 15f)
+            },
+        )
+    }
 }

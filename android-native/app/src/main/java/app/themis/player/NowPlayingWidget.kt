@@ -16,12 +16,18 @@ import android.graphics.RectF
 import android.os.Build
 import android.util.Log
 import android.util.SizeF
+import android.net.Uri
+import android.os.Bundle
 import android.widget.RemoteViews
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
@@ -40,8 +46,17 @@ import java.io.FileOutputStream
  * Controls: the buttons broadcast back here; we connect a
  * MediaController to PlaybackService's MediaSession and drive the
  * real player. That works with the app UI dead (the bind starts the
- * service); with an empty queue there is nothing to control, so a
- * tap opens the app instead of doing nothing.
+ * service).
+ *
+ * Resume parity (iOS THEMISResumeWidget: a tap always plays the
+ * last track): publish() also persists the queue (window around the
+ * current index), index and position. With an empty queue -- fresh
+ * boot, process death, service killed while paused -- toggle
+ * restores that queue at the saved position and plays; next/prev
+ * restore at the neighbouring track. Only with nothing saved at
+ * all does a tap open the app. Opening the app reloads the same
+ * snapshot paused (restoreSaved), so the mini-player shows the
+ * now-playing track ready to resume, never autoplay.
  */
 class NowPlayingWidget : AppWidgetProvider() {
 
@@ -53,6 +68,17 @@ class NowPlayingWidget : AppWidgetProvider() {
         for (id in appWidgetIds) {
             appWidgetManager.updateAppWidget(id, buildViews(context))
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        // Resize between small/medium re-renders immediately instead
+        // of waiting for the next track transition.
+        appWidgetManager.updateAppWidget(appWidgetId, buildViews(context))
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -67,21 +93,43 @@ class NowPlayingWidget : AppWidgetProvider() {
             try {
                 val controller = future.get()
                 if (controller.mediaItemCount == 0) {
-                    // Nothing loaded (fresh boot / service was killed):
-                    // open the app so the tap still does something.
-                    appCtx.startActivity(
-                        Intent(appCtx, MainActivity::class.java)
-                            .addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            )
+                    // Empty queue (fresh boot / process death / killed
+                    // while paused): resume the saved last queue.
+                    // Toggle = saved index+position; next/prev step
+                    // from the saved index. Nothing saved -> open app.
+                    val resumed = restoreSaved(
+                        appCtx, controller, play = true,
+                        indexDelta = when (action) {
+                            ACTION_NEXT -> 1
+                            ACTION_PREV -> -1
+                            else -> 0
+                        },
                     )
+                    if (resumed) {
+                        publish(appCtx, controller, playingOverride = true)
+                    } else {
+                        appCtx.startActivity(
+                            Intent(appCtx, MainActivity::class.java)
+                                .addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                )
+                        )
+                    }
                 } else {
                     when (action) {
-                        ACTION_TOGGLE ->
-                            if (controller.isPlaying) controller.pause()
-                            else controller.play()
+                        ACTION_TOGGLE -> when {
+                            controller.isPlaying -> controller.pause()
+                            // Played out: restart the last track.
+                            controller.playbackState == Player.STATE_ENDED -> {
+                                controller.seekTo(
+                                    controller.currentMediaItemIndex, 0)
+                                controller.prepare()
+                                controller.play()
+                            }
+                            else -> controller.play()
+                        }
                         ACTION_NEXT -> controller.seekToNextMediaItem()
                         ACTION_PREV ->
                             if (controller.currentPosition > 3_000) controller.seekTo(0)
@@ -111,6 +159,10 @@ class NowPlayingWidget : AppWidgetProvider() {
         private const val KEY_ARTIST = "artist"
         private const val KEY_PLAYING = "playing"
         private const val KEY_ARTWORK_URL = "artwork_url"
+        private const val KEY_QUEUE = "queue_json"
+        private const val KEY_INDEX = "queue_index"
+        private const val KEY_POSITION = "position_ms"
+        private const val KEY_VIDEO_ID = "video_id"
         private const val COVER_FILE = "widget_cover.jpg"
 
         /** Snapshot the player into prefs + refresh every widget.
@@ -127,17 +179,134 @@ class NowPlayingWidget : AppWidgetProvider() {
             val prevUrl = prefs.getString(KEY_ARTWORK_URL, null)
             val edit = prefs.edit().putBoolean(KEY_PLAYING, playingOverride ?: player.isPlaying)
             // Keep the last snapshot when the queue empties (service
-            // teardown) instead of blanking the widget.
-            if (title != null) {
+            // teardown) instead of blanking the widget -- that saved
+            // queue is exactly what a widget tap resumes.
+            if (title != null && player.mediaItemCount > 0) {
                 edit.putString(KEY_TITLE, title)
                     .putString(KEY_ARTIST, artist ?: "")
                     .putString(KEY_ARTWORK_URL, artworkUrl)
+                    .putString(KEY_VIDEO_ID, item.mediaId)
+                    .putLong(KEY_POSITION,
+                        player.currentPosition.coerceAtLeast(0))
+                saveQueue(edit, player)
             }
             edit.apply()
+            if (title != null && artworkUrl.isNullOrBlank() && prevUrl != null) {
+                runCatching {
+                    File(context.filesDir, COVER_FILE).delete()
+                }
+            }
             updateAll(context)
             if (title != null && artworkUrl != null && artworkUrl != prevUrl) {
                 fetchCover(context.applicationContext, artworkUrl)
             }
+        }
+
+        /** Persist a window of the queue around the current index
+         *  (10 back, 40 forward -- prefs stay small) with everything
+         *  needed to rebuild the exact MediaItems: uri, metadata and
+         *  the track_json extra the app UI rebuilds its queue from. */
+        private fun saveQueue(
+            edit: android.content.SharedPreferences.Editor, player: Player,
+        ) {
+            val count = player.mediaItemCount
+            if (count == 0) return
+            val idx = player.currentMediaItemIndex.coerceIn(0, count - 1)
+            val from = maxOf(0, idx - 10)
+            val to = minOf(count, idx + 41)
+            val arr = JSONArray()
+            for (i in from until to) {
+                val it = player.getMediaItemAt(i)
+                val m = it.mediaMetadata
+                arr.put(JSONObject()
+                    .put("media_id", it.mediaId)
+                    .put("uri", it.localConfiguration?.uri?.toString() ?: "")
+                    .put("title", m.title?.toString() ?: "")
+                    .put("artist", m.artist?.toString() ?: "")
+                    .put("album", m.albumTitle?.toString() ?: "")
+                    .put("artwork", m.artworkUri?.toString() ?: "")
+                    .put("track_json",
+                        m.extras?.getString("track_json") ?: ""))
+            }
+            edit.putString(KEY_QUEUE, arr.toString())
+                .putInt(KEY_INDEX, idx - from)
+        }
+
+        /** Position-only snapshot (service ticker / teardown): keeps
+         *  resume honest without re-rendering the widget. */
+        fun publishPosition(context: Context, player: Player) {
+            if (player.mediaItemCount == 0) return
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_POSITION, player.currentPosition.coerceAtLeast(0))
+                .putBoolean(KEY_PLAYING, player.isPlaying)
+                .apply()
+        }
+
+        /** Reload the saved last queue into [player]. [play] true =
+         *  widget tap (plays, stepping [indexDelta] from the saved
+         *  index); false = app open (paused at saved position).
+         *  Returns false when nothing resumable is saved. */
+        fun restoreSaved(
+            context: Context, player: Player, play: Boolean,
+            indexDelta: Int = 0,
+        ): Boolean {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_QUEUE, null) ?: return false
+            val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return false
+            if (arr.length() == 0) return false
+            val items = ArrayList<MediaItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uri = o.optString("uri")
+                if (uri.isBlank()) continue
+                val trackJson = o.optString("track_json")
+                items += MediaItem.Builder()
+                    .setMediaId(o.optString("media_id"))
+                    .setUri(Uri.parse(uri))
+                    .setMediaMetadata(MediaMetadata.Builder()
+                        .setTitle(o.optString("title"))
+                        .setArtist(o.optString("artist"))
+                        .setAlbumTitle(o.optString("album")
+                            .ifBlank { null })
+                        .setArtworkUri(o.optString("artwork")
+                            .ifBlank { null }?.let { Uri.parse(it) })
+                        .setExtras(Bundle().apply {
+                            if (trackJson.isNotBlank())
+                                putString("track_json", trackJson)
+                        })
+                        .build())
+                    .build()
+            }
+            if (items.isEmpty()) return false
+            val savedIdx = prefs.getInt(KEY_INDEX, 0)
+            val idx = (savedIdx + indexDelta).coerceIn(0, items.size - 1)
+            // Stepping to a neighbour starts it from 0; resuming the
+            // same track keeps the saved position (unless it had
+            // effectively finished, then restart it).
+            var pos = if (indexDelta == 0)
+                prefs.getLong(KEY_POSITION, 0L).coerceAtLeast(0) else 0L
+            if (indexDelta == 0) {
+                val durMs = runCatching {
+                    JSONObject(arr.optJSONObject(savedIdx)
+                        ?.optString("track_json").orEmpty())
+                        .optLong("duration_ms", 0L)
+                }.getOrDefault(0L)
+                if (durMs > 0 && pos >= durMs - 2_000) pos = 0L
+            }
+            player.setMediaItems(items, idx, pos)
+            player.prepare()
+            if (play) player.play() else player.pause()
+            Log.i(TAG, "restoreSaved n=${items.size} idx=$idx pos=$pos play=$play")
+            return true
+        }
+
+        /** Sign-out: the saved last track is account data. */
+        fun clear(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().clear().apply()
+            runCatching { File(context.filesDir, COVER_FILE).delete() }
+            updateAll(context)
         }
 
         /** Seed a snapshot directly (proof host / preview). */
@@ -153,6 +322,8 @@ class NowPlayingWidget : AppWidgetProvider() {
                 .putString(KEY_ARTIST, artist)
                 .putBoolean(KEY_PLAYING, isPlaying)
                 .putString(KEY_ARTWORK_URL, null)
+                .remove(KEY_QUEUE).remove(KEY_INDEX)
+                .remove(KEY_POSITION).remove(KEY_VIDEO_ID)
                 .apply()
             if (cover != null) {
                 runCatching {

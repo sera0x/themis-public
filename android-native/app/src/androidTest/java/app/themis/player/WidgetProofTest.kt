@@ -226,6 +226,41 @@ class WidgetProofTest {
 
             // Render again from the live snapshot (no seed overwrite).
             renderWidget(small = false, 340, 120, "widget-after-controls")
+
+            // Resume parity: seek into track one, pause (snapshot
+            // saves queue+index+position), wipe the player queue as
+            // process death would, then the widget toggle must
+            // restore and PLAY the last track at ~the saved spot --
+            // not open the app, not start from zero.
+            instrumentation.runOnMainSync {
+                controller.seekTo(10_000)
+                controller.pause()
+            }
+            waitFor("snapshot position saved") {
+                widgetPrefs().getLong("position_ms", 0L) >= 9_000L &&
+                    widgetPrefs().getString("queue_json", null) != null
+            }
+            instrumentation.runOnMainSync { controller.clearMediaItems() }
+            waitFor("queue wiped") {
+                onMain { controller.mediaItemCount } == 0
+            }
+            sendWidgetAction(NowPlayingWidget.ACTION_TOGGLE)
+            waitFor("widget resume plays last track") {
+                onMain {
+                    controller.isPlaying &&
+                        controller.currentMediaItemIndex == 0 &&
+                        controller.currentPosition >= 8_000L
+                }
+            }
+            waitFor("snapshot resumed track one") {
+                widgetPrefs().getString("title", null) == "Proof Track One" &&
+                    widgetPrefs().getBoolean("playing", false)
+            }
+            renderWidget(small = false, 340, 120, "widget-resumed")
+            println("PROOF_WIDGET_RESUME pos=" +
+                onMain { controller.currentPosition })
+            sendWidgetAction(NowPlayingWidget.ACTION_TOGGLE)
+            waitFor("resume toggle pauses") { !onMain { controller.isPlaying } }
             println("PROOF_WIDGET_DONE")
         } finally {
             instrumentation.runOnMainSync {

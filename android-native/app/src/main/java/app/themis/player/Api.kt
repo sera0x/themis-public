@@ -94,25 +94,109 @@ fun bpmDistance(a: Int?, b: Int?): Int? {
     )
 }
 
-/** Higher is closer. Null = reject. */
+/** 15 version: derivative uploads that are never a refill pick
+ *  unless the seed itself is that kind of version. */
+val DERIVATIVE_MARKERS = listOf(
+    "sped up", "slowed", "nightcore", "daycore", "reverb", "8d audio",
+    "karaoke", "instrumental", "mashup", "cover version", "pitched",
+    "chopped", "lo-fi version", "lofi version",
+)
+fun isDerivativeVersion(t: Track): Boolean {
+    val title = t.title.lowercase()
+    return DERIVATIVE_MARKERS.any { title.contains(it) }
+}
+fun isSoftDerivative(t: Track): Boolean {
+    val title = t.title.lowercase()
+    return listOf("remix", "live version", "(live)", "[live]", "acoustic version")
+        .any { title.contains(it) }
+}
+
+/** 9 key: Camelot compatibility (same, relative major/minor,
+ *  +/-1 same letter). Unknown key is neutral (0). */
+fun camelotScore(a: String?, b: String?): Int {
+    fun parse(s: String?): Pair<Int, Char>? {
+        val m = Regex("^(1[0-2]|[1-9])([AB])$", RegexOption.IGNORE_CASE)
+            .find(s?.trim().orEmpty()) ?: return null
+        return m.groupValues[1].toInt() to m.groupValues[2].uppercase()[0]
+    }
+    val x = parse(a); val y = parse(b)
+    if (x == null || y == null) return 0
+    if (x == y) return 18
+    if (x.first == y.first) return 14
+    val step = minOf(kotlin.math.abs(x.first - y.first),
+        12 - kotlin.math.abs(x.first - y.first))
+    return if (x.second == y.second && step == 1) 12 else -10
+}
+
+/** Higher is closer. Null = reject.
+ *  8 energy, 9 key, 11 context, 14 explicit, 15 language/version
+ *  are scored against the seed/context track; unknown metadata is
+ *  neutral, never invented. Hard rejects stay narrow: wrong-version
+ *  derivative, or an extreme energy jump from a different artist. */
 fun algoScore(seed: Track?, contextArtist: String, cand: Track): Int? {
     val sameArtist = isUsableArtistName(contextArtist) &&
         cand.displayArtist.equals(cleanArtistName(contextArtist), true)
-    val genreKnown = !seed?.genre.isNullOrBlank() &&
-        !cand.genre.isNullOrBlank()
-    val genreOk = genreClose(seed?.genre, cand.genre)
+    val seedGenre = seed?.genre ?: seed?.genreFamily
+    val candGenre = cand.genre ?: cand.genreFamily
+    val genreKnown = !seedGenre.isNullOrBlank() && !candGenre.isNullOrBlank()
+    val genreOk = genreClose(seedGenre, candGenre) ||
+        (!seedGenre.isNullOrBlank() && seedGenre.equals(candGenre, true))
     val dist = bpmDistance(seed?.bpm, cand.bpm)
-    if (!sameArtist) {
+    if (!sameArtist && cand.gate.isNullOrBlank()) {
         // Similar artist must be proven: genre same/close AND
         // (BPM close when both known). Anything else is rejected.
+        // Server-gated rows already carry that verdict (iOS parity).
         if (!genreOk) return null
         if (dist != null && dist > 16) return null
         if (dist == null && genreKnown && !genreOk) return null
     }
+    // 15 version: a derivative upload never refills a normal seed.
+    if (isDerivativeVersion(cand) && (seed == null || !isDerivativeVersion(seed))) {
+        return null
+    }
+    // 8 energy: extreme jump from a different artist is a reject;
+    // anything closer is ranked, not gated.
+    val seedEnergy = seed?.energy
+    val candEnergy = cand.energy
+    val energyDiff = if (seedEnergy != null && candEnergy != null)
+        kotlin.math.abs(seedEnergy - candEnergy) else null
+    if (!sameArtist && energyDiff != null && energyDiff > 0.6) return null
     var score = 0
-    if (sameArtist) score += 100
+    if (sameArtist) score += 100          // 11 context artist
     if (genreOk) score += 40
     if (dist != null) score += (32 - dist).coerceAtLeast(0) * 2
+    if (energyDiff != null) {              // 8 energy closeness
+        score += ((1.0 - energyDiff) * 20).toInt()
+        if (energyDiff > 0.45) score -= 25
+    }
+    score += camelotScore(seed?.camelot, cand.camelot)  // 9 key
+    val seedKey = seed?.musicalKey
+    val candKey = cand.musicalKey
+    if (seed?.camelot == null && cand.camelot == null &&
+        !seedKey.isNullOrBlank() && !candKey.isNullOrBlank()) {
+        score += if (seedKey.equals(candKey, true)) 12 else -4
+    }
+    // 14 explicit: match the seed's context. A clean seed strongly
+    // prefers clean; an explicit seed only mildly prefers explicit.
+    val seedExplicit = seed?.explicit
+    val candExplicit = cand.explicit
+    if (seedExplicit != null && candExplicit != null) {
+        score += when {
+            seedExplicit == candExplicit -> 6
+            seedExplicit == false -> -30
+            else -> -6
+        }
+    }
+    // 15 language: same language as the seed wins; unknown neutral.
+    val seedLanguage = seed?.language
+    val candLanguage = cand.language
+    if (!seedLanguage.isNullOrBlank() && !candLanguage.isNullOrBlank()) {
+        score += if (seedLanguage.equals(candLanguage, true)) 14 else -18
+    }
+    if (isSoftDerivative(cand) && (seed == null || !isSoftDerivative(seed))) {
+        score -= 15
+    }
+    if (cand.familiar == true || (cand.playCount ?: 0) > 0) score += 10
     return score
 }
 
@@ -132,6 +216,20 @@ data class Track(
     val reason: String? = null,
     val bpm: Int? = null,
     val genre: String? = null,
+    // Server match confidence 0..1, only when the server sent it.
+    // Never invented client-side (honest reason display).
+    val confidence: Double? = null,
+    // Algo 8-15, optional/server-sent only; unknown is neutral.
+    val energy: Double? = null,
+    val camelot: String? = null,
+    val musicalKey: String? = null,
+    val explicit: Boolean? = null,
+    val language: String? = null,
+    val familiar: Boolean? = null,
+    val playCount: Int? = null,
+    val lastPlayedAt: Double? = null,
+    val gate: String? = null,
+    val genreFamily: String? = null,
 ) {
     // Junk rows (0:01 clips/shorts) are never playable songs.
     val playable get() = !videoId.isNullOrBlank() &&
@@ -168,6 +266,18 @@ data class Track(
         put("thumbnail_hd", thumbnailHd ?: JSONObject.NULL)
         put("bpm", bpm ?: JSONObject.NULL)
         put("genre", genre ?: JSONObject.NULL)
+        put("reason", reason ?: JSONObject.NULL)
+        put("confidence", confidence ?: JSONObject.NULL)
+        put("energy", energy ?: JSONObject.NULL)
+        put("camelot", camelot ?: JSONObject.NULL)
+        put("musical_key", musicalKey ?: JSONObject.NULL)
+        put("explicit", explicit ?: JSONObject.NULL)
+        put("language", language ?: JSONObject.NULL)
+        put("familiar", familiar ?: JSONObject.NULL)
+        put("play_count", playCount ?: JSONObject.NULL)
+        put("last_played_at", lastPlayedAt ?: JSONObject.NULL)
+        put("gate", gate ?: JSONObject.NULL)
+        put("genre_family", genreFamily ?: JSONObject.NULL)
     }
     companion object {
         fun from(o: JSONObject): Track {
@@ -203,6 +313,41 @@ data class Track(
                 genre = o.optString("genre").ifBlank {
                     o.optJSONArray("genres")?.optString(0).orEmpty()
                 }.ifBlank { null },
+                // Accept 0..1 or 0..100 from the server; store 0..1.
+                confidence = if (o.has("confidence") && !o.isNull("confidence")) {
+                    val v = o.optDouble("confidence", -1.0)
+                    when {
+                        v in 0.0..1.0 -> v
+                        v in 1.0..100.0 -> v / 100.0
+                        else -> null
+                    }
+                } else null,
+                energy = o.optDouble("energy", -1.0).takeIf { it in 0.0..1.0 }
+                    ?: o.optDouble("energy", -1.0).takeIf { it in 1.0..100.0 }?.div(100.0),
+                camelot = o.optString("camelot").ifBlank { null },
+                musicalKey = o.optString("musical_key")
+                    .ifBlank { o.optString("key") }.ifBlank { null },
+                explicit = when {
+                    o.has("explicit") && !o.isNull("explicit") -> o.optBoolean("explicit")
+                    o.has("is_explicit") && !o.isNull("is_explicit") ->
+                        o.optBoolean("is_explicit")
+                    else -> null
+                },
+                language = o.optString("language").ifBlank { null },
+                familiar = when {
+                    o.has("familiar") && !o.isNull("familiar") -> o.optBoolean("familiar")
+                    o.has("is_familiar") && !o.isNull("is_familiar") ->
+                        o.optBoolean("is_familiar")
+                    else -> null
+                },
+                playCount = if (o.has("play_count") && !o.isNull("play_count"))
+                    o.optInt("play_count") else null,
+                lastPlayedAt = if (o.has("last_played_at") && !o.isNull("last_played_at")) {
+                    val v = o.optDouble("last_played_at")
+                    if (v > 10_000_000_000.0) v / 1000.0 else v
+                } else null,
+                gate = o.optString("gate").ifBlank { null },
+                genreFamily = o.optString("genre_family").ifBlank { null },
             )
         }
     }
@@ -839,13 +984,26 @@ object Api {
         })
     }
 
-    fun event(track: Track, type: String, msPlayed: Long) {
+    fun event(track: Track, type: String, msPlayed: Long,
+              source: String? = null) {
         val vid = track.videoId ?: return
         val body = JSONObject().apply {
             put("track_id", track.id); put("video_id", vid)
             put("event_type", type); put("ms_played", msPlayed)
             put("title", track.title); put("artist", track.displayArtist)
+            // Catalogue duration only; stream length is never reported.
             put("duration_ms", track.durationMs ?: 0)
+            // A user skip is an explicit NEGATIVE signal, a full
+            // listen positive. Tag it so the server model cannot
+            // read a skip as neutral engagement.
+            val meta = JSONObject()
+            when (type) {
+                "skip" -> { meta.put("signal", "negative"); meta.put("weight", -1) }
+                "full_listen" -> { meta.put("signal", "positive"); meta.put("weight", 1) }
+                "like" -> { meta.put("signal", "positive"); meta.put("weight", 1) }
+            }
+            if (source != null) meta.put("advance_source", source)
+            if (meta.length() > 0) put("metadata", meta)
         }
         val req = Request.Builder().url("$BASE/events")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -1012,6 +1170,10 @@ object Api {
 
     suspend fun search(q: String): JSONObject =
         get("search", mapOf("q" to q, "k" to "30", "similar" to "12"))
+
+    /** One track's current catalogue metadata (duration confirm):
+     *  the server row wins over a cached queue row. */
+    suspend fun track(id: String): Track = Track.from(get("tracks/" + enc(id)))
 
     suspend fun suggest(q: String): List<String> {
         val arr = get("suggest", mapOf("q" to q)).optJSONArray("suggestions") ?: return emptyList()
