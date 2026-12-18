@@ -1056,7 +1056,11 @@ final class Player {
                 // Artist radio, not automixing: the pill stays for flow.
                 return
             }
-            if self.flowMixOn, self.upcomingCount < 10,
+            // With an artist context, NEVER fall through to personal
+            // Flow: Flow is listening-habit mix, so a short Tems
+            // artist-radio topped up with Alex G (indie habit) --
+            // exactly the drift Excel heard. Short gated queue wins.
+            if contextArtist == nil, self.flowMixOn, self.upcomingCount < 10,
                let flow = await self.retryOnce({
                    try await API.shared.flow(seedVideoId: seed,
                                              userId: Session.shared.userId,
@@ -1088,7 +1092,10 @@ final class Player {
                !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
             }
-            if self.upcomingCount < 10 {
+            // Earlier-track radio only with no artist context: an
+            // earlier track may be the OLD context (Alex G) and its
+            // radio would re-import that world into Tems' queue.
+            if contextArtist == nil, self.upcomingCount < 10 {
                 for track in self.queue.reversed().prefix(3) where track.videoId != seed {
                     if let vid = track.videoId,
                        let radio = try? await API.shared.radio(seedVideoId: vid,
@@ -1592,10 +1599,49 @@ final class Player {
     /// re-seeds the upcoming tracks from it. A tap on another track
     /// by the SAME artist keeps the radio running, and playlists /
     /// albums (no radioArtist) are untouched.
+    /// Re-gate kept upcoming on a context switch (Tems -> Alex G
+    /// leak): append-only refill kept stale non-user picks from the
+    /// OLD context ahead of fresh radio, so Me & U + Burning played,
+    /// then Alex G, then Tems again. User picks always stay; other
+    /// upcoming rows must be same artist or prove same/close genre
+    /// family vs the new seed -- else dropped. On a context switch
+    /// (strict) an old `gate` verdict proves nothing: it was gated
+    /// against the OLD seed, so a gated Alex G would survive into
+    /// Tems' queue. On natural reseed (non-strict) gated rows are
+    /// the legitimate horizon and stay, else every track change
+    /// would thrash the queue.
+    private func pruneStaleUpcoming(seed: Track, strict: Bool = false) {
+        guard index + 1 < queue.count else { return }
+        let close: [String: Set<String>] = [
+            "afro": ["r&b", "caribbean"], "r&b": ["afro", "hip hop", "pop"],
+            "hip hop": ["r&b"], "pop": ["r&b"], "alternative": ["rock", "folk"],
+            "rock": ["alternative", "metal", "punk"], "electronic": ["pop"],
+            "jazz": ["r&b", "blues"], "latin": ["pop", "caribbean"],
+        ]
+        let seedArtist = seed.displayArtist.lowercased()
+        let seedFam = seed.genreFamily
+        var dropped = 0
+        let keptUpcoming = queue[(index + 1)...].filter { t in
+            if userQueuedIds.contains(t.id) { return true }
+            if t.displayArtist.lowercased() == seedArtist { return true }
+            if !strict, !(t.gate ?? "").isEmpty { return true }
+            if let sf = seedFam, let tf = t.genreFamily,
+               tf == sf || (close[sf] ?? []).contains(tf) { return true }
+            dropped += 1
+            return false
+        }
+        if dropped > 0 {
+            queue = Array(queue[...index]) + keptUpcoming
+            print("[THEMIS-QUEUE] prune stale upcoming dropped=\(dropped) seed=\(seed.displayArtist)")
+            publishNowPlaying()
+        }
+    }
+
     private func switchQueueContextIfNeeded(to track: Track) {
         guard let radio = radioArtist,
               !track.artist.isUnknownArtist,
               track.artist.lowercased() != radio.lowercased() else { return }
+        pruneStaleUpcoming(seed: track, strict: true)
         // The tapped track's artist is the new context: refill
         // follows them, not the old artist and not generic radio.
         radioArtist = track.artist.themisArtist
@@ -2444,6 +2490,7 @@ final class Player {
         if isRadioQueue, let track = current, track.id != radioSeedId,
            let videoId = track.videoId {
             radioSeedId = track.id
+            pruneStaleUpcoming(seed: track)
             reseedRadio(from: videoId)
         }
     }
