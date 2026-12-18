@@ -23,6 +23,11 @@ struct LibraryView: View {
     @State private var smartOpened: SmartList?
     @State private var albums: [AlbumSummary] = []
     @State private var openedAlbum: Release?
+    /// Card whose queue is being fetched after its play disc was
+    /// tapped ("playlist:<id>" / "smart:<key>"), so the disc spins
+    /// instead of the tap looking dead on mobile data.
+    @State private var playingCard: String?
+    @State private var player = Player.shared
 
     private var allPlaylists: [PlaylistSummary] {
         var seen = Set<String>()
@@ -174,22 +179,39 @@ struct LibraryView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(shared) { playlist in
-                                Button { opened = playlist } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Artwork(url: URL(string: playlist.cover ?? ""))
-                                        .frame(width: 140, height: 140)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        Text(playlist.name)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(Theme.text)
-                                            .lineLimit(1)
-                                        Text("\(playlist.count) tracks")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Theme.dim)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        Button { opened = playlist } label: {
+                                            PlaylistCoverView(
+                                                seed: playlist.id,
+                                                artURLs: [API.mediaURL(playlist.cover)],
+                                                uploadedURL: PlaylistCoverView.uploadedCoverURL(playlist.cover),
+                                                preset: playlist.preset,
+                                                cornerRadius: 12)
+                                            .frame(width: 140, height: 140)
+                                        }
+                                        .buttonStyle(PlainHit())
+                                        CoverPlayButton(busy: playingCard == "playlist:\(playlist.id)") {
+                                            playPlaylist(playlist)
+                                        }
+                                        .padding(8)
                                     }
-                                    .frame(width: 140, alignment: .leading)
+                                    Button { opened = playlist } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(playlist.name)
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(Theme.text)
+                                                .lineLimit(1)
+                                            Text("\(playlist.count) tracks")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Theme.dim)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(PlainHit())
                                 }
-                                .buttonStyle(PlainHit())
+                                .frame(width: 140, alignment: .leading)
                             }
                         }
                         .padding(.horizontal, 18)
@@ -289,6 +311,49 @@ struct LibraryView: View {
         Task { await load() }
     }
 
+    /// The play disc on a playlist card: fetch its tracks and play
+    /// them as the queue, without opening the page first. A failed
+    /// or empty fetch says so -- never a dead tap.
+    private func playPlaylist(_ playlist: PlaylistSummary) {
+        let card = "playlist:\(playlist.id)"
+        guard playingCard == nil else { return }
+        playingCard = card
+        Task {
+            defer { playingCard = nil }
+            do {
+                let detail = try await API.shared.playlist(id: playlist.id)
+                let tracks = detail.items.filter { $0.isPlayable }
+                if tracks.isEmpty {
+                    ToastCenter.shared.show("No songs in \(playlist.name) yet.")
+                } else {
+                    player.play(tracks, startAt: 0)
+                }
+            } catch {
+                ToastCenter.shared.show("Could not play \(playlist.name).")
+            }
+        }
+    }
+
+    private func playSmart(_ smart: SmartList) {
+        let card = "smart:\(smart.key)"
+        guard playingCard == nil else { return }
+        playingCard = card
+        Task {
+            defer { playingCard = nil }
+            do {
+                let detail = try await API.shared.smartPlaylist(key: smart.key)
+                let tracks = detail.items.filter { $0.isPlayable }
+                if tracks.isEmpty {
+                    ToastCenter.shared.show("No songs in \(smart.name) yet.")
+                } else {
+                    player.play(tracks, startAt: 0)
+                }
+            } catch {
+                ToastCenter.shared.show("Could not play \(smart.name).")
+            }
+        }
+    }
+
     // MARK: - Sections
 
     /// The Downloads tile, pulled out of the playlists grid so the
@@ -383,33 +448,45 @@ struct LibraryView: View {
                 .buttonStyle(PlainHit())
                 downloadsTile
                 ForEach(smartLists) { smart in
-                    Button { smartOpened = smart } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            GeometryReader { geo in
-                                Artwork(url: URL(string: smart.cover ?? ""))
-                                .frame(width: geo.size.width, height: geo.size.width)
-                                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    VStack(alignment: .leading, spacing: 8) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Button { smartOpened = smart } label: {
+                                GeometryReader { geo in
+                                    PlaylistCoverView(
+                                        seed: smart.key.isEmpty ? smart.name : smart.key,
+                                        artURLs: [API.mediaURL(smart.cover)])
+                                    .frame(width: geo.size.width, height: geo.size.width)
+                                }
+                                .aspectRatio(1, contentMode: .fit)
                             }
-                            .aspectRatio(1, contentMode: .fit)
-                            Text(smart.name)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(Theme.text)
-                                .lineLimit(1)
-                            Text(smart.sub ?? "\(smart.count) tracks")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.dim)
-                                .lineLimit(1)
+                            .buttonStyle(PlainHit())
+                            CoverPlayButton(busy: playingCard == "smart:\(smart.key)") {
+                                playSmart(smart)
+                            }
+                            .padding(8)
                         }
+                        Button { smartOpened = smart } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(smart.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(1)
+                                Text(smart.sub ?? "\(smart.count) tracks")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Theme.dim)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
                     }
-                    .buttonStyle(PlainHit())
                 }
                 ForEach(allPlaylists) { playlist in
-                    NavigationLink {
-                        PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)
-                    } label: {
-                        PlaylistTile(playlist: playlist)
-                    }
-                    .buttonStyle(PlainHit())
+                    PlaylistTile(playlist: playlist,
+                                 playBusy: playingCard == "playlist:\(playlist.id)",
+                                 onOpen: { opened = playlist },
+                                 onPlay: { playPlaylist(playlist) })
                 }
             }
             .padding(.horizontal, 18)
@@ -425,6 +502,12 @@ struct LibraryView: View {
                 LikedHero(playlist: liked)
             }
             .buttonStyle(PlainHit())
+            .overlay(alignment: .trailing) {
+                CoverPlayButton(busy: playingCard == "playlist:\(liked.id)") {
+                    playPlaylist(liked)
+                }
+                .padding(.trailing, 46)
+            }
             .padding(.horizontal, 18)
         } else if loading {
             SkeletonBlock(height: 108, radius: Theme.cardRadius, fill: Theme.surface)
@@ -519,34 +602,57 @@ private struct FollowAvatar: View {
 
 struct PlaylistTile: View {
     let playlist: PlaylistSummary
+    var playBusy: Bool = false
+    var onOpen: () -> Void = {}
+    var onPlay: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // An explicit square frame: .aspectRatio(1, .fit) alone let a
-            // wide collage cover size the tile by its own width and cover
-            // the card beside it.
-            GeometryReader { geo in
-                PlaylistArt(cover: playlist.cover, preset: playlist.preset, symbol: .albums)
-                    .frame(width: geo.size.width, height: geo.size.width)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            }
-            .aspectRatio(1, contentMode: .fit)
-                .overlay(alignment: .topTrailing) {
-                    if playlist.collab {
-                        WebIcon(name: .people, size: 10)
-                            .foregroundStyle(.white)
-                            .padding(6)
-                            .background(.black.opacity(0.55), in: Circle())
-                            .padding(7)
+            // Cover and its play disc are sibling buttons, never a
+            // button nested in the card's button: the disc must play
+            // without also opening the page.
+            ZStack(alignment: .bottomTrailing) {
+                Button(action: onOpen) {
+                    // An explicit square frame: .aspectRatio(1, .fit) alone let a
+                    // wide collage cover size the tile by its own width and cover
+                    // the card beside it.
+                    GeometryReader { geo in
+                        PlaylistCoverView(
+                            seed: playlist.id.isEmpty ? playlist.name : playlist.id,
+                            artURLs: [API.mediaURL(playlist.cover)],
+                            uploadedURL: PlaylistCoverView.uploadedCoverURL(playlist.cover),
+                            preset: playlist.preset)
+                            .frame(width: geo.size.width, height: geo.size.width)
+                    }
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay(alignment: .topTrailing) {
+                        if playlist.collab {
+                            WebIcon(name: .people, size: 10)
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(.black.opacity(0.55), in: Circle())
+                                .padding(7)
+                        }
                     }
                 }
-            Text(playlist.name)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-            Text("\(playlist.count) songs")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.dim)
+                .buttonStyle(PlainHit())
+                CoverPlayButton(busy: playBusy, action: onPlay)
+                    .padding(8)
+            }
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text("\(playlist.count) songs")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
         }
     }
 }
@@ -632,6 +738,36 @@ struct SmartPlaylistView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center, spacing: 14) {
+                        ZStack(alignment: .bottomTrailing) {
+                            PlaylistCoverView(
+                                seed: smart.key.isEmpty ? smart.name : smart.key,
+                                artURLs: tracks.prefix(4).map { $0.artURL(size: 640) }
+                                    + [API.mediaURL(smart.cover)])
+                                .frame(width: 96, height: 96)
+                            CoverPlayButton(diameter: 38) {
+                                guard !tracks.isEmpty else { return }
+                                player.play(tracks, startAt: 0)
+                            }
+                            .offset(x: -6, y: 10)
+                            .opacity(tracks.isEmpty ? 0.4 : 1)
+                            .disabled(tracks.isEmpty)
+                        }
+                        .padding(.bottom, 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(smart.name)
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(2)
+                            Text(smart.sub ?? "\(smart.count) tracks")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 8)
                     if loading {
                         SkeletonTracks(count: 6)
                     } else {

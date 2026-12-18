@@ -1211,6 +1211,19 @@ struct SmartPayload: Codable {
     }
 }
 
+/// GET /mood/{key}: the model queues songs for one mood. Same item
+/// shape as a smart playlist; only name + items are promised.
+struct MoodPayload: Codable {
+    let name: String
+    let items: [Track]
+    enum CodingKeys: String, CodingKey { case name, items }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? "Mood"
+        items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+    }
+}
+
 struct WrappedArtist: Codable, Hashable {
     let name: String
     let plays: Int

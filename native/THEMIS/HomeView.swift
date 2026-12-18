@@ -10,6 +10,9 @@ struct HomeView: View {
     /// Chart entry being search-resolved after a tap (no video_id):
     /// its card shows a spinner until playback starts or it fails.
     @State private var resolvingChartId: String?
+    /// Mood whose queue is being fetched after a tap; its card's
+    /// play disc spins so the tap never looks dead.
+    @State private var loadingMoodKey: String?
     /// Day 0: (shelfId:trackId) pairs already logged for this load.
     /// onAppear fires again on every re-render, so without this the
     /// same card would log an impression per scroll.
@@ -55,6 +58,88 @@ struct HomeView: View {
 
     // Web .card: flex 0 0 43%, max 184px.
     private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.43, 184) }
+
+    /// "Pick a mood. Press play." -- six mood cards under the hero.
+    /// Each mood keeps one curated cover style / stock pair / pattern
+    /// (the mockups' assignment), so the row shows the whole cover
+    /// mix at a glance and a mood never changes its look. Tapping a
+    /// card (or its play disc) asks the server for that mood's queue
+    /// and plays it; nothing is prefetched, so Home stays light.
+    private var moodSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Pick a mood. Press play.")
+                    .font(.system(size: 20, weight: .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(Theme.text)
+                Text("Model queues songs for each mood")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 13) {
+                    ForEach(Mood.all) { mood in
+                        VStack(alignment: .leading, spacing: 8) {
+                            ZStack(alignment: .bottomTrailing) {
+                                Button { playMood(mood) } label: {
+                                    PlaylistCoverView(seed: mood.key,
+                                                      kind: mood.kind,
+                                                      pattern: mood.pattern,
+                                                      pairIndex: mood.pairIndex)
+                                        .frame(width: 132, height: 132)
+                                }
+                                .buttonStyle(PlainHit())
+                                CoverPlayButton(busy: loadingMoodKey == mood.key) {
+                                    playMood(mood)
+                                }
+                                .padding(8)
+                            }
+                            Button { playMood(mood) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mood.name)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text(mood.sub)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.dim)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PlainHit())
+                        }
+                        .frame(width: 132, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .accessibilityIdentifier("home-mood-row")
+    }
+
+    /// Tap a mood: GET /mood/{key}, play the returned queue from the
+    /// top. An empty or failed queue says so -- never a dead tap.
+    private func playMood(_ mood: Mood) {
+        guard loadingMoodKey == nil else { return }
+        loadingMoodKey = mood.key
+        Task {
+            defer { loadingMoodKey = nil }
+            do {
+                let payload = try await API.shared.mood(key: mood.key)
+                let tracks = payload.items.filter { $0.isPlayable }
+                if tracks.isEmpty {
+                    ToastCenter.shared.show("No songs for \(mood.name) yet.")
+                } else {
+                    player.play(tracks, startAt: 0)
+                }
+            } catch {
+                ToastCenter.shared.show("Could not queue \(mood.name).")
+            }
+        }
+    }
 
     /// Consecutive shelves sharing a `group` render as one card row under
     /// that header (Spotify's "For fans of X" / "Made For You" sections).
@@ -102,6 +187,7 @@ struct HomeView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         heroSection
+                        moodSection
                         // The three chart rows, in order. Each hides
                         // when its chart is empty.
                         if !trending.items.isEmpty {
@@ -615,4 +701,34 @@ struct ErrorNote: View {
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .padding(.horizontal, 16)
     }
+}
+
+/// One Home mood. The key is the /mood/{key} slug (snake_case, the
+/// same convention as smart keys and shelf kinds); kind / pattern /
+/// pairIndex are its permanent cover look from the mockups -- a mood
+/// keeps its style, and the six together show the whole mix (mosaic,
+/// hero-blur, film-strip, diagonal, waveform, diagonal-checker).
+struct Mood: Identifiable {
+    let key: String
+    let name: String
+    let sub: String
+    let kind: CoverStyleKind
+    let pattern: CoverPattern
+    let pairIndex: Int
+    var id: String { key }
+
+    static let all: [Mood] = [
+        Mood(key: "slow_morning", name: "Slow Morning", sub: "soft start",
+             kind: .mosaic, pattern: .waves, pairIndex: 0),
+        Mood(key: "locked_in", name: "Locked In", sub: "focus flow",
+             kind: .heroBlur, pattern: .stripes, pairIndex: 1),
+        Mood(key: "night_drive", name: "Night Drive", sub: "after dark",
+             kind: .filmStrip, pattern: .dots, pairIndex: 2),
+        Mood(key: "heartbreak", name: "Heartbreak", sub: "in your feelings",
+             kind: .diagonal, pattern: .halftone, pairIndex: 3),
+        Mood(key: "gym_mode", name: "Gym Mode", sub: "no skips",
+             kind: .waveform, pattern: .grid, pairIndex: 4),
+        Mood(key: "afrobeats_heat", name: "Afrobeats Heat", sub: "outside energy",
+             kind: .diagonal, pattern: .checker, pairIndex: 5),
+    ]
 }

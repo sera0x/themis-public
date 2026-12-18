@@ -489,6 +489,13 @@ final class API: @unchecked Sendable {
         try await get("smart/\(key)")
     }
 
+    /// GET /mood/{key}: a queue the model built for one mood
+    /// (slow_morning, locked_in, night_drive, heartbreak, gym_mode,
+    /// afrobeats_heat). Items carry the smart-playlist track shape.
+    func mood(key: String) async throws -> MoodPayload {
+        try await get("mood/\(key)")
+    }
+
     /// POST /follows/toggle, the web artist page's Follow button. Returns
     /// whether the artist is followed now.
     func toggleFollow(name: String) async throws -> Bool {

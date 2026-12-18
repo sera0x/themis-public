@@ -25,6 +25,7 @@ struct PlaylistView: View {
     @State private var preset: String?
     @State private var collabCode: String?
     @State private var owner = true
+    @State private var canEdit = true
     @State private var showCover = false
     @State private var showInvite = false
 
@@ -133,25 +134,69 @@ struct PlaylistView: View {
         .task { if tracks.isEmpty { await load() } }
     }
 
+    /// First four distinct track covers, for the generated header
+    /// cover (mosaic / film-strip weave them in; the other styles
+    /// lead with the first).
+    private var headerArtURLs: [URL?] {
+        var seen = Set<String>()
+        var urls: [URL?] = []
+        for track in tracks {
+            let key = track.videoId ?? track.id
+            guard seen.insert(key).inserted else { continue }
+            urls.append(track.artURL(size: 640))
+            if urls.count == 4 { break }
+        }
+        if urls.isEmpty { urls = [API.mediaURL(cover)] }
+        return urls
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Group {
-                if let value = preset, let builtIn = CoverPreset(rawValue: value) {
-                    builtIn.gradient
-                        .overlay(
-                            WebIcon(name: builtIn.symbol, size: 44)
-                                .foregroundStyle(Color.white.opacity(0.85))
-                                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
-                        )
-                } else {
-                    HeroArtwork(url: API.mediaURL(cover) ?? tracks.first?.artURL(size: 1200),
-                                size: 152,
-                                color: $wash)
+            HStack(alignment: .top, spacing: 12) {
+                ZStack(alignment: .bottomTrailing) {
+                    Group {
+                        if let uploaded = PlaylistCoverView.uploadedCoverURL(cover), preset == nil {
+                            // The listener's own cover, plain, with the
+                            // wash still sampled from it.
+                            HeroArtwork(url: uploaded, size: 152, color: $wash)
+                        } else {
+                            PlaylistCoverView(
+                                seed: playlistId.isEmpty ? fallbackName : playlistId,
+                                artURLs: headerArtURLs,
+                                preset: preset)
+                        }
+                    }
+                    .frame(width: 152, height: 152)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+                    // Play disc straddling the cover's bottom edge.
+                    CoverPlayButton(diameter: 44) {
+                        guard !tracks.isEmpty else { return }
+                        player.play(tracks, startAt: 0)
+                    }
+                    .offset(x: -10, y: 14)
+                    .opacity(tracks.isEmpty ? 0.4 : 1)
+                    .disabled(tracks.isEmpty)
                 }
+                .padding(.bottom, 14)
+                // Pencil beside the cover: upload your own cover (or
+                // pick a built-in) through the existing cover sheet,
+                // which posts to playlists/{id}/cover. Not on Liked
+                // Songs, and not where the server says no editing.
+                if !isLiked && canEdit {
+                    Button { showCover = true } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .controlGlass(Circle())
+                    .accessibilityLabel("Change playlist cover")
+                }
+                Spacer(minLength: 0)
             }
-            .frame(width: 152, height: 152)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 5) {
@@ -313,14 +358,25 @@ struct PlaylistView: View {
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .task(id: preset) {
+            // Wash follows the generated cover's pair (or the preset's
+            // first colour); an uploaded cover keeps the colour
+            // HeroArtwork samples from the photo itself.
+            if PlaylistCoverView.uploadedCoverURL(cover) != nil, preset == nil {
+                return
+            }
             if let value = preset, let builtIn = CoverPreset(rawValue: value) {
                 wash = builtIn.colors.first
+            } else {
+                wash = CoverLook(seed: playlistId.isEmpty ? fallbackName : playlistId).pair.0
             }
         }
         .sheet(isPresented: $showCover) {
             CoverPickerView(playlistId: playlistId, currentPreset: preset) { saved in
                 cover = saved.cover
                 preset = saved.preset
+                // The library tile must show the new cover on return,
+                // not the stale summary it was opened from.
+                nav.libraryVersion += 1
             }
             .preferredColorScheme(.dark)
         }
@@ -359,6 +415,7 @@ struct PlaylistView: View {
             preset = payload.preset
             collabCode = payload.collabCode
             owner = payload.owner
+            canEdit = payload.canEdit
         } catch APIError.unauthorized {
             Session.shared.signOut()
         } catch {
