@@ -23,29 +23,29 @@ struct MainTabs: View {
         ZStack(alignment: .bottom) {
             TabView(selection: $nav.tab) {
                 HomeView()
-                    .tabItem { Label { Text("Home") } icon: { KubaiLineIcon(name: .home, size: 20, color: .white) } }
+                    .tabItem { Label { Text("Home") } icon: { WebIcon(name: .home_outline, size: 20) } }
                     .tag(Navigation.Tab.home)
                     .toolbar(.hidden, for: .tabBar)
                 DiscoverView()
-                    .tabItem { Label { Text("Discover") } icon: { KubaiLineIcon(name: .compass, size: 20, color: .white) } }
+                    .tabItem { Label { Text("Discover") } icon: { WebIcon(name: .compass_outline, size: 20) } }
                     .tag(Navigation.Tab.discover)
                     .toolbar(.hidden, for: .tabBar)
                 SearchView()
-                    .tabItem { Label { Text("Search") } icon: { KubaiLineIcon(name: .search, size: 20, color: .white) } }
+                    .tabItem { Label { Text("Search") } icon: { WebIcon(name: .search_outline, size: 20) } }
                     .tag(Navigation.Tab.search)
                     .toolbar(.hidden, for: .tabBar)
                 LibraryView()
-                    .tabItem { Label { Text("Library") } icon: { KubaiLineIcon(name: .library, size: 20, color: .white) } }
+                    .tabItem { Label { Text("Library") } icon: { WebIcon(name: .library_outline, size: 20) } }
                     .tag(Navigation.Tab.library)
                     .toolbar(.hidden, for: .tabBar)
                 if gate.revealed {
                     NavigationStack { ChatView() }
-                        .tabItem { Label { Text("Inbox") } icon: { KubaiLineIcon(name: .messageCircle, size: 20, color: .white) } }
+                        .tabItem { Label { Text("Inbox") } icon: { WebIcon(name: .chatbubble_outline, size: 20) } }
                         .tag(Navigation.Tab.inbox)
                         .toolbar(.hidden, for: .tabBar)
                 }
                 ProfileView()
-                    .tabItem { Label { Text("You") } icon: { KubaiLineIcon(name: .userRound, size: 20, color: .white) } }
+                    .tabItem { Label { Text("You") } icon: { WebIcon(name: .person_outline, size: 20) } }
                     .tag(Navigation.Tab.you)
                     .toolbar(.hidden, for: .tabBar)
             }
@@ -131,7 +131,8 @@ struct MainTabs: View {
             if Connectivity.shared.isOffline && !nav.chatPushed {
                 Button { showDownloads = true } label: {
                     HStack(spacing: 8) {
-                        KubaiLineIcon(name: .download, size: 16, color: Theme.text)
+                        WebIcon(name: .download_outline, size: 16)
+                            .foregroundStyle(Theme.text)
                         Text("You're offline — your downloads are ready")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
@@ -470,21 +471,23 @@ struct MiniPlayer: View {
             // changes the track too, but the buttons are back: the user
             // asked for them.
             Button { Haptics.light(); player.previous() } label: {
-                KubaiLineIcon(name: .skipBack, size: 20, color: .white)
+                WebIcon(name: .play_back, size: 20)
+                    .foregroundStyle(.white)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Previous")
             Button { Haptics.light(); player.toggle() } label: {
-                KubaiLineIcon(name: (player.isPlaying || player.isLoading) ? .pause : .play,
-                              size: 22, color: .white, variant: .fill)
+                WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 22)
+                    .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Play or pause")
             Button { Haptics.light(); player.next() } label: {
-                KubaiLineIcon(name: .skipForward, size: 20, color: .white)
+                WebIcon(name: .play_forward, size: 20)
+                    .foregroundStyle(.white)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
@@ -565,16 +568,16 @@ struct CustomTabBar: View {
 
     private var row: some View {
         HStack(spacing: 2) {
-            tab(.home, "Home", icon: .home)
-            tab(.discover, "Discover", icon: .compass)
-            tab(.search, "Search", icon: .search)
-            tab(.library, "Library", icon: .library)
+            tab(.home, "Home", filled: .home, outline: .home_outline)
+            tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
+            tab(.search, "Search", filled: .search_outline, outline: .search_outline)
+            tab(.library, "Library", filled: .library, outline: .library_outline)
             // Inbox joins the pill only once revealed: followed someone
             // new, or received a first incoming message. Hidden before.
             if gate.revealed {
-                tab(.inbox, "Inbox", icon: .messageCircle)
+                tab(.inbox, "Inbox", filled: .chatbubble_outline, outline: .chatbubble_outline)
             }
-            tab(.you, "You", icon: .userRound)
+            tab(.you, "You", filled: .person, outline: .person_outline)
         }
     }
 
@@ -620,7 +623,7 @@ struct CustomTabBar: View {
         }
     }
 
-    private func tab(_ tab: Navigation.Tab, _ label: String, icon: KubaiLineName) -> some View {
+    private func tab(_ tab: Navigation.Tab, _ label: String, filled: WebIconName, outline: WebIconName) -> some View {
         let active = nav.tab == tab
         return Button {
             Haptics.light()
@@ -653,9 +656,7 @@ struct CustomTabBar: View {
             }
         } label: {
             VStack(spacing: 3) {
-                KubaiLineIcon(name: icon, size: tab == .search ? 27 : 24,
-                              color: active ? Theme.accent : Color.white.opacity(0.6),
-                              variant: active ? .fill : .outline)
+                WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
                     .overlay(alignment: .topTrailing) {
                         // Unread bubble on Inbox only: white bubble, black number (B/W accent),
                         // 99+ cap, hidden at zero.

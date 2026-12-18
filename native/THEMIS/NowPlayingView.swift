@@ -134,7 +134,8 @@ struct NowPlayingView: View {
                                     .font(.system(size: 15))
                                     .foregroundStyle(Color.white.opacity(0.6))
                                     .lineLimit(1)
-                                KubaiLineIcon(name: .chevronRight, size: 11, color: Theme.dim)
+                                WebIcon(name: .chevron_forward, size: 11)
+                                    .foregroundStyle(Theme.dim)
                             }
                         }
                         .buttonStyle(PlainHit())
@@ -184,8 +185,8 @@ struct NowPlayingView: View {
                             Haptics.medium()
                             Task { await library.toggleLike(track) }
                         } label: {
-                            KubaiLineIcon(name: .heart, size: 22, color: .white,
-                                          variant: library.isLiked(track) ? .fill : .outline)
+                            WebIcon(name: library.isLiked(track) ? .heart : .heart_outline, size: 22)
+                                .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
                                 .frame(width: 44, height: 44)
                                 // Full player only: spin + splash as the
@@ -328,7 +329,8 @@ struct NowPlayingView: View {
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             if player.playbackRate == rate {
-                                KubaiLineIcon(name: .check, size: 14, color: Theme.text)
+                                WebIcon(name: .checkmark, size: 14)
+                                    .foregroundStyle(Theme.text)
                             }
                         }
                         .frame(minHeight: 44)
@@ -355,7 +357,8 @@ struct NowPlayingView: View {
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { close() } label: {
-                KubaiLineIcon(name: .chevronDown, size: 22, color: .white)
+                WebIcon(name: .chevron_down, size: 22)
+                    .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
@@ -379,7 +382,8 @@ struct NowPlayingView: View {
 
             HStack(spacing: 10) {
                 Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showQueue.toggle() } } label: {
-                    KubaiLineIcon(name: .list, size: 26, color: showQueue ? Theme.accent : .white)
+                    WebIcon(name: .list, size: 26)
+                        .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 40)
                         .npCircle()
                 }
@@ -389,7 +393,8 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    KubaiLineIcon(name: .moreHorizontal, size: 26, color: .white)
+                    WebIcon(name: .ellipsis_horizontal, size: 26)
+                        .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .npCircle()
                 }
@@ -519,7 +524,8 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    KubaiLineIcon(name: .shuffle, size: 26, color: .white)
+                    WebIcon(name: .shuffle24, size: 26)
+                        .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
                 }
@@ -529,7 +535,8 @@ struct NowPlayingView: View {
             .accessibilityLabel("Shuffle")
             Spacer()
             Button { player.previous() } label: {
-                KubaiLineIcon(name: .skipBack, size: 30, color: .white)
+                WebIcon(name: .play_back, size: 30)
+                    .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     .frame(width: 52, height: 52)
             }
@@ -540,8 +547,8 @@ struct NowPlayingView: View {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
                         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-                    KubaiLineIcon(name: (player.isPlaying || player.isLoading) ? .pause : .play,
-                                  size: 34, color: .black, variant: .fill)
+                    WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 34)
+                        .foregroundStyle(Color.black)
                 }
                 .scaleEffect(player.isPlaying ? 1.0 : 0.96)
                 .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
@@ -552,7 +559,8 @@ struct NowPlayingView: View {
             .accessibilityLabel((player.isPlaying || player.isLoading) ? "Pause" : "Play")
             Spacer()
             Button { player.next() } label: {
-                KubaiLineIcon(name: .skipForward, size: 30, color: .white)
+                WebIcon(name: .play_forward, size: 30)
+                    .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     .frame(width: 52, height: 52)
             }
@@ -561,9 +569,12 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    KubaiLineIcon(name: player.repeatMode == .one ? .repeat1 : .`repeat`, size: 26, color: .white)
+                    WebIcon(name: .repeat24, size: 26)
+                        .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
-                    if player.repeatMode == .all {
+                    if player.repeatMode == .one {
+                        Text("1").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.white).offset(y: 8)
+                    } else if player.repeatMode == .all {
                         Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8)
                     }
                 }
@@ -582,7 +593,8 @@ struct NowPlayingView: View {
     private var extraRow: some View {
         HStack(spacing: 10) {
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
-                KubaiLineIcon(name: .mic, size: 26, color: .white)
+                WebIcon(name: .lyrics24, size: 26)
+                    .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
             }
@@ -592,7 +604,8 @@ struct NowPlayingView: View {
             Button {
                 if let track { ActionCenter.shared.present(track) }
             } label: {
-                KubaiLineIcon(name: .share, size: 26, color: .white)
+                WebIcon(name: .share24, size: 26)
+                    .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
             }

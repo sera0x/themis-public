@@ -150,13 +150,12 @@ struct DiscoverView: View {
             // Bottom-anchored in the thumb zone (IG position): More sits
             // just above the friends row, same 118pt/dp as Android.
             VStack(spacing: 12) {
-                railButton(icon: player.current?.id == track.id && player.isPlaying ? .pause : .play,
+                railButton(icon: player.current?.id == track.id && player.isPlaying ? "pause.fill" : "play.fill",
                            label: player.current?.id == track.id && player.isPlaying ? "Pause" : "Play",
-                           active: true, filled: true, id: "discover-play") { playFromStart(track) }
-                railButton(icon: .heart, label: "Like", active: LibraryState.shared.isLiked(track),
-                           filled: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
-                railButton(icon: .share, label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
-                railButton(icon: .moreHorizontal, label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
+                           active: true, id: "discover-play") { playFromStart(track) }
+                railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
+                railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
+                railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(.trailing, 16).padding(.bottom, 152)
@@ -165,11 +164,11 @@ struct DiscoverView: View {
         .trackMenu(track)
     }
 
-    private func railButton(icon: KubaiLineName, label: String, active: Bool, filled: Bool = false, id: String, action: @escaping () -> Void) -> some View {
+    private func railButton(icon: String, label: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                KubaiLineIcon(name: icon, size: 20, color: active ? .black : .white,
-                              variant: filled ? .fill : .outline)
+                Image(systemName: icon).font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(active ? .black : .white)
                     .frame(width: 44, height: 44)
                     .background(active ? Color.white : Color.white.opacity(0.18), in: Circle())
                 Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
