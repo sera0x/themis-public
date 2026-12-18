@@ -55,14 +55,28 @@ struct Track: Identifiable, Codable, Hashable {
     let gate: String?
     /// Server match confidence 0...1, only when sent. Never invented.
     let confidence: Double?
+    // Algo 8-15 fields, all optional/server-sent only. Unknown is
+    // neutral in ranking -- the client never invents these values.
+    let energy: Double?          // 8: 0...1
+    let camelot: String?         // 9: e.g. "8A"
+    let musicalKey: String?      // 9: e.g. "F# minor"
+    let explicit: Bool?          // 14
+    let language: String?        // 15: e.g. "en"
+    let familiar: Bool?          // 10: server familiarity verdict
+    let playCount: Int?          // 10/12
+    let lastPlayedAt: Double?    // 12: epoch seconds
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, album, thumbnail, reason
         case videoId = "video_id"
         case durationMs = "duration_ms"
         case thumbnailHD = "thumbnail_hd"
-        case bpm, genre, gate, confidence
+        case bpm, genre, gate, confidence, energy, camelot, explicit
+        case language, familiar
         case genreFamily = "genre_family"
+        case musicalKey = "musical_key"
+        case playCount = "play_count"
+        case lastPlayedAt = "last_played_at"
     }
 
     /// Build a Track from local data (e.g. a downloaded file), where
@@ -73,7 +87,11 @@ struct Track: Identifiable, Codable, Hashable {
          thumbnail: String? = nil, thumbnailHD: String? = nil,
          reason: String? = nil, bpm: Double? = nil,
          genre: String? = nil, genreFamily: String? = nil,
-         gate: String? = nil, confidence: Double? = nil) {
+         gate: String? = nil, confidence: Double? = nil,
+         energy: Double? = nil, camelot: String? = nil,
+         musicalKey: String? = nil, explicit: Bool? = nil,
+         language: String? = nil, familiar: Bool? = nil,
+         playCount: Int? = nil, lastPlayedAt: Double? = nil) {
         self.id = id
         self.videoId = videoId
         self.title = title
@@ -94,6 +112,14 @@ struct Track: Identifiable, Codable, Hashable {
         self.genreFamily = genreFamily
         self.gate = gate
         self.confidence = confidence.flatMap { (0...1).contains($0) ? $0 : nil }
+        self.energy = energy.flatMap { (0...1).contains($0) ? $0 : nil }
+        self.camelot = camelot
+        self.musicalKey = musicalKey
+        self.explicit = explicit
+        self.language = language
+        self.familiar = familiar
+        self.playCount = playCount
+        self.lastPlayedAt = lastPlayedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -119,6 +145,19 @@ struct Track: Identifiable, Codable, Hashable {
         confidence = rawConf.flatMap { v in
             (0...1).contains(v) ? v : ((1...100).contains(v) ? v / 100 : nil)
         }
+        let rawEnergy = try c.decodeIfPresent(Double.self, forKey: .energy)
+        energy = rawEnergy.flatMap { v in
+            (0...1).contains(v) ? v : ((1...100).contains(v) ? v / 100 : nil)
+        }
+        camelot = try c.decodeIfPresent(String.self, forKey: .camelot)
+        musicalKey = try c.decodeIfPresent(String.self, forKey: .musicalKey)
+        explicit = try c.decodeIfPresent(Bool.self, forKey: .explicit)
+        language = try c.decodeIfPresent(String.self, forKey: .language)
+        familiar = try c.decodeIfPresent(Bool.self, forKey: .familiar)
+        playCount = try c.decodeIfPresent(Int.self, forKey: .playCount)
+        // Accept epoch seconds or milliseconds.
+        let rawLast = try c.decodeIfPresent(Double.self, forKey: .lastPlayedAt)
+        lastPlayedAt = rawLast.map { $0 > 10_000_000_000 ? $0 / 1000 : $0 }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -131,6 +170,20 @@ struct Track: Identifiable, Codable, Hashable {
         try c.encodeIfPresent(durationMs, forKey: .durationMs)
         try c.encodeIfPresent(thumbnail, forKey: .thumbnail)
         try c.encodeIfPresent(thumbnailHD, forKey: .thumbnailHD)
+        try c.encodeIfPresent(reason, forKey: .reason)
+        try c.encodeIfPresent(bpm, forKey: .bpm)
+        try c.encodeIfPresent(genre, forKey: .genre)
+        try c.encodeIfPresent(genreFamily, forKey: .genreFamily)
+        try c.encodeIfPresent(gate, forKey: .gate)
+        try c.encodeIfPresent(confidence, forKey: .confidence)
+        try c.encodeIfPresent(energy, forKey: .energy)
+        try c.encodeIfPresent(camelot, forKey: .camelot)
+        try c.encodeIfPresent(musicalKey, forKey: .musicalKey)
+        try c.encodeIfPresent(explicit, forKey: .explicit)
+        try c.encodeIfPresent(language, forKey: .language)
+        try c.encodeIfPresent(familiar, forKey: .familiar)
+        try c.encodeIfPresent(playCount, forKey: .playCount)
+        try c.encodeIfPresent(lastPlayedAt, forKey: .lastPlayedAt)
     }
 
     /// Square, server-processed cover at the size asked for. The web player
@@ -210,7 +263,10 @@ struct Track: Identifiable, Codable, Hashable {
               album: album, durationMs: ms, thumbnail: thumbnail,
               thumbnailHD: thumbnailHD, reason: reason, bpm: bpm,
               genre: genre, genreFamily: genreFamily, gate: gate,
-              confidence: confidence)
+              confidence: confidence, energy: energy, camelot: camelot,
+              musicalKey: musicalKey, explicit: explicit,
+              language: language, familiar: familiar,
+              playCount: playCount, lastPlayedAt: lastPlayedAt)
     }
 
     var isPlayable: Bool { !(videoId ?? "").isEmpty }

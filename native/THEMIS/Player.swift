@@ -550,6 +550,33 @@ final class Player {
     private var sessionSkippedKeys: Set<String> = []
     private var sessionSkippedArtists: [String: Int] = [:]
     private var sessionPositiveArtists: [String: Int] = [:]
+
+    // 12 recent-7d / 13 fatigue: local play timestamps (song key +
+    // "artist:<name>"), pruned to 7 days. Server last_played_at /
+    // play_count, when sent, are honoured in enqueueNext too.
+    private static let recent7dKey = "themis.recent7d.v1"
+    private func recent7d() -> [String: [Double]] {
+        let raw = (UserDefaults.standard.dictionary(forKey: Self.recent7dKey)
+            as? [String: [Double]]) ?? [:]
+        let cutoff = Date().timeIntervalSince1970 - 7 * 24 * 3600
+        return raw.mapValues { $0.filter { $0 >= cutoff } }
+            .filter { !$0.value.isEmpty }
+    }
+    private func recordRecent7d(_ t: Track) {
+        var store = recent7d()
+        let now = Date().timeIntervalSince1970
+        let song = "\(t.title) \(t.artist)".lowercased()
+            .filter { $0.isLetter || $0.isNumber }
+        store[song, default: []].append(now)
+        store["artist:\(t.displayArtist.lowercased())", default: []].append(now)
+        // Bound the store: newest 400 keys only.
+        if store.count > 400 {
+            let keep = store.sorted { ($0.value.max() ?? 0) > ($1.value.max() ?? 0) }
+                .prefix(400)
+            store = Dictionary(uniqueKeysWithValues: Array(keep))
+        }
+        UserDefaults.standard.set(store, forKey: Self.recent7dKey)
+    }
     private var lastHorizonRefillAt: Date?
     var upcomingCount: Int { max(0, queue.count - index - 1) }
 
@@ -563,6 +590,7 @@ final class Player {
         guard let t = current else { return }
         guard completionReportedFor != t.id else { return }
         completionReportedFor = t.id
+        recordRecent7d(t)
         // Classification only: with no catalogue duration the item's
         // own length says whether this was a full listen. It is
         // never displayed, saved, or reported as the duration.
@@ -1630,7 +1658,92 @@ final class Player {
             guard let f = foldBpm(track.bpm), let sf = seedFold else { return nil }
             return abs(f - sf)
         }
+        // Algo 8-15 (context = current/seed track + pinned artist):
+        // 8 energy, 9 key, 10 familiar 70/30, 11 context, 12 recent
+        // 7d, 13 fatigue, 14 explicit, 15 language/version. Unknown
+        // metadata is neutral -- never invented, never a hard gate.
+        let recent = recent7d()
+        let nowEpoch = Date().timeIntervalSince1970
+        func recentSong(_ track: Track) -> Bool {
+            if let last = track.lastPlayedAt, nowEpoch - last < 7 * 24 * 3600 {
+                return true
+            }
+            return !(recent[key(track)] ?? []).isEmpty
+        }
+        func recentArtistCount(_ track: Track) -> Int {
+            recent["artist:\(track.displayArtist.lowercased())"]?.count ?? 0
+        }
+        func isFamiliar(_ track: Track) -> Bool {
+            track.displayArtist.lowercased() == seedArtist
+                || track.familiar == true
+                || (track.playCount ?? 0) > 0
+                || recentArtistCount(track) > 0
+                || (sessionPositiveArtists[track.displayArtist.lowercased()] ?? 0) > 0
+                || queue.prefix(index + 1).contains {
+                    $0.displayArtist.lowercased() == track.displayArtist.lowercased()
+                }
+        }
+        let derivativeMarkers = ["sped up", "slowed", "nightcore", "daycore",
+            "reverb", "8d audio", "karaoke", "instrumental", "mashup",
+            "cover version", "pitched", "chopped", "lo-fi version",
+            "lofi version"]
+        func isDerivative(_ track: Track) -> Bool {
+            let t = track.title.lowercased()
+            return derivativeMarkers.contains { t.contains($0) }
+        }
+        func isSoftDerivative(_ track: Track) -> Bool {
+            let t = track.title.lowercased()
+            return ["remix", "live version", "(live)", "[live]",
+                    "acoustic version"].contains { t.contains($0) }
+        }
+        let seedDerivative = current.map(isDerivative) ?? false
+        let seedSoftDerivative = current.map(isSoftDerivative) ?? false
+        func camelotScore(_ a: String?, _ b: String?) -> Double {
+            func parse(_ s: String?) -> (Int, Character)? {
+                guard let s = s?.trimmingCharacters(in: .whitespaces).uppercased(),
+                      let letter = s.last, letter == "A" || letter == "B",
+                      let num = Int(s.dropLast()), (1...12).contains(num)
+                else { return nil }
+                return (num, letter)
+            }
+            guard let x = parse(a), let y = parse(b) else { return 0 }
+            if x == y { return 18 }
+            if x.0 == y.0 { return 14 }
+            let step = min(abs(x.0 - y.0), 12 - abs(x.0 - y.0))
+            return (x.1 == y.1 && step == 1) ? 12 : -10
+        }
+        func algoScore(_ track: Track) -> Double {
+            var score = Double(sessionPositiveArtists[
+                track.displayArtist.lowercased()] ?? 0) * 25
+            if track.displayArtist.lowercased() == seedArtist { score += 30 }
+            if !(track.gate ?? "").isEmpty { score += 8 }
+            if let d = bpmDistance(track) { score += max(0, 24 - d * 2) }
+            if let se = current?.energy, let ce = track.energy {
+                let diff = abs(se - ce)
+                score += (1 - diff) * 20
+                if diff > 0.45 { score -= 25 }
+            }
+            score += camelotScore(current?.camelot, track.camelot)
+            if current?.camelot == nil, track.camelot == nil,
+               let sk = current?.musicalKey, let ck = track.musicalKey,
+               !sk.isEmpty, !ck.isEmpty {
+                score += sk.lowercased() == ck.lowercased() ? 12 : -4
+            }
+            if let se = current?.explicit, let ce = track.explicit {
+                score += se == ce ? 6 : (se == false ? -30 : -6)
+            }
+            if let sl = current?.language, let cl = track.language,
+               !sl.isEmpty, !cl.isEmpty {
+                score += sl.lowercased() == cl.lowercased() ? 14 : -18
+            }
+            if isSoftDerivative(track), !seedSoftDerivative { score -= 15 }
+            if isFamiliar(track) { score += 10 }
+            // 13 fatigue: repeated artist in the last 7d sinks.
+            score -= Double(max(0, recentArtistCount(track) - 2)) * 8
+            return score
+        }
         var rejected = 0
+        var rejectedRecent = 0
         for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
             let sameArtist = !seedArtist.isEmpty
                 && track.displayArtist.lowercased() == seedArtist
@@ -1643,41 +1756,37 @@ final class Player {
                 rejected += 1
                 continue
             }
+            // 12: same song played in the last 7d never refills.
+            // 15: derivative version never refills a normal seed.
+            // 8: extreme energy jump, different artist, rejects.
+            // 13: artist heard 8+ times in 7d is fatigued out,
+            // unless it is the pinned context artist.
+            if recentSong(track) { rejectedRecent += 1; continue }
+            if isDerivative(track), !seedDerivative { rejected += 1; continue }
+            if !sameArtist, let se = current?.energy, let ce = track.energy,
+               abs(se - ce) > 0.6 { rejected += 1; continue }
+            if !sameArtist, recentArtistCount(track) >= 8 {
+                rejected += 1; continue
+            }
             let k = key(track)
             if seen.contains(k) { continue }
-            // Session habits: skipped song never re-enters; artist
-            // skipped 2+ times suppressed unless it is the seed.
             if sessionSkippedKeys.contains(k) { continue }
             if (sessionSkippedArtists[track.displayArtist.lowercased()] ?? 0) >= 2,
                track.displayArtist.lowercased() != seedArtist { continue }
             seen.insert(k)
             fresh.append(track)
         }
-        // BPM-close first; unknown BPM last, server order preserved
-        // inside each band (stable sort by distance only).
+        // Rank by algo score; server order breaks ties (stable).
         fresh = fresh.enumerated().sorted { a, b in
-            let pa = sessionPositiveArtists[a.element.displayArtist.lowercased()] ?? 0
-            let pb = sessionPositiveArtists[b.element.displayArtist.lowercased()] ?? 0
-            if pa != pb { return pa > pb }
-            let da = bpmDistance(a.element), db = bpmDistance(b.element)
-            switch (da, db) {
-            case let (x?, y?): return x == y ? a.offset < b.offset : x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            case (nil, nil): return a.offset < b.offset
-            }
+            let sa = algoScore(a.element), sb = algoScore(b.element)
+            return sa == sb ? a.offset < b.offset : sa > sb
         }.map(\.element)
-        if rejected > 0 {
-            print("[THEMIS-QUEUE] gate rejected=\(rejected) context=\(radioArtist ?? "none")")
+        if rejected > 0 || rejectedRecent > 0 {
+            print("[THEMIS-QUEUE] gate rejected=\(rejected) recent7d=\(rejectedRecent) context=\(radioArtist ?? "none")")
         }
         guard !fresh.isEmpty else { return 0 }
-        // Append to the TAIL, never insert behind the current
-        // track: inserting reshuffled the Up Next list the user
-        // was looking at and pushed their existing picks back.
-        // Horizon 10: fill upcoming to 10, append only, never
-        // clear/reorder existing upcoming. Like/full-listen may
-        // append a small seeded batch beyond the horizon.
-        // Diversity cap: max 3 per artist in upcoming horizon.
+        // Horizon 10, append only. Diversity cap: max 3 per artist
+        // in the upcoming horizon.
         var artistCounts: [String: Int] = [:]
         for t in queue.dropFirst(index + 1).prefix(10) {
             artistCounts[t.displayArtist.lowercased(), default: 0] += 1
@@ -1690,7 +1799,42 @@ final class Player {
         }
         let upcoming = upcomingCount
         let room = allowBeyondHorizon ? max(3, 10 - upcoming) : max(0, 10 - upcoming)
-        fresh = Array(fresh.prefix(room))
+        // 10 familiar 70/30 across the whole horizon: count what is
+        // already upcoming, then fill this batch to land at ~70%
+        // familiar / 30% discovery. A short bucket fills from the
+        // other -- the queue never starves for the ratio.
+        let upcomingTracks = Array(queue.dropFirst(index + 1).prefix(10))
+        let alreadyFamiliar = upcomingTracks.filter(isFamiliar).count
+        let desiredFamiliar = Int((Double(upcoming + room) * 0.7).rounded())
+        let familiarTarget = min(room, max(0, desiredFamiliar - alreadyFamiliar))
+        var familiarPool = fresh.filter(isFamiliar)
+        var discoveryPool = fresh.filter { !isFamiliar($0) }
+        var pickedFamiliar: [Track] = []
+        var pickedDiscovery: [Track] = []
+        while pickedFamiliar.count < familiarTarget, !familiarPool.isEmpty {
+            pickedFamiliar.append(familiarPool.removeFirst())
+        }
+        while pickedFamiliar.count + pickedDiscovery.count < room,
+              !discoveryPool.isEmpty {
+            pickedDiscovery.append(discoveryPool.removeFirst())
+        }
+        while pickedFamiliar.count + pickedDiscovery.count < room,
+              !familiarPool.isEmpty {
+            pickedFamiliar.append(familiarPool.removeFirst())
+        }
+        // Interleave F,F,D so discovery is spread, not dumped last.
+        var interleaved: [Track] = []
+        var fi = 0, di = 0
+        while fi < pickedFamiliar.count || di < pickedDiscovery.count {
+            for _ in 0..<2 where fi < pickedFamiliar.count {
+                interleaved.append(pickedFamiliar[fi]); fi += 1
+            }
+            if di < pickedDiscovery.count {
+                interleaved.append(pickedDiscovery[di]); di += 1
+            }
+        }
+        fresh = interleaved
+        print("[THEMIS-QUEUE] familiar70/30 familiar=\(pickedFamiliar.count) discovery=\(pickedDiscovery.count) room=\(room)")
         guard !fresh.isEmpty else { return 0 }
         queue.append(contentsOf: fresh)
         // Sequence proof in the log: what refill actually queued,
