@@ -730,6 +730,12 @@ data class UnreadInfo(
     }
 }
 
+/** One shared song (GET /social/recs row). */
+data class RecItem(
+    val id: String, val fromName: String, val toName: String,
+    val note: String, val state: String, val track: Track,
+)
+
 /** Cookie jar persisted in SharedPreferences so the session survives
  *  process death and reboot. This is THE client: API calls and
  *  ExoPlayer (via OkHttpDataSource.Factory) share it, so the session
@@ -1340,6 +1346,41 @@ object Api {
 
     /** Opening the inbox marks everything read server-side. */
     suspend fun markRead(): JSONObject = post("social/read")
+
+    /** Shared songs (GET /social/recs): inbox = sent to you. Android
+     *  had no recs surface at all; the notification centre is its
+     *  first reader (iOS RecsView is the fuller one). */
+    suspend fun recs(): Pair<List<RecItem>, List<RecItem>> {
+        val o = get("social/recs")
+        fun parse(arr: JSONArray?): List<RecItem> {
+            val out = ArrayList<RecItem>()
+            if (arr != null) for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { r ->
+                    val t = r.optJSONObject("track")?.let { Track.from(it) }
+                        ?: return@let
+                    out += RecItem(
+                        id = r.optString("id"),
+                        fromName = r.optString("from_name")
+                            .ifBlank { r.optString("from_handle") },
+                        toName = r.optString("to_name")
+                            .ifBlank { r.optString("to_handle") },
+                        note = r.optString("note"),
+                        state = r.optString("state"), track = t)
+                }
+            }
+            return out.filter { it.id.isNotBlank() }
+        }
+        return parse(o.optJSONArray("inbox")) to parse(o.optJSONArray("sent"))
+    }
+
+    /** Push-token registration for the day FCM/APNs exists; the
+     *  server has no such route yet, failure is swallowed. */
+    suspend fun registerPushToken(token: String, platform: String) {
+        runCatching {
+            post("social/push-token",
+                JSONObject().put("token", token).put("platform", platform))
+        }
+    }
 
     fun logProof(msg: String) { Log.i("THEMIS_PROOF", msg) }
 }

@@ -963,6 +963,9 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         Api.init(this)
+        // Background notification poll (messages/shares/follows);
+        // the in-app 15s poll below covers the foreground.
+        NotificationCentre.scheduleWorker(this)
         OnDeviceResolver.init(this)
         // Offline downloads: load records, repair from disk, resume
         // anything queued/downloading when the process last died.
@@ -1637,6 +1640,7 @@ sealed interface Dest {
     data object Recap : Dest
     data object Import : Dest
     data object Downloads : Dest
+    data object Notifications : Dest
 }
 
 class PlayerUi {
@@ -1723,6 +1727,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         mutableStateOf(gatePrefs.getBoolean("social_revealed_$userId", false))
     }
     var unread by remember { mutableIntStateOf(0) }
+    // New shares + new followers (NotificationCentre); the Inbox
+    // badge counts messages + this, like iOS build 113.
+    var notifExtra by remember { mutableIntStateOf(0) }
     // Per-sender unread captured BEFORE markRead so inbox rows can
     // badge each conversation; opening the inbox clears the tab badge.
     var inboxUnreadBySender by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -1751,6 +1758,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // dependency in the build, so this only runs while the
             // app process is alive. A 404 (server not yet deployed)
             // just leaves the badge at its last value.
+            // Shares/followers ride the same poll: badge extra +
+            // local banners (messages banner via showInboxNotification).
+            if (!chatProofDemoNow) {
+                runCatching {
+                    NotificationCentre.poll(ctx, bannerMessages = false)
+                }
+                notifExtra = NotificationCentre.extraBadge
+            }
             val info = if (chatProofDemoNow) null
                 else runCatching { Api.unread() }.getOrNull()
             if (info != null) {
@@ -2575,6 +2590,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.Recap -> RecapScreen(actions) { popDest() }
                 d is Dest.Import -> ImportScreen(actions) { popDest() }
                 d is Dest.Downloads -> DownloadsScreen(actions) { popDest() }
+                d is Dest.Notifications -> NotificationsScreen(actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
@@ -2672,7 +2688,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         Box {
                             Icon(if (selected) def.selected else def.unselected, def.label,
                                 tint = tint, modifier = Modifier.size(23.dp))
-                            if (def.id == "inbox" && unread > 0) {
+                            if (def.id == "inbox" && unread + notifExtra > 0) {
                                 Box(
                                     Modifier.align(Alignment.TopEnd)
                                         .offset(x = 11.dp, y = (-6).dp)
@@ -2682,7 +2698,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                                         .padding(horizontal = 4.dp)
                                         .testTag("inbox_badge"),
                                     contentAlignment = Alignment.Center) {
-                                    Text(if (unread > 99) "99+" else unread.toString(),
+                                    Text(if (unread + notifExtra > 99) "99+" else (unread + notifExtra).toString(),
                                         color = Color.Black, fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
@@ -7185,6 +7201,11 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         Text("›", color = Dim, fontSize = 22.sp)
                     }
                 }
+                GroupRow("Notifications", "Messages, shared songs, new followers") {
+                    actions.openDest(Dest.Notifications)
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
+                    .background(Hairline))
                 GroupRow("Your Recap", "Your listening, wrapped") {
                     actions.openDest(Dest.Recap)
                 }
