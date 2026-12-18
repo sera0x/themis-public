@@ -97,12 +97,11 @@ struct MainTabs: View {
             }
 
             VStack(spacing: 8) {
-                // Discover is full-screen paging with its own rail:
-                // no mini-player there (it covered the song title).
-                // No mini player in a chat thread either: it stacked
+                // Mini-player everywhere except inbox/chat thread
+                // (Excel: only inbox hides it), Discover included.
+                // No mini player in a chat thread: it stacked
                 // under the composer and floated over the keyboard.
-                if player.hasTrack && !showNowPlaying && nav.tab != .discover
-                    && !nav.chatPushed {
+                if player.hasTrack && !showNowPlaying && !nav.chatPushed {
                     MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -562,6 +561,26 @@ struct MiniPlayer: View {
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
     }
 }
+
+
+/// Sheets are separate presentations above MainTabs, so the root
+/// mini-player is covered by every system sheet (Liked lately /
+/// smart playlists showed none). Sheet content carries its own
+/// mini-player pinned to the bottom; only inbox/chat sheets omit it.
+struct SheetMiniPlayer: ViewModifier {
+    @State private var player = Player.shared
+    @Namespace private var ns
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if player.hasTrack {
+                MiniPlayer(namespace: ns) { dismiss() }
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+            }
+        }
+    }
+}
+extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer()) } }
 
 /// The web's floating glass capsule tab bar: left/right 12px, bottom 15px
 /// above the safe area, 26px radius, glass. No pill behind the active tab —

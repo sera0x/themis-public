@@ -568,6 +568,7 @@ struct PlaylistPickerSheet: View {
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("playlist-picker-sheet")
+        .sheetMiniPlayer()
     }
 
     private func add(to playlist: PlaylistSummary) {

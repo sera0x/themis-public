@@ -64,7 +64,7 @@ struct LibraryView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 12)
+                .padding(.vertical, 12).padding(.bottom, 76)
             }
             .screenBackground()
             .refreshable { await load() }
@@ -82,17 +82,17 @@ struct LibraryView: View {
                 ImportPlaylistsView { bump() }
             }
             .sheet(isPresented: $showDownloads) {
-            DownloadsView()
+            DownloadsView().sheetMiniPlayer()
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showTaste) {
-                TasteMatchView { bump() }
+                TasteMatchView { bump() }.sheetMiniPlayer()
             }
             .sheet(isPresented: $showImport) {
-                ImportPlaylistsView { bump() }
+                ImportPlaylistsView { bump() }.sheetMiniPlayer()
             }
             .sheet(item: $smartOpened) { smart in
-                SmartPlaylistView(smart: smart)
+                SmartPlaylistView(smart: smart).sheetMiniPlayer()
             }
             .alert("New playlist", isPresented: $showNew) {
                 TextField("Name", text: $newName)
@@ -666,7 +666,7 @@ struct SmartPlaylistView: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, 12).padding(.bottom, 76)
             }
             .screenBackground()
             .navigationTitle(smart.name)

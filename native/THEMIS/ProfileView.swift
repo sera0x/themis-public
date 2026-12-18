@@ -241,7 +241,7 @@ struct ProfileView: View {
             Task { await gate.refresh() }
         }
         .sheet(isPresented: $showRecap) {
-            RecapView(wrapped: wrapped)
+            RecapView(wrapped: wrapped).sheetMiniPlayer()
         }
     }
 
