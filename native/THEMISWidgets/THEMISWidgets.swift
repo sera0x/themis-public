@@ -304,51 +304,31 @@ struct NowPlayingWidgetView: View {
     }
 
     private var small: some View {
-        VStack(spacing: 3) {
-            disc.frame(width: 150, height: 150)
-                .offset(x: 26, y: -56)
-                .frame(height: 50)
-            Image(systemName: "waveform")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.gray)
-            Text(artist)
-                .font(.system(size: 11))
-                .foregroundStyle(.gray)
-                .lineLimit(1)
-            Text(title)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            progressBar.frame(width: 70)
-            timeRow
+        VStack(spacing: 6) {
+            filledArtwork.frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title).font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white).lineLimit(1)
+            Text(artist).font(.system(size: 11))
+                .foregroundStyle(.gray).lineLimit(1)
             controls
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(10)
         .widgetURL(URL(string: "themis://nowplaying"))
     }
 
     private var medium: some View {
-        HStack(spacing: 16) {
-            disc.frame(width: 170, height: 170)
-                .offset(x: -34)
-                .frame(width: 104)
-            VStack(alignment: .leading, spacing: 5) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.gray)
-                Text(artist)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.gray)
-                    .lineLimit(1)
-                Text(title)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                progressBar
-                timeRow
-                controls.padding(.top, 2)
+        HStack(spacing: 14) {
+            filledArtwork.frame(width: 96, height: 96)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white).lineLimit(2)
+                Text(artist).font(.system(size: 12))
+                    .foregroundStyle(.gray).lineLimit(1)
+                controls
             }
+            Spacer(minLength: 0)
         }
         .padding(14)
         .widgetURL(URL(string: "themis://nowplaying"))
