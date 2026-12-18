@@ -705,7 +705,13 @@ struct QueueSheet: View {
                         }
                         .buttonStyle(PlainHit())
                         .accessibilityIdentifier("queue-row")
-                        .trackMenu(track)
+                        // NO .trackMenu here: its contextMenu claims
+                        // the long press, which is exactly the gesture
+                        // List onMove needs to start a reorder drag --
+                        // press-and-hold opened the menu (or did
+                        // nothing) instead of lifting the row. The
+                        // menu stays on the Now playing row above;
+                        // up-next rows keep tap-to-play + swipe-remove.
                         // Swipe left to remove, the way Spotify
                         // does it -- no red minus circles.
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {

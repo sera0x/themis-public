@@ -1674,15 +1674,13 @@ final class Player {
         } else if let t = current {
             API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
-        if isShuffled, queue.count > 1 {
-            // Never "next" onto the song already playing: a random pick
-            // over the whole queue could land on the current index and
-            // replay it.
-            var nextIndex = index
-            while nextIndex == index { nextIndex = Int.random(in: 0..<queue.count) }
-            index = nextIndex
-            loadCurrent(autoplay: true); return
-        }
+        // Shuffle is materialised into `queue` by toggleShuffle
+        // (current first, the rest shuffled), so Next is simply
+        // the next row -- the same order Up Next shows. The old
+        // random pick over the whole queue ignored that order
+        // entirely: a press-and-hold reorder while shuffled
+        // changed nothing the listener heard, and Next could
+        // jump backwards to an already-played song.
         if index + 1 < queue.count {
             index += 1
             loadCurrent(autoplay: true)
@@ -3307,12 +3305,19 @@ final class Player {
         if let vid = current?.videoId { reseedRadio(from: vid) }
     }
     func moveQueue(from source: IndexSet, to destination: Int) {
+        // List onMove destination is an index into the ORIGINAL
+        // array (insert before that row). Removing first and
+        // inserting at the raw destination landed every downward
+        // move one row too far. Array.move(fromOffsets:toOffset:)
+        // is the exact onMove semantics -- use it, don't re-derive.
         var items = queue
-        let moving = source.map { items[$0] }
-        for i in source.sorted(by: >) { items.remove(at: i) }
-        let dest = max(0, min(destination, items.count))
-        items.insert(contentsOf: moving, at: dest)
+        items.move(fromOffsets: source, toOffset: destination)
         queue = items
+        // An explicit reorder while shuffled is the listener's
+        // chosen order: keep it as the order shuffle-off returns
+        // to, instead of resurrecting the pre-shuffle queue and
+        // silently undoing the reorder.
+        if isShuffled { originalQueue = items }
         if let cur = current, let found = queue.firstIndex(where: { $0.id == cur.id }) { index = found }
         saveLastPlayed()
         publishNowPlaying()
