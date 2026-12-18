@@ -274,7 +274,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard let self, let live = self.tasks[videoId], live === task,
                       let item = self.items[videoId], case .downloading = item.state else { return }
-                if Date().timeIntervalSince(self.lastProgressAt[videoId] ?? Date()) > 50 {
+                if Date().timeIntervalSince(self.lastProgressAt[videoId] ?? Date()) > 25 {
                     task.cancel()
                     return
                 }
@@ -332,8 +332,17 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                                 didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                                 totalBytesExpectedToWrite: Int64) {
         guard let videoId = downloadTask.taskDescription, !videoId.isEmpty else { return }
-        let value = totalBytesExpectedToWrite > 0
-            ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
+        // Cold proxy streams are chunked (no Content-Length), so
+        // totalBytesExpectedToWrite is -1 and progress stayed 0 =
+        // "Preparing download…" forever while bytes flowed, and the
+        // stall watchdog never fired because bytes kept arriving.
+        // Estimate from catalogue duration (~160kbps AAC) instead.
+        let value: Double
+        if totalBytesExpectedToWrite > 0 {
+            value = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        } else if totalBytesWritten > 0 {
+            value = max(0.01, min(0.99, Double(totalBytesWritten) / 3_500_000))
+        } else { value = 0 }
         Task { @MainActor in
             DownloadStore.shared.progress(videoId, value, bytes: totalBytesWritten)
         }
@@ -407,7 +416,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 save()
                 let track = Track(id: item.trackId ?? item.videoId, videoId: item.videoId,
                                   title: item.title, artist: item.artist, durationMs: item.durationMs)
-                let delay = UInt64([5, 15, 30][attempt - 1]) * 1_000_000_000
+                let delay = UInt64([2, 5, 10][attempt - 1]) * 1_000_000_000
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: delay)
                     guard let self, self.tasks[videoId] == nil,
