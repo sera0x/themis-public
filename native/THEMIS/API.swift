@@ -558,6 +558,15 @@ final class API: @unchecked Sendable {
         }
         let _: EmptyReply = try await post("chat/messages", body: body)
     }
+    /// Share a song into a chat thread: the message carries the
+    /// song card (cover/title/artist) plus an optional note as its
+    /// text. The card renders with like + double-tap-to-like on
+    /// both platforms; single tap plays.
+    func sendChatSong(_ track: Track, to: String,
+                      note: String = "") async throws {
+        let _: EmptyReply = try await post("chat/messages", body: [
+            "text": note, "to": to, "song": trackBody(track)])
+    }
     /// GET /social/unread {unread, by_sender, latest}: badge counts.
     func unread() async throws -> UnreadState { try await get("social/unread") }
     /// POST /social/read: mark all incoming messages read.

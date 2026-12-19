@@ -124,6 +124,12 @@ struct SendRecSheet: View {
                     Task {
                         do {
                             try await API.shared.sendRec(to: picked.username, track: track, note: note)
+                            // The song also lands in your chat thread
+                            // with them as a card (like + double-tap),
+                            // not only in Recs. A chat failure must
+                            // not undo the rec that already sent.
+                            try? await API.shared.sendChatSong(
+                                track, to: picked.username, note: note)
                             ToastCenter.shared.show("Sent to \(displayNameOnly(picked.name))")
                             dismiss()
                         } catch { self.error = error.localizedDescription }

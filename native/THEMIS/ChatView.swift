@@ -818,6 +818,7 @@ struct ChatThreadView: View {
     @State private var draft = ""
     @State private var replyingTo: ChatMessage?
     @State private var showProfile = false
+    @State private var showSongPicker = false
     @State private var session = Session.shared
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
@@ -977,6 +978,11 @@ struct ChatThreadView: View {
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
+        .sheet(isPresented: $showSongPicker) {
+            ChatSongPicker(handle: handle, name: name) {
+                Task { await load() }
+            }
+        }
         .onAppear { Navigation.shared.chatAppeared() }
         .onDisappear { Navigation.shared.chatDisappeared() }
         .task {
@@ -1017,6 +1023,17 @@ struct ChatThreadView: View {
                 .accessibilityIdentifier("chat_quote_bar")
             }
             HStack(spacing: 10) {
+                // Share a song into this thread (card with like +
+                // double-tap-to-like), same as Android's composer.
+                Button { showSongPicker = true } label: {
+                    WebIcon(name: .musical_notes, size: 22)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 48, height: 48)
+                        .background(Theme.surfaceHi, in: Circle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Share a song")
+                .accessibilityIdentifier("chat_share_song")
                 TextField("Message...", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
                     .focused($composerFocused)
@@ -1293,6 +1310,152 @@ struct SongCardRow: View {
         Task {
             try? await Task.sleep(for: .milliseconds(650))
             withAnimation(.easeOut(duration: 0.25)) { burst = false }
+        }
+    }
+}
+
+/// Pick a song to share into this chat: what's playing now, your
+/// liked songs, or search. Tap sends the card straight into the
+/// thread -- no extra confirm step.
+struct ChatSongPicker: View {
+    let handle: String
+    var name: String = ""
+    var onSent: () -> Void = {}
+    @Environment(\.dismiss) private var dismiss
+    @State private var player = Player.shared
+    @State private var query = ""
+    @State private var results: [Track] = []
+    @State private var liked: [Track] = []
+    @State private var searching = false
+    @State private var sendingId: String?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    TextField("Search songs", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Theme.surface,
+                                    in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("share_song_search")
+                        .onChange(of: query) { _, q in search(q) }
+                        .padding(.bottom, 10)
+                    if let error {
+                        Text(error).font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.bottom, 8)
+                    }
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        if let current = player.current {
+                            sectionTitle("Now playing")
+                            row(current)
+                        }
+                        if !liked.isEmpty {
+                            sectionTitle("Liked songs")
+                            ForEach(liked) { row($0) }
+                        }
+                        if player.current == nil && liked.isEmpty {
+                            Text("Search for a song to share.")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.dim)
+                                .padding(.top, 12)
+                        }
+                    } else if searching {
+                        WavyLoader().padding(.top, 24)
+                            .frame(maxWidth: .infinity)
+                    } else if results.isEmpty {
+                        Text("No songs found.")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.top, 12)
+                    } else {
+                        ForEach(results) { row($0) }
+                    }
+                }
+                .padding(16)
+            }
+            .screenBackground()
+            .navigationTitle(name.isEmpty ? "Share a song"
+                                          : "Share with \(name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { liked = (try? await API.shared.likedTracks()) ?? [] }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func sectionTitle(_ t: String) -> some View {
+        Text(t.uppercased())
+            .font(.system(size: 11, weight: .semibold)).tracking(0.8)
+            .foregroundStyle(Theme.dim)
+            .padding(.top, 10).padding(.bottom, 4)
+    }
+
+    private func row(_ track: Track) -> some View {
+        Button { send(track) } label: {
+            HStack(spacing: 12) {
+                Artwork(url: track.artURL(size: 160))
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 10,
+                                                style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text).lineLimit(1)
+                    Text(track.artist)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if sendingId == track.id {
+                    WavyLoader()
+                } else {
+                    WebIcon(name: .musical_notes, size: 18)
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+        .disabled(sendingId != nil)
+        .accessibilityIdentifier("share_song_row_\(track.videoId ?? track.id)")
+    }
+
+    private func search(_ q: String) {
+        let trimmed = q.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 2 else { results = []; searching = false; return }
+        searching = true
+        Task {
+            let payload = try? await API.shared.search(trimmed, similar: false)
+            // A slower earlier query must not overwrite a newer one.
+            guard query.trimmingCharacters(in: .whitespaces) == trimmed
+            else { return }
+            results = (payload?.results ?? []).filter { $0.isPlayable }
+            searching = false
+        }
+    }
+
+    private func send(_ track: Track) {
+        sendingId = track.id
+        error = nil
+        Task {
+            do {
+                try await API.shared.sendChatSong(track, to: handle)
+                ToastCenter.shared.show("Song shared")
+                onSent()
+                dismiss()
+            } catch {
+                self.error = "Could not share that song. Try again."
+                sendingId = nil
+            }
         }
     }
 }

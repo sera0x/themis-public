@@ -272,6 +272,17 @@ final class THEMISUITests: XCTestCase {
             XCTAssertEqual(backCount, 1, "Chat must show exactly one Back button")
             XCTAssertEqual(app.navigationBars.count, 1,
                            "Chat must show exactly one navigation bar")
+            // SHARE A SONG IN CHAT: music button beside the composer
+            // opens the picker (now playing / liked / search).
+            XCTAssertTrue(app.buttons["chat_share_song"].exists,
+                          "Share-a-song button must show in chat composer")
+            app.buttons["chat_share_song"].tap(); sleep(3)
+            shot("11j2a-chat-share-song-picker")
+            XCTAssertTrue(app.textFields["share_song_search"].exists
+                          || app.descendants(matching: .any)["share_song_search"].exists,
+                          "Song picker search must show")
+            let doneBtn = app.buttons["Done"].firstMatch
+            if doneBtn.exists && doneBtn.isHittable { doneBtn.tap(); sleep(2) }
             // TYPING: composer rides above the keyboard, shot proves it.
             let composer = app.descendants(matching: .any)["chat_composer"].firstMatch
             composer.tap(); sleep(2)
