@@ -535,6 +535,8 @@ struct MiniPlayer: View {
             Spacer(minLength: 0)
             }
             .buttonStyle(PlainHit())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
             .accessibilityIdentifier("miniplayer-open")
             .accessibilityLabel("Open player, \(player.current?.title ?? "") by \(player.current?.artist ?? "")")
             // Prev / play / next. The swipe (left/right on the bar) still
@@ -567,7 +569,7 @@ struct MiniPlayer: View {
             .accessibilityLabel("Next")
         }
         .padding(.horizontal, 12)
-        .frame(height: 56)
+        .frame(maxWidth: .infinity).frame(height: 56)
         // (dt/150) Dimmed bar glass: the ds clear glass left the mini
         // player's text washed out over content. barGlass is a dark
         // translucent fill under clear glass — readable, still glass.

@@ -276,7 +276,7 @@ final class ShareCenter: ObservableObject {
                     durationMs: track.durationMs ?? 0)
                 let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard payload.available, !text.isEmpty else {
-                    notice = "No lyrics for this one."
+                    notice = payload.label ?? "No lyrics for this one."
                     return
                 }
                 lyricsCache[videoId] = text

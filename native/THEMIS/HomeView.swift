@@ -595,7 +595,7 @@ struct ShelfDetailView: View {
         }
         .screenBackground()
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .pushedDetailChrome()
     }
 }

@@ -1452,6 +1452,13 @@ struct LyricsPayload: Decodable {
     let synced: Bool
     let lines: [LyricLine]
     let plain: String?
+    let instrumental: Bool?
+    let noLyricsReason: String?
+    let label: String?
+    enum CodingKeys: String, CodingKey {
+        case available, synced, lines, plain, instrumental, label
+        case noLyricsReason = "no_lyrics_reason"
+    }
 
     struct LyricLine: Decodable {
         let startMs: Double

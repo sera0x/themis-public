@@ -91,7 +91,7 @@ struct SearchView: View {
             // Interactive, not immediate: immediate dismissal
             // collapsed the keyboard (and the layout) the instant a
             // scroll started, which read as the list jumping/sticking.
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.never)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 190, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
@@ -649,7 +649,7 @@ struct GenreStationView: View {
         .contentMargins(.top, 58, for: .scrollContent)
         .contentMargins(.bottom, 190, for: .scrollContent)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .pushedDetailChrome()
         .task { await load() }
     }

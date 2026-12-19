@@ -245,7 +245,7 @@ struct ArtistView: View {
         // bar time on the full-bleed hero.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .toolbarBackground(.hidden, for: .navigationBar)
         .hideTopScrollEdge()
         // Hero art keeps the hidden bar, but the push still
@@ -778,7 +778,7 @@ struct ReleaseView: View {
         .screenBackground()
         .navigationTitle(release.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .toolbarBackground(.hidden, for: .navigationBar)
         .hideTopScrollEdge()
         .pushedDetailChrome(barBackground: false)

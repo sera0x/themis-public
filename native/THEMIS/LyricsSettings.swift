@@ -90,6 +90,9 @@ final class LyricsAvailability {
     }
 
     func store(payload: LyricsPayload, videoId: String, translate: String?, meanings: Bool) {
+        // Never session-cache a plain miss: background instrumental
+        // classification upgrades it ~20s later (build 124).
+        if payload.noLyricsReason == "not_found" { return }
         payloadCache["\(videoId)|\(translate ?? "")|\(meanings)"] = payload
     }
 

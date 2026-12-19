@@ -122,7 +122,7 @@ struct PlaylistView: View {
         .screenBackground()
         .navigationTitle(name.isEmpty ? fallbackName : name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
 

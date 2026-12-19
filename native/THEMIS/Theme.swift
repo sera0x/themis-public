@@ -327,6 +327,7 @@ struct TrackRow: View {
     /// the swiped song started playing instead of queueing. The
     /// Button action consumes this flag and does nothing.
     @State private var swipeQueued = false
+    @State private var swipeLockedOut = false
 
     /// The mod labels a row "Single" when the release is named after the
     /// song itself, and "Song" otherwise.
@@ -474,7 +475,11 @@ struct TrackRow: View {
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
                     let w = value.translation.width, h = value.translation.height
-                    if w > 0, abs(h) < abs(w) * 0.7 {
+                    // Direction lock (build 124): a mostly-vertical drag is a
+                    // scroll -- lock swipe out for this gesture so search
+                    // scrolls freely; only a clearly horizontal drag queues.
+                    if abs(h) > 14, abs(h) > abs(w) { swipeLockedOut = true; dragX = 0 }
+                    if !swipeLockedOut, w > 24, abs(h) < w * 0.35 {
                         dragX = min(110, w)
                         if w > 16 { swipeQueued = true }
                     } else if dragX != 0 {
@@ -486,11 +491,12 @@ struct TrackRow: View {
                 }
                 .onEnded { value in
                     let w = value.translation.width, h = value.translation.height
-                    if abs(h) < abs(w) * 0.7 + 24,
+                    if !swipeLockedOut, abs(h) < abs(w) * 0.35 + 12,
                        w > 56 || value.predictedEndTranslation.width > 120 {
                         Player.shared.addToQueue(track)
                         ToastCenter.shared.show("Added to queue.")
                     }
+                    swipeLockedOut = false
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 400_000_000)

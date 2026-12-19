@@ -865,15 +865,7 @@ struct ChatThreadView: View {
             // glass circle (build 92: system circle + this chevron;
             // build 93: two stacked system circles, no custom one).
             HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    WebIcon(name: .chevron_back, size: 22)
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 40, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainHit())
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier("thread_back")
+                // No custom chevron: system back above is the ONE back (build 124).
                 ChatAvatar(name: name, picture: avatarPicture, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
@@ -974,8 +966,8 @@ struct ChatThreadView: View {
         // profile Message). navigationBarBackButtonHidden is the
         // piece builds 92/93 missed -- toolbar-hidden by itself
         // left the floating glass back circle(s) on screen.
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationBarBackButtonHidden(true)
+        .navigationBarTitleDisplayMode(.inline)
+        .pushedDetailChrome()
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }

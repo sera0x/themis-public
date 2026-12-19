@@ -1107,7 +1107,7 @@ struct LyricsPanel: View {
             // say the meanings did not load, with a tap to retry.
             meaningsFailed = true
         }
-        if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
+        if lines.isEmpty, (plain ?? "").isEmpty { plain = payload?.label ?? "No lyrics for this one" }
     }
 }
 
