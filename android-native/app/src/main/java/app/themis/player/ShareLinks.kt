@@ -25,7 +25,7 @@ object ShareLinks {
     )
 
     fun artist(name: String): String =
-        link("artist", mapOf("name" to cleanArtistName(name).ifBlank { name }))
+        link("artist", mapOf("name" to primaryArtistName(name).ifBlank { name }))
 
     fun playlist(id: String, name: String): String =
         link("playlist", mapOf("id" to id, "name" to name))

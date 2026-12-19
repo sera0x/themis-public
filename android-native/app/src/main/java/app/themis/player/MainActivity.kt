@@ -2593,7 +2593,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             playQueue(tracks, i, contextArtist = artist)
         },
         openArtist = {
-            pushDest(Dest.Artist(cleanArtistName(it).ifBlank { it.trim() }))
+            pushDest(Dest.Artist(primaryArtistName(it).ifBlank { it.trim() }))
         },
         openDest = { pushDest(it) },
         toggleLike = { toggleLike(it) },
@@ -2626,11 +2626,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         handledDeepLink = deepLinkSignal
         when (link.kind) {
             "artist" -> if (link.name.isNotBlank())
-                pushDest(Dest.Artist(cleanArtistName(link.name).ifBlank { link.name }))
+                pushDest(Dest.Artist(primaryArtistName(link.name).ifBlank { link.name }))
             "playlist" -> if (link.id.isNotBlank())
                 pushDest(Dest.Playlist(link.id, link.name.ifBlank { "Playlist" }))
             "album" -> if (link.artist.isNotBlank())
-                pushDest(Dest.Artist(cleanArtistName(link.artist).ifBlank { link.artist }))
+                pushDest(Dest.Artist(primaryArtistName(link.artist).ifBlank { link.artist }))
                 else toast = link.name
             else -> { // track
                 if (link.videoId.isNotBlank()) {
@@ -4472,10 +4472,10 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     }
                 }
                 // Right rail: bottom-anchored thumb zone (IG position),
-                // More just above the progress/friends row, same 118dp/pt as iOS.
+                // More just above the progress/friends row, dock-padded container, 16dp baseline.
                 Column(
                     Modifier.align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 118.dp),
+                        .padding(end = 16.dp, bottom = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -4598,7 +4598,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
                 // Bottom block above the floating dock
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 88.dp)) {
+                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 16.dp)) {
                     // Friend bubbles on this song
                     matching.take(2).forEach { n ->
                         Row(Modifier.padding(bottom = 10.dp),
@@ -6192,7 +6192,7 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
 fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     val ctx = LocalContext.current
     // "datfootdive - Topic" never reaches the header/API as-is.
-    val displayName = cleanArtistName(name).ifBlank { name.trim() }
+    val displayName = primaryArtistName(name).ifBlank { name.trim() }
     var image by remember { mutableStateOf<String?>(null) }
     var bio by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }

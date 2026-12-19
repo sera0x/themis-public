@@ -44,6 +44,16 @@ fun cleanArtistName(raw: String?): String {
     return name
 }
 
+/** Primary artist identity: featured credit stays on track display,
+ *  artist pages/follows/queries use lead only. Duo & names intact. */
+fun primaryArtistName(raw: String?): String {
+    var name = cleanArtistName(raw)
+    name = name.replace(Regex("(?i)[\\(\\[]\\s*(feat\\.?|ft\\.?|featuring)\\b[^\\]\\)]*[\\)\\]]"), "")
+    name = name.replace(Regex("(?i)\\s+(feat\\.?|ft\\.?|featuring)\\s+.+$"), "")
+    name = name.trim().trim('-', '\u2013', '\u2014', ',').trim()
+    return name.ifBlank { cleanArtistName(raw) }
+}
+
 /** A refill/radio candidate artist worth seeding or queueing: real
  *  name after cleanup, never empty / Unknown. */
 fun isUsableArtistName(raw: String?): Boolean {
@@ -1244,16 +1254,16 @@ object Api {
     /** Artist page first paint: fast payload (header + top songs),
      *  never the whole catalogue wait that stuck the skeleton. */
     suspend fun artistFast(name: String): JSONObject =
-        get("artist", mapOf("name" to cleanArtistName(name), "fast" to "1"))
+        get("artist", mapOf("name" to primaryArtistName(name), "fast" to "1"))
 
     /** Artist page second paint: bio/releases/similar merged in
      *  after [artistFast] is already on screen. */
     suspend fun artistExtras(name: String): JSONObject =
-        get("artist/extras", mapOf("name" to cleanArtistName(name)))
+        get("artist/extras", mapOf("name" to primaryArtistName(name)))
 
     /** Legacy full artist payload, timeout-bounded fallback only. */
     suspend fun artistFull(name: String): JSONObject =
-        get("artist", mapOf("name" to cleanArtistName(name)))
+        get("artist", mapOf("name" to primaryArtistName(name)))
 
     suspend fun search(q: String): JSONObject =
         get("search", mapOf("q" to q, "k" to "30", "similar" to "12"))
@@ -1286,7 +1296,7 @@ object Api {
     }
 
     suspend fun toggleFollow(name: String): Boolean =
-        post("follows/toggle", JSONObject().put("name", name)).optBoolean("following")
+        post("follows/toggle", JSONObject().put("name", primaryArtistName(name))).optBoolean("following")
 
     suspend fun socialMe(): SocialMe = SocialMe.from(get("social/me"))
 
