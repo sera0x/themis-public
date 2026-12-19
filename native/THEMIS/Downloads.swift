@@ -312,6 +312,33 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
 
     var hasPending: Bool { items.values.contains { $0.state.isPending } }
 
+    /// Failed-only pill dismissal (Excel 2026-12-19: "This thing
+    /// never leaves"). The pill showed whenever any failed row
+    /// existed -- and failed rows persist across relaunch, so one
+    /// old failure pinned the pill above the tab bar forever with
+    /// no way to clear it. Now the failed-only pill auto-dismisses
+    /// (view timer) and swipes/X clears it; dismissal is keyed to
+    /// the exact failed set, so a NEW failure re-shows the pill.
+    /// The failed rows themselves stay in Downloads for retry --
+    /// dismissing the pill never deletes anything. Active/paused
+    /// queues are never dismissed: that pill is live progress.
+    private(set) var dismissedFailedSignature: String?
+
+    var failedSignature: String {
+        failedItems.map(\.videoId).joined(separator: ",")
+    }
+
+    var pillVisible: Bool {
+        hasPending
+            || (!failedItems.isEmpty
+                && dismissedFailedSignature != failedSignature)
+    }
+
+    func dismissFailedPill() {
+        guard !hasPending, !failedItems.isEmpty else { return }
+        dismissedFailedSignature = failedSignature
+    }
+
     func sizeText(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

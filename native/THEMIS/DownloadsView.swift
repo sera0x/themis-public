@@ -283,13 +283,21 @@ struct DownloadsView: View {
 /// in the app, active downloads show as one small pill above the tab
 /// bar with overall progress and a pause/resume for the whole queue.
 /// Tapping the pill opens Downloads. Hidden when nothing is pending;
-/// failed-only queues show too, so a failure is never silent.
+/// failed-only queues show too, so a failure is never silent -- but
+/// only briefly: the failed-only pill auto-dismisses after 8s and
+/// swipes down/away or taps X to clear (Excel 2026-12-19, it never
+/// left). Failed rows stay in Downloads for retry either way.
 struct DownloadQueuePill: View {
     @State private var downloads = DownloadStore.shared
+    @State private var dragOffset: CGSize = .zero
     var onOpen: () -> Void
 
+    private var failedOnly: Bool {
+        !downloads.hasPending && !downloads.failedItems.isEmpty
+    }
+
     var body: some View {
-        if downloads.hasPending || !downloads.failedItems.isEmpty {
+        if downloads.pillVisible {
             HStack(spacing: 10) {
                 Button(action: onOpen) {
                     HStack(spacing: 8) {
@@ -336,6 +344,24 @@ struct DownloadQueuePill: View {
                     .buttonStyle(PressScale(scale: 0.9))
                     .accessibilityLabel(downloads.queuePaused ? "Resume downloads" : "Pause downloads")
                 }
+
+                if failedOnly {
+                    Button {
+                        Haptics.light()
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            downloads.dismissFailedPill()
+                        }
+                    } label: {
+                        WebIcon(name: .close, size: 14)
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressScale(scale: 0.9))
+                    .accessibilityLabel("Dismiss download failed")
+                    .accessibilityIdentifier("download-pill-dismiss")
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -343,6 +369,38 @@ struct DownloadQueuePill: View {
             .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
             .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
             .shadow(color: .black.opacity(0.3), radius: 12, y: 4)
+            .offset(dragOffset)
+            .opacity(1 - min(abs(dragOffset.width) + max(dragOffset.height, 0), 120) / 160)
+            .gesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { value in
+                        guard failedOnly else { return }
+                        dragOffset = value.translation
+                    }
+                    .onEnded { value in
+                        guard failedOnly else { return }
+                        let t = value.translation
+                        if t.height > 36 || abs(t.width) > 64 {
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                downloads.dismissFailedPill()
+                            }
+                        }
+                        withAnimation(.spring(duration: 0.3)) {
+                            dragOffset = .zero
+                        }
+                    }
+            )
+            .task(id: downloads.failedSignature + (downloads.hasPending ? "|pending" : "|failed")) {
+                // Auto-dismiss: a failure gets 8 seconds of pill,
+                // not a permanent seat above the tab bar. Keyed to
+                // the failed set, so a new failure restarts it.
+                guard failedOnly else { return }
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, failedOnly else { return }
+                withAnimation(.easeOut(duration: 0.35)) {
+                    downloads.dismissFailedPill()
+                }
+            }
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

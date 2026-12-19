@@ -136,7 +136,7 @@ struct MainTabs: View {
                 // + pause/resume for the whole queue, on every tab,
                 // above the mini player. A chat thread owns the bottom
                 // (composer), so it hides there like the mini player.
-                if !nav.chatPushed, downloads.hasPending || !downloads.failedItems.isEmpty {
+                if !nav.chatPushed, downloads.pillVisible {
                     DownloadQueuePill { showDownloads = true }
                 }
                 // Mini-player everywhere except inbox/chat thread
