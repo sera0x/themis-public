@@ -412,7 +412,7 @@ class ProofTest {
                 .performTextInput("tems")
             Thread.sleep(2000); shot("03e1-search-keyboard-up")
             val w = device.displayWidth; val h = device.displayHeight
-            device.swipe(w / 2, (h * 0.55).toInt(), w / 2, (h * 0.25).toInt(), 24)
+            device.swipe(w / 2, (h * 0.36).toInt(), w / 2, (h * 0.18).toInt(), 24)
             Thread.sleep(1500); shot("03e2-search-scroll-keyboard-down")
             runCatching { compose.onNodeWithTag("search_clear").performClick() }
             Thread.sleep(800)
