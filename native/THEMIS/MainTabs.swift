@@ -535,7 +535,7 @@ struct MiniPlayer: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             // Art + titles + the empty middle are ONE open-player
             // button. This used to be an onTapGesture on the whole
             // bar with the transport buttons inside it: the parent
@@ -545,7 +545,11 @@ struct MiniPlayer: View {
             // Sibling buttons cannot steal each other's taps:
             // only the controls pause/skip, everything else opens.
             Button { onOpen() } label: {
-            HStack(spacing: 12) {
+            // Alignment only (Excel mockup): cover + title/artist sit
+            // vertically centered in the pill, level with the controls.
+            // One HStack label (art, titles, spacer) so nothing can
+            // top-align inside the button; no size/design change.
+            HStack(alignment: .center, spacing: 12) {
                 Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [])
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -565,11 +569,12 @@ struct MiniPlayer: View {
                         .lineLimit(1)
                         .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
             .buttonStyle(PlainHit())
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .accessibilityIdentifier("miniplayer-open")
             .accessibilityLabel("Open player, \(player.current?.title ?? "") by \(player.current?.artist ?? "")")
