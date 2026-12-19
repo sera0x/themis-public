@@ -258,6 +258,8 @@ final class THEMISUITests: XCTestCase {
                 NSPredicate(format: "label == %@", "Back")).count
             print("[THEMIS-TEST] chat Back buttons: \(backCount)")
             XCTAssertEqual(backCount, 1, "Chat must show exactly one Back button")
+            XCTAssertEqual(app.navigationBars.count, 1,
+                           "Chat must show exactly one navigation bar")
             // TYPING: composer rides above the keyboard, shot proves it.
             let composer = app.descendants(matching: .any)["chat_composer"].firstMatch
             composer.tap(); sleep(2)

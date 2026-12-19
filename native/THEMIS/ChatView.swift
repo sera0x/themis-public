@@ -967,7 +967,12 @@ struct ChatThreadView: View {
         // piece builds 92/93 missed -- toolbar-hidden by itself
         // left the floating glass back circle(s) on screen.
         .navigationBarTitleDisplayMode(.inline)
-        .pushedDetailChrome()
+        // NO pushedDetailChrome/toolbarBackground-visible here:
+        // build 124 shot showed two stacked system bars in chat
+        // (Recs/Notifications single with it, chat double -- its
+        // root hides back+bar). chatDepth already signals pushed.
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
         }
