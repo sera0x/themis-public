@@ -553,6 +553,14 @@ object Downloads {
                 // partial kept, so Retry resumes instead of
                 // restarting from zero.
                 if (stillDownloading(key)) {
+                    // Stall/timeout/socket death: the cached URL
+                    // may be IP-stale or refused past the probe;
+                    // evict so the retry re-resolves fresh instead
+                    // of replaying the same dead link (iOS Oasis
+                    // class, 2026-12-19; 403/410 already evicted).
+                    if (direct != null) {
+                        OnDeviceResolver.evict(videoId, Api.quality)
+                    }
                     return e.message?.takeIf { it.isNotBlank() }
                         ?: "Network error"
                 }
