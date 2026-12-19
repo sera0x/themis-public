@@ -540,13 +540,19 @@ final class API: @unchecked Sendable {
 
     func chatMessages() async throws -> [ChatMessage] {
         struct Response: Decodable { let items: [ChatMessage] }
-        let r: Response = try await get("chat/messages")
+        // k=200 (server max): the default 50 mixes every thread, so a
+        // busy inbox silently dropped this thread's newest messages.
+        let r: Response = try await get("chat/messages",
+            query: [URLQueryItem(name: "k", value: "200")], timeout: 10)
         return r.items
     }
     /// Directed when `to` is a handle: reveals the recipient's inbox,
     /// never the sender's. No local gate change on send.
+    /// Returns the server's stored message so the optimistic bubble
+    /// can swap to server truth without a full reload.
+    @discardableResult
     func sendChat(_ text: String, to: String? = nil,
-                  reply: ChatMessage? = nil) async throws {
+                  reply: ChatMessage? = nil) async throws -> ChatMessage? {
         var body: [String: Any] = ["text": text]
         if let to, !to.isEmpty { body["to"] = to }
         // Reply quote: extra keys a server that does not know them
@@ -556,16 +562,21 @@ final class API: @unchecked Sendable {
             body["reply_from"] = reply.from
             body["reply_text"] = reply.previewText
         }
-        let _: EmptyReply = try await post("chat/messages", body: body)
+        struct Reply: Decodable { let message: ChatMessage? }
+        let r: Reply = try await post("chat/messages", body: body)
+        return r.message
     }
     /// Share a song into a chat thread: the message carries the
     /// song card (cover/title/artist) plus an optional note as its
     /// text. The card renders with like + double-tap-to-like on
     /// both platforms; single tap plays.
+    @discardableResult
     func sendChatSong(_ track: Track, to: String,
-                      note: String = "") async throws {
-        let _: EmptyReply = try await post("chat/messages", body: [
+                      note: String = "") async throws -> ChatMessage? {
+        struct Reply: Decodable { let message: ChatMessage? }
+        let r: Reply = try await post("chat/messages", body: [
             "text": note, "to": to, "song": trackBody(track)])
+        return r.message
     }
     /// GET /social/unread {unread, by_sender, latest}: badge counts.
     func unread() async throws -> UnreadState { try await get("social/unread") }

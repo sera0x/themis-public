@@ -411,6 +411,19 @@ struct ChatView: View {
             await badges.markRead()
             await load()
             didLoad = true
+            // Live sync: previews/notes refresh every 5s while the
+            // inbox (or a thread over it) is up. Messages only --
+            // no markRead, the unread snapshot must survive.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { break }
+                if let fresh = try? await API.shared.chatMessages() {
+                    messages = fresh
+                }
+                if let fresh = try? await API.shared.friendNotes() {
+                    notes = fresh
+                }
+            }
         }
         .onAppear {
             // Back from a thread / tab: refresh previews quietly.
@@ -812,6 +825,10 @@ struct ChatThreadView: View {
     var onOpen: (() -> Void)? = nil
 
     @State private var messages: [ChatMessage] = []
+    /// Own messages shown instantly, before the server confirms.
+    /// Polls replace `messages` only, so a poll landing mid-send
+    /// can never make your own bubble vanish.
+    @State private var pending: [ChatMessage] = []
     @State private var me: SocialProfile?
     @State private var profile: SocialProfile?
     @State private var loading = true
@@ -841,7 +858,7 @@ struct ChatThreadView: View {
         return keys
     }
     private var threadMessages: [ChatMessage] {
-        ChatTime.sorted(messages.filter {
+        ChatTime.sorted((messages + pending).filter {
             $0.otherHandle(myKeys: myKeys)?.lowercased() == handle.lowercased()
         })
     }
@@ -979,8 +996,20 @@ struct ChatThreadView: View {
             OtherProfileView(handle: handle)
         }
         .sheet(isPresented: $showSongPicker) {
-            ChatSongPicker(handle: handle, name: name) {
-                Task { await load() }
+            ChatSongPicker(handle: handle, name: name) { track in
+                // Instant card; the 2.5s poll swaps in server truth.
+                let card = ChatMessage(
+                    from: me?.handle ?? session.me?.username ?? "you",
+                    text: "", ts: Self.nowISO(), to: handle,
+                    songTitle: track.title, songArtist: track.artist,
+                    songVideoId: track.videoId,
+                    songThumbnail: track.thumbnail, mineFlag: true)
+                pending.append(card)
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    pending.removeAll { $0.id == card.id }
+                    await refresh()
+                }
             }
         }
         .onAppear { Navigation.shared.chatAppeared() }
@@ -988,6 +1017,14 @@ struct ChatThreadView: View {
         .task {
             onOpen?()
             await load()
+            // Live sync: their messages land within ~2.5s while the
+            // thread is open (was: load once, never again -- you had
+            // to leave and re-enter to see a reply).
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2.5))
+                guard !Task.isCancelled else { break }
+                await refresh()
+            }
         }
     }
 
@@ -1095,21 +1132,60 @@ struct ChatThreadView: View {
         loading = false
     }
 
+    /// Poll refresh: messages only, never socialMe/profile (that
+    /// sequential chain was why even your own message took ages).
+    private func refresh() async {
+        if let fresh = try? await API.shared.chatMessages() {
+            messages = fresh
+        }
+    }
+
+    private static func nowISO() -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date())
+    }
+
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let reply = replyingTo
         draft = ""
         replyingTo = nil
+        // Instant bubble: your message shows the moment you tap
+        // send, not after POST + full reload + socialMe.
+        let optimistic = ChatMessage(
+            from: me?.handle ?? session.me?.username ?? "you",
+            text: text, ts: Self.nowISO(), to: handle,
+            replyTo: reply?.ts, replyText: reply?.previewText,
+            replyFrom: reply?.from, mineFlag: true)
+        pending.append(optimistic)
         do {
-            try await API.shared.sendChat(text, to: handle, reply: reply)
+            let stored = try await API.shared.sendChat(
+                text, to: handle, reply: reply)
+            confirm(optimistic, stored: stored)
         } catch {
             // A server that rejects the reply keys still gets the text.
-            if reply != nil {
-                try? await API.shared.sendChat(text, to: handle)
+            if reply != nil,
+               let stored = try? await API.shared.sendChat(text, to: handle) {
+                confirm(optimistic, stored: stored)
+            } else {
+                pending.removeAll { $0.id == optimistic.id }
+                if draft.isEmpty { draft = text }
+                ToastCenter.shared.show("Message did not send")
             }
         }
-        await load()
+    }
+
+    /// Swap the optimistic bubble for the server's stored copy
+    /// (deduped against a poll that may already have brought it).
+    private func confirm(_ optimistic: ChatMessage, stored: ChatMessage?) {
+        pending.removeAll { $0.id == optimistic.id }
+        if let stored, !messages.contains(where: { $0.id == stored.id }) {
+            messages.append(stored)
+        } else if stored == nil {
+            Task { await refresh() }
+        }
     }
 }
 
@@ -1320,7 +1396,7 @@ struct SongCardRow: View {
 struct ChatSongPicker: View {
     let handle: String
     var name: String = ""
-    var onSent: () -> Void = {}
+    var onSent: (Track) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var player = Player.shared
     @State private var query = ""
@@ -1450,7 +1526,7 @@ struct ChatSongPicker: View {
             do {
                 try await API.shared.sendChatSong(track, to: handle)
                 ToastCenter.shared.show("Song shared")
-                onSent()
+                onSent(track)
                 dismiss()
             } catch {
                 self.error = "Could not share that song. Try again."
