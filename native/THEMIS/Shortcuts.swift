@@ -1,5 +1,6 @@
 import BackgroundTasks
 import UIKit
+import UserNotifications
 
 /// Home Screen quick actions (long-press the THEMIS icon), Apple Music
 /// style: the song that is playing can be liked straight from the Home
@@ -76,7 +77,8 @@ enum ShortcutCenter {
 
 /// Receives the Home Screen quick action, whether the app was already
 /// running or the tap cold-launched it.
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate,
+                         UNUserNotificationCenterDelegate {
     /// BGAppRefreshTask id; must match Info.plist
     /// BGTaskSchedulerPermittedIdentifiers.
     static let refreshTaskId = "app.themis.player.refresh"
@@ -123,6 +125,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Foreground presentation + tap routing for local banners.
+        // Without a delegate, a notification posted while the app
+        // was active showed nothing at all.
+        UNUserNotificationCenter.current().delegate = self
         registerBackgroundRefresh()
         PushRegistrar.registerIfAuthorized()
         if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
@@ -137,6 +143,45 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      completionHandler: @escaping (Bool) -> Void) {
         Task { @MainActor in ShortcutCenter.handle(shortcutItem) }
         completionHandler(true)
+    }
+
+    /// A banner that lands while THEMIS is open still shows --
+    /// unless the listener is already looking at the inbox/chat it
+    /// is about, where it would only cover the message itself.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler:
+            @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        Task { @MainActor in
+            let nav = Navigation.shared
+            if nav.tab == .inbox || nav.chatPushed {
+                completionHandler([.badge])
+            } else {
+                completionHandler([.banner, .sound, .badge])
+            }
+        }
+    }
+
+    /// Tapping a banner lands on what it is about: messages open
+    /// the inbox, shares/followers open Notifications.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let route = response.notification.request.content
+            .userInfo["themis"] as? String
+        Task { @MainActor in
+            if route == "inbox" {
+                Navigation.shared.tab = SocialGate.shared.revealed ? .inbox : .you
+            } else {
+                Navigation.shared.tab = .you
+                Navigation.shared.showNotifications = true
+            }
+            completionHandler()
+        }
     }
 
     /// iOS woke the app because a background download finished (or

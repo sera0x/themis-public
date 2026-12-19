@@ -120,11 +120,75 @@ final class MessageBadges {
     private var forcedCleared = false
     private var hasBaseline = false
     private var lastNotifiedKey: String?
-    private var permissionAsked = false
+
+    /// Live permission state, for the Settings / Notifications rows.
+    /// Before build 119 nothing exposed it and Settings had no
+    /// notification row at all: one "Don't Allow" (or a prompt
+    /// swallowed during install churn) meant never asked again and
+    /// no in-app path to turn banners on.
+    private(set) var permissionStatus: UNAuthorizationStatus = .notDetermined
+    private var permissionRequestInFlight = false
+
+    var notificationsOn: Bool {
+        permissionStatus == .authorized
+            || permissionStatus == .provisional
+            || permissionStatus == .ephemeral
+    }
 
     private init() {
         forcedUnread = Self.parseForcedUnread(ProcessInfo.processInfo.arguments)
         if let forcedUnread { unread = forcedUnread }
+        Task { await refreshPermissionStatus() }
+    }
+
+    func refreshPermissionStatus() async {
+        let settings = await UNUserNotificationCenter.current()
+            .notificationSettings()
+        permissionStatus = settings.authorizationStatus
+        if notificationsOn { syncAppIconBadge() }
+    }
+
+    /// Explicit tap on the Settings / Notifications row:
+    /// notDetermined asks, denied opens iOS Settings (the only place
+    /// a denial can be undone), granted just re-checks.
+    func requestPermission() {
+        Task {
+            await refreshPermissionStatus()
+            switch permissionStatus {
+            case .notDetermined:
+                await askPermission()
+            case .denied:
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    await UIApplication.shared.open(url)
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private func askPermission() async {
+        guard forcedUnread == nil, !permissionRequestInFlight else { return }
+        permissionRequestInFlight = true
+        defer { permissionRequestInFlight = false }
+        let granted = (try? await UNUserNotificationCenter.current()
+            .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        // Persisted only after the prompt was actually presented and
+        // answered -- never burned before the result.
+        UserDefaults.standard.set(true, forKey: "notif.permissionAsked.v1")
+        await refreshPermissionStatus()
+        if granted {
+            syncAppIconBadge()
+            // APNs path, ready for a paid team; fails silently
+            // on free signing (see Notifications.swift header).
+            PushRegistrar.registerIfAuthorized()
+            // The unread that prompted the ask banners now that it
+            // can, instead of being silently consumed by the prompt.
+            if unread > 0, Navigation.shared.tab != .inbox,
+               !Navigation.shared.chatPushed {
+                postLocalNotification()
+            }
+        }
     }
 
     private static func parseForcedUnread(_ args: [String]) -> Int? {
@@ -178,13 +242,18 @@ final class MessageBadges {
             return
         }
         guard unread > previous else { return }
-        if UIApplication.shared.applicationState == .active {
-            // First new unread while using the app: the moment asking
-            // for notification permission makes sense.
-            requestPermissionIfNeeded()
-        } else {
-            postLocalNotification()
+        // Viewing the inbox/chat: the message is already on screen,
+        // markRead owns it, and no banner is burned or shown.
+        if Navigation.shared.tab == .inbox || Navigation.shared.chatPushed {
+            return
         }
+        // Foreground or background, a genuinely new unread banners
+        // (the delegate's willPresent shows it in-app too). If
+        // permission was never asked, this is the ask moment; the
+        // event is NOT marked notified until a banner is actually
+        // delivered, so granting later still banners it.
+        requestPermissionIfNeeded()
+        postLocalNotification()
     }
 
     /// Opening the Inbox tab / ChatView: clear at once, tell the
@@ -213,27 +282,17 @@ final class MessageBadges {
     /// The user opened the inbox: same contextual ask.
     func noteInboxOpened() { requestPermissionIfNeeded() }
 
-    private func requestPermissionIfNeeded() {
-        guard forcedUnread == nil, !permissionAsked else { return }
+    /// Contextual ask (inbox reveal/open, first unread, first
+    /// MainTabs appearance after sign-in). The system status is the
+    /// gate, not a one-shot flag: a prompt swallowed during install
+    /// churn leaves status notDetermined, and the next context asks
+    /// again instead of never.
+    func requestPermissionIfNeeded() {
+        guard forcedUnread == nil else { return }
         Task {
-            let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            guard settings.authorizationStatus == .notDetermined else {
-                // Already decided: sync the icon badge (a Settings
-                // grant after an earlier denial must light it up)
-                // and do NOT consume the one ask -- if the user
-                // resets permission, a later context can ask again.
-                syncAppIconBadge()
-                return
-            }
-            permissionAsked = true
-            let granted = (try? await center.requestAuthorization(
-                options: [.alert, .sound, .badge])) ?? false
-            if granted {
-                syncAppIconBadge()
-                // APNs path, ready for a paid team; fails silently
-                // on free signing (see Notifications.swift header).
-                PushRegistrar.registerIfAuthorized()
+            await refreshPermissionStatus()
+            if permissionStatus == .notDetermined {
+                await askPermission()
             }
         }
     }
@@ -244,29 +303,42 @@ final class MessageBadges {
         UNUserNotificationCenter.current().setBadgeCount(totalBadge) { _ in }
     }
 
-    /// Unread rose while backgrounded/inactive: banner with the
-    /// sender as title and the message as body. Only delivered if
-    /// the user already granted permission in an earlier context;
-    /// iOS will not show a permission prompt from the background.
+    /// Banner with the sender as title and the message as body.
+    /// Marked notified ONLY after iOS accepts the request while
+    /// authorized: before build 119 the key was burned first, so a
+    /// message that arrived while permission was off could never
+    /// banner later, even after granting.
     private func postLocalNotification() {
         let key = latest?.key ?? "unread-\(unread)"
         guard key != lastNotifiedKey else { return }
-        lastNotifiedKey = key
-        let content = UNMutableNotificationContent()
-        content.title = Self.nonEmpty(latest?.from) ?? "THEMIS"
-        content.body = Self.nonEmpty(latest?.text)
+        let title = Self.nonEmpty(latest?.from) ?? "THEMIS"
+        let body = Self.nonEmpty(latest?.text)
             ?? (unread == 1 ? "You have 1 unread message"
                             : "You have \(unread) unread messages")
-        content.sound = .default
-        content.badge = NSNumber(value: totalBadge)
-        if let from = Self.nonEmpty(latest?.from) {
-            content.threadIdentifier = from
+        let badge = totalBadge
+        let thread = Self.nonEmpty(latest?.from)
+        Task { @MainActor in
+            await refreshPermissionStatus()
+            guard notificationsOn else { return } // not burned
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            content.badge = NSNumber(value: badge)
+            if let thread { content.threadIdentifier = thread }
+            content.userInfo = ["themis": "inbox"]
+            // Stable identifier (hashValue is seeded per launch, so
+            // the same message got a new id every relaunch).
+            let request = UNNotificationRequest(
+                identifier: "themis-message-" + String(key.prefix(100)),
+                content: content, trigger: nil)
+            do {
+                try await UNUserNotificationCenter.current().add(request)
+                lastNotifiedKey = key
+            } catch {
+                // Not delivered, not burned: next poll retries.
+            }
         }
-        content.userInfo = ["themis": "inbox"]
-        let request = UNNotificationRequest(
-            identifier: "themis-message-\(key.hashValue)",
-            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
     }
 
     private func clearDeliveredMessageNotifications() {

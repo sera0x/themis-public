@@ -159,6 +159,16 @@ final class THEMISUITests: XCTestCase {
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11-profile")
+        // NOTIFICATIONS (build 119): permission state visible and
+        // actionable on the Notifications screen itself.
+        let notifButton = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Notifications")).firstMatch
+        if notifButton.waitForExistence(timeout: 10), notifButton.isHittable {
+            notifButton.tap(); sleep(3); shot("11k-notifications-permission")
+            XCTAssertTrue(app.buttons["notifications-permission-row"].exists,
+                          "Notifications screen must carry the permission row")
+            goBack(); sleep(2)
+        }
         // Followers/Following counts are tappable list links now;
         // followed artists are merged into Following, so there is no
         // separate Artists count (or Following-artists chip row).
@@ -405,6 +415,25 @@ final class THEMISUITests: XCTestCase {
                     .press(forDuration: 0.05, thenDragTo:
                         app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.72)))
                 sleep(2); shot("03d2-search-scroll-right-back")
+                // Build 119: flattened lazy sections -- scroll must
+                // also move from the centre and the left edge, not
+                // only the right side build 103 fixed.
+                for (x, name) in [(0.5, "03d3-search-scroll-centre"),
+                                  (0.15, "03d4-search-scroll-left")] {
+                    let beforeY = row.exists ? row.frame.minY : -1
+                    app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.68))
+                        .press(forDuration: 0.05, thenDragTo:
+                            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.32)))
+                    sleep(2); shot(name)
+                    let afterY = row.exists ? row.frame.minY : -1
+                    print("[THEMIS-TEST] scroll x=\(x): first row y \(beforeY) -> \(afterY)")
+                    XCTAssertTrue(!row.exists || afterY < beforeY - 40,
+                                  "search must scroll from x=\(x)")
+                    app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.32))
+                        .press(forDuration: 0.05, thenDragTo:
+                            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.72)))
+                    sleep(1)
+                }
                 // Build 103: Add to playlist is a popup sheet like
                 // playback speed -- Done / title / list, prominent
                 // Create new playlist first.
@@ -442,6 +471,17 @@ final class THEMISUITests: XCTestCase {
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
+        // Build 119: playlist/smart tiles with real art show it plain
+        // and full -- generated patterns only when no image is set.
+        // The library shots are the visual proof; scroll for more tiles.
+        app.swipeUp(); sleep(2); shot("10b-library-covers-scroll")
+        app.swipeDown(); sleep(1); app.swipeDown(); sleep(1)
+        if app.buttons["downloads-tile"].waitForExistence(timeout: 10),
+           app.buttons["downloads-tile"].isHittable {
+            app.buttons["downloads-tile"].tap(); sleep(3)
+            shot("10c-downloads-queue")
+            app.swipeDown(); sleep(1)
+        }
         // SETTINGS gear lives on Home alone.
         tapTab("Home"); sleep(2); dismissAlerts()
         if app.buttons["Settings"].waitForExistence(timeout: 5) {
@@ -455,6 +495,14 @@ final class THEMISUITests: XCTestCase {
             _ = app.staticTexts["Settings"].waitForExistence(timeout: 10)
             sleep(2); shot("12-settings")
             XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
+            // Build 119: Settings carries the notifications
+            // permission row (On/Off, tap asks or opens iOS Settings).
+            for _ in 0..<8 where !app.buttons["notifications-permission-row"].isHittable {
+                app.swipeUp(); sleep(1)
+            }
+            shot("12a-settings-notifications")
+            XCTAssertTrue(app.buttons["notifications-permission-row"].exists,
+                          "Settings must carry the notifications permission row")
             // Sing + AutoMix controls live here now (off the player).
             for _ in 0..<12 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
             shot("12b-settings-sing-automix")
@@ -583,7 +631,7 @@ final class THEMISUITests: XCTestCase {
     }
 
     private func dismissAlerts() {
-        for label in ["Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
+        for label in ["Allow","Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
     }
     private func tapTab(_ name:String) {
         dismissAlerts()

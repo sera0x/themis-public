@@ -67,7 +67,10 @@ final class NotificationCentre {
     /// Poll shares + followers, rebuild the centre, sync the badge,
     /// and banner anything genuinely new while backgrounded. Safe to
     /// call from the 30s MainTabs poll and from BGAppRefreshTask.
-    func refresh() async {
+    /// postBanners is false when the listener is looking at the
+    /// Notifications screen itself: events are marked seen there,
+    /// never bannered at them and never burned unseen.
+    func refresh(postBanners: Bool = true) async {
         guard API.sessionToken() != nil else { return }
         loading = true
         defer { loading = false }
@@ -98,9 +101,13 @@ final class NotificationCentre {
             let isNew = baselined && !seenShares.contains(rec.id)
             if isNew {
                 newShares += 1
-                notifyOnce(id: "share-\(rec.id)", notified: &notified,
-                           title: "\(displayNameOnly(rec.fromName)) shared a song",
-                           body: "\(rec.track.title) — \(rec.track.artist)")
+                if await notifyOnce(id: "share-\(rec.id)",
+                                    alreadyNotified: notified.contains("share-\(rec.id)"),
+                                    postBanners: postBanners,
+                                    title: "\(displayNameOnly(rec.fromName)) shared a song",
+                                    body: "\(rec.track.title) — \(rec.track.artist)") {
+                    notified.insert("share-\(rec.id)")
+                }
             }
             if !baselined { seenShares.insert(rec.id) }
             built.append(Item(id: "share-\(rec.id)", kind: .share,
@@ -119,9 +126,13 @@ final class NotificationCentre {
             let isNew = baselined && !seenFollowers.contains(key)
             if isNew {
                 newFollowers += 1
-                notifyOnce(id: "follow-\(key)", notified: &notified,
-                           title: "New follower",
-                           body: "\(person.title) started following you")
+                if await notifyOnce(id: "follow-\(key)",
+                                    alreadyNotified: notified.contains("follow-\(key)"),
+                                    postBanners: postBanners,
+                                    title: "New follower",
+                                    body: "\(person.title) started following you") {
+                    notified.insert("follow-\(key)")
+                }
             }
             if !baselined { seenFollowers.insert(key) }
             if isNew {
@@ -167,23 +178,35 @@ final class NotificationCentre {
         }
     }
 
-    /// Local banner for a new follow/share, only while the app is not
-    /// in the foreground (in-app, the badge + centre are the signal)
-    /// and only once per event, ever.
-    private func notifyOnce(id: String, notified: inout Set<String>,
-                            title: String, body: String) {
-        guard !notified.contains(id) else { return }
-        notified.insert(id)
-        guard UIApplication.shared.applicationState != .active else { return }
+    /// Local banner for a new follow/share, once per event. The
+    /// event is marked notified ONLY after iOS accepts the request
+    /// while authorized: before build 119 it was inserted first and
+    /// foreground/permission-off arrivals were burned forever, so
+    /// they could never banner after granting. Foreground arrivals
+    /// banner too (willPresent decides presentation).
+    /// Returns true only when the banner was actually delivered;
+    /// the caller then (and only then) marks the event notified.
+    private func notifyOnce(id: String, alreadyNotified: Bool,
+                            postBanners: Bool,
+                            title: String, body: String) async -> Bool {
+        guard postBanners, !alreadyNotified else { return false }
+        await MessageBadges.shared.refreshPermissionStatus()
+        guard MessageBadges.shared.notificationsOn else { return false }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.badge = NSNumber(value: MessageBadges.shared.totalBadge + 1)
         content.userInfo = ["themis": "notifications"]
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "themis-\(id)",
-                                  content: content, trigger: nil))
+        do {
+            try await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "themis-\(id)",
+                                      content: content, trigger: nil))
+            return true
+        } catch {
+            // Not delivered, not burned: next poll retries.
+            return false
+        }
     }
 }
 
@@ -207,6 +230,75 @@ enum PushRegistrar {
     }
 }
 
+/// The permission state, visible and actionable in Settings AND
+/// on the Notifications screen (build 119): not asked -> tap asks,
+/// denied -> tap opens iOS Settings, granted -> shows On. Re-checks
+/// on appear and on return to foreground, so a grant made in iOS
+/// Settings lights up without a relaunch. Warns when Background
+/// App Refresh is off, because then alerts only arrive while
+/// THEMIS is running.
+struct NotificationPermissionRow: View {
+    @State private var badges = MessageBadges.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var subtitle: String {
+        switch badges.permissionStatus {
+        case .denied:
+            return "Off — tap to turn on in iOS Settings"
+        case .notDetermined:
+            return "Tap to allow banners for messages, shared songs and new followers"
+        default:
+            if UIApplication.shared.backgroundRefreshStatus != .available {
+                return "On, but Background App Refresh is off — alerts only while THEMIS is running"
+            }
+            return "Messages, shared songs and new followers"
+        }
+    }
+
+    var body: some View {
+        Button { badges.requestPermission() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: badges.notificationsOn ? "bell.fill" : "bell.slash")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Notifications")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                Text(badges.notificationsOn ? "On" : "Off")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                if !badges.notificationsOn {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+        .background(Theme.surface,
+                    in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .accessibilityIdentifier("notifications-permission-row")
+        .task { await badges.refreshPermissionStatus() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await badges.refreshPermissionStatus() }
+            }
+        }
+    }
+}
+
 struct NotificationsView: View {
     @State private var centre = NotificationCentre.shared
     @State private var badges = MessageBadges.shared
@@ -214,6 +306,9 @@ struct NotificationsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
+                NotificationPermissionRow()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
                 if centre.items.isEmpty && !centre.loading {
                     Text("Nothing yet. Messages, shared songs and new followers land here.")
                         .foregroundStyle(Theme.dim)
@@ -231,13 +326,14 @@ struct NotificationsView: View {
         .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
         .pushedDetailChrome()
         .task {
+            await badges.refreshPermissionStatus()
             await badges.refresh()
-            await centre.refresh()
+            await centre.refresh(postBanners: false)
             await centre.markSeen()
         }
         .refreshable {
             await badges.refresh()
-            await centre.refresh()
+            await centre.refresh(postBanners: false)
         }
     }
 

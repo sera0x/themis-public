@@ -177,6 +177,9 @@ struct DownloadsView: View {
             }
             .navigationBarBackButtonHidden(true)
         }
+        // Opening Downloads advances a stalled queue (backoff elapsed
+        // while away, dropped transfer) without a tap.
+        .onAppear { downloads.nudgeQueue() }
     }
 
     private var queueHeader: some View {

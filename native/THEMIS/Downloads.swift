@@ -338,9 +338,27 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             save()
             return
         }
+        // An explicit Download tap is intent to download NOW: it lifts
+        // a global pause left on from an earlier Pause-all, which
+        // otherwise wedged every new song in Queued forever (the pill
+        // was the only way out, and nothing said so on the row).
+        // Individually paused songs stay paused; only the flag lifts.
+        if queuePaused { setQueuePaused(false) }
         if let existing = items[videoId] {
             switch existing.state {
-            case .queued, .downloading: return
+            case .queued, .downloading:
+                // Self-heal a wedged row: marked downloading but no
+                // live transfer owns it (iOS dropped it, or a stale
+                // task entry was pruned). Re-queue and pump instead
+                // of the old silent no-op tap.
+                if case .downloading = existing.state, tasks[videoId] == nil {
+                    var again = existing
+                    again.state = .queued
+                    items[videoId] = again
+                    save()
+                }
+                pump()
+                return
             case .paused, .failed: resume(videoId); return
             case .done:
                 // Marked done but the file is gone: queue it again.
@@ -361,12 +379,58 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         pump()
     }
 
+    /// Public nudge for foreground / Downloads-screen appearance:
+    /// a queue that stalled while the app was away (retry backoff
+    /// elapsed, transfer dropped) advances without a tap.
+    func nudgeQueue() { pump() }
+
+    /// Drop task entries that no longer own a live transfer. A stale
+    /// entry counted toward maxConcurrent in pump(), so three of
+    /// them wedged the whole queue: every new song sat Queued and
+    /// nothing ever started, with no error and no way out but
+    /// cancelling rows by hand. A downloading row whose transfer is
+    /// gone goes back to the queue; a queued row with a live
+    /// transfer is really downloading; suspended transfers resume.
+    private func pruneStaleTasks() {
+        for (videoId, task) in tasks {
+            guard let item = items[videoId] else {
+                tasks[videoId] = nil
+                continue
+            }
+            switch item.state {
+            case .downloading:
+                if task.state == .completed {
+                    tasks[videoId] = nil
+                    var again = item
+                    again.state = .queued
+                    items[videoId] = again
+                } else if task.state == .suspended {
+                    task.resume()
+                }
+            case .queued:
+                if task.state == .running || task.state == .suspended {
+                    var live = item
+                    live.state = .downloading(0)
+                    items[videoId] = live
+                    lastProgressAt[videoId] = Date()
+                    if task.state == .suspended { task.resume() }
+                } else {
+                    tasks[videoId] = nil
+                }
+            case .paused, .done, .failed:
+                tasks[videoId] = nil
+            }
+        }
+    }
+
     /// Start queued transfers while a slot is free. The one place
     /// transfers begin, so the concurrency cap holds for single,
     /// bulk, retry and relaunch-resume alike.
     private func pump() {
         guard reconciled, !queuePaused else { return }
-        while tasks.count < Self.maxConcurrent {
+        pruneStaleTasks()
+        while tasks.values.filter({ $0.state == .running || $0.state == .suspended }).count
+                < Self.maxConcurrent {
             let now = Date()
             guard let next = items.values
                 .filter({ $0.state == .queued && tasks[$0.videoId] == nil
@@ -507,11 +571,18 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         tasks[videoId] = task
         lastProgressAt[videoId] = Date()
         task.resume()
-        // Stall watchdog: a cold resolve can leave the transfer with no
-        // response and no error indefinitely (background session +
-        // waitsForConnectivity), which showed as Downloading 0% forever.
-        // No bytes for 50s -> cancel; didCompleteWithError then runs the
-        // existing bounded retry (5/15/30s, resume data kept).
+        startWatchdog(videoId: videoId, task: task)
+    }
+
+    /// Stall watchdog: a cold resolve can leave the transfer with no
+    /// response and no error indefinitely (background session +
+    /// waitsForConnectivity), which showed as Downloading 0% forever
+    /// and held its queue slot hostage. No bytes for 25s -> cancel;
+    /// didCompleteWithError then runs the existing bounded retry
+    /// (resume data kept). Re-attached transfers (relaunch / BG wake)
+    /// get a watchdog too -- before build 119 they had none, so one
+    /// wedged background transfer blocked the queue for good.
+    private func startWatchdog(videoId: String, task: URLSessionDownloadTask) {
         Task { @MainActor [weak self] in
             while true {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -542,12 +613,23 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 for task in all {
                     guard let task = task as? URLSessionDownloadTask,
                           let videoId = task.taskDescription, !videoId.isEmpty else { continue }
+                    // Only a running/suspended transfer is live; a
+                    // completed one must not hold a queue slot.
+                    guard task.state == .running || task.state == .suspended else { continue }
                     // A paused/cancelled song's dying task must not
                     // resurrect it as downloading.
                     if self.pausing.contains(videoId) { continue }
                     if let item = self.items[videoId], case .paused = item.state { continue }
                     live[videoId] = task
+                    if self.tasks[videoId] !== task {
+                        // Newly re-attached: it needs the stall
+                        // watchdog and a fresh progress clock, or a
+                        // no-bytes transfer wedges its slot forever.
+                        self.lastProgressAt[videoId] = Date()
+                        self.startWatchdog(videoId: videoId, task: task)
+                    }
                     self.tasks[videoId] = task
+                    if task.state == .suspended { task.resume() }
                     if var item = self.items[videoId] {
                         if item.state != .done {
                             item.state = .downloading(item.state.progress)
@@ -561,11 +643,17 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                     }
                 }
                 for (videoId, var item) in self.items {
-                    // Downloading on paper but no live task and none
-                    // started this process: iOS dropped it while the
-                    // app was away. Back to the queue.
+                    // Downloading on paper but no live task: iOS
+                    // dropped it while the app was away, or the task
+                    // entry is a completed husk. Back to the queue --
+                    // a dead entry must never keep the row (and its
+                    // slot) wedged in Downloading.
                     guard case .downloading = item.state,
-                          live[videoId] == nil, self.tasks[videoId] == nil else { continue }
+                          live[videoId] == nil else { continue }
+                    if let stale = self.tasks[videoId], stale.state == .running {
+                        continue // started this process, snapshot raced it
+                    }
+                    self.tasks[videoId] = nil
                     item.state = .queued
                     self.items[videoId] = item
                 }
@@ -654,10 +742,12 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         // the row (or the stall clock) of its replacement.
         if let current = tasks[videoId], current !== task { return }
         if pausing.contains(videoId) { return }
-        lastProgressAt[videoId] = Date()
         guard var item = items[videoId] else { return }
-        if case .done = item.state { return }
-        if case .paused = item.state { return }
+        // Only a downloading row moves: a replaced transfer's late
+        // progress must not flip its queued replacement to
+        // Downloading with no task behind it (another wedge).
+        guard case .downloading = item.state else { return }
+        lastProgressAt[videoId] = Date()
         item.bytes = bytes
         item.state = .downloading(min(0.99, max(0, value)))
         items[videoId] = item
@@ -675,6 +765,17 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         // failure, and must not auto-retry behind their back.
         if pausing.remove(videoId) != nil { pump(); return }
         guard let existing = items[videoId] else { pump(); return }
+        // A stale failure for a row that is no longer downloading
+        // (cancel + re-download queued it again) must not burn a
+        // retry attempt or push the new attempt into backoff.
+        if !moved {
+            switch existing.state {
+            case .queued, .failed, .done:
+                pump(); return
+            case .downloading, .paused:
+                break
+            }
+        }
         if case .paused = existing.state {
             // A transfer that finished anyway (pause raced the last
             // bytes, or finished while the app was away): the file

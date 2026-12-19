@@ -477,6 +477,11 @@ struct TrackRow: View {
                     if w > 0, abs(h) < abs(w) * 0.7 {
                         dragX = min(110, w)
                         if w > 16 { swipeQueued = true }
+                    } else if dragX != 0 {
+                        // The drag turned vertical (a scroll): un-slide
+                        // at once instead of leaving the row offset
+                        // under the scrolling list until lift.
+                        dragX = 0
                     }
                 }
                 .onEnded { value in

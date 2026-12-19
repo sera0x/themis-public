@@ -155,7 +155,7 @@ struct PlaylistView: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack(alignment: .bottomTrailing) {
                     Group {
-                        if let uploaded = PlaylistCoverView.uploadedCoverURL(cover), preset == nil {
+                        if let uploaded = PlaylistCoverView.uploadedCoverURL(cover) {
                             // The listener's own cover, plain, with the
                             // wash still sampled from it.
                             HeroArtwork(url: uploaded, size: 152, color: $wash)
@@ -361,7 +361,7 @@ struct PlaylistView: View {
             // Wash follows the generated cover's pair (or the preset's
             // first colour); an uploaded cover keeps the colour
             // HeroArtwork samples from the photo itself.
-            if PlaylistCoverView.uploadedCoverURL(cover) != nil, preset == nil {
+            if PlaylistCoverView.uploadedCoverURL(cover) != nil {
                 return
             }
             if let value = preset, let builtIn = CoverPreset(rawValue: value) {

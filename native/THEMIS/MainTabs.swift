@@ -325,6 +325,11 @@ struct MainTabs: View {
             // never opens the inbox was never asked -- so no banners,
             // no app-icon badge, ever.
             if gate.revealed { badges.noteInboxRevealed() }
+            // Ask once after sign-in at first MainTabs appearance
+            // (Excel wants the ask): a listener whose inbox never
+            // reveals was never asked, so banners/badge never worked.
+            // No-op unless status is still notDetermined.
+            badges.requestPermissionIfNeeded()
         }
         // Poll the gate so a first incoming message reveals the Inbox
         // tab live, without waiting for a tab change (Android: 30s too).
@@ -370,10 +375,17 @@ struct MainTabs: View {
             // was taken away, this is the moment it is free again.
             if phase == .active {
                 Task { await gate.refresh(); await badges.refresh(); await NotificationCentre.shared.refresh() }
+                Task { await badges.refreshPermissionStatus() }
+                downloads.nudgeQueue()
                 player.resumeIfInterrupted()
                 // Widget tap woke the app: act on its command at once
                 // instead of waiting up to 0.5s for the poll timer.
                 player.checkWidgetCommands()
+            } else if phase == .background {
+                // Re-arm background refresh on the way out too, not
+                // only at launch / inside the handler: a session
+                // that never relaunches still gets woken to poll.
+                AppDelegate.scheduleBackgroundRefresh()
             }
         }
         .onChange(of: nav.showSettings) { _, showing in

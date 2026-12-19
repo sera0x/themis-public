@@ -31,7 +31,13 @@ struct SearchView: View {
     var body: some View {
         NavigationStack(path: $nav.searchPath) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                // Build 119: tight spacing + flattened sections below.
+                // Sections used to be non-lazy VStacks inside this
+                // LazyVStack, so EVERY result row (artwork, context
+                // menu, warm() network call) was built the moment
+                // results landed -- scrolling then fought dozens of
+                // live rows and duplicate track ids across sections.
+                LazyVStack(alignment: .leading, spacing: 6) {
                     // (dt/150) Suggestions collapse once results arrive
                     // for the current query — the page is results, not
                     // suggestions + results.
@@ -82,7 +88,10 @@ struct SearchView: View {
                 .padding(.vertical, 10)
             }
             .screenBackground()
-            .scrollDismissesKeyboard(.immediately)
+            // Interactive, not immediate: immediate dismissal
+            // collapsed the keyboard (and the layout) the instant a
+            // scroll started, which read as the list jumping/sticking.
+            .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 190, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
@@ -103,12 +112,15 @@ struct SearchView: View {
     /// lookup, and burying them under song matches made listeners
     /// unfindable. Tap opens their profile.
     private var peopleSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Group, not VStack: children of a Group become direct
+        // LazyVStack children and are built lazily as they scroll in.
+        Group {
             Text("People")
                 .font(.system(size: 12, weight: .semibold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 16)
+                .padding(.top, 12)
                 .padding(.bottom, 2)
             ForEach(people) { person in
                 NavigationLink { OtherProfileView(handle: person.username) } label: {
@@ -374,23 +386,36 @@ struct SearchView: View {
 
     @ViewBuilder
     private func section(_ title: String, tracks: [Track]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Group flattens into the LazyVStack: rows build as they
+        // scroll into view instead of all at once. Deduped within
+        // the section and id-scoped by section, because the same
+        // track legitimately appears in Songs + More from + Because
+        // of this, and duplicate identities in one lazy stack make
+        // SwiftUI reuse/jump rows mid-scroll.
+        Group {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 16)
+                .padding(.top, 16)
                 .padding(.bottom, 2)
-            ForEach(tracks) { track in
+            ForEach(deduped(tracks)) { track in
                 TrackRow(track: track,
                          playing: player.current?.id == track.id,
                          showDuration: false) {
                     start(track)
                 }
                 .padding(.horizontal, 16)
+                .id("\(title)-\(track.id)")
                 Divider().overlay(Theme.hairline).padding(.leading, 78)
             }
         }
+    }
+
+    private func deduped(_ tracks: [Track]) -> [Track] {
+        var seen = Set<String>()
+        return tracks.filter { seen.insert($0.id).inserted }
     }
 
     /// Tapping a search result plays that song, then continues with the
@@ -634,7 +659,9 @@ struct GenreStationView: View {
         error = nil
         defer { loading = false }
         do {
+            var seen = Set<String>()
             tracks = try await API.shared.genreStation(genre: genre)
+                .filter { seen.insert($0.id).inserted }
         } catch {
             self.error = error.localizedDescription
         }

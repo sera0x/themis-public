@@ -11,7 +11,7 @@ struct ProfileView: View {
     @State private var history: [HistoryDay] = []
     @State private var social: SocialProfile?
     @State private var gate = SocialGate.shared
-    @State private var nav = Navigation.shared
+    @Bindable private var nav = Navigation.shared
     @State private var showRecap = false
     @State private var loading = true
     @State private var avatarItem: PhotosPickerItem?
@@ -247,6 +247,10 @@ struct ProfileView: View {
             .contentMargins(.bottom, 190, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
+            // A tapped share/follower banner routes here.
+            .navigationDestination(isPresented: $nav.showNotifications) {
+                NotificationsView()
+            }
         }
         .task { await load() }
         .onAppear {

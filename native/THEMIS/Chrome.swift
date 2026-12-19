@@ -21,6 +21,9 @@ final class Navigation {
     /// open and can show a back button instead of the settings gear.
     var homePath: [String] = []
     var showSettings = false
+    /// Set by a tapped share/follower banner: Profile pushes the
+    /// Notifications screen on arrival.
+    var showNotifications = false
     /// Bumped when settings closes, so Library picks up imports and likes.
     var libraryVersion = 0
     /// (Build 104) libraryPushed, a Bool only PlaylistView set,

@@ -122,8 +122,20 @@ struct PlaylistCoverView: View {
 
     @ViewBuilder
     private func content(size: CGSize) -> some View {
+        // Build 119 (Excel's rule): a generated pattern is ONLY for a
+        // playlist with no image set. An uploaded cover, or any real
+        // track art, shows plain and full-bleed -- never clipped to a
+        // triangle, blurred behind an inset, cut into strips, or
+        // quartered with patterned tiles. A preset is a choice for a
+        // cover with no image; it must not restyle real art either.
+        // The five generated styles below now draw only when there
+        // is no image at all (empty playlist, artless tracks, a mood
+        // before its art is fetched).
         if let uploadedURL {
             Artwork(url: uploadedURL)
+                .frame(width: size.width, height: size.height)
+        } else if let art = arts.first {
+            Artwork(url: art)
                 .frame(width: size.width, height: size.height)
         } else {
             switch look.kind {

@@ -418,6 +418,7 @@ struct LibraryView: View {
             }
         }
         .buttonStyle(PlainHit())
+        .accessibilityIdentifier("downloads-tile")
     }
 
     @ViewBuilder
