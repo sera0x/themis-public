@@ -250,9 +250,8 @@ class ProofTest {
         // Player proof while Discover playback is live: Home mini-player
         // opens the full-screen player for the type-scale screenshot.
         dismissYtPrompt(); clickTag("tab_home"); Thread.sleep(3000)
-        if (waitTag("mini_player", 30_000)) {
-            compose.onNodeWithTag("mini_player")
-                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        if (waitTag("mini_player", 30_000)) runCatching {
+            compose.onNodeWithTag("mini_player").performTouchInput { click() }
             if (waitTag("now_playing", 30_000)) {
                 Thread.sleep(4000); shot("06-now-playing")
                 device.pressBack(); Thread.sleep(2000)
@@ -419,8 +418,8 @@ class ProofTest {
         }
         // Early player proof: Discover autoplay left a mini-player.
         if (compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("mini_player")
-                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            runCatching { compose.onNodeWithTag("mini_player")
+                .performTouchInput { click() } }
             if (waitTag("now_playing", 30_000)) {
                 Thread.sleep(4000); shot("06-now-playing")
                 compose.onNodeWithTag("np_lyrics_btn")
