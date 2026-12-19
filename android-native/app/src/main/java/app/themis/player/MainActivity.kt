@@ -4265,6 +4265,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var snapWasPlaying by remember { mutableStateOf(false) }
     var snapVideoId by remember { mutableStateOf<String?>(null) }
     var snapTaken by remember { mutableStateOf(false) }
+    // Actions is rebuilt every recomposition; effects/dispose
+    // must read the LATEST player state, not a stale capture.
+    val latestActions by rememberUpdatedState(actions)
     fun stopPreview(resumePrevious: Boolean) {
         preview.stop(); preview.clearMediaItems()
         previewId = null
@@ -4280,12 +4283,19 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     LaunchedEffect(actions.playerPlaying, previewId) {
         if (actions.playerPlaying && previewId != null &&
             previewId != actions.currentVideoId) {
-            stopPreview(resumePrevious = false)
+            // Sustained-play guard: starting a preview pauses the
+            // main player, but playerPlaying lags that pause --
+            // without the wait this observer killed every preview
+            // the instant it started. A real takeover (miniplayer
+            // play) stays playing past the guard; the preview's
+            // own pause lands inside it and cancels the effect.
+            delay(700)
+            if (latestActions.playerPlaying && previewId != null &&
+                previewId != latestActions.currentVideoId) {
+                stopPreview(resumePrevious = false)
+            }
         }
     }
-    // Actions is rebuilt every recomposition; dispose must read
-    // the LATEST player state, not the first composition's.
-    val latestActions by rememberUpdatedState(actions)
     DisposableEffect(Unit) {
         onDispose {
             // Leaving Discover hands playback back.
