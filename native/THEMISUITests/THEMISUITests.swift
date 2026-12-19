@@ -159,6 +159,18 @@ final class THEMISUITests: XCTestCase {
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         tapTab("You"); sleep(3); shot("11-profile")
+        // NAV DUMP (build 129): two stacked bars on every Profile
+        // push, dim chevron on Profile/Inbox roots. Print every
+        // nav bar + top-area button frame/label to identify the
+        // extra bar's owner.
+        for bar in app.navigationBars.allElementsBoundByIndex {
+            print("[THEMIS-TEST] profile-root navBar label=" + bar.label
+                  + " frame=" + String(describing: bar.frame))
+        }
+        for btn in app.buttons.allElementsBoundByIndex where btn.frame.minY < 220 {
+            print("[THEMIS-TEST] profile-root topButton label=" + btn.label
+                  + " frame=" + String(describing: btn.frame))
+        }
         // NOTIFICATIONS (build 119): permission state visible and
         // actionable on the Notifications screen itself.
         let notifButton = app.buttons.matching(
