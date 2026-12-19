@@ -102,7 +102,16 @@ struct ProfileView: View {
                                        identifier: "profile-following")
                     }.padding(.horizontal,16)
                     HStack(spacing: 10) {
-                        NavigationLink(isActive: $nav.showNotifications) { NotificationsView() } label: {
+                        // NOT NavigationLink(isActive:): the deprecated
+                        // NavigationView-era link wraps its destination
+                        // in a second navigation bar inside a
+                        // NavigationStack (build 119 screenshot: two
+                        // stacked back chevrons on Notifications, the
+                        // only isActive link in the app). A Button +
+                        // navigationDestination(isPresented:) below
+                        // pushes once, one bar, one back. Banner taps
+                        // still drive it via nav.showNotifications.
+                        Button { nav.showNotifications = true } label: {
                             HStack(spacing: 6) {
                                 Text("Notifications").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                                 if MessageBadges.shared.totalBadge > 0 {
@@ -246,6 +255,9 @@ struct ProfileView: View {
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 190, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $nav.showNotifications) {
+                NotificationsView()
+            }
             .refreshable { await load() }
         }
         .task { await load() }

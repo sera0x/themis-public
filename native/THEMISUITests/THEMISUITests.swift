@@ -172,6 +172,14 @@ final class THEMISUITests: XCTestCase {
             print("[THEMIS-TEST] notifications Back buttons: " + String(notifBacks))
             XCTAssertEqual(notifBacks, 1,
                            "Notifications must show exactly one Back button")
+            // Build 119 passed the Back count yet the screenshot
+            // showed two stacked chevrons: the deprecated
+            // isActive link's second bar carries a back whose
+            // label is not "Back". Count bars, not just labels.
+            let notifBars = app.navigationBars.count
+            print("[THEMIS-TEST] notifications nav bars: " + String(notifBars))
+            XCTAssertEqual(notifBars, 1,
+                           "Notifications must show exactly one navigation bar")
             goBack(); sleep(2)
         }
         // Followers/Following counts are tappable list links now;
