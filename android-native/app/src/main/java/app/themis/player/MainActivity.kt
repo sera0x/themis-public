@@ -7314,6 +7314,10 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
     val me = if (demo) "you" else social?.handle ?: ""
     var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    // Own messages shown instantly, before the server confirms.
+    // Polls replace `messages` only, so a poll landing mid-send
+    // can never make your own bubble vanish (it used to).
+    var pending by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var openHandle by remember { mutableStateOf<String?>(null) }
@@ -7362,10 +7366,13 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
             messages = Api.chatMessages()
         }.onFailure { error = "Could not load your inbox." }
         loading = false
-        // Keep the room fresh while the tab is open.
+        // Live sync: thread open -> 2.5s, inbox -> 5s (was 20s,
+        // which read as "messages don't sync"). Pending own
+        // bubbles survive every poll.
         while (true) {
-            delay(20_000)
+            delay(if (openHandle != null) 2_500 else 5_000)
             runCatching { Api.chatMessages() }.onSuccess { messages = it }
+            if (openHandle == null) loadNotes()
         }
     }
 
@@ -7377,51 +7384,80 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
 
     fun sendSong(track: Track) {
         val handle = openHandle ?: return
-        if (sending) return
-        sending = true
-        messages = messages + ChatMessage(
-            from = me, text = "", ts = "", to = handle,
+        val optimistic = ChatMessage(
+            from = me, text = "", ts = java.time.Instant.now().toString(),
+            to = handle,
             songTitle = track.title, songArtist = track.displayArtist,
             songVideoId = track.videoId ?: "",
             songThumbnail = track.art(240))
-        if (demo) { sending = false; return }
+        pending = pending + optimistic
+        if (demo) return
         scope.launch {
             runCatching { Api.sendChatSong(track, handle) }
-                .onSuccess {
-                    runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
+                .onSuccess { resp ->
+                    pending = pending - optimistic
+                    val stored = resp.optJSONObject("message")
+                        ?.let { ChatMessage.from(it) }
+                    if (stored != null &&
+                        messages.none { it.ts == stored.ts &&
+                            it.from == stored.from &&
+                            it.songVideoId == stored.songVideoId })
+                        messages = messages + stored
+                    else if (stored == null)
+                        runCatching { Api.chatMessages() }
+                            .onSuccess { m -> messages = m }
                 }
-                .onFailure { actions.toast("Song did not send") }
-            sending = false
+                .onFailure {
+                    pending = pending - optimistic
+                    actions.toast("Song did not send")
+                }
         }
     }
 
     fun send() {
         val handle = openHandle ?: return
         val text = draft.trim()
-        if (text.isEmpty() || sending) return
+        if (text.isEmpty()) return
         val reply = replyingTo
-        sending = true; draft = ""; replyingTo = null
-        messages = messages + ChatMessage(
-            from = me, text = text, ts = "", to = handle,
+        draft = ""; replyingTo = null
+        // Instant bubble with a real timestamp; rapid sends queue
+        // as separate pending bubbles, none blocks the composer.
+        val optimistic = ChatMessage(
+            from = me, text = text, ts = java.time.Instant.now().toString(),
+            to = handle,
             replyToText = reply?.text ?: "",
             replyToFrom = reply?.from ?: "",
             replyToDisplayName = reply?.displayName ?: "")
-        if (demo) { sending = false; return }
+        pending = pending + optimistic
+        if (demo) return
         scope.launch {
             runCatching {
                 Api.sendChat(text, handle.takeIf { it != "you" }, reply)
-            }.onSuccess {
-                runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
-            }.onFailure { actions.toast("Message did not send") }
-            sending = false
+            }.onSuccess { resp ->
+                pending = pending - optimistic
+                val stored = resp.optJSONObject("message")
+                    ?.let { ChatMessage.from(it) }
+                if (stored != null &&
+                    messages.none { it.ts == stored.ts &&
+                        it.from == stored.from && it.text == stored.text })
+                    messages = messages + stored
+                else if (stored == null)
+                    runCatching { Api.chatMessages() }
+                        .onSuccess { m -> messages = m }
+            }.onFailure {
+                pending = pending - optimistic
+                if (draft.isEmpty()) draft = text
+                actions.toast("Message did not send")
+            }
         }
     }
 
     // Group by the other handle. Own legacy messages with no recipient
     // (pre-directed room posts) group under "you" rather than vanishing.
-    val conversations = remember(messages, notes, social, unreadBySender) {
+    val conversations = remember(messages, pending, notes, social,
+            unreadBySender) {
         val groups = linkedMapOf<String, MutableList<ChatMessage>>()
-        for (msg in messages) {
+        for (msg in (messages + pending).sortedBy { it.ts }) {
             val other = when {
                 msg.from == me -> msg.to.ifBlank { "you" }
                 msg.from.isNotBlank() -> msg.from

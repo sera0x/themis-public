@@ -1415,7 +1415,7 @@ object Api {
         }
     }
 
-    suspend fun chatMessages(k: Int = 50): List<ChatMessage> {
+    suspend fun chatMessages(k: Int = 200): List<ChatMessage> {
         val arr = get("chat/messages", mapOf("k" to k.toString()))
             .optJSONArray("items") ?: return emptyList()
         val out = ArrayList<ChatMessage>(arr.length())
