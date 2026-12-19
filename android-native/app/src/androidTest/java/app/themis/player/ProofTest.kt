@@ -680,6 +680,33 @@ class ProofTest {
         println("PROOF_SEARCH_SCROLL width_frac=$widthFrac " +
             "bounds=$listBounds display_w=${device.displayWidth}")
         assertTrue("search list not full width: $widthFrac", widthFrac >= 0.95f)
+        // 0.4.9: diagonal up-right drag ON a row must scroll.
+        // The row's old horizontal-drag detector crossed slop
+        // first on exactly this natural scroll gesture, consumed
+        // it, and the list stayed put. Edge-margin drags (below)
+        // never touched a row, so CI passed while the phone
+        // felt stuck.
+        val diagBefore = compose.onAllNodes(trackMatcher())
+            .fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        device.swipe((device.displayWidth * 0.42).toInt(),
+            (device.displayHeight * 0.72).toInt(),
+            (device.displayWidth * 0.60).toInt(),
+            (device.displayHeight * 0.36).toInt(), 24)
+        Thread.sleep(2000)
+        val diagAfter = compose.onAllNodes(trackMatcher())
+            .fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        println("PROOF_SEARCH_SCROLL diag_row_drag top_before=$diagBefore " +
+            "top_after=$diagAfter")
+        shot("04b0-search-diagonal-row-scroll")
+        assertTrue("diagonal on-row drag must scroll search: " +
+            "$diagBefore -> $diagAfter",
+            diagBefore != null && diagAfter != null &&
+                diagAfter < diagBefore - 40f)
+        device.swipe((device.displayWidth * 0.60).toInt(),
+            (device.displayHeight * 0.36).toInt(),
+            (device.displayWidth * 0.42).toInt(),
+            (device.displayHeight * 0.72).toInt(), 24)
+        Thread.sleep(2000)
         val firstBefore = compose.onAllNodes(trackMatcher())
             .fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
         device.swipe(24, (device.displayHeight * 0.75).toInt(),

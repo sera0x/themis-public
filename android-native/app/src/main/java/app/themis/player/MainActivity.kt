@@ -26,6 +26,10 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -3290,21 +3294,44 @@ fun TrackRow(
                 onLongClick = { menu = true },
             )
             .pointerInput(t.videoId, t.id) {
+                // Direction-locked swipe-to-queue (0.4.9).
+                // detectHorizontalDragGestures raced the list: a
+                // natural diagonal up-right scroll crossed horizontal
+                // slop first, the row consumed it, and the list
+                // never scrolled -- search felt stuck until a
+                // straighter second drag. Now the row only accepts
+                // the gesture when movement past slop is clearly
+                // rightward (x > 2*|y|); anything vertical/diagonal
+                // is never consumed, so the LazyColumn always wins
+                // a scroll. Right only, like iPhone.
                 val threshold = 56.dp.toPx()
                 val cap = 110.dp.toPx()
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (dragX > 12f) suppressClickUntil =
-                            System.currentTimeMillis() + 400
-                        if (dragX > threshold) actions.addToQueue(t)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var overX = 0f
+                    val slop = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                        if (over.x > 0f &&
+                            over.x > kotlin.math.abs(over.y) * 2f) {
+                            change.consume()
+                            overX = over.x
+                        }
+                    }
+                    if (slop != null) {
+                        dragX = overX.coerceIn(0f, cap)
+                        val completed = horizontalDrag(slop.id) { change ->
+                            val amount = change.position.x -
+                                change.previousPosition.x
+                            if (dragX > 0f || amount > 0f) {
+                                change.consume()
+                                dragX = (dragX + amount).coerceIn(0f, cap)
+                            }
+                        }
+                        if (completed) {
+                            if (dragX > 12f) suppressClickUntil =
+                                System.currentTimeMillis() + 400
+                            if (dragX > threshold) actions.addToQueue(t)
+                        }
                         dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                ) { change, amount ->
-                    // Right only, like iPhone; left stays scroll/menu.
-                    if (dragX > 0f || amount > 0f) {
-                        change.consume()
-                        dragX = (dragX + amount).coerceIn(0f, cap)
                     }
                 }
             }
@@ -4944,8 +4971,15 @@ fun SearchScreen(actions: Actions) {
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
     LaunchedEffect(listState) {
+        // Hide only once scrolling has actually started (0.4.9).
+        // The old pointer observer hid the keyboard + cleared
+        // focus at touch-slop, mid-gesture: the IME resize landed
+        // while the finger was still deciding scroll vs swipe and
+        // the first drag read as stuck. No clearFocus here --
+        // focus churn recomposes the field during the scroll;
+        // runSearch still clears it on submit.
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) { keyboard?.hide(); focusManager.clearFocus() }
+            if (scrolling) keyboard?.hide()
         }
     }
 
@@ -4995,29 +5029,6 @@ fun SearchScreen(actions: Actions) {
     // either margin scrolls exactly like one on a song row.
     LazyColumn(state = listState,
         modifier = Modifier.fillMaxSize().imePadding()
-            // Observe (never consume) vertical drags: a short,
-            // non-scrollable result list never sets isScrollInProgress,
-            // so scroll-dismiss alone left the keyboard up over it.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    var downY: Float? = null
-                    while (true) {
-                        val event = awaitPointerEvent(
-                            androidx.compose.ui.input.pointer
-                                .PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull()
-                            ?: continue
-                        if (change.pressed && downY == null) {
-                            downY = change.position.y
-                        } else if (change.pressed && downY != null &&
-                            kotlin.math.abs(change.position.y - downY!!) >
-                                viewConfiguration.touchSlop) {
-                            keyboard?.hide(); focusManager.clearFocus()
-                            downY = null
-                        } else if (!change.pressed) downY = null
-                    }
-                }
-            }
             .testTag("search_list")) {
         item { ScreenTitle("Search") }
         item {
