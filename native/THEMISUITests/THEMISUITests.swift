@@ -182,6 +182,21 @@ final class THEMISUITests: XCTestCase {
                            "Notifications must show exactly one navigation bar")
             goBack(); sleep(2)
         }
+        // PROFILE PUSHES AUDIT (build 123): Recs + Taste match push
+        // from the same Profile stack as Notifications. Shot +
+        // nav-bar count each, so a double bar on any Profile push
+        // is caught, not just Notifications.
+        for (label, shotName) in [("Recs", "11k2-recs-single-back"),
+                                  ("Taste match", "11k3-taste-single-back")] {
+            let btn = app.buttons[label].firstMatch
+            if btn.waitForExistence(timeout: 10), btn.isHittable {
+                btn.tap(); sleep(3); shot(shotName)
+                let bars = app.navigationBars.count
+                print("[THEMIS-TEST] " + label + " nav bars: " + String(bars))
+                XCTAssertEqual(bars, 1, label + " must show exactly one navigation bar")
+                goBack(); sleep(2)
+            }
+        }
         // Followers/Following counts are tappable list links now;
         // followed artists are merged into Following, so there is no
         // separate Artists count (or Following-artists chip row).

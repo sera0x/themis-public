@@ -324,7 +324,13 @@ struct NotificationsView: View {
         }
         .screenBackground()
         .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        // NO .toolbar(.visible, for: .navigationBar): build 120
+        // screenshot + navBars count = 2 proved forcing visibility
+        // on this pushed page (root Profile hides its bar) makes
+        // iOS 26 render a second bar above this one -- two back
+        // chevrons. OtherProfile, pushed the same way without the
+        // forced visibility, shows one. pushedDetailChrome's
+        // toolbarBackground is enough.
         .contentMargins(.top, 0, for: .scrollContent)
         .pushedDetailChrome()
         .task {
