@@ -79,6 +79,18 @@ enum OnDeviceResolver {
         return result
     }
 
+    /// Drop the cached URL for a track (Android evict parity).
+    /// A cached googlevideo URL is IP-bound and shared with
+    /// playback: after an IP change (3G/VPN) or a refused/stalling
+    /// download transfer, every retry re-used the same dead URL
+    /// until its hours-long expiry, so downloads failed 3x and
+    /// landed Failed while the song played from the loaded asset
+    /// (Oasis, 2026-12-19). Evicting forces a fresh resolve --
+    /// new cpn/session, bound to the current IP -- on retry.
+    static func evict(videoId: String, quality: String) {
+        state.withLock { cache[videoId + "|" + quality] = nil }
+    }
+
     // MARK: - YouTube search (Day 1, 2026-12-07)
 
     /// Search YouTube directly from the phone (youtubei v1/search), using

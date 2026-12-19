@@ -98,6 +98,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     /// Transfers the user just paused: their cancel error must not be
     /// read as a failure (or trigger the auto-retry).
     private var pausing: Set<String> = []
+    /// Transfers the stall watchdog cancelled: their resume data
+    /// points at the dead request and must not be re-saved by
+    /// didCompleteWithError, or the retry resumes the same stall.
+    nonisolated(unsafe) private var watchdogCancelled: Set<String> = []
+    nonisolated private let watchdogLock = NSLock()
     /// Songs whose on-device resolve is in flight (no task yet):
     /// they occupy a queue slot and must not be self-healed/re-started.
     private var resolving: [String: UUID] = [:]
@@ -206,7 +211,18 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     }
 
     nonisolated private static func loadResumeData(_ videoId: String) -> Data? {
-        try? Data(contentsOf: resumeDataURL(videoId))
+        // Resume data embeds the original signed URL, which is
+        // IP-bound: after ~15 min (or an IP change inside that
+        // window) resuming it can only 403/stall, and the retry
+        // loop replayed it 3x. Stale resume data is dropped so
+        // the attempt re-resolves fresh instead.
+        let url = resumeDataURL(videoId)
+        if let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil,
+           Date().timeIntervalSince(modified) > 900 {
+            clearResumeData(videoId)
+            return nil
+        }
+        return try? Data(contentsOf: url)
     }
 
     nonisolated private static func saveResumeData(_ data: Data, videoId: String) {
@@ -409,6 +425,12 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         pump()
     }
 
+    /// One-shot read for the nonisolated delegate: was this
+    /// transfer watchdog-cancelled (resume data must not return)?
+    nonisolated func consumeWatchdogCancel(_ videoId: String) -> Bool {
+        watchdogLock.withLock { watchdogCancelled.remove(videoId) != nil }
+    }
+
     /// Public nudge for foreground / Downloads-screen appearance:
     /// a queue that stalled while the app was away (retry backoff
     /// elapsed, transfer dropped) advances without a tap.
@@ -594,11 +616,21 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if self.resolving[videoId] == token { self.resolving[videoId] = nil } }
+            // A retry must not replay the route that just failed:
+            // evict the resolver cache (possibly playback's shared,
+            // IP-stale URL) and, when no bytes landed yet, drop
+            // resume data so this attempt re-resolves fresh.
+            let quality = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+            let isRetry = (self.retryAttempts[videoId] ?? 0) > 0
+            if isRetry { OnDeviceResolver.evict(videoId: videoId, quality: quality) }
+            let usableResume = (isRetry && (self.items[videoId]?.state.progress ?? 0) == 0)
+                ? nil : resumeData
+            if usableResume == nil, resumeData != nil { Self.clearResumeData(videoId) }
             let task: URLSessionDownloadTask
-            if let resumeData {
+            if let resumeData = usableResume {
                 task = self.session.downloadTask(withResumeData: resumeData)
             } else {
-                let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+                let q = quality
                 if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: q) {
                     var request = URLRequest(url: direct.url)
                     for (k, v) in direct.headers { request.setValue(v, forHTTPHeaderField: k) }
@@ -634,7 +666,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     /// Stall watchdog: a cold resolve can leave the transfer with no
     /// response and no error indefinitely (background session +
     /// waitsForConnectivity), which showed as Downloading 0% forever
-    /// and held its queue slot hostage. No bytes for 25s -> cancel;
+    /// and held its queue slot hostage. No bytes for 60s -> cancel;
     /// didCompleteWithError then runs the existing bounded retry
     /// (resume data kept). Re-attached transfers (relaunch / BG wake)
     /// get a watchdog too -- before build 119 they had none, so one
@@ -645,7 +677,19 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard let self, let live = self.tasks[videoId], live === task,
                       let item = self.items[videoId], case .downloading = item.state else { return }
-                if Date().timeIntervalSince(self.lastProgressAt[videoId] ?? Date()) > 25 {
+                if Date().timeIntervalSince(self.lastProgressAt[videoId] ?? Date()) > 60 {
+                    // 60s, not 25s: on 3G with the same song
+                    // playing, a healthy transfer can take >25s
+                    // to first byte; the old watchdog killed it,
+                    // saved resume data for the same request, and
+                    // every retry stalled the same way (Oasis
+                    // Queued 0% -> Failed, 2026-12-19).
+                    self.watchdogLock.withLock { _ = self.watchdogCancelled.insert(videoId) }
+                    if (self.items[videoId]?.state.progress ?? 0) == 0 {
+                        Self.clearResumeData(videoId)
+                    }
+                    let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+                    OnDeviceResolver.evict(videoId: videoId, quality: q)
                     task.cancel()
                     return
                 }
@@ -761,6 +805,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             // re-resolve fresh instead of resuming the dead request.
             if status == 403 || status == 410 || status == 416 || status == 502 {
                 Self.clearResumeData(videoId)
+                // And evict the cached URL, or the retry resolves
+                // straight back to the refused link (Android has
+                // evicted on 403/410 since 0.4.2; iOS never did).
+                let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+                OnDeviceResolver.evict(videoId: videoId, quality: q)
             }
             Task { @MainActor in DownloadStore.shared.finish(videoId: videoId, moved: false, failure: "Download failed — tap to retry.", task: downloadTask) }
             return
@@ -790,7 +839,9 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                                 didCompleteWithError error: Error?) {
         guard let videoId = task.taskDescription, !videoId.isEmpty else { return }
         guard let error else { return }
-        if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+        let wasWatchdog = DownloadStore.shared.consumeWatchdogCancel(videoId)
+        if !wasWatchdog,
+           let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
             Self.saveResumeData(data, videoId: videoId)
         }
         let message = error.localizedDescription
