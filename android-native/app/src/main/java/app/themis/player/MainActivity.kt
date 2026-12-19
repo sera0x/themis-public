@@ -1872,8 +1872,26 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // the pill was the reported blink.
     val downloadsFailed = !downloadsActive && !downloadsPaused &&
         downloadRecords.any { it.status == DownloadStatus.ERROR }
+    // Failed-only pill dismissal (Excel 2026-12-19: "This thing
+    // never leaves"; iOS parity): failed rows persist, so the pill
+    // pinned itself above the mini-player forever. It now
+    // auto-dismisses after 8s and swipes/X clears it, keyed to the
+    // exact failed set so a NEW failure re-shows it. Failed rows
+    // stay in Downloads for retry; active/paused never dismiss.
+    val failedSignature = downloadRecords
+        .filter { it.status == DownloadStatus.ERROR }
+        .joinToString(",") { it.key }
+    var dismissedFailedSignature by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(failedSignature, downloadsFailed) {
+        if (downloadsFailed && failedSignature.isNotEmpty()) {
+            kotlinx.coroutines.delay(8000)
+            dismissedFailedSignature = failedSignature
+        }
+    }
     val showDownloadPill = (downloadsActive || downloadsPaused ||
-        downloadsFailed) && dest !is Dest.Downloads && !inboxThreadOpen
+        (downloadsFailed &&
+            dismissedFailedSignature != failedSignature)) &&
+        dest !is Dest.Downloads && !inboxThreadOpen
     var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var ownArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var toast by remember { mutableStateOf("") }
@@ -2715,6 +2733,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     records = downloadRecords,
                     active = downloadsActive,
                     onOpen = { pushDest(Dest.Downloads) },
+                    onDismissFailed = {
+                        dismissedFailedSignature = failedSignature
+                    },
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -5363,6 +5384,7 @@ fun DownloadMenuItem(
 @Composable
 fun DownloadQueuePill(
     records: List<DownloadRecord>, active: Boolean, onOpen: () -> Unit,
+    onDismissFailed: () -> Unit = {},
 ) {
     val queued = records.count { it.status == DownloadStatus.QUEUED }
     val downloading = records.count {
@@ -5382,12 +5404,30 @@ fun DownloadQueuePill(
     }.sumOf { it.bytesDownloaded }
     val fraction = if (totalBytes > 0)
         (gotBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    var dragX by remember { mutableStateOf(0f) }
+    var dragY by remember { mutableStateOf(0f) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .offset { IntOffset(dragX.toInt(), dragY.toInt()) }
             .shadow(16.dp, RoundedCornerShape(99.dp))
             .clip(RoundedCornerShape(99.dp))
             .background(CardRaised.copy(alpha = 0.97f))
             .clickable { onOpen() }
+            .pointerInput(failedOnly) {
+                if (!failedOnly) return@pointerInput
+                detectDragGestures(
+                    onDragEnd = {
+                        if (dragY > 90f || kotlin.math.abs(dragX) > 160f) {
+                            onDismissFailed()
+                        }
+                        dragX = 0f; dragY = 0f
+                    },
+                    onDragCancel = { dragX = 0f; dragY = 0f },
+                ) { change, amount ->
+                    change.consume()
+                    dragX += amount.x; dragY += amount.y
+                }
+            }
             .testTag("download_queue_pill"),
     ) {
         Row(
@@ -5452,6 +5492,16 @@ fun DownloadQueuePill(
                     },
                         color = Color.White, fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (failedOnly) {
+                IconButton(
+                    onClick = onDismissFailed,
+                    modifier = Modifier.size(36.dp)
+                        .testTag("download_pill_dismiss"),
+                ) {
+                    Icon(KubaiIcons.X, "Dismiss download failed",
+                        tint = Dim, modifier = Modifier.size(16.dp))
                 }
             }
         }
