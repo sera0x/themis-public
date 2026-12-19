@@ -2046,14 +2046,26 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         (player.sessionPositiveArtists[t.displayArtist.lowercase()] ?: 0) > 0 ||
                         ownArtists.any { it.equals(t.displayArtist, true) } ||
                         (t.videoId != null && t.videoId in likedIds)
-                fun freshOf(candidates: List<Track>, taken: Set<String>): List<Track> =
+                // Starvation fallback (jutsu dead-end): an artist
+                // with no similar-artist evidence refills ONLY their
+                // own catalogue; when all of it is recent-7d the
+                // recent rule rejected every row, refill added zero
+                // forever and the track ended with no next. Same-
+                // artist recent rows relax ONLY in the starvation
+                // pass below. Strangers/derivatives never relax
+                // (algoScore still gates them).
+                fun freshOf(candidates: List<Track>, taken: Set<String>,
+                            allowRecentSameArtist: Boolean = false): List<Track> =
                     candidates.filter {
                         it.playable && isUsableArtistName(it.displayArtist) &&
                             it.videoId !in inQueue && it.videoId !in taken &&
-                            // 12: same song in last 7d never refills.
+                            it.videoId != player.current?.videoId &&
+                            // 12: same song in last 7d never refills
+                            // (starvation pass: same artist only).
                             // 13: artist 8+ plays in 7d fatigued out
                             // unless it is the pinned context artist.
-                            !recentSong(it) &&
+                            !(recentSong(it) && !(allowRecentSameArtist &&
+                                it.displayArtist.equals(contextArtist, true))) &&
                             !(recentArtistCount(it) >= 8 &&
                                 !it.displayArtist.equals(contextArtist, true)) &&
                             // Session habits: a skipped song never
@@ -2085,6 +2097,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             else { upcomingArtists[a] = n + 1; true }
                         }
                 val fresh = mutableListOf<Track>()
+                var artistCandidates: List<Track> = emptyList()
                 var artistCount = 0
                 var flowCount = 0
                 // 1) Artist context first: stay with this artist.
@@ -2092,6 +2105,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     val radio = fetchTracks {
                         Api.artistRadio(contextArtist, userId, inQueue.toList())
                     }
+                    artistCandidates = radio
                     val add = freshOf(radio, emptySet())
                     artistCount = add.size
                     fresh += add
@@ -2117,9 +2131,25 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     val retry = fetchTracks {
                         Api.artistRadio(contextArtist, userId, leanExclude)
                     }
+                    artistCandidates = artistCandidates + retry
                     val add = freshOf(retry, fresh.mapNotNull { it.videoId }.toSet())
                     artistCount += add.size
                     fresh += add
+                }
+                // Starvation pass: every source came back rejected
+                // and the queue is about to run out -- admit the
+                // context artist's own recent tracks rather than
+                // dead-ending playback at the track end.
+                if (fresh.isEmpty() && upcoming <= 1 &&
+                    artistCandidates.isNotEmpty()) {
+                    val add = freshOf(artistCandidates, emptySet(),
+                        allowRecentSameArtist = true)
+                    if (add.isNotEmpty()) {
+                        artistCount += add.size
+                        fresh += add
+                        Api.logProof("refill starvation fallback " +
+                            "admitted=${add.size} context=$contextArtist")
+                    }
                 }
                 // Horizon 10: fill upcoming to 10. A forced
                 // like/full-listen append still lands a small
@@ -2330,6 +2360,18 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 reportCompletion(lastTrack!!,
                     if (lastLimit > 0) lastLimit else lastRawPos,
                     lastLimit, "natural_end")
+            }
+            // Ended-at-tail recovery: refill appended a next item
+            // after ExoPlayer already ended (it never auto-advances
+            // out of STATE_ENDED). Intent still on (playWhenReady,
+            // repeat off) = advance now, no tap needed.
+            if (c.playbackState == Player.STATE_ENDED &&
+                c.hasNextMediaItem() && c.playWhenReady &&
+                c.repeatMode == Player.REPEAT_MODE_OFF) {
+                Api.logProof("ended-at-tail advance to appended next")
+                c.seekToNextMediaItem()
+                c.prepare()
+                c.play()
             }
             if (player.current != null) lastTrack = player.current
             if (curId == lastId) lastRawPos = rawPos
