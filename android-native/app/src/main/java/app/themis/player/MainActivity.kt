@@ -4662,6 +4662,29 @@ fun SearchScreen(actions: Actions) {
     // either margin scrolls exactly like one on a song row.
     LazyColumn(state = listState,
         modifier = Modifier.fillMaxSize().imePadding()
+            // Observe (never consume) vertical drags: a short,
+            // non-scrollable result list never sets isScrollInProgress,
+            // so scroll-dismiss alone left the keyboard up over it.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var downY: Float? = null
+                    while (true) {
+                        val event = awaitPointerEvent(
+                            androidx.compose.ui.input.pointer
+                                .PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull()
+                            ?: continue
+                        if (change.pressed && downY == null) {
+                            downY = change.position.y
+                        } else if (change.pressed && downY != null &&
+                            kotlin.math.abs(change.position.y - downY!!) >
+                                viewConfiguration.touchSlop) {
+                            keyboard?.hide(); focusManager.clearFocus()
+                            downY = null
+                        } else if (!change.pressed) downY = null
+                    }
+                }
+            }
             .testTag("search_list")) {
         item { ScreenTitle("Search") }
         item {
