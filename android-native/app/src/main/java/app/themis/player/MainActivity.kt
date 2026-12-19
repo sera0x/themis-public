@@ -4307,56 +4307,32 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             if (resume) acts.togglePlayer()
         }
     }
-    // settledPage via snapshotFlow: keying LaunchedEffect on
-    // currentPage/pages never fired the preview in emulator
-    // proof (PROOF_DISCOVER_PREVIEWING=false, no pill).
-    LaunchedEffect(pages, friendsMode) {
-        snapshotFlow { pagerState.settledPage }
-            .collect { page ->
-        val t = pages.getOrNull(page) ?: return@collect
-        scope.launch { LyricsCache.load(t) }
-        // Settle debounce: a fast swipe-through must not fire a
-        // preview per page (collect cancels on the next settle
-        // only via the delay check below).
-        delay(400)
-        if (pagerState.settledPage != page) return@collect
+    fun startPreview(t: Track) {
         val previewVid = t.videoId
-        Api.logProof("discover preview settle page=$page vid=$previewVid")
-        if (!previewVid.isNullOrBlank() && previewVid != previewId) {
-            if (!snapTaken) {
-                snapTaken = true
-                snapWasPlaying = latestActions.playerPlaying
-                snapVideoId = latestActions.currentVideoId
-            }
-            if (previewVid == latestActions.currentVideoId) {
-                // Previewing the current song itself: just play it.
-                preview.stop(); preview.clearMediaItems()
-                if (!latestActions.playerPlaying) latestActions.togglePlayer()
-            } else {
-                if (latestActions.playerPlaying) latestActions.togglePlayer()
-                val uri = Downloads.localFile(previewVid)
-                    ?.let { Uri.fromFile(it) }
-                    ?: Uri.parse(Api.audioUrl(previewVid))
-                preview.setMediaItem(
-                    MediaItem.Builder().setUri(uri).build())
-                preview.prepare()
-                // Best part: ~30% in, clamped 20-60s on long
-                // songs (catalogue duration only).
-                val durMs = t.durationMs ?: 0L
-                if (durMs > 90_000) preview.seekTo(
-                    (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
-                preview.play()
-            }
-            previewId = previewVid
+        Api.logProof("discover preview start vid=$previewVid")
+        if (previewVid.isNullOrBlank() || previewVid == previewId) return
+        if (!snapTaken) {
+            snapTaken = true
+            snapWasPlaying = latestActions.playerPlaying
+            snapVideoId = latestActions.currentVideoId
         }
-        val vid = t.videoId
-        if (vid != null && vid !in likedFriends) {
-            val bubbles = runCatching { Api.songBubbles(vid) }
-                .getOrDefault(emptyList())
-            likedFriends = likedFriends + (vid to bubbles
-                .filter { it.kind == "like" }.distinctBy { it.handle })
+        if (previewVid == latestActions.currentVideoId) {
+            preview.stop(); preview.clearMediaItems()
+            if (!latestActions.playerPlaying) latestActions.togglePlayer()
+        } else {
+            if (latestActions.playerPlaying) latestActions.togglePlayer()
+            val uri = Downloads.localFile(previewVid)
+                ?.let { Uri.fromFile(it) }
+                ?: Uri.parse(Api.audioUrl(previewVid))
+            preview.setMediaItem(
+                MediaItem.Builder().setUri(uri).build())
+            preview.prepare()
+            val durMs = t.durationMs ?: 0L
+            if (durMs > 90_000) preview.seekTo(
+                (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
+            preview.play()
         }
-            }
+        previewId = previewVid
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("discover_screen")) {
@@ -4386,6 +4362,28 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         }
         VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             val t = pages[page]
+            // Settled page autoplays its preview (400ms debounce
+            // so a fast swipe-through fires none). Per-page effect:
+            // screen-level snapshotFlow never emitted in proof.
+            val settled = pagerState.settledPage == page
+            LaunchedEffect(settled, t.videoId) {
+                if (settled) {
+                    delay(400)
+                    if (pagerState.settledPage == page) {
+                        startPreview(t)
+                        scope.launch { LyricsCache.load(t) }
+                        val vid = t.videoId
+                        if (vid != null && vid !in likedFriends) {
+                            val bubbles = runCatching {
+                                Api.songBubbles(vid)
+                            }.getOrDefault(emptyList())
+                            likedFriends = likedFriends + (vid to
+                                bubbles.filter { it.kind == "like" }
+                                    .distinctBy { it.handle })
+                        }
+                    }
+                }
+            }
             val isCurrent = t.videoId != null && t.videoId == player.current?.videoId
             val dur = if (isCurrent && player.duration > 0) player.duration
                 else (t.durationMs ?: 0L)
