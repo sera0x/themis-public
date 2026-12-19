@@ -409,7 +409,8 @@ final class THEMISUITests: XCTestCase {
                 let firstRowY = row.frame.minY
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.68))
                     .press(forDuration: 0.05, thenDragTo:
-                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.32)))
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.32)),
+                        withVelocity: XCUIGestureVelocity(rawValue: 1400), thenHoldForDuration: 0)
                 sleep(2); shot("03d-search-scroll-right-side")
                 let movedY = row.exists ? row.frame.minY : -1
                 print("[THEMIS-TEST] right-side scroll: first row y \(firstRowY) -> \(movedY)")
@@ -428,7 +429,8 @@ final class THEMISUITests: XCTestCase {
                     let beforeY = row.exists ? row.frame.minY : -1
                     app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.68))
                         .press(forDuration: 0.05, thenDragTo:
-                            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.32)))
+                            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.32)),
+                            withVelocity: XCUIGestureVelocity(rawValue: 1400), thenHoldForDuration: 0)
                     sleep(2); shot(name)
                     let afterY = row.exists ? row.frame.minY : -1
                     print("[THEMIS-TEST] scroll x=\(x): first row y \(beforeY) -> \(afterY)")
@@ -641,8 +643,8 @@ final class THEMISUITests: XCTestCase {
         for label in ["Allow","Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
     }
     private func tapTab(_ name:String) {
-        if app.keyboards.firstMatch.exists, app.buttons["Done"].exists {
-            app.buttons["Done"].tap(); sleep(1)
+        if app.keyboards.firstMatch.exists, app.buttons["Done"].firstMatch.exists {
+            app.buttons["Done"].firstMatch.tap(); sleep(1)
         }
         dismissAlerts()
         let byId=app.buttons["tab-"+name.lowercased()]

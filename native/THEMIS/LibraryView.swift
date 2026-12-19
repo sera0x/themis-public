@@ -20,6 +20,11 @@ struct LibraryView: View {
     @State private var showNew = false
     @State private var newName = ""
     @State private var smartLists: [SmartList] = []
+    /// First-track art for smart lists whose summary cover is nil
+    /// (Rediscover/Liked lately): generated covers are only for
+    /// playlists with NO image, so a nil summary must not claim
+    /// no-image when its tracks have art.
+    @State private var smartCoverFallback: [String: URL] = [:]
     @State private var smartOpened: SmartList?
     @State private var albums: [AlbumSummary] = []
     @State private var openedAlbum: Release?
@@ -320,7 +325,15 @@ struct LibraryView: View {
     }
 
     private func loadExtras() async {
-        if let lists = try? await API.shared.smart() { smartLists = lists }
+        if let lists = try? await API.shared.smart() {
+            smartLists = lists
+            for smart in lists where (smart.cover ?? "").isEmpty {
+                if let detail = try? await API.shared.smartPlaylist(key: smart.key),
+                   let art = detail.items.first(where: { bash.isPlayable })?.artURL(size: 480) {
+                    smartCoverFallback[smart.key] = art
+                }
+            }
+        }
         if let lib = try? await API.shared.library(), let liked = lib.liked,
            let detail = try? await API.shared.playlist(id: liked.id) {
             albums = AlbumSummary.group(detail.items)
@@ -476,7 +489,7 @@ struct LibraryView: View {
                                 GeometryReader { geo in
                                     PlaylistCoverView(
                                         seed: smart.key.isEmpty ? smart.name : smart.key,
-                                        artURLs: [API.mediaURL(smart.cover)])
+                                        artURLs: [API.mediaURL(smart.cover) ?? smartCoverFallback[smart.key]])
                                     .frame(width: geo.size.width, height: geo.size.width)
                                 }
                                 .aspectRatio(1, contentMode: .fit)

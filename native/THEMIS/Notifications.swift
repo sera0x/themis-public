@@ -324,6 +324,8 @@ struct NotificationsView: View {
         }
         .screenBackground()
         .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .contentMargins(.top, 0, for: .scrollContent)
         .pushedDetailChrome()
         .task {
             await badges.refreshPermissionStatus()
