@@ -460,7 +460,11 @@ struct NowPlayingView: View {
     }
 
     private var scrubber: some View {
-        let total = max(player.displayDuration, 1)
+        // Unknown catalogue total is an unknown state, not 0:01:
+        // bar empty, total label --:--, seek inert until the
+        // server confirm lands (What they say, catalogue NULL).
+        let knownTotal = player.displayDuration > 2
+        let total = knownTotal ? player.displayDuration : 1
         let value = scrubbing ?? player.position
         return VStack(spacing: 3) {
             GeometryReader { geo in
@@ -506,7 +510,7 @@ struct NowPlayingView: View {
                         .foregroundStyle(Color.white.opacity(0.75))
                 }
                 Spacer()
-                Text(TrackRow.clock(total))
+                Text(knownTotal ? TrackRow.clock(total) : "--:--")
             }
             .font(.system(size: 13, design: .monospaced))
             .foregroundStyle(Color.white.opacity(0.58))

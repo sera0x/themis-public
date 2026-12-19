@@ -338,8 +338,13 @@ final class Player {
                   let ms = fresh.durationMs, ms > 2000 else { return }
             print("[THEMIS-DURATION] confirmed id=\(trackId) cat=\(ms)")
             guard let self,
-                  self.current?.id == trackId || self.current?.videoId == videoId,
-                  self.current?.durationMs != ms else { return }
+                  self.current?.id == trackId || self.current?.videoId == videoId
+            else { return }
+            // Adopt even when the queue row already carries this ms:
+            // catalogueDuration can have been reset to 0 by a later
+            // load/crossfade path, and the old `durationMs != ms`
+            // guard then returned forever -- total stuck at 0:01
+            // (White Ash, catalogue 69.9s, shown 0:01 at 0:55).
             // Patch every queue row of this song, not just current:
             // a duplicate row later in Up Next must not resurrect
             // the missing/stale duration when it starts.
@@ -695,7 +700,7 @@ final class Player {
         // Hard cap everywhere this is read (full player, mini,
         // lock screen via publishNowPlaying): never past the
         // catalogue length, whatever the stream claims.
-        catalogueDuration > 2 ? min(duration > 1 ? duration : catalogueDuration, catalogueDuration) : 0
+        catalogueDuration > 2 ? catalogueDuration : 0
     }
     var progress: Double {
         guard displayDuration > 1 else { return 0 }
@@ -4203,14 +4208,40 @@ final class Player {
                     // can be longer than the song (Limerence: file 11:36,
                     // song 5:48) and must never override it. Only when
                     // there is no catalogue do we trust the file alone.
+                    // Catalogue only, full stop (build 122): the
+                    // stream length never shrinks or grows the
+                    // total. min(item, catalogue) was still
+                    // measuring the stream -- a short/indefinite
+                    // item duration collapsed the total under the
+                    // playhead (bar full, audio still playing).
+                    // SimpMusic/Auvalys pattern copied for END
+                    // only: natural item end advances; display
+                    // total here is catalogue, per Excel's rule.
                     self.duration = self.catalogueDuration > 2
-                        ? min(itemDuration, self.catalogueDuration) : 0
+                        ? self.catalogueDuration : 0
                     // Never learn/save/show the stream length when
                     // the catalogue is missing (build 90+): the
                     // server refresh supplies the only total.
                 }
                 let endAt = self.catalogueDuration > 5 ? self.catalogueDuration : itemDuration
-                // No advance here. The catalogue duration is wrong for
+                // Catalogue-cap end (build 122, Android parity): a
+                // stream that runs well past the catalogue length
+                // (longer upload / trailing tail) ends AT the
+                // catalogue length -- the tail never plays and the
+                // bar never sits full with audio continuing.
+                // Raw playhead `seconds`, not the capped position.
+                // Only when the item itself is known longer, so a
+                // wrong-short catalogue never cuts a song whose
+                // audio ends at/before it; natural DidPlayToEndTime
+                // handles that case (SimpMusic end pattern).
+                if self.catalogueDuration > 5, itemDuration.isFinite,
+                   itemDuration > self.catalogueDuration + 3,
+                   seconds.isFinite, seconds >= self.catalogueDuration - 0.25,
+                   self.isConfirmedPlaying, !self.userStopped,
+                   self.advancingFor != self.current?.id {
+                    self.advanceAfterEnd(endedTrackId: self.current?.id)
+                }
+                // No advance at catalogue when item length unknown/shorter. The catalogue duration is wrong for
                 // many tracks, so advancing when position reached it cut
                 // songs off mid-play and "skipped" to the next track.
                 // Only AVPlayerItemDidPlayToEndTime moves on, when the
