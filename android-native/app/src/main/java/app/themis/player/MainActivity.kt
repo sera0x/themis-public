@@ -2822,10 +2822,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         val bottomPad = when {
             inboxThreadOpen -> 0.dp
             // Discover: text sits just above the miniplayer with a
-            // small gap (Excel) — overlay is ~147dp, so 152 leaves
-            // ~5dp + the column's 8dp, not the old ~45dp of air.
-            onDiscover && player.current != null -> 152.dp
-            onDiscover -> 84.dp
+            // small gap (Excel: down a bit more) — overlay is
+            // ~147dp, so 144 leaves the column's 8dp minus ~3dp
+            // overlap of empty pad, ~5dp visible gap.
+            onDiscover && player.current != null -> 144.dp
+            onDiscover -> 76.dp
             player.current != null -> 176.dp
             else -> 108.dp
         } + if (showDownloadPill) 60.dp else 0.dp
