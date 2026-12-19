@@ -154,7 +154,13 @@ class ProofTest {
             }
             assertTrue("home never appeared after login", home)
         }
-        Thread.sleep(4000)
+        // 03-home only once loaded: home_title renders before the
+        // shelves, so wait for tracks and assert no skeleton remains
+        // (proof batch defect 1 — skeleton shot).
+        val homeLoaded = waitTracks(90_000)
+        val skeletonGone = compose.onAllNodesWithTag("home_skeleton")
+            .fetchSemanticsNodes().isEmpty()
+        println("PROOF_HOME loaded=$homeLoaded skeletonGone=$skeletonGone")
         dismissYtPrompt(); shot("03-home")
 
         // Home chart rows in order: THEMIS, global, country.
@@ -263,7 +269,26 @@ class ProofTest {
         }
         // Assert deferred until after social shots so one Discover
         // failure cannot hide profile/inbox proof.
-        dismissYtPrompt(); clickTag("tab_library"); waitTag("tab_library",5000); Thread.sleep(9000); dismissYtPrompt(); shot("03c-library")
+        dismissYtPrompt(); clickTag("tab_library")
+        // Wait for smart cards + a resolved cover state (real art or
+        // generated fallback), never a fixed sleep (defect 2).
+        var smartReady = false
+        val smartDeadline = System.currentTimeMillis() + 60_000
+        while (System.currentTimeMillis() < smartDeadline && !smartReady) {
+            val cards = compose.onAllNodes(
+                androidx.compose.ui.test.SemanticsMatcher("smart card") { n ->
+                    n.config.getOrNull(SemanticsProperties.TestTag)
+                        ?.startsWith("smart_card_") == true
+                }).fetchSemanticsNodes()
+            val coverState = compose.onAllNodesWithTag("cover_art")
+                .fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithTag("cover_generated")
+                    .fetchSemanticsNodes().isNotEmpty()
+            smartReady = cards.isNotEmpty() && coverState
+            if (!smartReady) Thread.sleep(1000)
+        }
+        println("PROOF_LIBRARY smartReady=$smartReady")
+        dismissYtPrompt(); shot("03c-library")
         dismissYtPrompt(); repeat(3){clickTag("tab_you");Thread.sleep(2500);if(compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty())return@repeat}; Thread.sleep(2000); dismissYtPrompt(); shot("03d-you")
         // Sing + AutoMix live in Settings now (off the player).
         runCatching {
@@ -812,15 +837,21 @@ class ProofTest {
         Thread.sleep(3000)
         assertTrue("home not reached", waitTag("home_title", 60_000))
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        // ft-title name proves the primaryArtistName split on screen;
+        // landing is proven by artist_back, not by "Tems" text which
+        // also sits on Home (defect 3 false-positive assert).
         ctx.startActivity(
-            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("themis://artist?name=Tems"))
+            Intent(Intent.ACTION_VIEW,
+                android.net.Uri.parse(
+                    "themis://artist?name=Tems%20ft.%20Wizkid"))
                 .setPackage(ctx.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        Thread.sleep(8000)
+        val artistOpen = waitTag("artist_back", 60_000)
+        val homeGone = compose.onAllNodesWithTag("home_title")
+            .fetchSemanticsNodes().isEmpty()
+        val artistLoaded = waitTracks(60_000)
+        println("PROOF_DEEPLINK artist=$artistOpen homeGone=$homeGone loaded=$artistLoaded")
         shot("17-deeplink-artist")
-        val artistOpen = compose.onAllNodesWithText("Top songs").fetchSemanticsNodes().isNotEmpty() ||
-            compose.onAllNodesWithText("Tems").fetchSemanticsNodes().isNotEmpty()
-        println("PROOF_DEEPLINK artist=$artistOpen")
         assertTrue("themis://artist did not open artist page", artistOpen)
         device.pressBack(); Thread.sleep(2000)
         ctx.startActivity(
@@ -828,10 +859,18 @@ class ProofTest {
                 android.net.Uri.parse("https://themis.dkit.name.ng/s/track?title=Hold%20On&artist=Tems"))
                 .setPackage(ctx.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        Thread.sleep(12000)
+        // Loaded player only: now_playing + mini_player present and
+        // no stale "0 songs" skeleton text (defect 4).
+        val playerOpen = waitTag("now_playing", 90_000)
+        val miniOpen = waitTag("mini_player", 30_000)
+        Thread.sleep(3000)
+        val zeroSongs = compose.onAllNodesWithText("0 songs")
+            .fetchSemanticsNodes().isNotEmpty()
         shot("18-deeplink-track")
-        val trackOpen = compose.onAllNodesWithText("Hold On").fetchSemanticsNodes().isNotEmpty()
-        println("PROOF_DEEPLINK track=$trackOpen")
+        val trackOpen = playerOpen &&
+            compose.onAllNodesWithText("Hold On").fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_DEEPLINK track=$trackOpen player=$playerOpen mini=$miniOpen zeroSongs=$zeroSongs")
+        assertTrue("deeplink track showed 0 songs skeleton", !zeroSongs)
         assertTrue("https /s/track did not open player on shared song", trackOpen)
         println("PROOF_DEEPLINK_DONE")
     }

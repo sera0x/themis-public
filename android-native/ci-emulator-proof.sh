@@ -75,6 +75,7 @@ adb shell settings put global animator_duration_scale 0
 adb install -r "$DEBUG_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
 adb install -r "$TEST_APK" 2>&1 | tail -n 2 | tee -a "$SUMMARY"
 adb shell pm grant app.themis.player android.permission.POST_NOTIFICATIONS
+adb shell pm grant app.themis.player android.permission.RECORD_AUDIO
 adb logcat -c
 
 # --- Launcher icon proof: adaptive icon render + launcher screens ---
@@ -174,6 +175,13 @@ timeout 300 adb shell am instrument -w -r \
   > "$OUT/instrument4.log" 2>&1
 log "instrument4_exit=$?"
 grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument4.log" | tee -a "$SUMMARY"
+log "running parity12 proof (16 shots)"
+timeout 600 adb shell am instrument -w -r \
+  -e class 'app.themis.player.ParityProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-parity.log" 2>&1
+log "instrument_parity_exit=$?"
+grep -E "PROOF_PARITY|FAILURES|INSTRUMENTATION" "$OUT/instrument-parity.log" | tee -a "$SUMMARY"
 log "running widget proof (render medium+small, next/toggle/prev broadcasts)"
 timeout 300 adb shell am instrument -w -r \
   -e class 'app.themis.player.WidgetProofTest#widgetRenderAndControls' \

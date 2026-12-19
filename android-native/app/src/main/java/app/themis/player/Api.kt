@@ -914,6 +914,20 @@ object Api {
     }
 
     fun hasSession() = jar.sessionToken() != null
+
+    /** Current session token, for saving this account (multi-account). */
+    fun currentToken(): String? = jar.sessionToken()
+
+    /** Server-measured per-track gain (iPhone loudness): factor to
+     *  multiply volume by so masters match. Null when not measured. */
+    suspend fun loudnessFactor(videoId: String): Double? {
+        val o = runCatching {
+            get("loudness", mapOf("video_id" to videoId))
+        }.getOrNull() ?: return null
+        if (!o.optBoolean("ready")) return null
+        val f = o.optDouble("factor", Double.NaN)
+        return if (f.isFinite() && f > 0) f else null
+    }
     fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null; prefetchMediaToken() }
     fun clearSession() {
         jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0

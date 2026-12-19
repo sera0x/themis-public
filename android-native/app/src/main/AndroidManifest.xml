@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Visualizer FFT only; requested when the toggle turns on. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application
         android:label="THEMIS"
         android:icon="@mipmap/ic_launcher"
@@ -31,6 +33,8 @@
                 <data android:scheme="themis" android:host="artist" />
                 <data android:scheme="themis" android:host="playlist" />
                 <data android:scheme="themis" android:host="album" />
+                <data android:scheme="themis" android:host="taste" />
+                <data android:scheme="themis" android:host="collab" />
             </intent-filter>
             <!-- Share links https://themis.dkit.name.ng/s/… autoVerify
                  stays OFF until a stable release keystore exists (CI
@@ -66,6 +70,15 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_now_playing_info" />
         </receiver>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="app.themis.player.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <service
             android:name=".PlaybackService"
             android:exported="true"

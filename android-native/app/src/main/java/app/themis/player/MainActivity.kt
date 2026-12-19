@@ -425,7 +425,8 @@ fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|l
 @Composable
 fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
           desc: String? = null, shadowDp: Int = 0,
-          fallbacks: List<String?> = emptyList()) {
+          fallbacks: List<String?> = emptyList(),
+          onExhausted: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     // Empty-cover fallback: if the server /artwork request fails or
     // times out in a bulk Home load, retry once from Google's CDN
@@ -455,7 +456,13 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
             color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         AsyncImage(req, desc, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            onError = { attempt++ })
+            onError = {
+                attempt++
+                // All candidates + CDN frame dead: tell the caller so
+                // playlist/smart covers can show the generated look
+                // instead of a blank dark card with a letter.
+                if (attempt > candidates.size + 1) onExhausted?.invoke()
+            })
     }
 }
 
@@ -685,16 +692,32 @@ fun PlaylistCover(
             else null
         } else null
     }
-    val arts = artUrls.filterNotNull().filter { it.isNotBlank() }.distinct()
+    val rawArts = artUrls.filterNotNull().filter { it.isNotBlank() }.distinct()
+    // Broken/blank/dark-placeholder cover URL must never render a
+    // blank dark card: on load failure fall back to the generated
+    // look (style/pattern/colours from seed), generally for every
+    // playlist/smart/mood cover.
+    var artFailed by remember(seed, rawArts) { mutableStateOf(false) }
+    var photoFailed by remember(seed, customCover) { mutableStateOf(false) }
+    val arts = if (artFailed) emptyList() else rawArts
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier.clip(shape).background(look.b).border(1.dp, Hairline, shape)) {
-        val photo = customCover?.takeIf { it.isNotBlank() } ?: local
+        val photo = (customCover?.takeIf { it.isNotBlank() } ?: local)
+            ?.takeIf { !photoFailed }
         if (photo != null) {
-            Cover(photo, Modifier.fillMaxSize(), radius = radius, desc = name)
+            Box(Modifier.fillMaxSize().testTag("cover_art")) {
+                Cover(photo, Modifier.fillMaxSize(), radius = radius,
+                    desc = name, onExhausted = { photoFailed = true })
+            }
         } else if (arts.isNotEmpty()) {
             // Real art, full and untouched.
-            Cover(arts[0], Modifier.fillMaxSize(), radius = radius, desc = name)
-        } else when (look.style) {
+            Box(Modifier.fillMaxSize().testTag("cover_art")) {
+                Cover(arts[0], Modifier.fillMaxSize(), radius = radius,
+                    desc = name, fallbacks = arts.drop(1),
+                    onExhausted = { artFailed = true })
+            }
+        } else Box(Modifier.fillMaxSize().testTag("cover_generated")) {
+            when (look.style) {
             CoverStyle.DIAGONAL -> {
                 Canvas(Modifier.fillMaxSize()) {
                     drawRect(look.a)
@@ -791,6 +814,7 @@ fun PlaylistCover(
                 }
                 if (arts.isEmpty()) CoverPatternOverlay(look.pattern, 0.20f)
             }
+            }
         }
         if (loading) {
             Box(Modifier.fillMaxSize()
@@ -859,7 +883,8 @@ private fun ShimmerBox(modifier: Modifier) {
 
 @Composable
 fun ShelfSkeleton() {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+        .testTag("home_skeleton")) {
         ShimmerBox(Modifier.width(160.dp).height(22.dp))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -968,6 +993,9 @@ class MainActivity : ComponentActivity() {
     // held until MainScreen composes (after login), then consumed.
     private var deepLink by mutableStateOf<ShareLinks.DeepLink?>(null)
     private var deepLinkSignal by mutableIntStateOf(0)
+    // Home-screen quick action (long-press icon), parity12.
+    private var shortcutKind by mutableStateOf("")
+    private var shortcutSignal by mutableIntStateOf(0)
     // Opening animation: cold start only (not auth return / restore).
     // Proof hooks freeze one frame for CI screenshots; normal launches
     // never set them.
@@ -1000,6 +1028,9 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
         val authReturn = handleAuthIntent(intent)
         ShareLinks.parse(intent?.data)?.let { deepLink = it; deepLinkSignal = 1 }
+        intent?.getStringExtra("shortcut_kind")?.let {
+            shortcutKind = it; shortcutSignal = 1
+        }
         splashProofProgress =
             if (intent?.hasExtra("splash_proof_progress") == true)
                 intent?.getFloatExtra("splash_proof_progress", 0f) else null
@@ -1012,6 +1043,7 @@ class MainActivity : ComponentActivity() {
                 forceSocialHidden, openInboxSignal, chatProofDemo,
                 showSplash, splashProofProgress, splashProofReduced,
                 splashSession, deepLink, deepLinkSignal,
+                shortcutKind, shortcutSignal,
             )
         }
     }
@@ -1023,6 +1055,9 @@ class MainActivity : ComponentActivity() {
         chatProofDemo = intent.getBooleanExtra("chat_proof_demo", false)
         if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
         ShareLinks.parse(intent.data)?.let { deepLink = it; deepLinkSignal++ }
+        intent.getStringExtra("shortcut_kind")?.let {
+            shortcutKind = it; shortcutSignal++
+        }
         // Proof launches reuse this singleTop activity: refresh the
         // splash hooks and bump the session so overlay state resets.
         if (intent.hasExtra("splash_proof_progress") ||
@@ -1061,6 +1096,8 @@ fun ThemisApp(
     splashSession: Int = 0,
     deepLink: ShareLinks.DeepLink? = null,
     deepLinkSignal: Int = 0,
+    shortcutKind: String = "",
+    shortcutSignal: Int = 0,
 ) {
     // THEMIS identity: black and white only. No Material You dynamic color.
     // Every slot filled B/W so no stock Material colour (mauve chip,
@@ -1128,6 +1165,11 @@ fun ThemisApp(
                     .onSuccess {
                         me = it
                         val uname = it.optString("username")
+                        // Multi-account: keep this account saved so
+                        // switching never needs a fresh sign-in.
+                        Api.currentToken()?.let { tok ->
+                            Accounts.save(appCtx, uname, tok)
+                        }
                         val localDone = appCtx.getSharedPreferences(
                             "themis", android.content.Context.MODE_PRIVATE)
                             .getBoolean("onboarded_$uname", false)
@@ -1163,10 +1205,24 @@ fun ThemisApp(
                     onboarded = true
                 }
                 else -> MainScreen(me!!, forceSocialHidden, openInboxSignal,
-                    chatProofDemo, deepLink, deepLinkSignal) {
+                    chatProofDemo, deepLink, deepLinkSignal,
+                    shortcutKind, shortcutSignal,
+                    onSwitchAccount = {
+                        NowPlayingWidget.clear(appCtx)
+                        checking = true
+                        scope.launch { refreshMe() }
+                    },
+                    onAddAccount = {
+                        // Current account stays saved; login adds the
+                        // next one, refreshMe saves it too.
+                        NowPlayingWidget.clear(appCtx)
+                        Api.clearSession(); me = null
+                    }) {
                     // Last-track snapshot is account data: never let
                     // the widget resume it for the next sign-in.
                     NowPlayingWidget.clear(appCtx)
+                    Accounts.remove(appCtx,
+                        me?.optString("username").orEmpty())
                     Api.clearSession(); me = null
                 }
             }
@@ -1666,6 +1722,15 @@ sealed interface Dest {
     data object Import : Dest
     data object Downloads : Dest
     data object Notifications : Dest
+    // Parity12 (0.4.6)
+    data object Privacy : Dest
+    data class Blend(val code: String = "") : Dest
+    data class Collab(val code: String = "") : Dest
+    data object Recs : Dest
+    data class ShareCard(val track: Track) : Dest
+    data object Accounts : Dest
+    data object QuickActions : Dest
+    data object Avatar : Dest
 }
 
 class PlayerUi {
@@ -1736,7 +1801,11 @@ fun fmtTime(ms: Long): String {
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                openInboxSignal: Int = 0, chatProofDemo: Boolean = false,
                deepLink: ShareLinks.DeepLink? = null,
-               deepLinkSignal: Int = 0, onSignOut: () -> Unit) {
+               deepLinkSignal: Int = 0,
+               shortcutKind: String = "", shortcutSignal: Int = 0,
+               onSwitchAccount: () -> Unit = {},
+               onAddAccount: () -> Unit = {},
+               onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val userId = me.optString("username").ifBlank { "personal" }
@@ -2618,6 +2687,75 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
     )
 
+    // ---- Parity12 audio: sleep timer, normalise, quick actions ----
+    LaunchedEffect(Unit) { ParityAudio.init(ctx) }
+    // Sleep timer tick: fade the last 10s, pause at zero, restore
+    // volume so the next play is not silent.
+    LaunchedEffect(ParityAudio.sleepUntilMs) {
+        val until = ParityAudio.sleepUntilMs
+        if (until <= 0L) return@LaunchedEffect
+        while (true) {
+            val left = until - System.currentTimeMillis()
+            if (left <= 0L) break
+            if (left < 10_000L) {
+                player.controller?.volume =
+                    (left / 10_000f).coerceIn(0.05f, 1f)
+            }
+            delay(500)
+        }
+        player.controller?.pause()
+        player.controller?.volume = 1f
+        ParityAudio.clearSleep()
+        toast = "Sleep timer: paused"
+    }
+    // Sleep at end of track: index move while armed pauses instead
+    // of rolling into the next song.
+    var sleepArmedIndex by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(ParityAudio.sleepAtTrackEnd, player.index) {
+        if (!ParityAudio.sleepAtTrackEnd) {
+            sleepArmedIndex = -1; return@LaunchedEffect
+        }
+        if (sleepArmedIndex < 0) {
+            sleepArmedIndex = player.index
+        } else if (player.index != sleepArmedIndex) {
+            player.controller?.pause()
+            ParityAudio.clearSleep()
+            toast = "Sleep timer: paused"
+        }
+    }
+    // Normalise: server loudness factor per track -> controller
+    // volume (iPhone clamp 0.25..3, player volume caps at 1 so loud
+    // masters come down, quiet ones stay full).
+    LaunchedEffect(player.current?.videoId, ParityAudio.normaliseOn) {
+        val c = player.controller ?: return@LaunchedEffect
+        if (!ParityAudio.normaliseOn) { c.volume = 1f; return@LaunchedEffect }
+        val vid = player.current?.videoId ?: return@LaunchedEffect
+        val factor = Api.loudnessFactor(vid)
+        if (player.current?.videoId == vid) {
+            c.volume = (factor?.toFloat() ?: 1f).coerceIn(0.25f, 1f)
+        }
+    }
+    // Quick actions menu names the current song + like state.
+    LaunchedEffect(player.current?.videoId, likedIds) {
+        QuickActions.update(ctx, player.current,
+            player.current?.videoId in likedIds)
+    }
+    var handledShortcut by remember { mutableIntStateOf(0) }
+    LaunchedEffect(shortcutSignal) {
+        if (shortcutSignal == 0 || shortcutSignal == handledShortcut)
+            return@LaunchedEffect
+        handledShortcut = shortcutSignal
+        when (shortcutKind) {
+            "play" -> player.controller?.play()
+            "like" -> player.current?.let { toggleLike(it) }
+            "search" -> { tab = "search"; destStack = emptyList() }
+            "liked" -> {
+                tab = "library"; destStack = emptyList()
+                pushDest(Dest.Smart("liked", "Liked Songs"))
+            }
+        }
+    }
+
     // Share deep link: open the shared song/artist/playlist/album.
     var handledDeepLink by remember { mutableIntStateOf(0) }
     LaunchedEffect(deepLinkSignal) {
@@ -2629,6 +2767,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 pushDest(Dest.Artist(primaryArtistName(link.name).ifBlank { link.name }))
             "playlist" -> if (link.id.isNotBlank())
                 pushDest(Dest.Playlist(link.id, link.name.ifBlank { "Playlist" }))
+            "taste" -> pushDest(Dest.Blend(link.id))
+            "collab" -> pushDest(Dest.Collab(link.id))
             "album" -> if (link.artist.isNotBlank())
                 pushDest(Dest.Artist(primaryArtistName(link.artist).ifBlank { link.artist }))
                 else toast = link.name
@@ -2677,6 +2817,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         val onDiscover = d == null && tab == "discover"
         val bottomPad = when {
             inboxThreadOpen -> 0.dp
+            // Discover: text sits just above the miniplayer with a
+            // small gap (Excel) — overlay is ~147dp, so 152 leaves
+            // ~5dp + the column's 8dp, not the old ~45dp of air.
+            onDiscover && player.current != null -> 152.dp
+            onDiscover -> 84.dp
             player.current != null -> 176.dp
             else -> 108.dp
         } + if (showDownloadPill) 60.dp else 0.dp
@@ -2693,6 +2838,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.Import -> ImportScreen(actions) { popDest() }
                 d is Dest.Downloads -> DownloadsScreen(actions) { popDest() }
                 d is Dest.Notifications -> NotificationsScreen(actions) { popDest() }
+                d is Dest.Privacy -> PrivacyScreen(actions) { popDest() }
+                d is Dest.Blend -> BlendScreen(d.code, actions) { popDest() }
+                d is Dest.Collab -> CollabScreen(d.code, actions) { popDest() }
+                d is Dest.Recs -> RecsScreen(actions) { popDest() }
+                d is Dest.ShareCard -> ShareCardScreen(d.track, actions) { popDest() }
+                d is Dest.Accounts -> AccountsScreen(me, actions,
+                    onSwitchAccount, onAddAccount) { popDest() }
+                d is Dest.QuickActions -> QuickActionsScreen(actions) { popDest() }
+                d is Dest.Avatar -> AvatarScreen(me, actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
@@ -4602,7 +4756,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
                 // Bottom block above the floating dock
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 16.dp)) {
+                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 8.dp)) {
                     // Friend bubbles on this song
                     matching.take(2).forEach { n ->
                         Row(Modifier.padding(bottom = 10.dp),
@@ -8257,11 +8411,19 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                val pic = ctx.getSharedPreferences("themis",
+                        Context.MODE_PRIVATE)
+                    .getString("avatar_url_" + me.optString("username"),
+                        null)
+                    ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
                 if (pic != null) {
-                    Cover(pic, Modifier.size(64.dp), radius = 99)
+                    Cover(pic, Modifier.size(64.dp)
+                        .clickable { actions.openDest(Dest.Avatar) }
+                        .testTag("you_avatar_pic"), radius = 99)
                 } else {
-                    Box(Modifier.size(64.dp).clip(CircleShape).background(Highlight),
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(Highlight)
+                        .clickable { actions.openDest(Dest.Avatar) }
+                        .testTag("you_avatar_pic"),
                         Alignment.Center) {
                         Text(displayName.ifBlank { me.optString("username") }
                             .take(1).uppercase().ifBlank { "T" },
@@ -8346,6 +8508,30 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             }
                             .onFailure { actions.toast("Taste link is not available right now") }
                     }
+                }
+                ParityDivider()
+                ParityNavRow("Blend", "Enter a friend's code, compare taste",
+                    "you_blend") { actions.openDest(Dest.Blend()) }
+                ParityDivider()
+                ParityNavRow("Collab playlist", "Join with an invite code",
+                    "you_collab") { actions.openDest(Dest.Collab()) }
+                ParityDivider()
+                ParityNavRow("Recommendations", "Songs friends sent you",
+                    "you_recs") { actions.openDest(Dest.Recs) }
+                ParityDivider()
+                ParityNavRow("Privacy", "Visibility and blocked people",
+                    "you_privacy") { actions.openDest(Dest.Privacy) }
+                ParityDivider()
+                ParityNavRow("Profile photo", "Upload your own picture",
+                    "you_avatar") { actions.openDest(Dest.Avatar) }
+                ParityDivider()
+                ParityNavRow("Accounts", "Add or switch accounts",
+                    "you_accounts") { actions.openDest(Dest.Accounts) }
+                ParityDivider()
+                ParityNavRow("Quick actions",
+                    "Long-press the THEMIS icon",
+                    "you_quick_actions") {
+                    actions.openDest(Dest.QuickActions)
                 }
             }
         }
@@ -8485,6 +8671,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedBorderColor = Color.Transparent),
                         modifier = Modifier.testTag("settings_automix_switch"))
                 }
+                ParityAudioSettings()
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -9504,6 +9691,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var motionReady by remember(track?.videoId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     // Preload lyrics for this song and the next one as soon as the
@@ -9873,12 +10061,40 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
                     }
                 }
+                // Parity12: visualizer, co-sign, sleep timer, share card.
+                if (ParityAudio.visualizerOn) {
+                    Spacer(Modifier.height(10.dp))
+                    VisualizerBars(player.playing)
+                }
+                Spacer(Modifier.height(12.dp))
+                CoSignRow(track, actions)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    PillBtn(
+                        if (ParityAudio.sleepUntilMs > 0 ||
+                            ParityAudio.sleepAtTrackEnd)
+                            "Sleep timer on" else "Sleep timer",
+                        active = ParityAudio.sleepUntilMs > 0 ||
+                            ParityAudio.sleepAtTrackEnd,
+                        compact = true,
+                        modifier = Modifier.testTag("np_sleep_btn")) {
+                        showSleep = true
+                    }
+                    SleepCountdownText()
+                    PillBtn("Share card", compact = true,
+                        modifier = Modifier.testTag("np_share_card_btn")) {
+                        actions.openDest(Dest.ShareCard(track))
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
             }
         }
         if (addToPlaylist) AddToPlaylistSheet(track, actions) {
             addToPlaylist = false
         }
+        if (showSleep) SleepTimerDialog { showSleep = false }
         if (showQueue) QueueSheet(player) { showQueue = false }
         if (artFull) {
             // Full-screen artwork: black, edge-to-edge cover,

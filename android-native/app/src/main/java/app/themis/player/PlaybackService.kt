@@ -93,6 +93,7 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(
             this, resolvingFactory)
         val player = ExoPlayer.Builder(this)
+            .setRenderersFactory(ParityRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -104,6 +105,8 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // Visualizer FFT taps this session (parity12).
+        ParityAudio.audioSessionId = player.audioSessionId
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {

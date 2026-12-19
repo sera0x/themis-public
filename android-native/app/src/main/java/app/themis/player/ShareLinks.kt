@@ -60,7 +60,8 @@ object ShareLinks {
             }
             else -> null
         } ?: return null
-        if (kind !in setOf("track", "artist", "playlist", "album")) return null
+        if (kind !in setOf("track", "artist", "playlist", "album",
+                "taste", "collab")) return null
         fun q(k: String) = uri.getQueryParameter(k)?.trim().orEmpty()
         return DeepLink(
             kind = kind,
@@ -69,7 +70,7 @@ object ShareLinks {
             videoId = q("v").ifBlank { pathId }
                 .filter { it.isLetterOrDigit() || it == '-' || it == '_' },
             name = q("name"),
-            id = q("id"),
+            id = q("id").ifBlank { q("code") }.ifBlank { pathId },
         )
     }
 }
