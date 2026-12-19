@@ -27,6 +27,24 @@ extension String {
         return out
     }
 
+    /// Primary artist identity: featured credit stays on Track.artist
+    /// display, but artist pages/follows/queries use only the lead.
+    /// "Rick Ross ft. Drake" -> "Rick Ross"; duo names with & intact.
+    var themisPrimaryArtist: String {
+        var out = themisArtist
+        // Bracketed featuring clause anywhere: "(feat. X)", "[ft. X]"
+        if let r = out.range(of: #"[\(\[]\s*(?:feat\.?|ft\.?|featuring)\b[^\]\)]*[\)\]]"#, options: [.regularExpression, .caseInsensitive]) {
+            out.removeSubrange(r)
+        }
+        // Trailing featuring suffix.
+        if let r = out.range(of: #"\s+(?:feat\.?|ft\.?|featuring)\s+.+$"#, options: [.regularExpression, .caseInsensitive]) {
+            out.removeSubrange(r)
+        }
+        out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-–—, "))
+        return out.isEmpty ? themisArtist : out
+    }
+
     /// True when this artist string carries no identity: empty or an
     /// Unknown placeholder. Refill tracks like that are rejected --
     /// they are how unrelated songs drift into a queue.

@@ -19,6 +19,17 @@ struct DiscoverView: View {
     /// The shared trending chart (Home row + this badge), so a rank
     /// here always matches the rank on Home.
     @State private var trending = TrendingStore.shared
+    @State private var downloads = DownloadStore.shared
+
+    /// Bottom inset clearing the MainTabs dock (tab pill + miniplayer
+    /// + download pill). Fixed 118 sat behind the miniplayer, hiding
+    /// title/Previewing (Excel screenshot).
+    private var dockInset: CGFloat {
+        var inset: CGFloat = 34 + 15 + 56 + 12
+        if player.hasTrack { inset += 8 + 56 }
+        if downloads.pillVisible { inset += 8 + 44 }
+        return inset
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -166,10 +177,10 @@ struct DiscoverView: View {
                     }
                 }
                 Spacer()
-            }.padding(.horizontal, 18).padding(.trailing, 68).padding(.bottom, 118)
+            }.padding(.horizontal, 18).padding(.trailing, 68).padding(.bottom, dockInset)
             // Right side rail: Play + Like with Share/More, like the others.
             // Bottom-anchored in the thumb zone (IG position): More sits
-            // just above the friends row, same 118pt/dp as Android.
+            // just above the friends row, same dock inset as Android.
             VStack(spacing: 12) {
                 railButton(icon: player.current?.id == track.id && player.isPlaying ? "pause.fill" : "play.fill",
                            label: player.current?.id == track.id && player.isPlaying ? "Pause" : "Play",
@@ -179,7 +190,7 @@ struct DiscoverView: View {
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .padding(.trailing, 16).padding(.bottom, 152)
+            .padding(.trailing, 16).padding(.bottom, dockInset)
         }
         .contentShape(Rectangle())
         .trackMenu(track)

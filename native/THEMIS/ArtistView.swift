@@ -7,7 +7,7 @@ struct ArtistRef: Identifiable, Hashable {
     var id: String { name }
     /// Cleaned at creation: "datfootdive - Topic" never reaches a
     /// screen, a nav title, or the /artist query.
-    init(name: String) { self.name = name.themisArtist }
+    init(name: String) { self.name = name.themisPrimaryArtist }
 }
 
 /// The artist page the web player opens from a search result or a row's
@@ -17,7 +17,7 @@ struct ArtistRef: Identifiable, Hashable {
 struct ArtistView: View {
     let name: String
 
-    init(name: String) { self.name = name.themisArtist }
+    init(name: String) { self.name = name.themisPrimaryArtist }
 
     @State private var player = Player.shared
     @State private var library = LibraryState.shared

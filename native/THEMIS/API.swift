@@ -504,7 +504,7 @@ final class API: @unchecked Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name.themisPrimaryArtist])
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)
         return try JSONDecoder().decode(Reply.self, from: data).following
@@ -989,7 +989,7 @@ final class API: @unchecked Sendable {
     /// never an infinite skeleton (datfootdive - Topic, build 85).
     func artist(_ name: String) async throws -> ArtistDetail {
         try await get("artist", query: [
-            URLQueryItem(name: "name", value: name.themisArtist),
+            URLQueryItem(name: "name", value: name.themisPrimaryArtist),
             URLQueryItem(name: "fast", value: "1"),
         ], timeout: 12)
     }
@@ -1000,7 +1000,7 @@ final class API: @unchecked Sendable {
     /// decode empty and the merge keeps the fast values.
     func artistExtras(_ name: String) async throws -> ArtistDetail {
         try await get("artist/extras", query: [
-            URLQueryItem(name: "name", value: name.themisArtist),
+            URLQueryItem(name: "name", value: name.themisPrimaryArtist),
         ], timeout: 30)
     }
 
