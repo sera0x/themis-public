@@ -306,11 +306,10 @@ extension View {
         self
             .onAppear { Navigation.shared.detailAppeared() }
             .onDisappear { Navigation.shared.detailDisappeared() }
-            .toolbarBackground(
-                barBackground ? Theme.bg.opacity(0.92) : Color.clear,
-                for: .navigationBar)
-            .toolbarBackground(barBackground ? .visible : .hidden,
-                               for: .navigationBar)
+            // No toolbarBackground at all: forcing bar background
+            // visibility on pushes rendered a second back circle
+            // above the bar (b124 chat, b127-129 everywhere).
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
