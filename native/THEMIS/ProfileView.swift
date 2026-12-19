@@ -102,7 +102,7 @@ struct ProfileView: View {
                                        identifier: "profile-following")
                     }.padding(.horizontal,16)
                     HStack(spacing: 10) {
-                        NavigationLink { NotificationsView() } label: {
+                        NavigationLink(isActive: $nav.showNotifications) { NotificationsView() } label: {
                             HStack(spacing: 6) {
                                 Text("Notifications").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                                 if MessageBadges.shared.totalBadge > 0 {
@@ -247,10 +247,6 @@ struct ProfileView: View {
             .contentMargins(.bottom, 190, for: .scrollContent)
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
-            // A tapped share/follower banner routes here.
-            .navigationDestination(isPresented: $nav.showNotifications) {
-                NotificationsView()
-            }
         }
         .task { await load() }
         .onAppear {

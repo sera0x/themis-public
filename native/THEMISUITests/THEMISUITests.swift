@@ -167,6 +167,11 @@ final class THEMISUITests: XCTestCase {
             notifButton.tap(); sleep(3); shot("11k-notifications-permission")
             XCTAssertTrue(app.buttons["notifications-permission-row"].exists,
                           "Notifications screen must carry the permission row")
+            let notifBacks = app.buttons.matching(
+                NSPredicate(format: "label == %@", "Back")).count
+            print("[THEMIS-TEST] notifications Back buttons: " + String(notifBacks))
+            XCTAssertEqual(notifBacks, 1,
+                           "Notifications must show exactly one Back button")
             goBack(); sleep(2)
         }
         // Followers/Following counts are tappable list links now;
@@ -393,8 +398,8 @@ final class THEMISUITests: XCTestCase {
             app.textFields.firstMatch.tap()
             app.textFields.firstMatch.typeText("Asake")
             sleep(6)
-            let row = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "track-row-")).firstMatch
-            if row.waitForExistence(timeout: 15) {
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "track-row-")).firstMatch
+            if row.waitForExistence(timeout: 45) {
                 // Build 103: search must scroll from the RIGHT side
                 // too (it only scrolled from the left -- the row's
                 // play button covered art+title only). Dismiss the
@@ -466,7 +471,8 @@ final class THEMISUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["Added to queue."].waitForExistence(timeout: 5),
                               "swipe-right must add to queue with toast")
             }
-            if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+            if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
+            if app.buttons["Cancel search"].exists { app.buttons["Cancel search"].tap(); sleep(1) }
         }
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
@@ -480,7 +486,8 @@ final class THEMISUITests: XCTestCase {
            app.buttons["downloads-tile"].isHittable {
             app.buttons["downloads-tile"].tap(); sleep(3)
             shot("10c-downloads-queue")
-            app.swipeDown(); sleep(1)
+            if app.buttons["Back"].exists { app.buttons["Back"].tap(); sleep(1) }
+            else { app.swipeDown(); sleep(1) }
         }
         // SETTINGS gear lives on Home alone.
         tapTab("Home"); sleep(2); dismissAlerts()
@@ -489,7 +496,7 @@ final class THEMISUITests: XCTestCase {
         } else {
             // Gear glyph top-left on Home; its element may not
             // surface as a labelled button in the hierarchy.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.075)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.075)).tap()
         }
         if true {
             _ = app.staticTexts["Settings"].waitForExistence(timeout: 10)
@@ -634,6 +641,9 @@ final class THEMISUITests: XCTestCase {
         for label in ["Allow","Not now","Not Now","Cancel","OK"] { if app.buttons[label].exists && app.buttons[label].isHittable { app.buttons[label].tap(); sleep(1) } }
     }
     private func tapTab(_ name:String) {
+        if app.keyboards.firstMatch.exists, app.buttons["Done"].exists {
+            app.buttons["Done"].tap(); sleep(1)
+        }
         dismissAlerts()
         let byId=app.buttons["tab-"+name.lowercased()]
         let b=byId.exists ? byId : app.buttons[name]
