@@ -2,6 +2,8 @@ package app.themis.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
@@ -34,6 +36,12 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var retries = 0
     private val handler = Handler(Looper.getMainLooper())
+    // Offline -> online recovery: bounded error retries exhaust
+    // while offline and nothing used to resume when the network
+    // came back (only a Next/Previous tap revived playback).
+    private var networkDown = false
+    private var awaitingNetwork = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val proofTicker = object : Runnable {
         override fun run() {
@@ -101,6 +109,7 @@ class PlaybackService : MediaSessionService() {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     retries = 0
+                    awaitingNetwork = false
                     // Diag must not keep showing a stale 2004 after
                     // playback recovered.
                     if (PlaybackDiag.lastExoError.isNotBlank()) {
@@ -147,6 +156,16 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 Api.logProof("error code=${error.errorCode} msg=${error.message}")
+                // Network-class failure: if the bounded retries
+                // below exhaust while still offline, connectivity
+                // returning must resume this song by itself.
+                if (error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED)) {
+                    awaitingNetwork = true
+                }
                 PlaybackDiag.lastExoError =
                     "ExoPlayer ${error.errorCode} ${error.errorCodeName}"
                 PlaybackDiag.save(this@PlaybackService)
@@ -235,6 +254,38 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(openApp)
             .build()
         handler.postDelayed(proofTicker, 5000)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) { networkDown = true }
+            override fun onUnavailable() { networkDown = true }
+            override fun onAvailable(network: Network) {
+                if (!networkDown) return
+                networkDown = false
+                handler.post {
+                    // Failed downloads retry themselves on regain.
+                    if (Downloads.records.value.any {
+                            it.status == DownloadStatus.ERROR }) {
+                        Downloads.retryFailed()
+                    }
+                    if (!awaitingNetwork) return@post
+                    awaitingNetwork = false
+                    retries = 0
+                    if (player.mediaItemCount == 0) return@post
+                    // Reload the held song at its position -- what
+                    // Next/Previous was doing by hand. Play only if
+                    // the listener still wants playback; a user
+                    // pause (playWhenReady=false) just re-prepares.
+                    val pos = player.currentPosition
+                    player.seekTo(player.currentMediaItemIndex, pos)
+                    player.prepare()
+                    if (player.playWhenReady) player.play()
+                    Api.logProof("network restored: resume idx=" +
+                        "${player.currentMediaItemIndex} pos=$pos")
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -251,6 +302,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { cb ->
+            runCatching {
+                getSystemService(ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
         // Widget keeps the last track, paused.
         session?.player?.let { NowPlayingWidget.publish(this, it, playingOverride = false) }
         handler.removeCallbacksAndMessages(null)
