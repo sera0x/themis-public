@@ -13,6 +13,10 @@ extension Notification.Name {
     /// toggle had no observer, so flipping it did nothing until the
     /// next song).
     static let themisLowDataChanged = Notification.Name("themis.lowDataChanged")
+    /// Posted on the offline -> online transition only, so playback
+    /// and downloads that gave up while offline can resume by
+    /// themselves instead of waiting for a Next/Previous tap.
+    static let themisConnectivityRestored = Notification.Name("themis.connectivityRestored")
 }
 
 /// Reachability, so the app can stop retrying a dead connection and
@@ -34,7 +38,12 @@ final class Connectivity {
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
+                let wasOffline = self?.isOffline ?? false
                 self?.isOffline = path.status != .satisfied
+                if wasOffline, path.status == .satisfied {
+                    NotificationCenter.default.post(
+                        name: .themisConnectivityRestored, object: nil)
+                }
                 self?.isExpensive = path.isExpensive
                 if self?.isConstrained != path.isConstrained {
                     self?.isConstrained = path.isConstrained

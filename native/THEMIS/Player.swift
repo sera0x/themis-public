@@ -370,6 +370,11 @@ final class Player {
     private var constrainedObserver: NSObjectProtocol?
     private var dataSaverObserver: NSObjectProtocol?
     private var lowDataObserver: NSObjectProtocol?
+    private var connectivityObserver: NSObjectProtocol?
+    /// Playback gave up while offline (offline branch, mid-song
+    /// retries exhausted, queue halted): resume by itself when
+    /// connectivity returns, no Next/Previous tap needed.
+    private var awaitingConnectivity = false
     private var itemEndObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -786,6 +791,12 @@ final class Player {
             forName: .themisLowDataChanged, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.refreshMotionForGateChange() }
+        }
+        _ = Connectivity.shared // start the path monitor now, not on first Library visit
+        connectivityObserver = NotificationCenter.default.addObserver(
+            forName: .themisConnectivityRestored, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.resumeAfterConnectivityRestored() }
         }
         itemEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
@@ -1272,6 +1283,7 @@ final class Player {
 
     func pause() {
         cancelCrossfade()
+        awaitingConnectivity = false
         userStopped = true
         resumeAfterInterruption = false
         player.pause()
@@ -3694,6 +3706,7 @@ final class Player {
         // spins the queue through tracks that will all fail the same
         // way. Stop here; the Downloads playlist is the offline answer.
         if Connectivity.shared.isOffline {
+            awaitingConnectivity = true
             isPlaying = false
             isLoading = false
             lastError = "You're offline — play your downloads"
@@ -3816,6 +3829,7 @@ final class Player {
         // already resets consecutiveFailures the moment a track really
         // plays, position > 5.)
         if consecutiveFailures >= 3 {
+            if Connectivity.shared.isOffline { awaitingConnectivity = true }
             lastError = "Songs aren't available right now — tap play to try again"
             publishNowPlaying(reloadWidget: true)
             return
@@ -3853,6 +3867,31 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
 
+    /// Connectivity came back after playback gave up offline:
+    /// reload the held song at its position and play. Only when
+    /// the listener never pressed pause -- a user pause clears
+    /// awaitingConnectivity, so this never auto-plays over them.
+    /// This is what Next/Previous was doing by hand.
+    private func resumeAfterConnectivityRestored() {
+        // Failed downloads retry themselves too (unless the user
+        // paused the whole queue -- that choice stands).
+        let downloads = DownloadStore.shared
+        if !downloads.queuePaused {
+            for item in downloads.failedItems { downloads.retry(item.videoId) }
+        }
+        guard awaitingConnectivity, !userStopped, current != nil,
+              !isPlaying else { return }
+        awaitingConnectivity = false
+        consecutiveFailures = 0
+        retryCount = 0
+        midSongRetryCount = 0
+        midSongRetrying = false
+        midSongBackoffPending = false
+        lastError = nil
+        if position > 1 { pendingResumeAt = max(0, position - 1) }
+        loadCurrent(autoplay: true)
+    }
+
     /// Hold the position and retry a song that died mid-play until
     /// the audio is back (1.17dh). The position is never reset and
     /// the queue never advances from here: the song was playing, so
@@ -3882,6 +3921,7 @@ final class Player {
             // YouTube sign-in while the listener is signed out.
             suggestYouTubeSignIn()
             midSongRetrying = false
+            awaitingConnectivity = true
             isPlaying = false
             isLoading = false
             lastError = "Couldn't keep playing — tap play to try again"
