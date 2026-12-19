@@ -35,10 +35,14 @@ import java.io.IOException
  * downloading when the process died goes back to queued and the
  * queue resumes by itself.
  *
- * Audio comes from the server proxy only: Api.audioUrl through
- * Api.client, so the persistent session cookie jar authenticates
- * the download exactly like playback. The on-device resolver is
- * never used here (its signed URLs expire; the proxy is stable).
+ * Audio is PHONE FIRST, like playback (0.4.2): OnDeviceResolver
+ * resolves on this phone and bytes come straight from googlevideo
+ * on the phone's IP, re-resolved fresh on every attempt so an
+ * expired signed URL never poisons a retry (Range resume against
+ * the fresh URL). The server proxy (Api.audioUrl) is fallback only:
+ * its yt-dlp resolve runs on the VPS, YouTube bot-walls that
+ * datacenter IP, and every /audio answered 502 while the same song
+ * played fine phone-first (2026-12-19).
  */
 enum class DownloadStatus { QUEUED, DOWNLOADING, PAUSED, ERROR, DONE }
 
@@ -72,6 +76,7 @@ object Downloads {
     val records: StateFlow<List<DownloadRecord>> = _records
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var appContext: Context
     private lateinit var dir: File
     private var initialized = false
 
@@ -94,6 +99,8 @@ object Downloads {
             if (initialized) return
             initialized = true
             val app = context.applicationContext
+            appContext = app
+            OnDeviceResolver.init(app)
             Api.init(app)
             prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             dir = File(app.filesDir, "downloads").apply { mkdirs() }
@@ -377,8 +384,6 @@ object Downloads {
         val backoffMs = longArrayOf(2_000, 5_000, 10_000)
         var attempt = 0
         while (true) {
-            val videoId = recordFor(key)?.track?.videoId ?: key
-            Api.prepareDownload(videoId)
             val error = try {
                 downloadAttempt(key)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -425,10 +430,16 @@ object Downloads {
         while (true) {
             val part = partFile(key)
             val have = part.length()
+            // Phone-first fresh resolve per attempt; proxy fallback.
+            val direct = if (::appContext.isInitialized)
+                OnDeviceResolver.resolveBlocking(appContext, videoId, Api.quality)
+            else null
+            if (direct == null) Api.prepareDownload(videoId)
             val req = Request.Builder()
-                .url(Api.audioUrl(videoId))
+                .url(direct?.url ?: Api.audioUrl(videoId))
                 .header("Accept", "audio/*")
                 .apply {
+                    direct?.headers?.forEach { (k, v) -> header(k, v) }
                     if (have > 0) header("Range", "bytes=$have-")
                 }
                 .build()
@@ -450,6 +461,10 @@ object Downloads {
                             return@use
                         }
                         !resp.isSuccessful -> {
+                            if (direct != null &&
+                                (resp.code == 403 || resp.code == 410)) {
+                                OnDeviceResolver.evict(videoId, Api.quality)
+                            }
                             return "Server answered ${resp.code}"
                         }
                     }
