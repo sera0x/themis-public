@@ -329,7 +329,7 @@ struct LibraryView: View {
             smartLists = lists
             for smart in lists where (smart.cover ?? "").isEmpty {
                 if let detail = try? await API.shared.smartPlaylist(key: smart.key),
-                   let art = detail.items.first(where: { bash.isPlayable })?.artURL(size: 480) {
+                   let art = detail.items.first(where: { $0.isPlayable })?.artURL(size: 480) {
                     smartCoverFallback[smart.key] = art
                 }
             }
