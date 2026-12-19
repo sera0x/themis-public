@@ -2282,8 +2282,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // Catalogue only: missing catalogue = 0:00 total until
             // the server confirm lands; stream length (extra
             // duration) is never shown.
-            player.duration = if (catDur > 0)
-                if (streamDur > 0) minOf(streamDur, catDur) else catDur else 0L
+            // Catalogue only, full stop (0.3.9): stream length
+            // never shrinks/grows the total. min(stream, cat) was
+            // still measuring the stream. End pattern copied from
+            // SimpMusic/Auvalys (STATE_ENDED advances); catalogue
+            // cap below ends a stream that runs long.
+            player.duration = if (catDur > 0) catDur else 0L
             if (player.duration > 0 && player.position > player.duration)
                 player.position = player.duration
             // Extra-duration tail (Cross 4:06 stream vs 2:47 song):
@@ -9134,8 +9138,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             return@Surface
         }
         // Catalogue duration caps the stream tail (never extra duration).
-        val dur = listOf(player.duration, track.durationMs ?: 0L)
-            .filter { it > 0 }.minOrNull() ?: 0L
+        // Catalogue total only; unknown catalogue = unknown
+        // state (--:--, empty bar), never 0:01 / full bar.
+        val dur = track.durationMs?.takeIf { it > 0 } ?: player.duration
         val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
         val liked = track.videoId in actions.likedIds
 
@@ -9385,7 +9390,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         fontSize = 13.sp, fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("np_position"))
                     Spacer(Modifier.weight(1f))
-                    Text(fmtTime(dur), color = Color.White.copy(alpha = 0.58f),
+                    Text(if (dur > 0) fmtTime(dur) else "--:--", color = Color.White.copy(alpha = 0.58f),
                         fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                 }
 
