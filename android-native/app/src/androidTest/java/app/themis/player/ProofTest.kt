@@ -321,6 +321,17 @@ class ProofTest {
                 runCatching { compose.onNodeWithTag("settings_diag").performScrollTo() }
                 Thread.sleep(1200); shot("03d6-settings-diag")
             }
+            // Notifications permission row (0.3.7): live on/off state.
+            runCatching {
+                compose.onNodeWithTag("settings_notif").performScrollTo()
+                Thread.sleep(1000)
+                println("PROOF_NOTIF_ROW state=" + runCatching {
+                    compose.onNodeWithTag("settings_notif_state")
+                        .fetchSemanticsNode().config[
+                        androidx.compose.ui.semantics.SemanticsProperties.Text]
+                        .firstOrNull()?.text }.getOrNull())
+                shot("03d7-settings-notifications")
+            }
         }
         // Chart country override lives in You > Settings. Open the
         // picker for the screenshot, cancel without saving (never
@@ -393,6 +404,19 @@ class ProofTest {
             waitTag("search_field", 30_000)
         }
         Thread.sleep(3000); dismissYtPrompt(); shot("03e-search")
+        // Search keyboard (0.3.7): type, then scroll-drag must dismiss it.
+        runCatching {
+            compose.onNodeWithTag("search_field").performClick()
+            Thread.sleep(1200)
+            compose.onNodeWithTag("search_field")
+                .performTextInput("tems")
+            Thread.sleep(2000); shot("03e1-search-keyboard-up")
+            val w = device.displayWidth; val h = device.displayHeight
+            device.swipe(w / 2, (h * 0.55).toInt(), w / 2, (h * 0.25).toInt(), 24)
+            Thread.sleep(1500); shot("03e2-search-scroll-keyboard-down")
+            runCatching { compose.onNodeWithTag("search_clear").performClick() }
+            Thread.sleep(800)
+        }
         // Early player proof: Discover autoplay left a mini-player.
         if (compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithTag("mini_player")

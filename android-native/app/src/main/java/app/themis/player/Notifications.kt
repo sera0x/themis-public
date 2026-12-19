@@ -39,7 +39,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.app.Activity
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -89,7 +97,7 @@ data class NotifItem(
 
 object NotificationCentre {
     private const val PREFS = "themis_notif"
-    const val CHANNEL = "themis_inbox" // shared with the message alerts
+    const val CHANNEL = "themis_messages_v2" // HIGH; old themis_inbox was DEFAULT (no heads-up) and channel importance is immutable, so a new id is the only fix
     const val ID_MESSAGES = 1001
     const val ID_SHARES = 1002
     const val ID_FOLLOWS = 1003
@@ -128,13 +136,14 @@ object NotificationCentre {
             if (bannerMessages && info.unread > 0) {
                 val key = "msg-${info.latestFrom}-${info.latestText}-${info.unread}"
                 if (baselined && key !in notified) {
-                    notified += key
-                    postAlert(ctx, ID_MESSAGES,
+                    // Mark notified ONLY after a successful post: marking
+                    // first burned the event forever when permission was off.
+                    if (postAlert(ctx, ID_MESSAGES,
                         info.latestFrom?.ifBlank { null } ?: "THEMIS",
                         info.latestText?.ifBlank { null }
                             ?: if (info.unread == 1) "1 unread message"
                                else "${info.unread} unread messages",
-                        info.unread)
+                        info.unread)) notified += key
                 }
             }
         }
@@ -146,11 +155,10 @@ object NotificationCentre {
                     extra++
                     val key = "share-${rec.id}"
                     if (key !in notified) {
-                        notified += key
-                        postAlert(ctx, ID_SHARES,
+                        if (postAlert(ctx, ID_SHARES,
                             "${rec.fromName} shared a song",
                             "${rec.track.title} — ${rec.track.displayArtist}",
-                            extra)
+                            extra)) notified += key
                     }
                 }
                 if (!baselined) seenShares += rec.id
@@ -170,9 +178,9 @@ object NotificationCentre {
                     extra++
                     val nkey = "follow-$key"
                     if (nkey !in notified) {
-                        notified += nkey
-                        postAlert(ctx, ID_FOLLOWS, "New follower",
-                            "${person.name} started following you", extra)
+                        if (postAlert(ctx, ID_FOLLOWS, "New follower",
+                            "${person.name} started following you", extra))
+                            notified += nkey
                     }
                     rows += NotifItem(nkey, "follow", "New follower",
                         "${person.name} started following you", isNew = true)
@@ -211,17 +219,24 @@ object NotificationCentre {
         }
     }
 
+    /** True only when the banner was actually posted. Callers mark an
+     *  event notified on true alone, so a permission-off moment never
+     *  burns a message/share/follow that should banner after granting. */
     fun postAlert(ctx: Context, id: Int, title: String, body: String,
-                  number: Int) {
+                  number: Int): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
                 ctx, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) return
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+                != PackageManager.PERMISSION_GRANTED) return false
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+            ?: return false
+        // Retire the DEFAULT-importance channel: it never heads-up on
+        // Infinix XOS and its importance cannot be raised in place.
+        nm.deleteNotificationChannel("themis_inbox")
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Messages",
-                    NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Messages, shared songs and new followers"
                     setShowBadge(true)
                 })
@@ -233,7 +248,7 @@ object NotificationCentre {
         }
         val pi = PendingIntent.getActivity(ctx, id, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
+        return runCatching { nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
             .setContentText(body)
@@ -241,10 +256,10 @@ object NotificationCentre {
             .setNumber(number.coerceAtLeast(1))
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build())
+            .build()) }.isSuccess
     }
 
     /** 15-minute periodic poll; survives process death + reboot. */
@@ -276,6 +291,25 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<NotifItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    // Permission state, re-checked on resume (returning from system
+    // settings must flip the banner without an app restart).
+    fun notifGranted() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(ctx,
+            Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(notifGranted()) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted = it }
+    DisposableEffect(ctx) {
+        val act = ctx as? androidx.activity.ComponentActivity
+        val obs = object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                granted = notifGranted()
+            }
+        }
+        act?.lifecycle?.addObserver(obs)
+        onDispose { act?.lifecycle?.removeObserver(obs) }
+    }
     LaunchedEffect(Unit) {
         rows = NotificationCentre.poll(ctx, bannerMessages = false)
         loading = false
@@ -284,6 +318,40 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.Black)
         .testTag("notifications_screen")) {
         ScreenTitle("Notifications", null, onBack)
+        if (!granted) {
+            // Denied once -> re-ask while Android allows it; permanent
+            // denial -> system notification settings. Never a dead end.
+            Row(verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1C1C21))
+                    .clickable {
+                        val act = ctx as? Activity
+                        if (act != null && ActivityCompat
+                                .shouldShowRequestPermissionRationale(act,
+                                    Manifest.permission.POST_NOTIFICATIONS)) {
+                            permLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            runCatching { ctx.startActivity(Intent(
+                                Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE,
+                                    ctx.packageName)) }
+                        }
+                    }
+                    .padding(14.dp)
+                    .testTag("notif_permission_banner")) {
+                Column(Modifier.weight(1f)) {
+                    Text("Notifications are off", color = Color.White,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Tap to turn on message, share and follower alerts",
+                        color = NotifDim, fontSize = 13.sp)
+                }
+                Text("Turn on", color = Color.White, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold)
+            }
+        }
         if (!loading && rows.isEmpty()) {
             Text("Nothing yet. Messages, shared songs and new followers land here.",
                 color = NotifDim, fontSize = 14.sp,

@@ -161,8 +161,17 @@ object Downloads {
         synchronized(lock) {
             val existing = _records.value.firstOrNull { it.key == key }
             when (existing?.status) {
-                DownloadStatus.DONE, DownloadStatus.QUEUED,
-                DownloadStatus.DOWNLOADING -> return false
+                DownloadStatus.DONE -> return false
+                DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+                    // Wedge check (iOS scheduler parity): a queued/
+                    // downloading record with NO live job can never move
+                    // (job died on a non-IO exception, claim lost). A
+                    // re-tap heals it instead of no-opping forever at 0%.
+                    if (existing.key in running) return false
+                    updateLocked(existing.copy(
+                        status = DownloadStatus.QUEUED, error = "",
+                        updatedAt = System.currentTimeMillis()))
+                }
                 DownloadStatus.PAUSED, DownloadStatus.ERROR -> {
                     updateLocked(existing.copy(
                         status = DownloadStatus.QUEUED, error = "",
@@ -295,8 +304,30 @@ object Downloads {
 
     // ------------------------------------------------------------ worker
 
+    /** Prune dead claims and re-queue records whose job is gone.
+     *  General wedge fix: DOWNLOADING/QUEUED with no entry in
+     *  [running] is unreachable by process() (it only starts QUEUED
+     *  keys not in running, and enqueue no-opped on DOWNLOADING), so
+     *  one dead job froze that song -- and its pill -- forever. */
+    private fun healLocked() {
+        val dead = running.filterValues { it.isCompleted }.keys
+        dead.forEach { running.remove(it) }
+        var changed = false
+        _records.value = _records.value.map { rec ->
+            if (rec.status == DownloadStatus.DOWNLOADING &&
+                rec.key !in running) {
+                changed = true
+                rec.copy(status = DownloadStatus.QUEUED, error = "",
+                    bytesDownloaded = partFile(rec.key).length(),
+                    updatedAt = System.currentTimeMillis())
+            } else rec
+        }
+        if (changed) persistLocked()
+    }
+
     private fun process() {
         if (!initialized) return
+        synchronized(lock) { healLocked() }
         val queued = synchronized(lock) {
             _records.value.filter {
                 it.status == DownloadStatus.QUEUED && it.key !in running
@@ -348,7 +379,17 @@ object Downloads {
         while (true) {
             val videoId = recordFor(key)?.track?.videoId ?: key
             Api.prepareDownload(videoId)
-            val error = downloadAttempt(key) ?: return
+            val error = try {
+                downloadAttempt(key)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Anything downloadAttempt did not convert (disk full,
+                // rename, JSON) used to kill the job and leave the
+                // record DOWNLOADING with no worker: wedged forever.
+                Log.w(TAG, "attempt crashed key=$key", e)
+                e.message?.takeIf { it.isNotBlank() } ?: "Download failed"
+            } ?: return
             if (attempt >= backoffMs.size) {
                 fail(key, error)
                 return
@@ -516,7 +557,7 @@ object Downloads {
         val url = track.art(480) ?: return
         runCatching {
             val req = Request.Builder().url(url).build()
-            Api.client.newCall(req).execute().use { resp ->
+            downloadClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return
                 val bytes = resp.body?.bytes() ?: return
                 if (bytes.isNotEmpty()) coverFileRaw(key).writeBytes(bytes)

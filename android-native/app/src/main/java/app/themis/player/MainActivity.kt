@@ -183,6 +183,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.snapshotFlow
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -649,11 +655,15 @@ fun CoverPlayButton(name: String, size: Int = 40, tag: String? = null,
 }
 
 /**
- * One generated cover. [seed] is "playlist:{id}:{name}" /
+ * One cover. [seed] is "playlist:{id}:{name}" /
  * "smart:{key}:{name}" / "mood:{key}" — style, colours and pattern
- * derive from it alone. [customCover] (uploaded photo) and then a
- * locally saved photo win over the generated art; [artUrls] (track
- * art, best first) fills hero-blur / film-strip / mosaic.
+ * derive from it alone. Excel's rule (2026-12-19): generated
+ * patterns ONLY when there is no image set. An uploaded/local photo
+ * shows plain full; else real track art ([artUrls], best first)
+ * shows plain full-bleed, untouched — no diagonal clip, hero-blur
+ * inset, film-strip, waveform bars or mosaic tiles over it, and a
+ * preset never restyles real art. The generated styles below are
+ * the no-image case only (empty/artless playlist, mood pre-fetch).
  */
 @Composable
 fun PlaylistCover(
@@ -681,6 +691,9 @@ fun PlaylistCover(
         val photo = customCover?.takeIf { it.isNotBlank() } ?: local
         if (photo != null) {
             Cover(photo, Modifier.fillMaxSize(), radius = radius, desc = name)
+        } else if (arts.isNotEmpty()) {
+            // Real art, full and untouched.
+            Cover(arts[0], Modifier.fillMaxSize(), radius = radius, desc = name)
         } else when (look.style) {
             CoverStyle.DIAGONAL -> {
                 Canvas(Modifier.fillMaxSize()) {
@@ -886,26 +899,27 @@ data class TabDef(val id: String, val label: String, val tag: String,
 // setNumber is also the launcher-icon badge count (ShortcutBadger-
 // free); launchers that ignore notification badges show no number,
 // and nothing here can change that without push or a badger library.
-private const val INBOX_CHANNEL = "themis_inbox"
+private const val INBOX_CHANNEL = "themis_messages_v2" // HIGH; themis_inbox was DEFAULT, importance immutable
 private const val INBOX_NOTIF_ID = 1001
 
 private fun ensureInboxChannel(ctx: Context) {
     val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+    nm.deleteNotificationChannel("themis_inbox")
     if (nm.getNotificationChannel(INBOX_CHANNEL) == null) {
         nm.createNotificationChannel(
             NotificationChannel(INBOX_CHANNEL, "Messages",
-                NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "New inbox messages"
+                NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Messages, shared songs and new followers"
                 setShowBadge(true)
             })
     }
 }
 
-private fun showInboxNotification(ctx: Context, info: UnreadInfo) {
-    if (info.unread <= 0) return
+private fun showInboxNotification(ctx: Context, info: UnreadInfo): Boolean {
+    if (info.unread <= 0) return false
     if (Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
-        != PackageManager.PERMISSION_GRANTED) return
+        != PackageManager.PERMISSION_GRANTED) return false
     ensureInboxChannel(ctx)
     val open = Intent(ctx, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -927,13 +941,15 @@ private fun showInboxNotification(ctx: Context, info: UnreadInfo) {
         .setNumber(info.unread)
         .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
         .setOnlyAlertOnce(false)
         .setContentIntent(pi)
         .build()
-    ctx.getSystemService(NotificationManager::class.java)
-        ?.notify(INBOX_NOTIF_ID, notif)
+    return runCatching {
+        ctx.getSystemService(NotificationManager::class.java)
+            ?.notify(INBOX_NOTIF_ID, notif)
+    }.isSuccess
 }
 
 private fun clearInboxNotification(ctx: Context) {
@@ -1794,9 +1810,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     revealedNow -> {
                         val prev = prefs.getInt("inbox_last_unread", 0)
                         unread = info.unread
-                        if (info.unread > prev) showInboxNotification(ctx, info)
+                        // Advance the notified marker ONLY after a
+                        // successful post: permission off used to burn
+                        // the increase, so granting later never bannered
+                        // the messages that arrived meanwhile.
+                        val posted = if (info.unread > prev)
+                            showInboxNotification(ctx, info) else true
                         if (info.unread == 0) clearInboxNotification(ctx)
-                        prefs.edit().putInt("inbox_last_unread", info.unread).apply()
+                        if (posted) prefs.edit()
+                            .putInt("inbox_last_unread", info.unread).apply()
                     }
                     else -> unread = info.unread
                 }
@@ -1888,20 +1910,29 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 
     // POST_NOTIFICATIONS (Android 13+): without it the media
     // notification is hidden and background playback looks dead.
+    // Asked-flag is written in the RESULT callback, never before
+    // launch: writing it first burned the one ask when the prompt was
+    // dismissed/auto-denied, and the app could never ask again. The
+    // v2 key also un-burns everyone the old code already burned --
+    // they get one fresh ask after sign-in. MainScreen only composes
+    // signed-in, so this prompt is after sign-in by construction;
+    // the short delay keeps it clear of the first-frame/splash churn.
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
-    // Ask once, ever, from here; re-enabling after a denial lives in
-    // Settings > Notifications (system settings), because launching
-    // the permission twice (launch + inbox reveal) double-prompted.
-    LaunchedEffect(socialRevealed) {
+    ) {
+        ctx.getSharedPreferences("themis", Context.MODE_PRIVATE).edit()
+            .putBoolean("notif_asked_v2", true).apply()
+    }
+    var notifPromptLaunched by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
         val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            !prefs.getBoolean("notif_asked", false) &&
+        if (Build.VERSION.SDK_INT >= 33 && !notifPromptLaunched &&
+            !prefs.getBoolean("notif_asked_v2", false) &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            prefs.edit().putBoolean("notif_asked", true).apply()
+            delay(900)
+            notifPromptLaunched = true
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -4571,9 +4602,23 @@ fun SearchScreen(actions: Actions) {
     var searched by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    // Keyboard root cause: nothing ever dismissed it -- not scroll,
+    // not search submit, not tapping a result -- so it sat over the
+    // results and scrolling felt broken (drag under the keyboard).
+    // Dismiss on scroll-drag and on submit; imePadding keeps the
+    // list's tail reachable above the keyboard while it is up.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) { keyboard?.hide(); focusManager.clearFocus() }
+        }
+    }
 
     fun runSearch(q: String) {
         if (q.isBlank()) return
+        keyboard?.hide(); focusManager.clearFocus()
         searching = true; searched = true; error = ""; suggestions = emptyList()
         scope.launch { people = runCatching { Api.searchPeople(q) }.getOrDefault(emptyList()) }
         scope.launch {
@@ -4615,7 +4660,9 @@ fun SearchScreen(actions: Actions) {
     // Full-width scroll surface: the list spans edge to edge and
     // every row inside it is fillMaxWidth, so a drag starting on
     // either margin scrolls exactly like one on a song row.
-    LazyColumn(Modifier.fillMaxSize().testTag("search_list")) {
+    LazyColumn(state = listState,
+        modifier = Modifier.fillMaxSize().imePadding()
+            .testTag("search_list")) {
         item { ScreenTitle("Search") }
         item {
             Row(
@@ -7578,6 +7625,25 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             ?: me.optString("country").takeIf { it != "null" } ?: "")
     }
     var pickingCountry by remember { mutableStateOf(false) }
+    // Notifications row state: re-checked on resume so returning from
+    // system settings flips it without a restart.
+    fun notifGrantedNow() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(ctx,
+            Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    var notifGranted by remember { mutableStateOf(notifGrantedNow()) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { notifGranted = it }
+    DisposableEffect(ctx) {
+        val act = ctx as? ComponentActivity
+        val obs = object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                notifGranted = notifGrantedNow()
+            }
+        }
+        act?.lifecycle?.addObserver(obs)
+        onDispose { act?.lifecycle?.removeObserver(obs) }
+    }
     LaunchedEffect(Unit) {
         if (countryLabel.isBlank()) {
             runCatching { Api.chartsHome() }.onSuccess {
@@ -7972,17 +8038,24 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         Text("Notifications", color = Color.White,
                             fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (Build.VERSION.SDK_INT < 33 ||
-                                ContextCompat.checkSelfPermission(ctx,
-                                    Manifest.permission.POST_NOTIFICATIONS)
-                                == PackageManager.PERMISSION_GRANTED)
-                                "Message alerts on"
+                            if (notifGranted) "Message alerts on"
                             else "Message alerts off — tap to turn on",
                             color = Dim, fontSize = 13.sp,
                             modifier = Modifier.testTag("settings_notif_state"))
                     }
-                    PillBtn("Open", modifier = Modifier.testTag("settings_notif")) {
-                        runCatching {
+                    PillBtn(if (notifGranted) "Open" else "Turn on",
+                        modifier = Modifier.testTag("settings_notif")) {
+                        // Denied once: re-ask in-app while Android allows
+                        // it. Permanent denial / already on: system
+                        // notification settings (channel + battery hints
+                        // for Infinix live there / below).
+                        val act = ctx as? Activity
+                        if (!notifGranted && act != null &&
+                            ActivityCompat.shouldShowRequestPermissionRationale(
+                                act, Manifest.permission.POST_NOTIFICATIONS)) {
+                            notifPermLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        } else runCatching {
                             ctx.startActivity(Intent(
                                 android.provider.Settings
                                     .ACTION_APP_NOTIFICATION_SETTINGS)
