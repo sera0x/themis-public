@@ -98,7 +98,8 @@ struct SearchView: View {
             // results list. Nothing repeats the field or eats a nav bar.
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
             .task { await loadGenres() }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.
             .navigationDestination(for: SearchRoute.self) { route in
                 ArtistView(name: route.artist)

@@ -261,7 +261,8 @@ struct HomeView: View {
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the
             // brand.
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.
             .navigationDestination(for: String.self) { id in
                 if let shelf = shelves.first(where: { $0.id == id }) {

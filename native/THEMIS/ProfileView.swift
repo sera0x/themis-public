@@ -254,7 +254,8 @@ struct ProfileView: View {
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 190, for: .scrollContent)
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.
             .navigationDestination(isPresented: $nav.showNotifications) {
                 NotificationsView()

@@ -474,7 +474,8 @@ struct ChatView: View {
         // The floating tab pill (and mini player) overlay the bottom.
         .padding(.bottom, player.hasTrack ? 140 : 80)
         .screenBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
         // Root of the inbox stack: no back, ever. Toolbar-hidden
         // alone left a dim floating glass chevron on the inbox
         // (build 93 screenshot); hiding the back item removes it.
