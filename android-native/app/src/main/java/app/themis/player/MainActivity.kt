@@ -6476,11 +6476,13 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     var pickError by remember { mutableStateOf("") }
     var openedNote by remember { mutableStateOf<FriendNote?>(null) }
     var openedTrack by remember { mutableStateOf<Track?>(null) }
-    val mine = notes.firstOrNull { it.isSelf }
+    // Live now-playing is NOT your note; counting it made Clear
+    // look dead (cleared set note -> playing song resurfaced).
+    val mine = notes.firstOrNull { it.isSelf && it.kind != "live" }
     // Always show your slot first, even before you have a note.
     // Notes with no readable content (no song title, no real text)
     // never render a bubble; every other note shows its content.
-    val visible = notes.filter { it.isSelf || it.hasContent }
+    val visible = notes.filter { (it.isSelf && it.kind != "live") || (!it.isSelf && it.hasContent) }
     val shown = if (mine != null) visible else listOf(
         FriendNote(social?.handle ?: "", "Your note", social?.picture,
             "", "", "", "", true)
@@ -6625,15 +6627,22 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
             confirmButton = {},
             dismissButton = {
                 Row {
-                    if (mine?.isSong == true) TextButton(onClick = {
-                        picking = false
-                        scope.launch {
-                            runCatching {
-                                Api.post("social/notes",
-                                    JSONObject().put("clear", true))
-                            }.onSuccess { onChanged() }
-                        }
-                    }) { Text("Clear", color = Dim) }
+                    if (mine?.isSong == true) TextButton(
+                        onClick = {
+                            // Keep dialog open until server confirms;
+                            // closing first + swallowing failure made
+                            // Clear look like it did nothing.
+                            scope.launch {
+                                runCatching { Api.clearNote() }
+                                    .onSuccess { picking = false; onChanged() }
+                                    .onFailure {
+                                        pickError =
+                                            "Could not clear your note. Try again."
+                                    }
+                            }
+                        },
+                        modifier = Modifier.testTag("note_clear"),
+                    ) { Text("Clear", color = Dim) }
                     TextButton(onClick = { picking = false }) {
                         Text("Cancel", color = Dim)
                     }

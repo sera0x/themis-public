@@ -1362,6 +1362,12 @@ object Api {
             }
         })
 
+    /** POST /social/notes {clear:true} — removes the set note.
+     *  Server tombstones the live fallback so the playing song
+     *  does not instantly resurface as your note. */
+    suspend fun clearNote(): JSONObject =
+        post("social/notes", JSONObject().put("clear", true))
+
     /** POST /social/block {handle, unblock} -> {blocked: [...]}.
      *  The endpoint exists server-side (iPhone uses it from chat,
      *  profile and Privacy); Android simply never wired it, and a
