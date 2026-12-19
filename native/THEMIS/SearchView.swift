@@ -99,6 +99,13 @@ struct SearchView: View {
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
             .task { await loadGenres() }
             .toolbar(.hidden, for: .navigationBar)
+            // Root of the stack: no back, ever. Toolbar-hidden
+            // alone leaves a dim floating glass chevron on the
+            // root (Inbox build 93; Profile root shot build 123),
+            // and that chevron's bar stays above every pushed
+            // page -- the two stacked backs on Notifications /
+            // Recs / Taste match. Hiding the back item removes it.
+            .navigationBarBackButtonHidden(true)
             .navigationDestination(for: SearchRoute.self) { route in
                 ArtistView(name: route.artist)
             }

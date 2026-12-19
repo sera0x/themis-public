@@ -262,6 +262,13 @@ struct HomeView: View {
             // navigation bar here just cost vertical space and repeated the
             // brand.
             .toolbar(.hidden, for: .navigationBar)
+            // Root of the stack: no back, ever. Toolbar-hidden
+            // alone leaves a dim floating glass chevron on the
+            // root (Inbox build 93; Profile root shot build 123),
+            // and that chevron's bar stays above every pushed
+            // page -- the two stacked backs on Notifications /
+            // Recs / Taste match. Hiding the back item removes it.
+            .navigationBarBackButtonHidden(true)
             .navigationDestination(for: String.self) { id in
                 if let shelf = shelves.first(where: { $0.id == id }) {
                     ShelfDetailView(shelf: shelf)
