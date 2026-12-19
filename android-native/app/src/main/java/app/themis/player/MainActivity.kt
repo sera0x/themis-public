@@ -3090,6 +3090,7 @@ fun TrackRow(
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
+    var sendToFriend by remember { mutableStateOf(false) }
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
     val downloadRecords by Downloads.records.collectAsState()
     val download = downloadRecords.firstOrNull { it.key == t.videoId }
@@ -3219,6 +3220,8 @@ fun TrackRow(
                 )
                 DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                     onClick = { menu = false; actions.openArtist(t.displayArtist) })
+                DropdownMenuItem(text = { Text("Send to a friend", color = Color.White) },
+                    onClick = { menu = false; sendToFriend = true })
                 DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
                     menu = false
                     shareText(ctx, "${t.title} \u2014 ${t.displayArtist}\n${ShareLinks.track(t)}")
@@ -3233,6 +3236,7 @@ fun TrackRow(
     }
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
+    if (sendToFriend) SendToFriendSheet(t, actions) { sendToFriend = false }
 }
 
 /** Copy a THEMIS share link (never the YouTube source). */
@@ -7212,6 +7216,26 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
         draft = ""; replyingTo = null
     }
 
+    fun sendSong(track: Track) {
+        val handle = openHandle ?: return
+        if (sending) return
+        sending = true
+        messages = messages + ChatMessage(
+            from = me, text = "", ts = "", to = handle,
+            songTitle = track.title, songArtist = track.displayArtist,
+            songVideoId = track.videoId ?: "",
+            songThumbnail = track.art(240))
+        if (demo) { sending = false; return }
+        scope.launch {
+            runCatching { Api.sendChatSong(track, handle) }
+                .onSuccess {
+                    runCatching { Api.chatMessages() }.onSuccess { m -> messages = m }
+                }
+                .onFailure { actions.toast("Song did not send") }
+            sending = false
+        }
+    }
+
     fun send() {
         val handle = openHandle ?: return
         val text = draft.trim()
@@ -7282,6 +7306,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
             onReply = { replyingTo = it },
             onClearReply = { replyingTo = null },
             sending = sending, onSend = { send() },
+            onSendSong = { sendSong(it) },
             onBack = { openHandle = null; replyingTo = null },
         )
         return
@@ -7373,6 +7398,7 @@ private fun ChatThread(
     draft: String, onDraft: (String) -> Unit,
     replyingTo: ChatMessage?, onReply: (ChatMessage) -> Unit,
     onClearReply: () -> Unit, sending: Boolean, onSend: () -> Unit,
+    onSendSong: (Track) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -7387,6 +7413,7 @@ private fun ChatThread(
     }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
+    var pickingSong by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (confirmBlock) {
         AlertDialog(
@@ -7547,6 +7574,12 @@ private fun ChatThread(
             }
         }
 
+        if (pickingSong) {
+            ChatSongPicker(
+                current = actions.currentTrack,
+                onPick = { pickingSong = false; onSendSong(it) },
+                onDismiss = { pickingSong = false })
+        }
         Row(
             Modifier.fillMaxWidth().background(Color.Black)
                 .navigationBarsPadding()
@@ -7554,6 +7587,19 @@ private fun ChatThread(
                 .testTag("thread_composer"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Share a song into this thread (card, like +
+            // double-tap-to-like), same as iPhone's composer.
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(Card)
+                    .border(1.dp, Color(0xFF2A2A2E), CircleShape)
+                    .clickable { pickingSong = true }
+                    .testTag("thread_share_song"),
+                Alignment.Center,
+            ) {
+                Icon(KubaiIcons.Music, "Share a song",
+                    tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(Card)
                     .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(26.dp))
@@ -7582,6 +7628,202 @@ private fun ChatThread(
             }
         }
     }
+}
+
+
+/** Pick a song to share into this chat: now playing, liked, or
+ *  search. Tap sends the card straight into the thread. */
+@Composable
+private fun ChatSongPicker(current: Track?, onPick: (Track) -> Unit,
+                           onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var liked by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        runCatching { Api.likedTracks() }.onSuccess { liked = it }
+    }
+    fun search(q: String) {
+        if (q.length < 2) { results = emptyList(); return }
+        searching = true; error = ""
+        scope.launch {
+            runCatching { Api.search(q) }
+                .onSuccess { o ->
+                    if (query.trim() == q) results =
+                        (o.optJSONArray("results").tracks() +
+                            o.optJSONArray("artist_tracks").tracks())
+                            .filter { it.playable }
+                            .distinctBy { it.videoId }
+                }
+                .onFailure { error = "Search failed. Try again." }
+            searching = false
+        }
+    }
+    AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+        titleContentColor = Color.White, textContentColor = Dim,
+        onDismissRequest = onDismiss,
+        title = { Text("Share a song") },
+        text = {
+            Column {
+                OutlinedTextField(query, { query = it; search(it.trim()) },
+                    singleLine = true,
+                    placeholder = { Text("Search songs\u2026") },
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("share_song_search"))
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error, color = Dim, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                val shown = when {
+                    query.trim().length >= 2 -> results
+                    else -> listOfNotNull(current) + liked
+                        .filter { it.videoId != current?.videoId }
+                }
+                if (searching) {
+                    Box(Modifier.fillMaxWidth().height(80.dp),
+                        Alignment.Center) { WavyLoader() }
+                } else if (shown.isEmpty()) {
+                    Text(if (query.trim().length >= 2) "No songs found."
+                         else "Search for a song to share.",
+                        color = Dim, fontSize = 13.sp)
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().height(340.dp)
+                        .testTag("share_song_results")) {
+                        items(shown) { t ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable { onPick(t) }
+                                    .padding(vertical = 8.dp)
+                                    .testTag("share_song_row_${t.videoId}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Cover(t.art(240), Modifier.size(48.dp),
+                                    radius = 10, desc = t.title)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.title, color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Text(t.displayArtist, color = Dim,
+                                        fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(KubaiIcons.Music, null, tint = Dim,
+                                    modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Dim) }
+        })
+}
+
+/** Send to a friend (track menu, iPhone parity): search a listener,
+ *  optional note, Send. Lands in Recs AND as a song card in your
+ *  chat thread with them. */
+@Composable
+fun SendToFriendSheet(track: Track, actions: Actions,
+                      onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<SocialPerson>>(emptyList()) }
+    var picked by remember { mutableStateOf<SocialPerson?>(null) }
+    var note by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+        titleContentColor = Color.White, textContentColor = Dim,
+        onDismissRequest = onDismiss,
+        title = { Text("Send to a friend") },
+        text = {
+            Column {
+                Text("${track.title} \u00b7 ${track.displayArtist}",
+                    color = Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(query, {
+                    query = it
+                    scope.launch {
+                        hits = runCatching { Api.searchPeople(it) }
+                            .getOrDefault(emptyList())
+                    }
+                }, singleLine = true,
+                    placeholder = { Text("Search listener") },
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("send_friend_search"))
+                hits.forEach { hit ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { picked = hit }
+                            .padding(vertical = 8.dp)
+                            .testTag("send_friend_row_${hit.handle}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(hit.name, color = Color.White,
+                                fontSize = 15.sp, maxLines = 1)
+                            Text("@${hit.handle}", color = Dim,
+                                fontSize = 13.sp, maxLines = 1)
+                        }
+                        if (picked?.handle == hit.handle)
+                            Icon(KubaiIcons.Check, "Picked",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(note, { note = it }, singleLine = true,
+                    placeholder = { Text("Why this song? (optional)") },
+                    modifier = Modifier.fillMaxWidth())
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error, color = Dim, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = picked != null && !busy,
+                onClick = {
+                    val target = picked ?: return@TextButton
+                    busy = true; error = ""
+                    scope.launch {
+                        runCatching {
+                            Api.sendRec(track, target.handle, note)
+                            // Chat card too; a chat failure must not
+                            // undo the rec that already sent.
+                            runCatching {
+                                Api.sendChatSong(track, target.handle, note)
+                            }
+                        }.onSuccess {
+                            actions.toast("Sent to ${target.name}")
+                            onDismiss()
+                        }.onFailure {
+                            error = "Could not send. Try again."
+                        }
+                        busy = false
+                    }
+                },
+                modifier = Modifier.testTag("send_friend_go"),
+            ) {
+                Text(if (busy) "Sending\u2026" else "Send",
+                    color = if (picked == null) Dim else Color.White,
+                    fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Dim) }
+        })
 }
 
 @OptIn(ExperimentalFoundationApi::class)

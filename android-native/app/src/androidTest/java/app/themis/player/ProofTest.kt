@@ -550,6 +550,16 @@ class ProofTest {
                     .performTouchInput { doubleClick() }
             }
             Thread.sleep(1200); shot("03f6-thread-song-like")
+            // Share a song in chat: music button beside the composer
+            // opens the picker (now playing / liked / search).
+            assertTrue("share-a-song button missing",
+                waitTag("thread_share_song", 10_000))
+            clickTag("thread_share_song")
+            assertTrue("song picker missing",
+                waitTag("share_song_search", 15_000))
+            Thread.sleep(1500); shot("03f7-thread-share-song-picker")
+            compose.onNodeWithText("Cancel").performClick()
+            Thread.sleep(1000)
             // Keyboard proof: real tap focuses the composer, keyboard
             // rises, composer must ride fully above it (adjustResize +
             // imePadding), not sit half-covered. Bounds are in root px;

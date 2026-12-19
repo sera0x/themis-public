@@ -1305,7 +1305,7 @@ object Api {
     suspend fun searchPeople(qRaw: String): List<SocialPerson> {
         val q = qRaw.trim().removePrefix("@")
         if (q.length < 2) return emptyList()
-        for (path in listOf("social/search", "social/users", "people/search")) {
+        for (path in listOf("social/people", "social/search", "social/users", "people/search")) {
             val found = runCatching {
                 val o = get(path, mapOf("q" to q))
                 val arr = o.optJSONArray("items") ?: o.optJSONArray("users")
@@ -1431,6 +1431,36 @@ object Api {
                         put("display_name", replyTo.displayName)
                 })
             }
+        })
+
+    private fun trackJson(track: Track): JSONObject = JSONObject().apply {
+        put("video_id", track.videoId ?: "")
+        put("title", track.title)
+        put("artist", track.displayArtist)
+        track.album?.let { put("album", it) }
+        track.durationMs?.let { put("duration_ms", it) }
+        put("thumbnail", track.thumbnail ?: "")
+        put("thumbnail_hd", track.thumbnailHd ?: "")
+    }
+
+    /** Share a song into a chat thread: card + optional note text.
+     *  Renders with like + double-tap-to-like, tap plays. */
+    suspend fun sendChatSong(track: Track, toHandle: String,
+                             note: String = ""): JSONObject =
+        post("chat/messages", JSONObject().apply {
+            put("text", note.trim().take(500))
+            put("to", toHandle)
+            put("song", trackJson(track))
+        })
+
+    /** Send-to-a-friend rec (iOS parity; Android had no sender).
+     *  The caller also drops the song into the chat thread. */
+    suspend fun sendRec(track: Track, toHandle: String,
+                        note: String = ""): JSONObject =
+        post("social/recs", JSONObject().apply {
+            put("to", toHandle)
+            put("track", trackJson(track))
+            put("note", note.trim().take(140))
         })
 
     /** Unread inbox count for the tab badge + local notification. */
