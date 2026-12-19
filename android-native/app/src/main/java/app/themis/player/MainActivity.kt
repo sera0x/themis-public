@@ -9523,7 +9523,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
  *  panel renders from it instantly. One in-flight fetch per song;
  *  failures are not cached, so a later tap can retry. */
 object LyricsCache {
-    data class Entry(val lines: List<Pair<Long, String>>, val plain: String?)
+    data class Entry(val lines: List<Pair<Long, String>>, val plain: String?, val label: String? = null, val reason: String? = null)
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
     fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
@@ -9555,10 +9555,13 @@ object LyricsCache {
                 if (text.isNotBlank()) out += l.optDouble(
                     "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
             }
-            val entry = Entry(out, o.optString("plain").ifBlank { null })
+            val entry = Entry(out, o.optString("plain").ifBlank { null }, o.optString("label").ifBlank { null }, o.optString("no_lyrics_reason").ifBlank { null })
             // Bound the cache: a long session must not grow forever.
-            if (cache.size >= 40) cache.keys.firstOrNull()?.let { cache.remove(it) }
-            cache[vid] = entry
+            // Never session-cache a plain miss: instrumental classification upgrades it.
+            if (entry.reason != "not_found") {
+                if (cache.size >= 40) cache.keys.firstOrNull()?.let { cache.remove(it) }
+                cache[vid] = entry
+            }
             return entry
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
@@ -9577,7 +9580,7 @@ fun LyricsPanel(track: Track, positionMs: Long) {
         mutableStateOf(cached?.lines ?: emptyList()) }
     var plain by remember(track.videoId) { mutableStateOf(cached?.plain) }
     var status by remember(track.videoId) {
-        mutableStateOf(if (cached != null) "" else "Loading lyrics…") }
+        mutableStateOf(if (cached != null) (if (cached.lines.isEmpty() && cached.plain == null) cached.label ?: "No lyrics for this one." else "") else "Loading lyrics…") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(track.videoId) {
@@ -9592,7 +9595,7 @@ fun LyricsPanel(track: Track, positionMs: Long) {
             status = when {
                 entry.lines.isNotEmpty() -> ""
                 entry.plain != null -> ""
-                else -> "No lyrics for this one."
+                else -> entry.label ?: "No lyrics for this one."
             }
         }
     }
