@@ -20,6 +20,37 @@ struct MainTabs: View {
     @State private var deepPlaylist: DeepPlaylistRef?
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Six tabs overflow iOS's five-tab limit: Inbox + You live
+    /// inside UITabBarController's "More" navigation controller,
+    /// whose own bar (dim chevron, label "More" -- build 129
+    /// hierarchy dump, frame 16,62,44,44) sits above those tabs'
+    /// stacks. That is the second back on every Profile/Inbox
+    /// push and the stray chevron on their roots; tabs 1-4 never
+    /// had it. The custom pill selects tabs directly, so the
+    /// More list is never shown -- hide its bar for good.
+    private func hideMoreNavigationBar() {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene }).first,
+                  let root = scene.windows.first(where: { $0.isKeyWindow })?
+                    .rootViewController else { return }
+            func findTabBar(_ vc: UIViewController) -> UITabBarController? {
+                if let tab = vc as? UITabBarController { return tab }
+                for child in vc.children {
+                    if let found = findTabBar(child) { return found }
+                }
+                if let presented = vc.presentedViewController {
+                    return findTabBar(presented)
+                }
+                return nil
+            }
+            guard let tabBar = findTabBar(root) else { return }
+            let more = tabBar.moreNavigationController
+            more.setNavigationBarHidden(true, animated: false)
+            more.navigationBar.isHidden = true
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $nav.tab) {
@@ -52,6 +83,9 @@ struct MainTabs: View {
             }
             .toolbar(.hidden, for: .tabBar)
             .viewEnter(on: nav.tab)
+            .onAppear { hideMoreNavigationBar() }
+            .onChange(of: nav.tab) { _, _ in hideMoreNavigationBar() }
+            .onChange(of: gate.revealed) { _, _ in hideMoreNavigationBar() }
 
             // The web's floating glass bar: it covers the page rather than
             // pushing it down, and every tab shares the same search text.
