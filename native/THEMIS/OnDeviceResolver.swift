@@ -57,7 +57,7 @@ enum OnDeviceResolver {
     private static let state = NSLock()
     private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
-    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData")
+    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.anon")
 
     static func resolve(videoId: String, quality: String) async -> Resolved? {
         let key = videoId + "|" + quality
@@ -250,7 +250,7 @@ enum OnDeviceResolver {
     private static func remember(_ vd: String) {
         guard !vd.isEmpty else { return }
         state.withLock { visitorData = vd }
-        UserDefaults.standard.set(vd, forKey: "odr.visitorData")
+        UserDefaults.standard.set(vd, forKey: "odr.visitorData.anon")
     }
 
     private static func extract(_ text: String, after marker: String, until terminator: Character) -> String? {
@@ -304,6 +304,10 @@ enum OnDeviceResolver {
         if let vd { clientDict["visitorData"] = vd }
         var body: [String: Any] = [
             "videoId": videoId,
+            // cpn like SimpMusic/yt-dlp plain clients send.
+            "cpn": String((0..<16).map { _ in
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".randomElement()!
+            }),
             "context": ["client": clientDict],
             "playbackContext": ["contentPlaybackContext": [
                 "html5Preference": "HTML5_PREF_WANTS",
@@ -322,29 +326,21 @@ enum OnDeviceResolver {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(nameOverride, forHTTPHeaderField: "X-Youtube-Client-Name")
         request.setValue(versionOverride, forHTTPHeaderField: "X-Youtube-Client-Version")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue(uaOverride, forHTTPHeaderField: "User-Agent")
         if let vd { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
-        // (1.17ds) Per-user YouTube login: when signed in, send the
-        // account's cookies + SAPISIDHASH instead of the anonymous
-        // static cookie, so YouTube treats the request as the user's
-        // own instead of a datacenter bot. Anonymous when signed out.
-        let auth = await MainActor.run {
-            (YouTubeAuth.shared.cookieHeader,
-             YouTubeAuth.shared.authorizationHeader,
-             YouTubeAuth.shared.isSignedIn)
-        }
-        if let cookie = auth.0 {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        } else {
-            request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        }
-        if let authorization = auth.1 {
-            request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        }
-        if auth.2 {
-            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-        }
+        // Build 118 root cause (Odunsi/jutsu nothing playing, app
+        // fighting for control): ANDROID_VR / VISIONOS are plain
+        // clients. Sending the signed-in web cookie + SAPISIDHASH +
+        // X-Goog-AuthUser on them is an auth/client mismatch --
+        // YouTube refuses with LOGIN_REQUIRED, exactly the bug
+        // fixed on Android 0.3.1 (SimpMusic pattern: cookie only
+        // to web clients, plain clients always anonymous, no
+        // Origin/Referer). Connecting YouTube made resolve WORSE.
+        // Plain clients now send no cookie, no Authorization, no
+        // AuthUser, no Origin; visitorData is anonymous-harvested
+        // only (old possibly signed-tied value abandoned above).
+        // The WEB search above keeps the user's login: web is the
+        // client that cookie belongs to.
         request.httpBody = data
         request.timeoutInterval = 20
 
@@ -407,13 +403,10 @@ enum OnDeviceResolver {
             PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
             return nil
         }
-        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps" + (auth.2 ? " auth" : ""))
-        // The CDN checks these against the client that asked for the URL.
-        let headers = [
-            "User-Agent": userAgent,
-            "Origin": "https://www.youtube.com",
-            "Referer": "https://www.youtube.com/",
-        ]
+        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps anon")
+        // UA only (SimpMusic pattern): Origin/Referer on a plain
+        // client's googlevideo URL invites refusal.
+        let headers = ["User-Agent": userAgent]
         let details = json["videoDetails"] as? [String: Any] ?? [:]
         return Resolved(
             url: streamURL, headers: headers,

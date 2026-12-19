@@ -435,6 +435,15 @@ final class Player {
     /// another app or a route change must not count as "they wanted silence",
     /// or the music never comes back on its own.
     private var userStopped = false
+    /// Single-owner arbitration (build 118): the listener's latest
+    /// play/pause intent. Async work (a late resolve, a failure
+    /// retry, a queue refill, a preview) must never override it --
+    /// that override was the app fighting the listener for control:
+    /// pause during a resolve and the song started anyway when the
+    /// resolve landed. Explicit play/next/previous/resume set it;
+    /// pause clears it; setCurrentItem honours it over its autoplay
+    /// argument, so a late installer loads paused instead of playing.
+    private var playbackIntent = false
     private var userPlayedThisLaunch = false
     private var extending = false
     /// When the current refill started. A refill's awaits are bounded
@@ -944,6 +953,11 @@ final class Player {
 
     func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil, startSeconds: Double = 0) {
         userPlayedThisLaunch = true
+        // Explicit play owns playback: a note/recap preview must not
+        // keep sounding (or resume the old song) under the new pick.
+        stopRecapPreview(resumePrevious: false)
+        playbackIntent = true
+        userStopped = false
         let blocked = Set(UserDefaults.standard.stringArray(forKey: "dontRecommend") ?? [])
         let playable = tracks.filter { $0.isPlayable && !blocked.contains($0.id) && !blocked.contains($0.videoId ?? "") }
         guard !playable.isEmpty else { return }
@@ -1201,7 +1215,11 @@ final class Player {
     }
 
     func toggle() {
-        if isLoading && !isPlaying { return }
+        // Loading is not a dead button: tapping pause while a track
+        // resolves records the intent, and the late resolve then
+        // loads paused (setCurrentItem honours playbackIntent)
+        // instead of starting over the listener.
+        if isLoading && !isPlaying { pause(); return }
         isPlaying ? pause() : resume()
     }
 
@@ -1281,9 +1299,15 @@ final class Player {
         }
     }
 
-    func pause() {
+    func pause(fromPreview: Bool = false) {
         cancelCrossfade()
         awaitingConnectivity = false
+        playbackIntent = false
+        // The preview is the audible owner while it runs: a user /
+        // lockscreen / route pause stops it too, and it must not
+        // auto-resume the previous song afterwards. The preview's
+        // own internal pause of the main track is exempt.
+        if !fromPreview { stopRecapPreview(resumePrevious: false) }
         userStopped = true
         resumeAfterInterruption = false
         player.pause()
@@ -1302,13 +1326,16 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
 
-    func resume() {
+    func resume(fromPreview: Bool = false) {
         consecutiveFailures = 0
         userPlayedThisLaunch = true
+        if !fromPreview { stopRecapPreview(resumePrevious: false) }
+        playbackIntent = true
         // No item yet (fresh launch, or the launch restore bailed): the
         // play button must still start the song. Load the current track
         // on the proxy fast path instead of swallowing the tap; when
         // nothing is loaded at all, restore the last played song first.
+        userStopped = false
         guard player.currentItem != nil else {
             if current != nil {
                 // The player item was dropped (e.g. after a failure):
@@ -1457,13 +1484,13 @@ final class Player {
         previewPreviousTrackId = current?.id
         previewIsCurrentTrack = current?.id == track.id
         if previewIsCurrentTrack {
-            if !previewWasPlaying { resume() }
+            if !previewWasPlaying { resume(fromPreview: true) }
             return
         }
         // Pause the previous track before the preview makes a
         // sound. pause() also stops the mid-song retry loop, so
         // nothing restarts the old song under the slideshow.
-        if previewWasPlaying || isLoading { pause() }
+        if previewWasPlaying || isLoading { pause(fromPreview: true) }
         let quality = isDataSaver ? "low" : "high"
         Task { @MainActor [weak self] in
             guard let self, self.previewToken == token else { return }
@@ -1607,8 +1634,8 @@ final class Player {
         if previewIsCurrentTrack {
             // The preview is the current track itself: hold
             // pauses it, release restores slideshow playback.
-            if held { if isPlaying { pause() } }
-            else if !isPlaying { resume() }
+            if held { if isPlaying { pause(fromPreview: true) } }
+            else if !isPlaying { resume(fromPreview: true) }
             return
         }
         if held { previewPlayer?.pause() } else { previewPlayer?.play() }
@@ -1636,12 +1663,12 @@ final class Player {
         if wasCurrent {
             // Restore the snapshot: playing stays playing, a
             // paused track the slideshow woke goes back to rest.
-            if !wasPlaying, isPlaying { pause() }
+            if !wasPlaying, isPlaying { pause(fromPreview: true) }
             return
         }
         guard wasPlaying, let previousId, current?.id == previousId,
               !isPlaying else { return }
-        resume()
+        resume(fromPreview: true)
     }
 
     /// Note-popup preview: the same best-part preview engine as
@@ -1683,6 +1710,9 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
+        stopRecapPreview(resumePrevious: false)
+        playbackIntent = true
+        userStopped = false
         // An explicit skip cancels a queued mid-song retry: the user
         // has moved on, and a retry firing into the new (or restarted)
         // track would drag it back to the old dropout point.
@@ -1741,6 +1771,11 @@ final class Player {
         Task { [weak self] in
             guard let self else { return }
             await self.extendQueue(from: seed)
+            // Paused while the refill was in flight: that pause wins.
+            guard self.playbackIntent, !self.userStopped else {
+                self.isLoading = false
+                return
+            }
             if self.index + 1 < self.queue.count {
                 self.index += 1
                 self.loadCurrent(autoplay: true)
@@ -1752,6 +1787,9 @@ final class Player {
     }
 
     func previous() {
+        stopRecapPreview(resumePrevious: false)
+        playbackIntent = true
+        userStopped = false
         // As in next(): an explicit navigation cancels a queued
         // mid-song retry (a Previous restart from 0 must not be
         // dragged back to the old dropout point by a late retry).
@@ -2432,6 +2470,7 @@ final class Player {
     /// slow 3G resolve.
     private func loadCurrent(autoplay: Bool, preferProxy: Bool = false, startSeconds: Double = 0) {
         let autoplay = autoplay && userPlayedThisLaunch
+        playbackIntent = autoplay
         cancelCrossfade()
         // DESYNC FIX: stop the old audio the moment a new track is chosen.
         // The async resolve Task below guards on `timeControlStatus !=
@@ -3141,7 +3180,7 @@ final class Player {
             pendingSeek = nil
             seek(held)
         }
-        if autoplay {
+        if autoplay && playbackIntent {
             userStopped = false
             resumeAfterInterruption = false
             activateSession()
@@ -3157,6 +3196,10 @@ final class Player {
             // time observer flips isPlaying on then.
             if player.timeControlStatus == .playing { isPlaying = true }
             isLoading = player.timeControlStatus != .playing
+        } else if autoplay {
+            // Paused while this item was resolving: load it silent.
+            isPlaying = false
+            isLoading = false
         }
     }
 
@@ -3754,7 +3797,8 @@ final class Player {
             let attempt = retryCount
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(500 * attempt) * 1_000_000)
-                guard let self, self.current?.id == failedId else { return }
+                guard let self, self.current?.id == failedId,
+                      self.playbackIntent, !self.userStopped else { return }
                 // Day 1: a 403 means the URL itself is dead (expired
                 // googlevideo link). Drop any prefetched URL for this
                 // video so the retry resolves fresh instead of
@@ -3789,7 +3833,7 @@ final class Player {
         let failedTrack = current
         let failedError = error
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.playbackIntent, !self.userStopped else { return }
             if let track = failedTrack, await self.tryAlternateUploads(for: track) {
                 return
             }
