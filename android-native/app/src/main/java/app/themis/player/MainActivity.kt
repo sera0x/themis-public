@@ -4304,22 +4304,22 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         // Settle debounce: a fast swipe-through must not fire a
         // preview per page (effect cancels on the next settle).
         delay(400)
-        val vid = t.videoId
-        if (!vid.isNullOrBlank() && vid != previewId) {
+        val previewVid = t.videoId
+        if (!previewVid.isNullOrBlank() && previewVid != previewId) {
             if (!snapTaken) {
                 snapTaken = true
                 snapWasPlaying = actions.playerPlaying
                 snapVideoId = actions.currentVideoId
             }
-            if (vid == actions.currentVideoId) {
+            if (previewVid == actions.currentVideoId) {
                 // Previewing the current song itself: just play it.
                 preview.stop(); preview.clearMediaItems()
                 if (!actions.playerPlaying) actions.togglePlayer()
             } else {
                 if (actions.playerPlaying) actions.togglePlayer()
-                val uri = Downloads.localFile(vid)
+                val uri = Downloads.localFile(previewVid)
                     ?.let { Uri.fromFile(it) }
-                    ?: Uri.parse(Api.audioUrl(vid))
+                    ?: Uri.parse(Api.audioUrl(previewVid))
                 preview.setMediaItem(
                     MediaItem.Builder().setUri(uri).build())
                 preview.prepare()
@@ -4330,7 +4330,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
                 preview.play()
             }
-            previewId = vid
+            previewId = previewVid
         }
         val vid = t.videoId
         if (vid != null && vid !in likedFriends) {
