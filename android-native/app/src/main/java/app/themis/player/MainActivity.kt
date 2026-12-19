@@ -206,6 +206,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
+import android.net.ConnectivityManager
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
@@ -1023,6 +1029,9 @@ class MainActivity : ComponentActivity() {
         // Background notification poll (messages/shares/follows);
         // the in-app 15s poll below covers the foreground.
         NotificationCentre.scheduleWorker(this)
+        // FCM token fetch/register; silent no-op until a Firebase
+        // project + google-services.json exist (Push.kt).
+        PushRegistration.refresh(this)
         OnDeviceResolver.init(this)
         // Offline downloads: load records, repair from disk, resume
         // anything queued/downloading when the process last died.
@@ -1030,6 +1039,9 @@ class MainActivity : ComponentActivity() {
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
+        intent?.getStringExtra("open_chat_handle")?.let {
+            if (it.isNotBlank()) PushNav.pendingHandle = it
+        }
         val authReturn = handleAuthIntent(intent)
         ShareLinks.parse(intent?.data)?.let { deepLink = it; deepLinkSignal = 1 }
         intent?.getStringExtra("shortcut_kind")?.let {
@@ -1058,6 +1070,9 @@ class MainActivity : ComponentActivity() {
         forceSocialHidden = intent.getBooleanExtra("force_social_hidden", false)
         chatProofDemo = intent.getBooleanExtra("chat_proof_demo", false)
         if (intent.getBooleanExtra("open_inbox", false)) openInboxSignal++
+        intent.getStringExtra("open_chat_handle")?.let {
+            if (it.isNotBlank()) PushNav.pendingHandle = it
+        }
         ShareLinks.parse(intent.data)?.let { deepLink = it; deepLinkSignal++ }
         intent.getStringExtra("shortcut_kind")?.let {
             shortcutKind = it; shortcutSignal++
@@ -4404,6 +4419,105 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
 
 // ---------------------------------------------------------------- discover
 
+/** Discover video gate: setting on, not app Data saver
+ *  (quality=low), not system Data Saver (restrict-background). */
+private fun discoverVideoAllowed(ctx: Context): Boolean {
+    if (!Api.discoverVideo || Api.quality == "low") return false
+    val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    if (cm != null && cm.restrictBackgroundStatus ==
+        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
+        return false
+    return true
+}
+
+/** Muted 240p video over the Discover cover (0.5.3). The audio
+ *  preview stays the only audible owner; this layer is decorative:
+ *  volume 0, forward buffer capped ~6s, seeked to the preview's
+ *  start offset, cover underneath shows instantly and returns
+ *  silently on any error or a >2s stall after first frame.
+ *  Mounted only for the settled page, so a swipe cancels it and
+ *  the next page is never prefetched. */
+@Composable
+private fun DiscoverVideoLayer(resolved: OnDeviceResolver.Resolved,
+                               startMs: Long) {
+    val ctx = LocalContext.current
+    var ready by remember(resolved.url) { mutableStateOf(false) }
+    var failed by remember(resolved.url) { mutableStateOf(false) }
+    var bufferingSince by remember(resolved.url) { mutableLongStateOf(0L) }
+    val exo = remember(resolved.url) {
+        val http = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(resolved.headers)
+            .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
+        ExoPlayer.Builder(ctx)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_000, 6_000, 1_000, 1_000)
+                .build())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .build().apply {
+                volume = 0f
+                setMediaItem(MediaItem.fromUri(resolved.url))
+                if (startMs > 0) seekTo(startMs)
+                prepare()
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                when (state) {
+                    Player.STATE_READY -> {
+                        ready = true; bufferingSince = 0L
+                    }
+                    Player.STATE_BUFFERING -> {
+                        if (ready && bufferingSince == 0L)
+                            bufferingSince = System.currentTimeMillis()
+                    }
+                    Player.STATE_ENDED -> failed = true
+                }
+            }
+            override fun onPlayerError(
+                error: androidx.media3.common.PlaybackException) {
+                failed = true
+                Api.logProof("discover video error " +
+                    "code=${error.errorCode}")
+            }
+        }
+        exo.addListener(listener)
+        onDispose {
+            exo.removeListener(listener)
+            exo.stop(); exo.release()
+        }
+    }
+    // Stall >2s after first frame: hide, cover returns, audio
+    // preview keeps playing untouched.
+    LaunchedEffect(bufferingSince) {
+        if (bufferingSince > 0L) {
+            delay(2_100)
+            if (bufferingSince > 0L &&
+                exo.playbackState == Player.STATE_BUFFERING) {
+                failed = true
+                Api.logProof("discover video stall>2s cover fallback")
+            }
+        }
+    }
+    if (!failed) {
+        AndroidView(
+            factory = { c ->
+                PlayerView(c).apply {
+                    player = exo
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShutterBackgroundColor(
+                        android.graphics.Color.TRANSPARENT)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer { alpha = if (ready) 1f else 0f }
+                .testTag("discover_video"),
+        )
+    }
+}
+
 @Composable
 fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                    socialRevealed: Boolean, me: JSONObject) {
@@ -4470,6 +4584,11 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     // preview entirely.)
     val preview = remember { ExoPlayer.Builder(ctx).build() }
     var previewId by remember { mutableStateOf<String?>(null) }
+    // Muted video layer for the settled page only (0.5.3).
+    var videoFor by remember { mutableStateOf<String?>(null) }
+    var videoResolved by remember {
+        mutableStateOf<OnDeviceResolver.Resolved?>(null) }
+    var videoStartMs by remember { mutableLongStateOf(0L) }
     // Resume snapshot taken once, when the first preview pauses
     // the current song; carried across the whole swipe chain so
     // leaving Discover still resumes it.
@@ -4482,6 +4601,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     fun stopPreview(resumePrevious: Boolean) {
         preview.stop(); preview.clearMediaItems()
         previewId = null
+        videoFor = null; videoResolved = null
         if (resumePrevious && snapTaken && snapWasPlaying &&
             actions.currentVideoId == snapVideoId &&
             !actions.playerPlaying) {
@@ -4527,9 +4647,13 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             snapWasPlaying = latestActions.playerPlaying
             snapVideoId = latestActions.currentVideoId
         }
+        val durMs = t.durationMs ?: 0L
+        val startMs = if (durMs > 90_000)
+            (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
         if (previewVid == latestActions.currentVideoId) {
             preview.stop(); preview.clearMediaItems()
             if (!latestActions.playerPlaying) latestActions.togglePlayer()
+            videoStartMs = player.position
         } else {
             if (latestActions.playerPlaying) latestActions.togglePlayer()
             val uri = Downloads.localFile(previewVid)
@@ -4538,12 +4662,28 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             preview.setMediaItem(
                 MediaItem.Builder().setUri(uri).build())
             preview.prepare()
-            val durMs = t.durationMs ?: 0L
-            if (durMs > 90_000) preview.seekTo(
-                (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
+            if (startMs > 0) preview.seekTo(startMs)
             preview.play()
+            videoStartMs = startMs
         }
         previewId = previewVid
+        // Muted video layer: settled page only (this runs after
+        // the 400ms settle debounce), OMV id preferred, cover
+        // fallback on any failure. No next-page prefetch.
+        videoFor = null; videoResolved = null
+        if (discoverVideoAllowed(ctx)) {
+            val target = t.omvVideoId?.ifBlank { null } ?: previewVid
+            scope.launch(Dispatchers.IO) {
+                val r = runCatching {
+                    OnDeviceResolver.resolveVideoLowBlocking(ctx, target)
+                }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (r != null && previewId == previewVid) {
+                        videoResolved = r; videoFor = previewVid
+                    }
+                }
+            }
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("discover_screen")) {
@@ -4605,6 +4745,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             var addToPlaylist by remember(t.videoId) { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().testTag("discover_card")) {
                 Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
+                if (settled && videoFor != null &&
+                    videoFor == t.videoId) {
+                    videoResolved?.let { r ->
+                        DiscoverVideoLayer(r, videoStartMs)
+                    }
+                }
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     colorStops = arrayOf(
                         0f to Color.Black.copy(alpha = 0.55f),
@@ -7329,6 +7475,9 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
     // Polls replace `messages` only, so a poll landing mid-send
     // can never make your own bubble vanish (it used to).
     var pending by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    // Failed sends stay as bubbles with tap-to-retry (0.5.3);
+    // they used to vanish and only restore the draft.
+    var failed by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var openHandle by remember { mutableStateOf<String?>(null) }
@@ -7347,6 +7496,13 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
             unreadBySender = initialUnreadBySender
     }
     LaunchedEffect(openHandle) { onThreadOpenChanged(openHandle != null) }
+    // Push tap named a chat: open that thread once inbox composes.
+    LaunchedEffect(Unit) {
+        PushNav.pendingHandle?.let { h ->
+            PushNav.pendingHandle = null
+            if (h.isNotBlank()) openHandle = h
+        }
+    }
     BackHandler(enabled = openHandle != null) {
         openHandle = null; replyingTo = null
     }
@@ -7420,7 +7576,8 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                 }
                 .onFailure {
                     pending = pending - optimistic
-                    actions.toast("Song did not send")
+                    failed = failed + optimistic
+                    actions.toast("Song did not send \u2014 tap it to retry")
                 }
         }
     }
@@ -7457,18 +7614,61 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                         .onSuccess { m -> messages = m }
             }.onFailure {
                 pending = pending - optimistic
-                if (draft.isEmpty()) draft = text
-                actions.toast("Message did not send")
+                failed = failed + optimistic
+                actions.toast("Message did not send \u2014 tap it to retry")
+            }
+        }
+    }
+
+    fun retryFailed(msg: ChatMessage) {
+        failed = failed - msg
+        if (msg.isSong) {
+            // Rebuild the shared track from the bubble itself.
+            val track = Track(id = msg.songVideoId,
+                videoId = msg.songVideoId.ifBlank { null },
+                title = msg.songTitle, artist = msg.songArtist,
+                thumbnail = msg.songThumbnail)
+            val keep = openHandle
+            openHandle = msg.to
+            sendSong(track)
+            openHandle = keep
+        } else {
+            val optimistic = msg.copy(
+                ts = java.time.Instant.now().toString())
+            pending = pending + optimistic
+            if (demo) return
+            scope.launch {
+                runCatching {
+                    Api.sendChat(msg.text,
+                        msg.to.takeIf { it != "you" }, null)
+                }.onSuccess { resp ->
+                    pending = pending - optimistic
+                    val stored = resp.optJSONObject("message")
+                        ?.let { ChatMessage.from(it) }
+                    if (stored != null &&
+                        messages.none { it.ts == stored.ts &&
+                            it.from == stored.from &&
+                            it.text == stored.text })
+                        messages = messages + stored
+                    else if (stored == null)
+                        runCatching { Api.chatMessages() }
+                            .onSuccess { m -> messages = m }
+                }.onFailure {
+                    pending = pending - optimistic
+                    failed = failed + optimistic
+                    actions.toast(
+                        "Message did not send \u2014 tap it to retry")
+                }
             }
         }
     }
 
     // Group by the other handle. Own legacy messages with no recipient
     // (pre-directed room posts) group under "you" rather than vanishing.
-    val conversations = remember(messages, pending, notes, social,
-            unreadBySender) {
+    val conversations = remember(messages, pending, failed, notes,
+            social, unreadBySender) {
         val groups = linkedMapOf<String, MutableList<ChatMessage>>()
-        for (msg in (messages + pending).sortedBy { it.ts }) {
+        for (msg in (messages + pending + failed).sortedBy { it.ts }) {
             val other = when {
                 msg.from == me -> msg.to.ifBlank { "you" }
                 msg.from.isNotBlank() -> msg.from
@@ -7513,6 +7713,10 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
             onClearReply = { replyingTo = null },
             sending = sending, onSend = { send() },
             onSendSong = { sendSong(it) },
+            failedKeys = failed.map {
+                it.ts + "|" + it.text + "|" + it.songVideoId
+            }.toSet(),
+            onRetry = { retryFailed(it) },
             onBack = { openHandle = null; replyingTo = null },
         )
         return
@@ -7598,6 +7802,96 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
     }
 }
 
+/** Report a listener (0.5.3): reason pick + optional also-block,
+ *  POST /social/report. Shared by chat thread menu, message
+ *  long-press (message_id when the server sent one) and profile.
+ *  Confirm is this dialog; result toasts honestly. */
+@Composable
+private fun ReportDialog(handle: String, messageId: String?,
+                         actions: Actions, onDismiss: () -> Unit,
+                         onReported: (Boolean) -> Unit = {}) {
+    val scope = rememberCoroutineScope()
+    var reason by remember { mutableStateOf("Spam") }
+    var alsoBlock by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(
+        containerColor = CardRaised, shape = RoundedCornerShape(20.dp),
+        titleContentColor = Color.White, textContentColor = Dim,
+        onDismissRequest = onDismiss,
+        title = { Text("Report @$handle?") },
+        text = {
+            Column(Modifier.testTag("report_dialog")) {
+                Text("Tell us why. They will not be told who reported them.")
+                Spacer(Modifier.height(10.dp))
+                for (r in listOf("Spam", "Harassment", "Hate",
+                                 "Sexual content", "Other")) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { reason = r }
+                            .padding(vertical = 7.dp)
+                            .testTag("report_reason_" +
+                                r.lowercase().replace(" ", "_"))) {
+                        Box(Modifier.size(20.dp).clip(CircleShape)
+                            .border(2.dp,
+                                if (reason == r) Color.White else Dim,
+                                CircleShape),
+                            Alignment.Center) {
+                            if (reason == r) Box(
+                                Modifier.size(10.dp).clip(CircleShape)
+                                    .background(Color.White))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(r, color = Color.White, fontSize = 15.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Also block @$handle", color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Text("They will not be able to message you",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = alsoBlock,
+                        onCheckedChange = { alsoBlock = it },
+                        modifier = Modifier.testTag("report_also_block"),
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = ToggleOn,
+                            checkedThumbColor = Color.White,
+                            uncheckedTrackColor = Highlight,
+                            uncheckedThumbColor = Dim,
+                            uncheckedBorderColor = Color.Transparent))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    runCatching {
+                        Api.report(handle, messageId, reason, alsoBlock)
+                    }.onSuccess {
+                        actions.toast("Report sent. Thank you.")
+                        onDismiss(); onReported(alsoBlock)
+                    }.onFailure {
+                        busy = false
+                        actions.toast("Could not send report. Try again.")
+                    }
+                }
+            }, modifier = Modifier.testTag("report_send")) {
+                Text(if (busy) "Sending\u2026" else "Send report",
+                    color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Dim)
+            }
+        },
+    )
+}
+
 @Composable
 private fun ChatThread(
     conversation: ChatConversation, me: String, actions: Actions,
@@ -7605,6 +7899,8 @@ private fun ChatThread(
     replyingTo: ChatMessage?, onReply: (ChatMessage) -> Unit,
     onClearReply: () -> Unit, sending: Boolean, onSend: () -> Unit,
     onSendSong: (Track) -> Unit = {},
+    failedKeys: Set<String> = emptySet(),
+    onRetry: (ChatMessage) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -7619,6 +7915,7 @@ private fun ChatThread(
     }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
+    var reportOpen by remember { mutableStateOf(false) }
     var pickingSong by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (confirmBlock) {
@@ -7653,6 +7950,11 @@ private fun ChatThread(
         )
     }
 
+    if (reportOpen) {
+        ReportDialog(conversation.handle, null, actions,
+            onDismiss = { reportOpen = false },
+            onReported = { blocked -> if (blocked) onBack() })
+    }
     Column(
         Modifier.fillMaxSize().background(Color.Black)
             .imePadding().testTag("thread_screen")
@@ -7692,6 +7994,15 @@ private fun ChatThread(
                             actions.openDest(
                                 Dest.UserProfile(conversation.handle))
                         })
+                    DropdownMenuItem(
+                        text = { Text(
+                            "Report @${conversation.handle}",
+                            color = Color.White) },
+                        onClick = {
+                            menuOpen = false
+                            reportOpen = true
+                        },
+                        modifier = Modifier.testTag("thread_report"))
                     DropdownMenuItem(
                         text = { Text(
                             "Block @${conversation.handle}",
@@ -7738,7 +8049,10 @@ private fun ChatThread(
                         }
                         ChatBubble(msg, isSelf = msg.from == me,
                             otherName = conversation.name, me = me,
-                            actions = actions, onReply = onReply)
+                            actions = actions, onReply = onReply,
+                            failed = (msg.ts + "|" + msg.text + "|" +
+                                msg.songVideoId) in failedKeys,
+                            onRetry = { onRetry(msg) })
                     }
                 }
             }
@@ -8036,9 +8350,12 @@ fun SendToFriendSheet(track: Track, actions: Actions,
 @Composable
 private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                        me: String, actions: Actions,
-                       onReply: (ChatMessage) -> Unit) {
+                       onReply: (ChatMessage) -> Unit,
+                       failed: Boolean = false,
+                       onRetry: () -> Unit = {}) {
     var menuOpen by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
+    var reportOpen by remember { mutableStateOf(false) }
     val songTrack = if (msg.isSong && msg.songVideoId.isNotBlank()) Track(
         id = msg.songVideoId, videoId = msg.songVideoId,
         title = msg.songTitle, artist = msg.songArtist,
@@ -8180,16 +8497,34 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                     if (songTrack != null) DropdownMenuItem(
                         text = { Text("Add to playlist") },
                         onClick = { menuOpen = false; addToPlaylist = true })
+                    if (!isSelf) DropdownMenuItem(
+                        text = { Text("Report message") },
+                        onClick = { menuOpen = false; reportOpen = true },
+                        modifier = Modifier.testTag("bubble_report"))
+                }
+                if (reportOpen) {
+                    ReportDialog(msg.from,
+                        msg.serverId.ifBlank { null }, actions,
+                        onDismiss = { reportOpen = false })
                 }
                 if (addToPlaylist && songTrack != null)
                     AddToPlaylistSheet(songTrack, actions) {
                         addToPlaylist = false
                     }
             }
-            val time = chatTime(msg.ts)
-            if (time.isNotBlank()) {
+            if (failed) {
                 Spacer(Modifier.height(3.dp))
-                Text(time, color = Dim, fontSize = 11.sp)
+                Text("Not sent \u00b7 Tap to retry",
+                    color = Color(0xFFFF6B6B), fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onRetry() }
+                        .padding(4.dp).testTag("chat_failed_retry"))
+            } else {
+                val time = chatTime(msg.ts)
+                if (time.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(time, color = Dim, fontSize = 11.sp)
+                }
             }
         }
     }
@@ -8285,6 +8620,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var nameDraft by remember { mutableStateOf(displayName) }
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
+    var discoverVideo by remember { mutableStateOf(Api.discoverVideo) }
     var singVocal by remember { mutableStateOf(Api.singVocalLevel) }
     var autoMix by remember { mutableStateOf(Api.autoMixOn) }
     // Chart country: server override if set on the account, else the
@@ -8672,6 +9008,22 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedBorderColor = Color.Transparent))
                 }
                 Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Discover video previews", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Muted low-res video over the cover; off in Data saver", color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = discoverVideo, onCheckedChange = {
+                        discoverVideo = it; Api.discoverVideo = it
+                    }, modifier = Modifier.testTag("settings_discover_video"),
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = ToggleOn,
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Highlight,
+                        uncheckedThumbColor = Dim,
+                        uncheckedBorderColor = Color.Transparent))
+                }
+                Spacer(Modifier.height(20.dp))
                 // Sing + AutoMix live in Settings (moved off the
                 // player, Excel 2026-12-16).
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -8942,6 +9294,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
     var blocked by remember(handle) { mutableStateOf<Boolean?>(null) }
     var profileMenu by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
+    var reportOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(handle) {
         runCatching { Api.friendNotes() }.onSuccess { notes = it }
@@ -8996,6 +9349,11 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
     }
     LaunchedEffect(handle) { load() }
 
+    if (reportOpen) {
+        ReportDialog(handle, null, actions,
+            onDismiss = { reportOpen = false },
+            onReported = { b -> if (b) blocked = true })
+    }
     LazyColumn(Modifier.fillMaxSize().testTag("user_profile")) {
         item {
             Row(Modifier.fillMaxWidth(),
@@ -9014,6 +9372,15 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                         onDismissRequest = { profileMenu = false },
                         containerColor = CardRaised,
                         shape = RoundedCornerShape(16.dp)) {
+                        DropdownMenuItem(
+                            text = { Text("Report @$handle",
+                                color = Color.White) },
+                            onClick = {
+                                profileMenu = false
+                                reportOpen = true
+                            },
+                            modifier = Modifier
+                                .testTag("profile_report"))
                         if (blocked == true) {
                             DropdownMenuItem(
                                 text = { Text("Unblock @$handle",

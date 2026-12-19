@@ -81,13 +81,12 @@ import java.util.concurrent.TimeUnit
  *    survives process death and reboot), de-duplicated by persisted
  *    ids so the two pollers never double-banner.
  *
- * FCM, when a Firebase project exists: add google-services.json to
- * app/, the google-services Gradle plugin + firebase-messaging, a
- * FirebaseMessagingService that POSTs its token to
- * /social/push-token and banners data payloads through
- * [postAlert], and a server sender. Until then WorkManager polling
- * is the honest ceiling -- near-instant while the app lives,
- * up-to-15-minutes when it does not.
+ * FCM code landed in 0.5.3 (Push.kt: guarded token fetch +
+ * POST /push/register, ThemisMessagingService banners through
+ * [postAlert]); it stays inert until a Firebase project +
+ * google-services.json exist (Excel's call). Until then
+ * WorkManager polling is the honest ceiling -- near-instant
+ * while the app lives, up-to-15-minutes when it does not.
  */
 
 data class NotifItem(
@@ -223,7 +222,7 @@ object NotificationCentre {
      *  event notified on true alone, so a permission-off moment never
      *  burns a message/share/follow that should banner after granting. */
     fun postAlert(ctx: Context, id: Int, title: String, body: String,
-                  number: Int): Boolean {
+                  number: Int, openHandle: String? = null): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
                 ctx, Manifest.permission.POST_NOTIFICATIONS)
@@ -245,6 +244,8 @@ object NotificationCentre {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("open_inbox", true)
+            if (!openHandle.isNullOrBlank())
+                putExtra("open_chat_handle", openHandle)
         }
         val pi = PendingIntent.getActivity(ctx, id, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -391,8 +392,8 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
             item {
                 Spacer(Modifier.height(16.dp))
                 Text("Alerts check every 15 minutes in the background, " +
-                    "and instantly while THEMIS is open. True push " +
-                    "needs a Firebase project — the code path is ready.",
+                    "and instantly while THEMIS is open. Push code " +
+                    "is ready; it switches on with a Firebase project.",
                     color = NotifDim, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(24.dp))

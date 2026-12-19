@@ -112,6 +112,8 @@ object OnDeviceResolver {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
     private val pool = Executors.newFixedThreadPool(3)
+    // Sentinel wantItag for the video-low pick (see attempt).
+    private const val WANT_VIDEO_LOW = -133
     private val cache = mutableMapOf<String, Pair<Resolved, Long>>()
     // Negative cache: a 403 (datacenter/bot-check) must not re-block
     // every ExoPlayer retry for 8-10s each. Fail fast to proxy.
@@ -252,6 +254,49 @@ object OnDeviceResolver {
         Api.logProof("resolve ${if (result != null) "ok" else "fail"} " +
             "id=$videoId client=${result?.client} itag=${result?.itag} " +
             "err=${PlaybackDiag.lastError}")
+        return result
+    }
+
+    /** Muted Discover video layer (0.5.3): same anonymous
+     *  plain-client player request, video/mp4 pick instead of
+     *  audio -- itag 133 (240p video-only) preferred, else the
+     *  lowest video/mp4 at/under 360p. Never itag 18 (muxed:
+     *  duplicates the audio bytes the preview already streams),
+     *  never WebM/VP9, never ciphered. Cached under
+     *  "videoId|video-low" with the URL's own expiry; failure is
+     *  null and the cover simply stays. Blocking: call off-main. */
+    fun resolveVideoLowBlocking(ctx: Context, videoId: String): Resolved? {
+        val key = "$videoId|video-low"
+        synchronized(cache) {
+            cache[key]?.let { (r, exp) ->
+                if (exp > System.currentTimeMillis()) return r
+            }
+            failCache[key]?.let { until ->
+                if (until > System.currentTimeMillis()) return null
+            }
+        }
+        val errors = mutableListOf<String>()
+        var result = race(ctx, videoId, WANT_VIDEO_LOW, null,
+            errors = errors)
+        if (result == null && visitorData == null) {
+            fetchVisitorData(ctx)
+            if (visitorData != null) {
+                result = race(ctx, videoId, WANT_VIDEO_LOW, null,
+                    errors = errors)
+            }
+        }
+        if (result != null) {
+            synchronized(cache) {
+                cache[key] = result to expiryMs(result.url)
+            }
+        } else {
+            synchronized(cache) {
+                failCache[key] = System.currentTimeMillis() + 30_000
+            }
+        }
+        Api.logProof("discover video resolve " +
+            (if (result != null) "ok itag=${result.itag}" else "fail") +
+            " id=$videoId")
         return result
     }
 
@@ -471,16 +516,39 @@ object OnDeviceResolver {
         val formats: JSONArray = json.optJSONObject("streamingData")
             ?.optJSONArray("adaptiveFormats")
             ?: return fail("no streamingData")
-        // AAC only (iPhone parity; ExoPlayer also handles it best here).
-        val audio = (0 until formats.length())
+        val all = (0 until formats.length())
             .mapNotNull { formats.optJSONObject(it) }
-            .filter { it.optString("mimeType").contains("audio/mp4") }
-        val pick = audio.firstOrNull { it.optInt("itag") == wantItag }
-            ?: audio.firstOrNull { it.optInt("itag") == 140 }
-            ?: audio.firstOrNull { it.optInt("itag") == 139 }
-            ?: audio.firstOrNull { it.optInt("itag") == 141 }
-            ?: audio.firstOrNull()
-        if (pick == null) return fail("no AAC format")
+        val pick: JSONObject?
+        if (wantItag == WANT_VIDEO_LOW) {
+            // Video-only MP4: 133 (240p) first, else lowest
+            // at/under 360p by height then bitrate. itag 18 is
+            // muxed (in formats, not adaptiveFormats) and never
+            // picked; WebM/VP9 never picked.
+            val video = all.filter {
+                it.optString("mimeType").contains("video/mp4") &&
+                    it.optString("url").isNotBlank()
+            }
+            pick = video.firstOrNull { it.optInt("itag") == 133 }
+                ?: video.filter {
+                    val h = it.optInt("height")
+                    h in 1..360
+                }.minWithOrNull(compareBy(
+                    { it.optInt("height") },
+                    { it.optInt("bitrate") }))
+            if (pick == null) return fail("no low video/mp4 format")
+        } else {
+            // AAC only (iPhone parity; ExoPlayer also handles it
+            // best here).
+            val audio = all.filter {
+                it.optString("mimeType").contains("audio/mp4")
+            }
+            pick = audio.firstOrNull { it.optInt("itag") == wantItag }
+                ?: audio.firstOrNull { it.optInt("itag") == 140 }
+                ?: audio.firstOrNull { it.optInt("itag") == 139 }
+                ?: audio.firstOrNull { it.optInt("itag") == 141 }
+                ?: audio.firstOrNull()
+            if (pick == null) return fail("no AAC format")
+        }
         val link = pick.optString("url")
         if (link.isBlank()) return fail("ciphered (no plain url)")
         return Resolved(

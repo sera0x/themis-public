@@ -240,6 +240,9 @@ data class Track(
     val lastPlayedAt: Double? = null,
     val gate: String? = null,
     val genreFamily: String? = null,
+    // Official music-video id when the server knows it: the muted
+    // Discover video layer prefers it over the audio-upload id.
+    val omvVideoId: String? = null,
 ) {
     // Junk rows (0:01 clips/shorts) are never playable songs.
     val playable get() = !videoId.isNullOrBlank() &&
@@ -395,6 +398,7 @@ data class Track(
                 } else null,
                 gate = o.optString("gate").ifBlank { null },
                 genreFamily = o.optString("genre_family").ifBlank { null },
+                omvVideoId = o.optString("omv_video_id").ifBlank { null },
             )
         }
     }
@@ -684,6 +688,8 @@ data class ChatMessage(
     val replyToDisplayName: String = "",
     val songTitle: String = "", val songArtist: String = "",
     val songVideoId: String = "", val songThumbnail: String? = null,
+    // Server message id when sent (report message_id); "" = unknown.
+    val serverId: String = "",
 ) {
     val isSong: Boolean get() = songTitle.isNotBlank() || songVideoId.isNotBlank()
     companion object {
@@ -726,6 +732,7 @@ data class ChatMessage(
                     .ifBlank { str(o, "song_artist", "track_artist") }
                     .ifBlank { if (videoId.isNotBlank()) str(o, "artist") else "" }),
                 songVideoId = videoId,
+                serverId = str(o, "message_id", "id"),
                 songThumbnail = Api.mediaUrl(
                     str(song, "thumbnail", "thumbnail_hd", "cover", "artwork")
                         .ifBlank { str(o, "song_thumbnail", "track_thumbnail",
@@ -887,6 +894,11 @@ object Api {
     var animatedArt: Boolean
         get() = prefs.getBoolean("animatedArt", true)
         set(v) { prefs.edit().putBoolean("animatedArt", v).apply() }
+
+    /** Muted low-res video over the Discover cover (0.5.3). */
+    var discoverVideo: Boolean
+        get() = prefs.getBoolean("discoverVideo", true)
+        set(v) { prefs.edit().putBoolean("discoverVideo", v).apply() }
 
     /** Sing vocal level (Settings, moved off the player 2026-12-16):
      *  1 = original vocals, lower = pulled down. */
@@ -1509,11 +1521,27 @@ object Api {
         return parse(o.optJSONArray("inbox")) to parse(o.optJSONArray("sent"))
     }
 
-    /** Push-token registration for the day FCM/APNs exists; the
-     *  server has no such route yet, failure is swallowed. */
+    /** POST /social/report {handle, message_id?, reason, block?}:
+     *  report a listener (optionally one message, optionally also
+     *  block them in the same call). Throws on failure so the UI
+     *  can toast honestly instead of claiming it sent. */
+    suspend fun report(handle: String, messageId: String?,
+                       reason: String, block: Boolean) {
+        post("social/report", JSONObject().apply {
+            put("handle", handle)
+            if (!messageId.isNullOrBlank()) put("message_id", messageId)
+            put("reason", reason)
+            put("block", block)
+        })
+    }
+
+    /** POST /push/register {token, platform}: FCM token for the
+     *  server sender (server lane building it). Failure is
+     *  swallowed by design: no endpoint / no session / offline
+     *  must never surface in the UI. */
     suspend fun registerPushToken(token: String, platform: String) {
         runCatching {
-            post("social/push-token",
+            post("push/register",
                 JSONObject().put("token", token).put("platform", platform))
         }
     }

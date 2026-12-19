@@ -79,6 +79,20 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- FCM (0.5.3): inert until google-services.json exists;
+             see Push.kt. Default channel = the existing HIGH
+             messages channel, so console-sent notification
+             payloads heads-up like local alerts do. -->
+        <service
+            android:name=".ThemisMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="themis_messages_v2" />
         <service
             android:name=".PlaybackService"
             android:exported="true"

@@ -245,6 +245,15 @@ class ProofTest {
         Thread.sleep(3000)
         shot("03b-discover")
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
+        if (discoverSongs) {
+            // Muted video layer (0.5.3): settled page resolve +
+            // first frame; cover is the honest fallback.
+            Thread.sleep(6000); dismissYtPrompt()
+            shot("03b1-discover-video")
+            val videoShown = compose.onAllNodesWithTag("discover_video")
+                .fetchSemanticsNodes().isNotEmpty()
+            println("PROOF_DISCOVER_VIDEO shown=$videoShown")
+        }
         println("PROOF_DISCOVER_PREVIEWING=" +
             compose.onAllNodesWithTag("discover_previewing")
                 .fetchSemanticsNodes().isNotEmpty())
@@ -558,6 +567,18 @@ class ProofTest {
             println("PROOF_CHAT_DEMO thread=$threadShown")
             Thread.sleep(2000); dismissYtPrompt(); shot("03f3-thread-demo")
             assertTrue("demo thread missing", threadShown)
+            // Report (0.5.3): thread menu -> report dialog.
+            // Screenshot only -- never submit in CI (demo handle).
+            clickTag("thread_menu"); Thread.sleep(1500)
+            shot("03f31-thread-menu")
+            assertTrue("thread Report missing",
+                waitTag("thread_report", 10_000))
+            clickTag("thread_report")
+            assertTrue("report dialog missing",
+                waitTag("report_dialog", 10_000))
+            Thread.sleep(1200); shot("03f32-report-dialog")
+            compose.onNodeWithText("Cancel").performClick()
+            Thread.sleep(1000)
             val songCard = compose.onAllNodesWithTag("song_card")
                 .fetchSemanticsNodes().isNotEmpty()
             // Bubble merges semantics; the quote tag lives in the

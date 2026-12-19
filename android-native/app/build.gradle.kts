@@ -11,8 +11,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.5.2"
+        versionCode = 35
+        versionName = "0.5.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -62,6 +62,15 @@ dependencies {
     // Periodic notification poll (no FCM project exists yet):
     // survives process death/reboot, 15-min floor.
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+    // FCM-ready (0.5.3): messaging only, NO google-services plugin /
+    // google-services.json yet (no Firebase project exists -- Excel's
+    // call). Every Firebase call is guarded, so the app runs exactly
+    // as before until the config file lands; see Push.kt.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
+    // PlayerView for the muted Discover video layer (buffer-capped
+    // ExoPlayer; VideoView cannot cap forward buffer).
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
