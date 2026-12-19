@@ -988,6 +988,16 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Repeat off"].exists, "third tap must be off")
         }
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
+        // Tap a synced lyric line: seeks + plays from that line.
+        // Lines may legitimately be absent (no synced lyrics for the
+        // CI track / datacenter resolve), so tap only when present.
+        let lyricLine = app.buttons["lyric_line_2"]
+        if lyricLine.exists && lyricLine.isHittable {
+            lyricLine.tap(); sleep(2); shot("05d2-lyric-seek")
+            print("[THEMIS-TEST] lyric tap seek done")
+        } else {
+            print("[THEMIS-TEST] lyric tap seek skipped: no hittable synced line")
+        }
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(3); shot("05e-landscape-lyrics")
         XCUIDevice.shared.orientation = .portrait; sleep(2)
         // RULE: the position only moves when audio is CONFIRMED

@@ -813,10 +813,15 @@ struct LyricsPanel: View {
     /// on the panel -- this just reads the shared state.
     @State private var lyricsSettings = LyricsSettings.shared
     @State private var expandedMeaning: Int? = nil
-    /// The "Tap a line to see what it means" hint shows until the
-    /// user expands a meaning once, then never again.
+    /// The "hold a line to see what it means" hint shows until the
+    /// user expands a meaning once, then never again. Tap is seek
+    /// (play from that line), so meanings moved to long-press.
     private static let meaningHintKey = "themis.meaningHintSeen"
     @State private var meaningHintSeen = UserDefaults.standard.bool(forKey: LyricsPanel.meaningHintKey)
+    /// The "Tap a line to play from there" hint shows until the
+    /// user taps a line once, then never again.
+    private static let seekHintKey = "themis.lyricSeekHintSeen"
+    @State private var seekHintSeen = UserDefaults.standard.bool(forKey: LyricsPanel.seekHintKey)
     /// Meanings were requested but none came back (fetch failed or
     /// Groq returned none): show a retry instead of a dead tap.
     @State private var meaningsFailed = false
@@ -928,7 +933,27 @@ struct LyricsPanel: View {
                                     }
                                 }
                             }
+                            // Tap a synced line: jump the song to that
+                            // line and play from there (Excel ask,
+                            // Apple Music behaviour). Explicit play:
+                            // seek first, then resume if paused --
+                            // resume() also stops any preview so the
+                            // tapped line is the only thing sounding.
+                            .contentShape(Rectangle())
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel("Play from this line: \(line.text)")
+                            .accessibilityIdentifier("lyric_line_\(i)")
                             .onTapGesture {
+                                if !seekHintSeen {
+                                    seekHintSeen = true
+                                    UserDefaults.standard.set(true, forKey: Self.seekHintKey)
+                                }
+                                player.seek(line.start)
+                                if !player.isPlaying { player.resume() }
+                            }
+                            // Meanings keep their gesture, one step
+                            // deeper: hold a line to expand/collapse.
+                            .onLongPressGesture {
                                 if line.meaning != nil {
                                     if expandedMeaning == i {
                                         expandedMeaning = nil
@@ -945,10 +970,15 @@ struct LyricsPanel: View {
                             }
                         }
                     }
-                    if lyricsSettings.meaningsOn,
-                       lines.contains(where: { $0.meaning != nil }),
-                       !meaningHintSeen {
-                        Text("Tap a line to see what it means")
+                    if !lines.isEmpty, !seekHintSeen
+                        || (lyricsSettings.meaningsOn
+                            && lines.contains(where: { $0.meaning != nil })
+                            && !meaningHintSeen) {
+                        Text(!seekHintSeen
+                             ? (lyricsSettings.meaningsOn && lines.contains(where: { $0.meaning != nil })
+                                ? "Tap a line to play from there · hold a line for its meaning"
+                                : "Tap a line to play from there")
+                             : "Hold a line to see what it means")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.dim)
                             .frame(maxWidth: .infinity, alignment: .leading)
