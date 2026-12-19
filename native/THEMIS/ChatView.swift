@@ -478,7 +478,7 @@ struct ChatView: View {
         // Root of the inbox stack: no back, ever. Toolbar-hidden
         // alone left a dim floating glass chevron on the inbox
         // (build 93 screenshot); hiding the back item removes it.
-        .navigationBarBackButtonHidden(true)
+        // No root backHidden: creates second bar on chat push (build 124/127 evidence).
     }
 
     private func conversationRow(_ convo: Conversation) -> some View {
