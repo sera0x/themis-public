@@ -302,7 +302,13 @@ final class THEMISUITests: XCTestCase {
                             shot("11b5b-own-note-change-song")
                         }
                         if app.buttons["note_clear"].waitForExistence(timeout: 10) {
-                            app.buttons["note_clear"].tap(); sleep(3)
+                            app.buttons["note_clear"].tap(); sleep(4)
+                            shot("11b5c-inbox-note-cleared")
+                            // Clear must actually clear, even while
+                            // the song is playing: live now-playing
+                            // must not resurface as your note.
+                            XCTAssertEqual(app.buttons["your_note"].label, "Share a song",
+                                           "Clear note must empty your note bubble")
                         } else if app.buttons["Cancel"].exists {
                             app.buttons["Cancel"].tap(); sleep(2)
                         } else if app.buttons["Done"].exists {

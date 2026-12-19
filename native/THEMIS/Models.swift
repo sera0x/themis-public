@@ -711,8 +711,11 @@ struct FriendNote: Codable, Identifiable {
     let videoId: String
     let thumbnail: String
     let isSelf: Bool?
+    /// "set" = posted 24h note; "live" = now-playing fallback.
+    /// Only a set note is clearable / shown as your note.
+    let kind: String
     enum CodingKeys: String, CodingKey {
-        case handle, picture, avatar, text, body, title, artist
+        case handle, picture, avatar, text, body, title, artist, kind
         case thumbnail, cover, song, track, live
         case displayName = "display_name"
         case name
@@ -779,6 +782,7 @@ struct FriendNote: Codable, Identifiable {
         } else {
             isSelf = nil
         }
+        kind = pick(try c.decodeIfPresent(String.self, forKey: .kind))
     }
 
     func encode(to encoder: Encoder) throws {
@@ -792,6 +796,7 @@ struct FriendNote: Codable, Identifiable {
         try c.encode(videoId, forKey: .videoId)
         try c.encode(thumbnail, forKey: .thumbnail)
         try c.encodeIfPresent(isSelf, forKey: .isSelf)
+        try c.encode(kind, forKey: .kind)
     }
 }
 

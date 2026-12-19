@@ -316,9 +316,14 @@ struct ChatView: View {
     @State private var noteSearching = false
     @State private var pickedTrack: Track?
     @State private var openedNote: FriendNote?
+    @State private var noteError = ""
+    @State private var noteBusy = false
 
     private var myNote: FriendNote? {
-        notes.first { $0.isSelf == true && $0.hasSong }
+        // Live now-playing is NOT your note (profile bubble only).
+        // Counting it here made Clear look dead: clearing the set
+        // note instantly resurfaced the playing song as the note.
+        notes.first { $0.isSelf == true && $0.hasSong && $0.kind != "live" }
     }
     /// Everyone you follow with a note, song or text, beside
     /// yours. Deduped by handle (set + live can both arrive for
@@ -421,6 +426,7 @@ struct ChatView: View {
                 pickedTrack = myNote?.track
                 noteQuery = ""
                 noteResults = []
+                noteError = ""
                 Task {
                     try? await Task.sleep(for: .milliseconds(400))
                     showComposer = true
@@ -543,6 +549,7 @@ struct ChatView: View {
                         pickedTrack = myNote?.track
                         noteQuery = ""
                         noteResults = []
+                        noteError = ""
                         showComposer = true
                     }
                 } label: {
@@ -678,6 +685,11 @@ struct ChatView: View {
                 .scrollIndicators(.hidden)
                 Text("People who follow you see the song in their inbox for 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                if !noteError.isEmpty {
+                    Text(noteError).font(.system(size: 13))
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("note_error")
+                }
             }
             .padding(20)
             .screenBackground()
@@ -691,11 +703,22 @@ struct ChatView: View {
                     ToolbarItem(placement: .destructiveAction) {
                         Button("Clear", role: .destructive) {
                             Task {
-                                try? await API.shared.clearNote()
-                                showComposer = false
-                                await load()
+                                noteBusy = true; noteError = ""
+                                do {
+                                    try await API.shared.clearNote()
+                                    // Optimistic: drop own set note now;
+                                    // load() then confirms server truth.
+                                    notes.removeAll { $0.isSelf == true && $0.kind != "live" }
+                                    pickedTrack = nil
+                                    showComposer = false
+                                    await load()
+                                } catch {
+                                    noteError = "Could not clear your note. Try again."
+                                }
+                                noteBusy = false
                             }
                         }
+                        .disabled(noteBusy)
                         .accessibilityIdentifier("note_clear")
                     }
                 }
