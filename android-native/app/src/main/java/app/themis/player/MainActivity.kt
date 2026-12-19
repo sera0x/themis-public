@@ -2731,8 +2731,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (!ParityAudio.normaliseOn) { c.volume = 1f; return@LaunchedEffect }
         val vid = player.current?.videoId ?: return@LaunchedEffect
         val factor = Api.loudnessFactor(vid)
-        if (player.current?.videoId == vid) {
-            c.volume = (factor?.toFloat() ?: 1f).coerceIn(0.25f, 1f)
+        // Api resumes off the main thread; MediaController volume
+        // must be set on its application thread (proof crash).
+        withContext(Dispatchers.Main) {
+            if (player.current?.videoId == vid) {
+                c.volume = (factor?.toFloat() ?: 1f).coerceIn(0.25f, 1f)
+            }
         }
     }
     // Quick actions menu names the current song + like state.
