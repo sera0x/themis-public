@@ -19,10 +19,19 @@ object ShareLinks {
         return b.build().toString()
     }
 
-    fun track(t: Track): String = link(
-        "track",
-        mapOf("title" to t.title, "artist" to t.displayArtist, "v" to (t.videoId ?: "")),
-    )
+    fun track(t: Track): String {
+        // Short canonical form: /s/track/<videoId> -- the id alone names
+        // the song, the landing fills title/artist/artwork server-side.
+        // Old long ?title=&artist=&v= links still open (server + parser
+        // keep accepting them); only fall back to that form when the
+        // track has no usable video id.
+        val vid = (t.videoId ?: "").trim()
+            .removePrefix("ytm:").removePrefix("yt:")
+        if (vid.length >= 6 && vid.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+            return "$BASE/s/track/$vid"
+        }
+        return link("track", mapOf("title" to t.title, "artist" to t.displayArtist))
+    }
 
     fun artist(name: String): String =
         link("artist", mapOf("name" to primaryArtistName(name).ifBlank { name }))
