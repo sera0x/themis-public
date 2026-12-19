@@ -522,6 +522,12 @@ class ProofTest {
             Thread.sleep(1500); shot("03f5-note-song-picker")
             compose.onNodeWithText("Cancel").performClick()
             Thread.sleep(1000)
+            // Note taps opened the full player over the inbox; close
+            // it so thread screenshots actually show the thread.
+            if (compose.onAllNodesWithTag("now_playing")
+                    .fetchSemanticsNodes().isNotEmpty()) {
+                device.pressBack(); Thread.sleep(1500)
+            }
             clickTag("conversation_themisdemo1")
             val threadShown = waitTag("thread_screen", 15_000)
             println("PROOF_CHAT_DEMO thread=$threadShown")
