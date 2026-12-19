@@ -2103,6 +2103,15 @@ final class Player {
         }
         var rejected = 0
         var rejectedRecent = 0
+        // Starvation fallback (jutsu dead-end, build 121): an artist
+        // with no similar-artist evidence refills ONLY their own
+        // catalogue, and when the listener played all of it in the
+        // last 7d the recent rule rejected every row -- refill added
+        // zero forever and the track ended with nowhere to advance.
+        // Same-artist recent rows are collected here and admitted
+        // ONLY when nothing else survived and the queue is about to
+        // run out. Strangers and derivative mismatches never relax.
+        var starvation: [Track] = []
         for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
             let sameArtist = !seedArtist.isEmpty
                 && track.displayArtist.lowercased() == seedArtist
@@ -2120,7 +2129,14 @@ final class Player {
             // 8: extreme energy jump, different artist, rejects.
             // 13: artist heard 8+ times in 7d is fatigued out,
             // unless it is the pinned context artist.
-            if recentSong(track) { rejectedRecent += 1; continue }
+            if recentSong(track) {
+                rejectedRecent += 1
+                if sameArtist, track.id != current?.id,
+                   !(isDerivative(track) && !seedDerivative) {
+                    starvation.append(track)
+                }
+                continue
+            }
             if isDerivative(track), !seedDerivative { rejected += 1; continue }
             if !sameArtist, let se = current?.energy, let ce = track.energy,
                abs(se - ce) > 0.6 { rejected += 1; continue }
@@ -2134,6 +2150,17 @@ final class Player {
                track.displayArtist.lowercased() != seedArtist { continue }
             seen.insert(k)
             fresh.append(track)
+        }
+        if fresh.isEmpty, upcomingCount <= 1, !starvation.isEmpty {
+            for track in starvation {
+                let k = key(track)
+                if seen.contains(k) || sessionSkippedKeys.contains(k) { continue }
+                seen.insert(k)
+                fresh.append(track)
+            }
+            if !fresh.isEmpty {
+                print("[THEMIS-QUEUE] starvation fallback admitted=\(fresh.count) same-artist recent context=\(radioArtist ?? "none")")
+            }
         }
         // Rank by algo score; server order breaks ties (stable).
         fresh = fresh.enumerated().sorted { a, b in
@@ -2196,6 +2223,17 @@ final class Player {
         print("[THEMIS-QUEUE] familiar70/30 familiar=\(pickedFamiliar.count) discovery=\(pickedDiscovery.count) room=\(room)")
         guard !fresh.isEmpty else { return 0 }
         queue.append(contentsOf: fresh)
+        // Ended-at-tail recovery: the track already finished and
+        // advanceAfterEnd found no next (refill starved then), but
+        // this append just created one while playback intent is
+        // still on. Advance now instead of sitting on the finished
+        // track until the user taps. advancingFor excludes the
+        // extendQueue path, which advances itself after the await.
+        if !isPlaying, playbackIntent, !userStopped,
+           duration > 5, position >= duration - 2,
+           advancingFor != current?.id, index + 1 < queue.count {
+            advanceAfterEnd(endedTrackId: current?.id)
+        }
         // A refill can be what creates "next" (queue was down to
         // the current track): warm its lyrics with the append.
         preloadLyricsAroundCurrent()
@@ -3598,6 +3636,10 @@ final class Player {
             return
         }
         guard let seed = current?.videoId else {
+            // Clear the one-advance guard: leaving it set blocked
+            // the tick safety net and any late refill from ever
+            // advancing past this track.
+            advancingFor = nil
             isPlaying = false
             position = duration
             publishNowPlaying(reloadWidget: true)
@@ -3610,6 +3652,10 @@ final class Player {
                 self.index += 1
                 self.loadCurrent(autoplay: true)
             } else {
+                // Refill starved: intent stays on, guard clears, so
+                // the horizon refill that later lands a next track
+                // advances via enqueueNext instead of dead-ending.
+                self.advancingFor = nil
                 self.isPlaying = false
                 self.position = self.duration
                 self.publishNowPlaying(reloadWidget: true)
