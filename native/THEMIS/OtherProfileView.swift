@@ -6,6 +6,8 @@ struct OtherProfileView: View {
     @State private var activity: [FriendActivity] = []
     @State private var state = ""
     @State private var loadError: String?
+    @State private var showReport = false
+    @State private var confirmBlock = false
 
     var body: some View {
         ScrollView {
@@ -32,10 +34,16 @@ struct OtherProfileView: View {
                         }
                         Spacer()
                         Menu {
+                            Button { showReport = true } label: {
+                                Text("Report @\(p.handle)")
+                            }
+                            .accessibilityIdentifier("profile_report")
                             Button(role: .destructive) {
-                                Task { _ = try? await API.shared.block(user: p.handle, unblock: false); state = "Blocked" }
+                                confirmBlock = true
                             } label: { Text("Block @\(p.handle)") }
+                            .accessibilityIdentifier("profile_block")
                         } label: { WebIcon(name: .ellipsis_horizontal, size: 22).foregroundStyle(Theme.text) }
+                        .accessibilityIdentifier("profile_menu")
                     }
                     HStack(spacing: 24) {
                         SocialStatLink(title: "Followers", count: p.followersCount,
@@ -94,6 +102,30 @@ struct OtherProfileView: View {
             }.padding(16)
         }
         .screenBackground()
+        .sheet(isPresented: $showReport) {
+            ReportSheet(handle: handle) { blocked in
+                if blocked { state = "Blocked" }
+            }
+        }
+        .confirmationDialog("Block @\(handle)?",
+                            isPresented: $confirmBlock,
+                            titleVisibility: .visible) {
+            Button("Block", role: .destructive) {
+                Task {
+                    if (try? await API.shared.block(
+                        user: handle, unblock: false)) != nil {
+                        state = "Blocked"
+                        ToastCenter.shared.show("Blocked @\(handle)")
+                    } else {
+                        ToastCenter.shared.show(
+                            "Could not block. Try again.")
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They will not be able to message you. You can unblock in Settings.")
+        }
         .navigationTitle("@\(handle)")
         .navigationBarTitleDisplayMode(.inline)
         // One back only, readable: hide the floating top chrome

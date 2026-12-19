@@ -87,6 +87,17 @@ enum OnDeviceResolver {
     /// landed Failed while the song played from the loaded asset
     /// (Oasis, 2026-12-19). Evicting forces a fresh resolve --
     /// new cpn/session, bound to the current IP -- on retry.
+    /// Muted Discover video layer (build 144): same anonymous
+    /// plain-client player request, video/mp4 pick instead of
+    /// audio -- itag 133 (240p video-only) preferred, else the
+    /// lowest video/mp4 at/under 360p. Never itag 18 (muxed:
+    /// duplicates audio bytes), never WebM/VP9 (AVPlayer cannot
+    /// play it), never ciphered. Cached "videoId|video-low";
+    /// nil = cover stays, silently.
+    static func resolveVideoLow(videoId: String) async -> Resolved? {
+        await resolve(videoId: videoId, quality: "video-low")
+    }
+
     static func evict(videoId: String, quality: String) {
         state.withLock { cache[videoId + "|" + quality] = nil }
     }
@@ -210,7 +221,9 @@ enum OnDeviceResolver {
     }
 
     private static func resolveUncached(videoId: String, quality: String) async -> Resolved? {
-        let wantItag = quality == "low" ? 139 : 140
+        // -133 sentinel: the video-low pick (see attempt).
+        let wantItag = quality == "video-low" ? -133
+            : (quality == "low" ? 139 : 140)
         let started = Date()
         var result = await race(videoId: videoId, wantItag: wantItag)
         if result == nil, visitorData == nil {
@@ -388,6 +401,44 @@ enum OnDeviceResolver {
               let formats = streaming["adaptiveFormats"] as? [[String: Any]] else {
             PlaybackDiag.noteResolve(tag, "no streamingData")
             return nil
+        }
+        if wantItag == -133 {
+            // Video-only MP4: 133 (240p) first, else lowest
+            // at/under 360p by height then bitrate. itag 18 is
+            // muxed (in formats, not adaptiveFormats) and never
+            // picked; WebM/VP9 never picked.
+            func kbpsV(_ f: [String: Any]) -> Int {
+                ((f["averageBitrate"] as? Int) ?? (f["bitrate"] as? Int) ?? 0) / 1000
+            }
+            let video = formats.filter {
+                ($0["mimeType"] as? String ?? "").contains("video/mp4")
+                    && ($0["url"] as? String) != nil
+            }
+            let pick = video.first { ($0["itag"] as? Int) == 133 }
+                ?? video.filter {
+                    let h = $0["height"] as? Int ?? 0
+                    return h >= 1 && h <= 360
+                }.min {
+                    let ha = $0["height"] as? Int ?? 0
+                    let hb = $1["height"] as? Int ?? 0
+                    return ha != hb ? ha < hb : kbpsV($0) < kbpsV($1)
+                }
+            guard let chosen = pick,
+                  let link = chosen["url"] as? String,
+                  let streamURL = URL(string: link) else {
+                PlaybackDiag.noteResolve(tag, "no low video/mp4 format")
+                return nil
+            }
+            PlaybackDiag.noteResolve(
+                tag, "ok video itag \(chosen["itag"] as? Int ?? 0) \(kbpsV(chosen))kbps anon")
+            let details = json["videoDetails"] as? [String: Any] ?? [:]
+            return Resolved(
+                url: streamURL, headers: ["User-Agent": userAgent],
+                title: details["title"] as? String ?? "",
+                author: details["author"] as? String ?? "",
+                durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0,
+                itag: chosen["itag"] as? Int ?? 0,
+                bitrateKbps: kbpsV(chosen))
         }
         // AAC only: AVPlayer cannot play Opus-in-WebM.
         let audio = formats.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") }

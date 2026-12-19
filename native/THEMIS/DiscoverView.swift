@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// Discover: true TikTok paging — full-screen, one song per swipe,
 /// snap paging. Settling on a page autoplays a best-part PREVIEW
@@ -15,6 +16,10 @@ struct DiscoverView: View {
     @State private var currentId: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var previewTask: Task<Void, Never>?
+    /// Muted video layer for the settled page only (build 144).
+    @State private var videoTask: Task<Void, Never>?
+    @State private var videoFor: String?
+    @State private var videoResolved: OnDeviceResolver.Resolved?
     @State private var likedFriends: [String: [SongBubble]] = [:]
     /// The shared trending chart (Home row + this badge), so a rank
     /// here always matches the rank on Home.
@@ -104,6 +109,8 @@ struct DiscoverView: View {
             // Leaving Discover hands playback back: preview stops,
             // the paused current song resumes where it left off.
             previewTask?.cancel(); previewTask = nil
+            videoTask?.cancel(); videoTask = nil
+            videoFor = nil; videoResolved = nil
             player.stopSongPreview()
         }
     }
@@ -113,6 +120,19 @@ struct DiscoverView: View {
             Artwork(url: track.artURL(size: 1280))
                 .frame(width: UIScreen.main.bounds.width, height: height)
                 .clipped()
+            // Muted 240p video over the cover, settled page only;
+            // cover underneath is the instant/silent fallback.
+            if currentId == track.id, videoFor == track.id,
+               player.previewTrackId == track.id,
+               let videoResolved {
+                DiscoverVideoLayer(
+                    resolved: videoResolved,
+                    startSeconds: player.previewStartSeconds)
+                    .frame(width: UIScreen.main.bounds.width,
+                           height: height)
+                    .clipped()
+                    .allowsHitTesting(false)
+            }
             // Bottom scrim: clear over the art, then dark enough by
             // the artist line (~70% height) that white text reads
             // even over near-white artwork.
@@ -230,10 +250,32 @@ struct DiscoverView: View {
     /// resumes it on stop (leaving Discover).
     private func schedulePreview(_ track: Track) {
         previewTask?.cancel()
+        videoTask?.cancel()
+        videoFor = nil; videoResolved = nil
         previewTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, currentId == track.id else { return }
             player.startSongPreview(track: track)
+            scheduleVideo(track)
+        }
+    }
+
+    /// Resolve the muted video layer for the settled page only:
+    /// OMV id preferred, itag 133, no next-page prefetch, skipped
+    /// entirely in Low Data / Data saver (motionGate) or when the
+    /// setting is off. Any failure = cover, silently.
+    private func scheduleVideo(_ track: Track) {
+        guard AnimatedArt.shared.discoverVideo,
+              !player.motionGate.blocked,
+              let target = track.omvVideoId ?? track.videoId,
+              !target.isEmpty else { return }
+        videoTask = Task {
+            let resolved = await OnDeviceResolver
+                .resolveVideoLow(videoId: target)
+            guard !Task.isCancelled, currentId == track.id,
+                  let resolved else { return }
+            videoResolved = resolved
+            videoFor = track.id
         }
     }
     /// Play button: the track normally, from 0:00. Explicit play
@@ -241,6 +283,8 @@ struct DiscoverView: View {
     /// song it paused.
     private func playFromStart(_ track: Track) {
         previewTask?.cancel(); previewTask = nil
+        videoTask?.cancel(); videoTask = nil
+        videoFor = nil; videoResolved = nil
         if player.current?.id == track.id {
             if player.isPlaying { player.pause() } else { player.resume() }
         } else {
@@ -266,4 +310,127 @@ struct DiscoverView: View {
         }
         loading = false
     }
+}
+
+
+/// Muted low-res video over the Discover cover (build 144). The
+/// audio preview stays the only audible owner; this layer is
+/// decorative: muted, forward buffer capped ~6s, peak bitrate
+/// capped (350 kbps cellular / 700 kbps Wi-Fi), seeked to the
+/// preview's best-part start. Cover underneath shows instantly
+/// and returns silently on failure or a >2s stall.
+struct DiscoverVideoLayer: View {
+    let resolved: OnDeviceResolver.Resolved
+    let startSeconds: Double
+    @State private var avPlayer: AVPlayer?
+    @State private var ready = false
+    @State private var failed = false
+    @State private var sought = false
+
+    var body: some View {
+        ZStack {
+            if !failed, let avPlayer {
+                PlayerLayerView(player: avPlayer)
+                    .opacity(ready ? 1 : 0)
+            }
+        }
+        .accessibilityIdentifier(ready && !failed
+            ? "discover-video" : "discover-video-loading")
+        .task(id: resolved.url) { await run() }
+        .onChange(of: startSeconds) { _, start in
+            // Hook start lands async after the preview starts;
+            // seek once it is known (drift <1s is fine here).
+            guard start > 1, !sought, let avPlayer else { return }
+            sought = true
+            Task {
+                _ = await avPlayer.seek(
+                    to: CMTime(seconds: start, preferredTimescale: 600),
+                    toleranceBefore: CMTime(seconds: 0.35,
+                                            preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: 0.35,
+                                           preferredTimescale: 600))
+            }
+        }
+        .onDisappear {
+            avPlayer?.pause()
+            avPlayer?.replaceCurrentItem(with: nil)
+            avPlayer = nil
+        }
+    }
+
+    private func run() async {
+        let asset = AVURLAsset(url: resolved.url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 6
+        item.preferredPeakBitRate = Connectivity.shared.isExpensive
+            ? 350_000 : 700_000
+        let p = AVPlayer(playerItem: item)
+        p.isMuted = true
+        p.volume = 0
+        avPlayer = p
+        if startSeconds > 1 {
+            sought = true
+            _ = await p.seek(
+                to: CMTime(seconds: startSeconds,
+                           preferredTimescale: 600),
+                toleranceBefore: CMTime(seconds: 0.35,
+                                        preferredTimescale: 600),
+                toleranceAfter: CMTime(seconds: 0.35,
+                                       preferredTimescale: 600))
+        }
+        p.play()
+        var waitingSince: Date?
+        while !Task.isCancelled {
+            if item.status == .failed {
+                failed = true
+                return
+            }
+            if item.status == .readyToPlay,
+               p.timeControlStatus == .playing {
+                ready = true
+                waitingSince = nil
+            } else if ready,
+                      p.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                // Stall >2s after first frame: hide, cover
+                // returns, audio preview keeps playing.
+                if let since = waitingSince {
+                    if Date().timeIntervalSince(since) > 2 {
+                        failed = true
+                        p.pause()
+                        return
+                    }
+                } else {
+                    waitingSince = Date()
+                }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+}
+
+/// AVPlayerLayer host, aspect-fill, clear background so the
+/// cover shows through until the first video frame is ready.
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerUIView {
+        let view = PlayerLayerUIView()
+        view.backgroundColor = .clear
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspectFill
+        view.playerLayer.backgroundColor = UIColor.clear.cgColor
+        return view
+    }
+
+    func updateUIView(_ view: PlayerLayerUIView, context: Context) {
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+        }
+    }
+}
+
+final class PlayerLayerUIView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }

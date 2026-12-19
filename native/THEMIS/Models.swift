@@ -83,6 +83,9 @@ struct Track: Identifiable, Codable, Hashable {
     let familiar: Bool?          // 10: server familiarity verdict
     let playCount: Int?          // 10/12
     let lastPlayedAt: Double?    // 12: epoch seconds
+    /// Official music-video id when the server knows it: the
+    /// muted Discover video layer prefers it over videoId.
+    let omvVideoId: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, album, thumbnail, reason
@@ -95,6 +98,7 @@ struct Track: Identifiable, Codable, Hashable {
         case musicalKey = "musical_key"
         case playCount = "play_count"
         case lastPlayedAt = "last_played_at"
+        case omvVideoId = "omv_video_id"
     }
 
     /// Build a Track from local data (e.g. a downloaded file), where
@@ -109,7 +113,8 @@ struct Track: Identifiable, Codable, Hashable {
          energy: Double? = nil, camelot: String? = nil,
          musicalKey: String? = nil, explicit: Bool? = nil,
          language: String? = nil, familiar: Bool? = nil,
-         playCount: Int? = nil, lastPlayedAt: Double? = nil) {
+         playCount: Int? = nil, lastPlayedAt: Double? = nil,
+         omvVideoId: String? = nil) {
         self.id = id
         self.videoId = videoId
         self.title = title
@@ -138,6 +143,7 @@ struct Track: Identifiable, Codable, Hashable {
         self.familiar = familiar
         self.playCount = playCount
         self.lastPlayedAt = lastPlayedAt
+        self.omvVideoId = omvVideoId
     }
 
     init(from decoder: Decoder) throws {
@@ -176,6 +182,7 @@ struct Track: Identifiable, Codable, Hashable {
         // Accept epoch seconds or milliseconds.
         let rawLast = try c.decodeIfPresent(Double.self, forKey: .lastPlayedAt)
         lastPlayedAt = rawLast.map { $0 > 10_000_000_000 ? $0 / 1000 : $0 }
+        omvVideoId = try c.decodeIfPresent(String.self, forKey: .omvVideoId)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -202,6 +209,7 @@ struct Track: Identifiable, Codable, Hashable {
         try c.encodeIfPresent(familiar, forKey: .familiar)
         try c.encodeIfPresent(playCount, forKey: .playCount)
         try c.encodeIfPresent(lastPlayedAt, forKey: .lastPlayedAt)
+        try c.encodeIfPresent(omvVideoId, forKey: .omvVideoId)
     }
 
     /// Square, server-processed cover at the size asked for. The web player

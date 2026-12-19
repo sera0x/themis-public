@@ -479,6 +479,10 @@ struct SettingsView: View {
                           subtitle: "Album covers that move, in the player and on the lock screen",
                           isOn: Binding(get: { animatedArt.enabled }, set: { animatedArt.enabled = $0 }))
                 divider
+                toggleRow(icon: .musical_notes, title: "Discover video previews",
+                          subtitle: "Muted low-res video over the cover; off in Low Data / Data saver",
+                          isOn: Binding(get: { animatedArt.discoverVideo }, set: { animatedArt.discoverVideo = $0 }))
+                divider
                 toggleRow(icon: .image_outline, title: "Follow artwork colours",
                           subtitle: "The accent colour comes from the song's cover",
                           isOn: Binding(get: { player.followArtworkColors }, set: { player.followArtworkColors = $0 }))

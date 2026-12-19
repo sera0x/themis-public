@@ -25,9 +25,20 @@ final class AnimatedArt {
         didSet { UserDefaults.standard.set(diagnostic, forKey: Self.diagKey) }
     }
 
+    /// Muted low-res video over the Discover cover (build 144).
+    private static let discoverVideoKey = "themis.discoverVideo"
+    var discoverVideo: Bool {
+        didSet {
+            UserDefaults.standard.set(discoverVideo,
+                                      forKey: Self.discoverVideoKey)
+        }
+    }
+
     private init() {
         enabled = (UserDefaults.standard.object(forKey: Self.key) as? Bool) ?? true
         diagnostic = (UserDefaults.standard.object(forKey: Self.diagKey) as? Bool) ?? false
+        discoverVideo = (UserDefaults.standard.object(
+            forKey: Self.discoverVideoKey) as? Bool) ?? true
     }
 }
 

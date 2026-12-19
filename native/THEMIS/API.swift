@@ -595,6 +595,18 @@ final class API: @unchecked Sendable {
     func setPrivacy(_ body: [String: Any]) async throws {
         let _: PrivacyState = try await post("social/privacy", body: body)
     }
+    /// POST /social/report {handle, message_id?, reason, block?}:
+    /// report a listener (optionally one message, optionally also
+    /// block in the same call). Throws so the UI toasts honestly.
+    func report(handle: String, messageId: String?,
+                reason: String, block: Bool) async throws {
+        var body: [String: Any] = ["handle": handle,
+                                   "reason": reason, "block": block]
+        if let messageId, !messageId.isEmpty {
+            body["message_id"] = messageId
+        }
+        let _: EmptyReply = try await post("social/report", body: body)
+    }
     func block(user: String, unblock: Bool) async throws -> [String] {
         struct Reply: Decodable { let blocked: [String] }
         let r: Reply = try await post("social/block", body: ["handle": user, "unblock": unblock])

@@ -23,19 +23,23 @@ struct ChatMessage: Codable, Identifiable {
     let songThumbnail: String?
     /// Server-sent own-flag (is_mine/mine/own/from_me) when present.
     let mineFlag: Bool?
+    /// Server message id when sent (report message_id).
+    let serverId: String?
 
     init(from: String, text: String, ts: String, to: String? = nil,
          displayName: String? = nil, picture: String? = nil,
          replyTo: String? = nil, replyText: String? = nil,
          replyFrom: String? = nil, songTitle: String? = nil,
          songArtist: String? = nil, songVideoId: String? = nil,
-         songThumbnail: String? = nil, mineFlag: Bool? = nil) {
+         songThumbnail: String? = nil, mineFlag: Bool? = nil,
+         serverId: String? = nil) {
         self.from = from; self.text = text; self.ts = ts; self.to = to
         self.displayName = displayName; self.picture = picture
         self.replyTo = replyTo; self.replyText = replyText
         self.replyFrom = replyFrom; self.songTitle = songTitle
         self.songArtist = songArtist; self.songVideoId = songVideoId
         self.songThumbnail = songThumbnail; self.mineFlag = mineFlag
+        self.serverId = serverId
     }
 
     private struct SongPayload: Decodable {
@@ -87,6 +91,8 @@ struct ChatMessage: Codable, Identifiable {
         case isMine = "is_mine"
         case mine, own
         case fromMe = "from_me"
+        case messageId = "message_id"
+        case serverId = "id"
     }
 
     init(from decoder: Decoder) throws {
@@ -138,6 +144,16 @@ struct ChatMessage: Codable, Identifiable {
         if mf == nil { mf = try c.decodeIfPresent(Bool.self, forKey: .own) }
         if mf == nil { mf = try c.decodeIfPresent(Bool.self, forKey: .fromMe) }
         mineFlag = mf
+        // message_id / id, string or number, when the server sends it.
+        if let s = (try? c.decodeIfPresent(String.self, forKey: .messageId)) ?? nil
+            ?? (try? c.decodeIfPresent(String.self, forKey: .serverId)) ?? nil {
+            serverId = s
+        } else if let n = (try? c.decodeIfPresent(Int.self, forKey: .messageId)) ?? nil
+            ?? (try? c.decodeIfPresent(Int.self, forKey: .serverId)) ?? nil {
+            serverId = String(n)
+        } else {
+            serverId = nil
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -813,6 +829,100 @@ struct ChatView: View {
     }
 }
 
+/// Report a listener (build 144): reason pick + optional
+/// also-block, POST /social/report. Shared by the chat thread
+/// menu, a message's long-press (message_id when known) and the
+/// profile menu. Confirm is this sheet; result toasts honestly.
+struct ReportSheet: View {
+    let handle: String
+    var messageId: String? = nil
+    var onReported: (Bool) -> Void = { _ in }
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = "Spam"
+    @State private var alsoBlock = false
+    @State private var busy = false
+    private let reasons = ["Spam", "Harassment", "Hate",
+                           "Sexual content", "Other"]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Tell us why. They will not be told who reported them.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.dim)
+                }
+                Section {
+                    ForEach(reasons, id: \.self) { r in
+                        Button { reason = r } label: {
+                            HStack {
+                                Text(r).foregroundStyle(Theme.text)
+                                Spacer()
+                                if reason == r {
+                                    WebIcon(name: .checkmark, size: 16)
+                                        .foregroundStyle(Theme.text)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier(
+                            "report_reason_" + r.lowercased()
+                                .replacingOccurrences(of: " ", with: "_"))
+                    }
+                }
+                Section {
+                    Toggle(isOn: $alsoBlock) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Also block @\(handle)")
+                            Text("They will not be able to message you")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .accessibilityIdentifier("report_also_block")
+                }
+                Section {
+                    Button {
+                        busy = true
+                        Task {
+                            do {
+                                try await API.shared.report(
+                                    handle: handle,
+                                    messageId: messageId,
+                                    reason: reason, block: alsoBlock)
+                                ToastCenter.shared.show(
+                                    "Report sent. Thank you.")
+                                dismiss()
+                                onReported(alsoBlock)
+                            } catch {
+                                busy = false
+                                ToastCenter.shared.show(
+                                    "Could not send report. Try again.")
+                            }
+                        }
+                    } label: {
+                        Text(busy ? "Sending…" : "Send report")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("report_send")
+                }
+            }
+            .navigationTitle("Report @\(handle)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .accessibilityIdentifier("report_sheet")
+    }
+}
+
 /// One conversation: header (avatar, name, @handle, … menu with
 /// profile/block), day pills, bubbles (own white right, other grey
 /// left, time under each), reply quotes inside bubbles, song-card
@@ -836,6 +946,11 @@ struct ChatThreadView: View {
     @State private var replyingTo: ChatMessage?
     @State private var showProfile = false
     @State private var showSongPicker = false
+    @State private var showReport = false
+    @State private var confirmBlock = false
+    /// Failed sends stay as bubbles with tap-to-retry (build 144);
+    /// they used to vanish and only restore the draft.
+    @State private var failed: [ChatMessage] = []
     @State private var session = Session.shared
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
@@ -858,7 +973,7 @@ struct ChatThreadView: View {
         return keys
     }
     private var threadMessages: [ChatMessage] {
-        ChatTime.sorted((messages + pending).filter {
+        ChatTime.sorted((messages + pending + failed).filter {
             $0.otherHandle(myKeys: myKeys)?.lowercased() == handle.lowercased()
         })
     }
@@ -899,12 +1014,14 @@ struct ChatThreadView: View {
                 Spacer(minLength: 0)
                 Menu {
                     Button { showProfile = true } label: { Text("View profile") }
+                    Button { showReport = true } label: {
+                        Text("Report @\(handle)")
+                    }
+                    .accessibilityIdentifier("thread_report")
                     Button(role: .destructive) {
-                        Task {
-                            _ = try? await API.shared.block(user: handle, unblock: false)
-                            dismiss()
-                        }
+                        confirmBlock = true
                     } label: { Text("Block @\(handle)") }
+                    .accessibilityIdentifier("thread_block")
                 } label: {
                     WebIcon(name: .ellipsis_horizontal, size: 22)
                         .foregroundStyle(Theme.text)
@@ -945,7 +1062,12 @@ struct ChatThreadView: View {
                                         message: m,
                                         mine: m.isMine(myKeys: myKeys),
                                         replyName: replyName(for: m),
-                                        onReply: { setReply(m) })
+                                        onReply: { setReply(m) },
+                                        failed: failed.contains {
+                                            $0.id == m.id },
+                                        onRetry: {
+                                            Task { await retry(m) }
+                                        })
                                         .id(m.id)
                                 }
                             }
@@ -994,6 +1116,30 @@ struct ChatThreadView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .navigationDestination(isPresented: $showProfile) {
             OtherProfileView(handle: handle)
+        }
+        .sheet(isPresented: $showReport) {
+            ReportSheet(handle: handle) { blocked in
+                if blocked { dismiss() }
+            }
+        }
+        .confirmationDialog("Block @\(handle)?",
+                            isPresented: $confirmBlock,
+                            titleVisibility: .visible) {
+            Button("Block", role: .destructive) {
+                Task {
+                    if (try? await API.shared.block(
+                        user: handle, unblock: false)) != nil {
+                        ToastCenter.shared.show("Blocked @\(handle)")
+                        dismiss()
+                    } else {
+                        ToastCenter.shared.show(
+                            "Could not block. Try again.")
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They will not be able to message you. You can unblock in Settings.")
         }
         .sheet(isPresented: $showSongPicker) {
             ChatSongPicker(handle: handle, name: name) { track in
@@ -1171,9 +1317,31 @@ struct ChatThreadView: View {
                 confirm(optimistic, stored: stored)
             } else {
                 pending.removeAll { $0.id == optimistic.id }
-                if draft.isEmpty { draft = text }
-                ToastCenter.shared.show("Message did not send")
+                failed.append(optimistic)
+                ToastCenter.shared.show(
+                    "Message did not send — tap it to retry")
             }
+        }
+    }
+
+    /// Tap-to-retry a failed bubble: same text, fresh bubble.
+    private func retry(_ message: ChatMessage) async {
+        failed.removeAll { $0.id == message.id }
+        let optimistic = ChatMessage(
+            from: message.from, text: message.text,
+            ts: Self.nowISO(), to: handle,
+            replyTo: message.replyTo, replyText: message.replyText,
+            replyFrom: message.replyFrom, mineFlag: true)
+        pending.append(optimistic)
+        do {
+            let stored = try await API.shared.sendChat(
+                message.text, to: handle)
+            confirm(optimistic, stored: stored)
+        } catch {
+            pending.removeAll { $0.id == optimistic.id }
+            failed.append(optimistic)
+            ToastCenter.shared.show(
+                "Message did not send — tap it to retry")
         }
     }
 
@@ -1198,14 +1366,26 @@ struct ChatBubble: View {
     let mine: Bool
     let replyName: String
     var onReply: () -> Void = {}
+    var failed: Bool = false
+    var onRetry: () -> Void = {}
     @State private var dragX: CGFloat = 0
+    @State private var showReport = false
 
     var body: some View {
         HStack(spacing: 0) {
             if mine { Spacer(minLength: 56) }
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 bubble
-                if let date = message.date {
+                if failed {
+                    Button { onRetry() } label: {
+                        Text("Not sent · Tap to retry")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("chat_failed_retry")
+                } else if let date = message.date {
                     Text(ChatTime.clock(date))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
@@ -1231,6 +1411,16 @@ struct ChatBubble: View {
         )
         .contextMenu {
             Button { onReply() } label: { Text("Reply") }
+            if !mine {
+                Button { showReport = true } label: {
+                    Text("Report message")
+                }
+                .accessibilityIdentifier("bubble_report")
+            }
+        }
+        .sheet(isPresented: $showReport) {
+            ReportSheet(handle: message.from,
+                        messageId: message.serverId)
         }
         .accessibilityIdentifier("thread_bubble")
     }

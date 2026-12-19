@@ -1478,6 +1478,9 @@ final class Player {
     /// Track currently previewing (Discover rail / note / Recap
     /// UI reads this; nil = no preview owns playback).
     private(set) var previewTrackId: String?
+    /// Best-part start of the running preview, so the muted
+    /// Discover video layer seeks to the same offset (build 144).
+    private(set) var previewStartSeconds: Double = 0
 
     func startRecapPreview(track: Track) {
         // A preview already running is replaced, never stacked
@@ -1518,6 +1521,7 @@ final class Player {
             guard let self, self.previewToken == token else { return }
             let start = await self.recapHookStart(track: track, videoId: videoId)
             guard self.previewToken == token else { return }
+            self.previewStartSeconds = start
             // Same route order as loadCurrent: local file, a
             // fresh prefetched URL, phone-first resolve with the
             // proxy as safety net, else the proxy. The safety net
@@ -1682,6 +1686,7 @@ final class Player {
         previewPreviousTrackId = nil
         previewIsCurrentTrack = false
         previewTrackId = nil
+        previewStartSeconds = 0
         guard resumePrevious else { return }
         if wasCurrent {
             // Restore the snapshot: playing stays playing, a

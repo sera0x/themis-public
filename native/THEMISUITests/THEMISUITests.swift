@@ -247,6 +247,31 @@ final class THEMISUITests: XCTestCase {
         print("[THEMIS-TEST] inbox rows present: \(firstRow.exists)")
         if firstRow.waitForExistence(timeout: 10), firstRow.isHittable {
             firstRow.tap(); sleep(4); shot("11j2-chat-thread")
+            // REPORT (build 144): thread menu -> Report sheet.
+            // Screenshot only -- never submit a report in CI.
+            let threadMenu = app.buttons["thread_menu"].firstMatch
+            if threadMenu.exists && threadMenu.isHittable {
+                threadMenu.tap(); sleep(2)
+                shot("11j2c-chat-thread-menu")
+                let reportBtn = app.buttons.matching(
+                    NSPredicate(format: "label BEGINSWITH %@", "Report @"))
+                    .firstMatch
+                print("[THEMIS-TEST] thread Report present: \(reportBtn.exists)")
+                if reportBtn.exists && reportBtn.isHittable {
+                    reportBtn.tap(); sleep(3)
+                    shot("11j2d-chat-report-sheet")
+                    XCTAssertTrue(
+                        app.buttons["report_send"].exists
+                        || app.descendants(matching: .any)["report_send"].exists,
+                        "Report sheet must show Send report")
+                    let cancel = app.buttons["Cancel"].firstMatch
+                    if cancel.exists && cancel.isHittable {
+                        cancel.tap(); sleep(2)
+                    }
+                } else {
+                    app.tap(); sleep(1)
+                }
+            }
             let bubble = app.descendants(matching: .any)["thread_bubble"].firstMatch
             print("[THEMIS-TEST] thread bubble present: \(bubble.exists)")
             XCTAssertTrue(app.textFields["chat_composer"].exists
@@ -429,6 +454,15 @@ final class THEMISUITests: XCTestCase {
         if !discoverLoaded { tapTab("Home"); sleep(2); tapTab("Discover"); discoverLoaded = waitDiscoverContent(45) }
         shot("02b-discover")
         XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
+        if discoverLoaded {
+            // Muted video layer (build 144): give the settled
+            // page time to resolve + first-frame, then shot.
+            // Video element is proof when present; cover is the
+            // honest fallback when the resolve fails in CI.
+            sleep(6); shot("02b2-discover-video"); dismissAlerts()
+            let video = app.descendants(matching: .any)["discover-video"].firstMatch
+            print("[THEMIS-TEST] discover video layer present: \(video.exists)")
+        }
         if discoverLoaded {
             // Settling autoplays a PREVIEW (Previewing pill) that
             // pauses but never replaces Now Playing: rail stays
