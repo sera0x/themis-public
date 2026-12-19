@@ -98,6 +98,9 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     /// Transfers the user just paused: their cancel error must not be
     /// read as a failure (or trigger the auto-retry).
     private var pausing: Set<String> = []
+    /// Songs whose on-device resolve is in flight (no task yet):
+    /// they occupy a queue slot and must not be self-healed/re-started.
+    private var resolving: [String: UUID] = [:]
     private var nextOrder: Int64 = 1
     /// False until the first reconcile has re-attached background
     /// transfers; pumping before that could start a second transfer
@@ -351,7 +354,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 // live transfer owns it (iOS dropped it, or a stale
                 // task entry was pruned). Re-queue and pump instead
                 // of the old silent no-op tap.
-                if case .downloading = existing.state, tasks[videoId] == nil {
+                if case .downloading = existing.state, tasks[videoId] == nil, resolving[videoId] == nil {
                     var again = existing
                     again.state = .queued
                     items[videoId] = again
@@ -429,7 +432,8 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     private func pump() {
         guard reconciled, !queuePaused else { return }
         pruneStaleTasks()
-        while tasks.values.filter({ $0.state == .running || $0.state == .suspended }).count
+        while max(tasks.values.filter({ $0.state == .running || $0.state == .suspended }).count,
+                  items.values.filter({ if case .downloading = $0.state { return true }; return false }).count)
                 < Self.maxConcurrent {
             let now = Date()
             guard let next = items.values
@@ -441,8 +445,9 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                               durationMs: next.durationMs, thumbnail: next.thumbnail)
             startTask(videoId: next.videoId, track: track,
                       resumeData: Self.loadResumeData(next.videoId))
-            // startTask can bail (unbuildable URL): don't spin on it.
-            if tasks[next.videoId] == nil {
+            // startTask marks the row downloading synchronously
+            // (resolve runs async); if it did not, don't spin on it.
+            if let st = items[next.videoId]?.state, case .queued = st {
                 items[next.videoId]?.state = .failed("Download failed — tap to retry.")
                 save()
             }
@@ -526,34 +531,26 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         UserDefaults.standard.set(paused, forKey: "downloads.queuePaused")
     }
 
-    /// Create (or resume) the transfer for a track. A fresh transfer
-    /// first warms the server-side file (prepare, download=1): the
-    /// server fetches the audio to its own disk in parallel, so the
-    /// phone's GET is served from a finished file instead of waiting
-    /// behind a cold yt-dlp resolve + fetch. The phone never re-resolves
-    /// YouTube itself -- audioURL is pure URL building, no network --
-    /// and the proxy URL (not a direct googlevideo URL, whose carrier
-    /// path stalls on this phone) is the reliable path. No request
-    /// timeout: the old 60s timeout killed slow transfers halfway, and
-    /// the retry then started from zero.
+    /// Create (or resume) the transfer for a track.
+    ///
+    /// PHONE FIRST, like playback (build 129): the stream URL is
+    /// resolved on this phone (OnDeviceResolver, anonymous plain
+    /// clients) and the bytes come straight from googlevideo on the
+    /// phone's own IP. Downloads used to go ONLY through the server
+    /// proxy (/audio), whose yt-dlp resolve runs on the VPS -- and
+    /// YouTube bot-walls that datacenter IP ("Sign in to confirm
+    /// you're not a bot"), so every /audio answered 502 and every
+    /// download sat at Preparing 0% then failed, while the same song
+    /// played fine phone-first (International Collector, 2026-12-19:
+    /// 112 /audio 502s, zero successes). The proxy stays as fallback
+    /// when on-device resolve returns nil. Each retry re-resolves, so
+    /// an expired signed URL never poisons the next attempt; resume
+    /// data is only reused for a transfer this process paused, and is
+    /// dropped on 403/410/416/502 (see didFinishDownloadingTo).
     private func startTask(videoId: String, track: Track, resumeData: Data?) {
-        let task: URLSessionDownloadTask
-        if let resumeData {
-            task = session.downloadTask(withResumeData: resumeData)
-        } else {
-            let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
-            guard let url = API.audioURL(videoId: videoId, quality: q) else { return }
-            API.shared.prepare(videoId: videoId, download: true)
-            var request = URLRequest(url: url)
-            // Same rendition AVPlayer decodes, and a plain full-file GET so the
-            // server can keep a copy of exactly this encoding.
-            request.setValue("bytes=0-", forHTTPHeaderField: "Range")
-            request.timeoutInterval = 45
-            task = session.downloadTask(with: request)
-        }
+        // Mark downloading synchronously so pump() cannot start this
+        // song twice while the resolve below is in flight.
         if var existing = items[videoId] {
-            // Keep queue order, cover and bytes-so-far across a
-            // pause/resume or retry; only the state changes.
             existing.state = .downloading(existing.state.progress)
             if existing.thumbnail == nil { existing.thumbnail = track.thumbnail }
             items[videoId] = existing
@@ -564,15 +561,48 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             nextOrder += 1
         }
         save()
-        // The delegate callbacks carry only the task, so the video id
-        // rides here -- it is also how a relaunched app re-attaches a
-        // transfer it did not start in this process.
-        task.taskDescription = videoId
-        tasks[videoId] = task
         lastProgressAt[videoId] = Date()
-        task.resume()
-        startWatchdog(videoId: videoId, task: task)
+        let token = UUID()
+        resolving[videoId] = token
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.resolving[videoId] == token { self.resolving[videoId] = nil } }
+            let task: URLSessionDownloadTask
+            if let resumeData {
+                task = self.session.downloadTask(withResumeData: resumeData)
+            } else {
+                let q = UserDefaults.standard.string(forKey: "downloadQuality") ?? "high"
+                if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: q) {
+                    var request = URLRequest(url: direct.url)
+                    for (k, v) in direct.headers { request.setValue(v, forHTTPHeaderField: k) }
+                    request.timeoutInterval = 45
+                    task = self.session.downloadTask(with: request)
+                } else {
+                    guard let url = API.audioURL(videoId: videoId, quality: q) else {
+                        self.finish(videoId: videoId, moved: false,
+                                    failure: "Download failed — tap to retry.", task: nil)
+                        return
+                    }
+                    API.shared.prepare(videoId: videoId, download: true)
+                    var request = URLRequest(url: url)
+                    request.setValue("bytes=0-", forHTTPHeaderField: "Range")
+                    request.timeoutInterval = 45
+                    task = self.session.downloadTask(with: request)
+                }
+            }
+            // Paused/cancelled/replaced while resolving: do not start
+            // a transfer nobody asked for any more.
+            guard let item = self.items[videoId], case .downloading = item.state,
+                  self.resolving[videoId] == token,
+                  self.tasks[videoId] == nil, !self.pausing.contains(videoId) else { return }
+            task.taskDescription = videoId
+            self.tasks[videoId] = task
+            self.lastProgressAt[videoId] = Date()
+            task.resume()
+            self.startWatchdog(videoId: videoId, task: task)
+        }
     }
+
 
     /// Stall watchdog: a cold resolve can leave the transfer with no
     /// response and no error indefinitely (background session +
@@ -698,6 +728,13 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
         guard (status == 200 || status == 206), size > 100_000 else {
+            // 403/410 = expired signed URL, 416 = resume past the end,
+            // 502 = proxy bot-wall error body: resume data pointing at
+            // any of these can never succeed, so the retry must
+            // re-resolve fresh instead of resuming the dead request.
+            if status == 403 || status == 410 || status == 416 || status == 502 {
+                Self.clearResumeData(videoId)
+            }
             Task { @MainActor in DownloadStore.shared.finish(videoId: videoId, moved: false, failure: "Download failed — tap to retry.", task: downloadTask) }
             return
         }
@@ -841,6 +878,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             task.cancel()
         }
         pausing.remove(videoId)
+        resolving[videoId] = nil
         retryAttempts[videoId] = nil
         retryAfter[videoId] = nil
         Self.clearResumeData(videoId)
@@ -856,6 +894,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
             task.cancel()
         }
         pausing.remove(videoId)
+        resolving[videoId] = nil
         retryAttempts[videoId] = nil
         retryAfter[videoId] = nil
         Self.clearResumeData(videoId)
