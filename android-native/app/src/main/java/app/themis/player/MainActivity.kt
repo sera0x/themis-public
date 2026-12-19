@@ -4250,15 +4250,88 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     val pages = if (friendsMode && noteTracks.isNotEmpty()) noteTracks else songs
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    // Browse-only slideshow, iPhone contract: swiping pages
-    // never touches Now Playing. Only the Play button starts a
-    // song, from 0:00. (Android used to auto-play every settled
-    // page from its hook, hijacking whatever was playing.)
-    // Settling on a page only warms lyrics + friend bubbles.
+    // Autoplay PREVIEW, iPhone contract: settling on a page
+    // previews its best part on a SEPARATE player. The listener's
+    // current song pauses (queue/current never replaced) and
+    // resumes when Discover is left. Only the Play button starts
+    // a song for real, from 0:00. (The old Android autoplay
+    // hijacked Now Playing itself; browse-only then killed the
+    // preview entirely.)
+    val preview = remember { ExoPlayer.Builder(ctx).build() }
+    var previewId by remember { mutableStateOf<String?>(null) }
+    // Resume snapshot taken once, when the first preview pauses
+    // the current song; carried across the whole swipe chain so
+    // leaving Discover still resumes it.
+    var snapWasPlaying by remember { mutableStateOf(false) }
+    var snapVideoId by remember { mutableStateOf<String?>(null) }
+    var snapTaken by remember { mutableStateOf(false) }
+    fun stopPreview(resumePrevious: Boolean) {
+        preview.stop(); preview.clearMediaItems()
+        previewId = null
+        if (resumePrevious && snapTaken && snapWasPlaying &&
+            actions.currentVideoId == snapVideoId &&
+            !actions.playerPlaying) {
+            actions.togglePlayer()
+        }
+        snapTaken = false; snapWasPlaying = false; snapVideoId = null
+    }
+    // Explicit main-player play (miniplayer / Now Playing) owns
+    // playback: a preview must not keep sounding over it.
+    LaunchedEffect(actions.playerPlaying, previewId) {
+        if (actions.playerPlaying && previewId != null &&
+            previewId != actions.currentVideoId) {
+            stopPreview(resumePrevious = false)
+        }
+    }
+    // Actions is rebuilt every recomposition; dispose must read
+    // the LATEST player state, not the first composition's.
+    val latestActions by rememberUpdatedState(actions)
+    DisposableEffect(Unit) {
+        onDispose {
+            // Leaving Discover hands playback back.
+            val acts = latestActions
+            val resume = snapTaken && snapWasPlaying &&
+                acts.currentVideoId == snapVideoId &&
+                !acts.playerPlaying
+            preview.stop(); preview.release()
+            if (resume) acts.togglePlayer()
+        }
+    }
     LaunchedEffect(pagerState.currentPage, pages, friendsMode) {
         val t = pages.getOrNull(pagerState.currentPage)
             ?: return@LaunchedEffect
         scope.launch { LyricsCache.load(t) }
+        // Settle debounce: a fast swipe-through must not fire a
+        // preview per page (effect cancels on the next settle).
+        delay(400)
+        val vid = t.videoId
+        if (!vid.isNullOrBlank() && vid != previewId) {
+            if (!snapTaken) {
+                snapTaken = true
+                snapWasPlaying = actions.playerPlaying
+                snapVideoId = actions.currentVideoId
+            }
+            if (vid == actions.currentVideoId) {
+                // Previewing the current song itself: just play it.
+                preview.stop(); preview.clearMediaItems()
+                if (!actions.playerPlaying) actions.togglePlayer()
+            } else {
+                if (actions.playerPlaying) actions.togglePlayer()
+                val uri = Downloads.localFile(vid)
+                    ?.let { Uri.fromFile(it) }
+                    ?: Uri.parse(Api.audioUrl(vid))
+                preview.setMediaItem(
+                    MediaItem.Builder().setUri(uri).build())
+                preview.prepare()
+                // Best part: ~30% in, clamped 20-60s on long
+                // songs (catalogue duration only).
+                val durMs = t.durationMs ?: 0L
+                if (durMs > 90_000) preview.seekTo(
+                    (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
+                preview.play()
+            }
+            previewId = vid
+        }
         val vid = t.videoId
         if (vid != null && vid !in likedFriends) {
             val bubbles = runCatching { Api.songBubbles(vid) }
@@ -4383,6 +4456,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             // resolves visibly, then plays from
                             // 0:00 (never the hook).
                             val vid = t.videoId
+                            // Explicit play owns playback: preview
+                            // stops, paused song is not resumed.
+                            stopPreview(resumePrevious = false)
                             when {
                                 isCurrent -> actions.togglePlayer()
                                 vid.isNullOrBlank() ->
@@ -4583,6 +4659,17 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 20.dp)
                             .testTag("discover_song_title"))
+                    if (previewId != null && previewId == t.videoId) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("discover_previewing")) {
+                            Text("Previewing", color = Color.Black,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.padding(end = 20.dp)
                         .clip(RoundedCornerShape(99.dp))
@@ -8619,7 +8706,11 @@ fun RecapStory(data: JSONObject, periodLabel: String,
                         }
                     }
                     1 -> {
-                        Text("${(data.optInt("minutes") * progress).toInt()}",
+                        // Count finishes at 70% of the card and
+                        // holds: raw-progress derivation left it
+                        // still counting after advancing.
+                        Text("${(data.optInt("minutes") *
+                            minOf(progress / 0.7f, 1f)).toInt()}",
                             color = Color.White, fontSize = 96.sp,
                             fontWeight = FontWeight.ExtraBold)
                         Text("minutes \u00b7 ${data.optInt("plays")} plays",

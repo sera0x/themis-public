@@ -239,6 +239,9 @@ class ProofTest {
         Thread.sleep(3000)
         shot("03b-discover")
         println("PROOF_DISCOVER_SONGS=$discoverSongs")
+        println("PROOF_DISCOVER_PREVIEWING=" +
+            compose.onAllNodesWithTag("discover_previewing")
+                .fetchSemanticsNodes().isNotEmpty())
         // Tap Play must resolve + play: shot the play state after.
         if (discoverSongs) runCatching {
             compose.onNodeWithTag("discover_play").performClick()
