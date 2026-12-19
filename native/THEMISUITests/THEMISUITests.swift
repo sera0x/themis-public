@@ -441,6 +441,16 @@ final class THEMISUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["discover-previewing"].exists,
                           "settled Discover page must autoplay its preview")
             app.swipeUp(); sleep(3); shot("02i-discover-hires-art"); dismissAlerts()
+            // Discover WITH the miniplayer (build 135): Play starts
+            // the song for real, the miniplayer docks above the tab
+            // pill, and the artist/title/Previewing stack + rail
+            // must sit just above it — not floating, not hidden.
+            if app.buttons["discover-play"].exists {
+                app.buttons["discover-play"].tap(); sleep(4); dismissAlerts()
+                shot("02j-discover-miniplayer")
+                XCTAssertTrue(app.buttons["miniplayer-open"].exists,
+                              "Discover Play must dock the miniplayer")
+            }
         }
         tapTab("Search"); sleep(2); shot("03-search")
         // REGRESSION: swipe-right on a song row adds to queue.

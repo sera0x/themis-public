@@ -22,12 +22,19 @@ struct DiscoverView: View {
     @State private var downloads = DownloadStore.shared
 
     /// Bottom inset clearing the MainTabs dock (tab pill + miniplayer
-    /// + download pill). Fixed 118 sat behind the miniplayer, hiding
-    /// title/Previewing (Excel screenshot).
+    /// + download pill), measured from the physical screen bottom
+    /// (this page ignores the safe area): 34 home-indicator safe
+    /// area + 15 dock bottom padding + 56 tab pill (48 row + 4+4)
+    /// + 8 clearance, so the text stack / rail sit just above the
+    /// topmost dock element. Build 133 used 12 clearance and the
+    /// stack floated too high over the miniplayer (Excel); the
+    /// download pill is 50 tall (32 button + 9+9 padding), not 44,
+    /// so its term is 8 spacing + 50 — same 8 clearance in every
+    /// state, never behind the dock.
     private var dockInset: CGFloat {
-        var inset: CGFloat = 34 + 15 + 56 + 12
+        var inset: CGFloat = 34 + 15 + 56 + 8
         if player.hasTrack { inset += 8 + 56 }
-        if downloads.pillVisible { inset += 8 + 44 }
+        if downloads.pillVisible { inset += 8 + 50 }
         return inset
     }
 
