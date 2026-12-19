@@ -1475,18 +1475,35 @@ final class Player {
     private var previewIsCurrentTrack = false
     /// Hold-to-pause on the slideshow holds the preview too.
     private var previewHeld = false
+    /// Track currently previewing (Discover rail / note / Recap
+    /// UI reads this; nil = no preview owns playback).
+    private(set) var previewTrackId: String?
 
     func startRecapPreview(track: Track) {
-        // A preview already running is replaced, never stacked,
-        // and its resume snapshot is discarded (the new start
-        // takes a fresh one from the still-paused previous).
+        // A preview already running is replaced, never stacked
+        // (Discover swipe chain). Its resume snapshot is CARRIED
+        // over, not discarded: the previous track is paused by
+        // the outgoing preview, so a fresh snapshot would read
+        // "was not playing" and leaving Discover would never
+        // resume the listener's song.
+        let carriedWasPlaying = previewTrackId != nil && previewWasPlaying
+        let carriedPreviousId = previewTrackId != nil
+            ? previewPreviousTrackId : nil
         stopRecapPreview(resumePrevious: false)
-        guard track.isPlayable, let videoId = track.videoId else { return }
+        guard track.isPlayable, let videoId = track.videoId else {
+            // Unplayable preview target: hand playback back.
+            if carriedWasPlaying, let carriedPreviousId,
+               current?.id == carriedPreviousId, !isPlaying {
+                resume(fromPreview: true)
+            }
+            return
+        }
         previewToken += 1
         let token = previewToken
         previewHeld = false
-        previewWasPlaying = isPlaying || player.rate > 0
-        previewPreviousTrackId = current?.id
+        previewTrackId = track.id
+        previewWasPlaying = carriedWasPlaying || isPlaying || player.rate > 0
+        previewPreviousTrackId = carriedPreviousId ?? current?.id
         previewIsCurrentTrack = current?.id == track.id
         if previewIsCurrentTrack {
             if !previewWasPlaying { resume(fromPreview: true) }
@@ -1664,6 +1681,7 @@ final class Player {
         previewWasPlaying = false
         previewPreviousTrackId = nil
         previewIsCurrentTrack = false
+        previewTrackId = nil
         guard resumePrevious else { return }
         if wasCurrent {
             // Restore the snapshot: playing stays playing, a

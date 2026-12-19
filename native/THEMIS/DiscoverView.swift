@@ -1,8 +1,11 @@
 import SwiftUI
 
 /// Discover: true TikTok paging — full-screen, one song per swipe,
-/// snap paging. Browsing never touches Now Playing: only the
-/// Play button starts a song (swipe/tap used to hijack playback).
+/// snap paging. Settling on a page autoplays a best-part PREVIEW
+/// on Player's separate preview player: the listener's current
+/// song pauses (queue/current never replaced) and resumes when
+/// Discover is left. Only the Play button starts a song for real,
+/// from 0:00.
 struct DiscoverView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
@@ -11,6 +14,7 @@ struct DiscoverView: View {
     @State private var error: String?
     @State private var currentId: String?
     @State private var loadTask: Task<Void, Never>?
+    @State private var previewTask: Task<Void, Never>?
     @State private var likedFriends: [String: [SongBubble]] = [:]
     /// The shared trending chart (Home row + this badge), so a rank
     /// here always matches the rank on Home.
@@ -40,10 +44,9 @@ struct DiscoverView: View {
                     .contentMargins(0, for: .scrollContent)
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
-                        // Swipe = browse only. Now Playing changes
-                        // solely when Play is tapped.
                         guard let id, let track = feed.first(where: { $0.id == id }) else { return }
                         Task { await loadBubbles(track) }
+                        schedulePreview(track)
                     }
                 }
                 // Top scrim so the header stays readable over light art.
@@ -72,7 +75,17 @@ struct DiscoverView: View {
         .ignoresSafeArea()
         .onAppear {
             if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } }
+            else if let id = currentId,
+                    let track = feed.first(where: { $0.id == id }) {
+                schedulePreview(track)
+            }
             Task { await trending.refresh() }
+        }
+        .onDisappear {
+            // Leaving Discover hands playback back: preview stops,
+            // the paused current song resumes where it left off.
+            previewTask?.cancel(); previewTask = nil
+            player.stopSongPreview()
         }
     }
 
@@ -116,6 +129,14 @@ struct DiscoverView: View {
                     }
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                         .shadow(color: .black.opacity(0.75), radius: 12, x: 0, y: 2)
+                    if player.previewTrackId == track.id {
+                        Text("Previewing")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.white, in: Capsule())
+                            .accessibilityIdentifier("discover-previewing")
+                    }
                     FollowedByText(artist: track.artist, pill: true)
                     if let friends = likedFriends[track.id], !friends.isEmpty {
                         HStack(spacing: 8) {
@@ -184,8 +205,23 @@ struct DiscoverView: View {
             $0.kind == "like" && seen.insert($0.handle).inserted
         }
     }
-    /// Play button: the track normally, from 0:00.
+    /// Settle-debounced autoplay preview: a fast swipe-through
+    /// must not fire a resolve per page, and the preview never
+    /// replaces the queue — Player pauses the current song and
+    /// resumes it on stop (leaving Discover).
+    private func schedulePreview(_ track: Track) {
+        previewTask?.cancel()
+        previewTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, currentId == track.id else { return }
+            player.startSongPreview(track: track)
+        }
+    }
+    /// Play button: the track normally, from 0:00. Explicit play
+    /// owns playback, so the preview stops without resuming the
+    /// song it paused.
     private func playFromStart(_ track: Track) {
+        previewTask?.cancel(); previewTask = nil
         if player.current?.id == track.id {
             if player.isPlaying { player.pause() } else { player.resume() }
         } else {
@@ -199,7 +235,10 @@ struct DiscoverView: View {
             do {
                 feed = try await API.shared.feed(userId: session.userId, section: "discover")
                 if currentId == nil { currentId = feed.first?.id }
-                if let first = feed.first { Task { await loadBubbles(first) } }
+                if let first = feed.first {
+                    Task { await loadBubbles(first) }
+                    schedulePreview(first)
+                }
                 error = nil; break
             } catch {
                 if attempt == 2, feed.isEmpty { self.error = error.localizedDescription }

@@ -405,14 +405,16 @@ final class THEMISUITests: XCTestCase {
         shot("02b-discover")
         XCTAssertTrue(discoverLoaded,"Discover content must load (song title/artist, not loader)")
         if discoverLoaded {
-            // REGRESSION: swiping Discover must not change Now
-            // Playing. Rail stays "Play" (never Pause) and no
-            // elapsed clock appears until Play is tapped.
+            // Settling autoplays a PREVIEW (Previewing pill) that
+            // pauses but never replaces Now Playing: rail stays
+            // "Play" (never Pause) until Play is tapped for real.
             app.swipeUp(); sleep(3); shot("02d-discover-next"); dismissAlerts()
             XCTAssertTrue(app.buttons["discover-play"].exists, "Discover Play rail must exist")
             app.swipeUp(); sleep(3); shot("02h-discover-swipe-noplay"); dismissAlerts()
             XCTAssertFalse(app.staticTexts["Pause"].exists,
-                           "swipe must not start playback (rail flipped to Pause)")
+                           "preview must not replace Now Playing (rail flipped to Pause)")
+            XCTAssertTrue(app.staticTexts["discover-previewing"].exists,
+                          "settled Discover page must autoplay its preview")
             app.swipeUp(); sleep(3); shot("02i-discover-hires-art"); dismissAlerts()
         }
         tapTab("Search"); sleep(2); shot("03-search")

@@ -128,8 +128,12 @@ struct RecapStoryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         case 1:
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(Int(Double(wrapped.minutes) * Double(progress)))")
-                    .contentTransition(.numericText())
+                // Count finishes at 70% of the card and holds the
+                // final number: deriving it from raw progress (plus
+                // the numericText transition lagging behind 80 rapid
+                // updates) left it still counting after the card
+                // had already advanced.
+                Text("\(Int(Double(wrapped.minutes) * Double(min(progress / 0.7, 1))))")
                     .font(.system(size: 96, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                 Text("minutes · \(wrapped.plays) plays")
