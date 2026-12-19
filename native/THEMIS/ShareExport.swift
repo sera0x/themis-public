@@ -24,9 +24,21 @@ enum ShareLinks {
     }
 
     static func track(_ track: Track) -> URL? {
-        link("track", [URLQueryItem(name: "title", value: track.title),
-                       URLQueryItem(name: "artist", value: track.artist),
-                       URLQueryItem(name: "v", value: track.videoId ?? "")])
+        // Short canonical form: /s/track/<videoId> -- the id alone names
+        // the song, the landing fills title/artist/artwork server-side.
+        // Old long ?title=&artist=&v= links still open (server + parser
+        // keep accepting them); only fall back to that form when the
+        // track has no usable video id.
+        var vid = (track.videoId ?? "").trimmingCharacters(in: .whitespaces)
+        for pre in ["ytm:", "yt:"] where vid.hasPrefix(pre) {
+            vid = String(vid.dropFirst(pre.count))
+        }
+        if vid.count >= 6,
+           vid.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) {
+            return URL(string: "\(API.base.absoluteString)/s/track/\(vid)")
+        }
+        return link("track", [URLQueryItem(name: "title", value: track.title),
+                              URLQueryItem(name: "artist", value: track.artist)])
     }
 
     static func artist(name: String) -> URL? {
