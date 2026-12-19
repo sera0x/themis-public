@@ -4307,26 +4307,33 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             if (resume) acts.togglePlayer()
         }
     }
-    LaunchedEffect(pagerState.currentPage, pages, friendsMode) {
-        val t = pages.getOrNull(pagerState.currentPage)
-            ?: return@LaunchedEffect
+    // settledPage via snapshotFlow: keying LaunchedEffect on
+    // currentPage/pages never fired the preview in emulator
+    // proof (PROOF_DISCOVER_PREVIEWING=false, no pill).
+    LaunchedEffect(pages, friendsMode) {
+        snapshotFlow { pagerState.settledPage }
+            .collect { page ->
+        val t = pages.getOrNull(page) ?: return@collect
         scope.launch { LyricsCache.load(t) }
         // Settle debounce: a fast swipe-through must not fire a
-        // preview per page (effect cancels on the next settle).
+        // preview per page (collect cancels on the next settle
+        // only via the delay check below).
         delay(400)
+        if (pagerState.settledPage != page) return@collect
         val previewVid = t.videoId
+        Api.logProof("discover preview settle page=$page vid=$previewVid")
         if (!previewVid.isNullOrBlank() && previewVid != previewId) {
             if (!snapTaken) {
                 snapTaken = true
-                snapWasPlaying = actions.playerPlaying
-                snapVideoId = actions.currentVideoId
+                snapWasPlaying = latestActions.playerPlaying
+                snapVideoId = latestActions.currentVideoId
             }
-            if (previewVid == actions.currentVideoId) {
+            if (previewVid == latestActions.currentVideoId) {
                 // Previewing the current song itself: just play it.
                 preview.stop(); preview.clearMediaItems()
-                if (!actions.playerPlaying) actions.togglePlayer()
+                if (!latestActions.playerPlaying) latestActions.togglePlayer()
             } else {
-                if (actions.playerPlaying) actions.togglePlayer()
+                if (latestActions.playerPlaying) latestActions.togglePlayer()
                 val uri = Downloads.localFile(previewVid)
                     ?.let { Uri.fromFile(it) }
                     ?: Uri.parse(Api.audioUrl(previewVid))
@@ -4349,6 +4356,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             likedFriends = likedFriends + (vid to bubbles
                 .filter { it.kind == "like" }.distinctBy { it.handle })
         }
+            }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("discover_screen")) {
