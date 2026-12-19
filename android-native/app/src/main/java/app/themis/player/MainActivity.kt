@@ -9853,7 +9853,12 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     ).coerceAtLeast(120)
                     when (panel) {
                         "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
-                            LyricsPanel(track, player.position)
+                            // Tap a synced line: seek + play from there.
+                            LyricsPanel(track, player.position) { ms ->
+                                player.controller?.seekTo(ms)
+                                player.controller?.play()
+                                Api.logProof("lyric seek to=$ms")
+                            }
                         }
                         else -> Box(
                             Modifier.size(stageArt.dp)
@@ -10241,7 +10246,8 @@ object LyricsCache {
 }
 
 @Composable
-fun LyricsPanel(track: Track, positionMs: Long) {
+fun LyricsPanel(track: Track, positionMs: Long,
+                onSeekPlay: (Long) -> Unit = {}) {
     val cached = LyricsCache.peek(track.videoId)
     var lines by remember(track.videoId) {
         mutableStateOf(cached?.lines ?: emptyList()) }
@@ -10272,14 +10278,25 @@ fun LyricsPanel(track: Track, positionMs: Long) {
         if (active > 2) runCatching { listState.animateScrollToItem(active - 2) }
     }
 
+    // One-time hint, same as iOS: gone after the first lyric tap.
+    val ctx = LocalContext.current
+    var seekHintSeen by remember {
+        mutableStateOf(ctx.getSharedPreferences("themis",
+            android.content.Context.MODE_PRIVATE)
+            .getBoolean("lyricSeekHintSeen", false)) }
+
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
+        if (lines.isNotEmpty() && !seekHintSeen)
+            Text("Tap a line to play from there", color = Dim,
+                fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         if (lines.isNotEmpty()) {
             LazyColumn(state = listState,
                 modifier = Modifier.fillMaxSize().testTag("np_lyrics_list"),
                 contentPadding = PaddingValues(bottom = 120.dp)) {
-                itemsIndexed(lines) { i, (_, text) ->
+                itemsIndexed(lines) { i, (startMs, text) ->
                     Text(
                         text,
                         color = if (i == active) Color.White else Dim.copy(alpha = 0.55f),
@@ -10287,7 +10304,20 @@ fun LyricsPanel(track: Track, positionMs: Long) {
                         lineHeight = 30.sp,
                         fontWeight = if (i == active) FontWeight.ExtraBold
                             else FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        // Tap a synced line: jump the song to that
+                        // line and play from there (Excel ask).
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable {
+                                if (!seekHintSeen) {
+                                    seekHintSeen = true
+                                    ctx.getSharedPreferences("themis",
+                                        android.content.Context.MODE_PRIVATE)
+                                        .edit().putBoolean("lyricSeekHintSeen", true).apply()
+                                }
+                                onSeekPlay(startMs)
+                            }
+                            .padding(vertical = 7.dp)
+                            .testTag("np_lyric_line_$i"),
                     )
                 }
             }

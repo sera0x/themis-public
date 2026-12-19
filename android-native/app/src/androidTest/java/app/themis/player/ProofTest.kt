@@ -816,6 +816,16 @@ class ProofTest {
         println("PROOF_LYRICS panel=$lyricsShown")
         assertTrue("lyrics panel missing", lyricsShown)
         shot("11-lyrics")
+        // Tap a synced lyric line: seeks + plays from that line.
+        // Lines may legitimately be absent, so tap only when present.
+        val lyricLines = compose.onAllNodesWithTag("np_lyric_line_2")
+            .fetchSemanticsNodes()
+        println("PROOF_LYRIC_SEEK line2=${lyricLines.isNotEmpty()}")
+        if (lyricLines.isNotEmpty()) {
+            compose.onNodeWithTag("np_lyric_line_2").performClick()
+            Thread.sleep(2000)
+            shot("11b-lyric-seek")
+        }
 
         // Background: home, then notification shade must show playback.
         device.pressHome()
