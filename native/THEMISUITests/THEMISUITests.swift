@@ -464,13 +464,37 @@ final class THEMISUITests: XCTestCase {
             sleep(6)
             let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "track-row-")).firstMatch
             if row.waitForExistence(timeout: 45) {
+                // Build 140: the real-use case CI always skipped --
+                // keyboard UP, first drag on a row. Build 124's
+                // .never kept the keyboard over the results and
+                // scrolling read as broken on the phone, while this
+                // test tapped Done first and passed. Now: no Done,
+                // drag up from the centre; rows must move on THIS
+                // drag and the keyboard must leave with it.
+                shot("03d0-search-keyboard-up")
+                let kbRowY = row.frame.minY
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                    .press(forDuration: 0.05, thenDragTo:
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)),
+                        withVelocity: XCUIGestureVelocity(rawValue: 900), thenHoldForDuration: 0)
+                sleep(2); shot("03d0b-search-first-drag-keyboard-up")
+                let kbMovedY = row.exists ? row.frame.minY : -1
+                print("[THEMIS-TEST] first drag keyboard-up: first row y \(kbRowY) -> \(kbMovedY), keyboards=\(app.keyboards.count)")
+                XCTAssertTrue(!row.exists || kbMovedY < kbRowY - 40,
+                              "first drag with keyboard up must scroll search")
+                XCTAssertEqual(app.keyboards.count, 0,
+                               "scroll drag must dismiss the search keyboard")
+                // Back to the top for the side drags below.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+                    .press(forDuration: 0.05, thenDragTo:
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)))
+                sleep(2)
                 // Build 103: search must scroll from the RIGHT side
                 // too (it only scrolled from the left -- the row's
-                // play button covered art+title only). Dismiss the
-                // keyboard, drag up starting at x=88% over the
-                // heart/'...' side, and prove the rows moved.
-                if app.buttons["Done"].exists { app.buttons["Done"].tap(); sleep(1) }
-                let firstRowY = row.frame.minY
+                // play button covered art+title only). Drag up
+                // starting at x=88% over the heart/'...' side, and
+                // prove the rows moved.
+                let firstRowY = row.exists ? row.frame.minY : -1
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.68))
                     .press(forDuration: 0.05, thenDragTo:
                         app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.32)),

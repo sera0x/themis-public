@@ -472,16 +472,27 @@ struct TrackRow: View {
             ToastCenter.shared.show("Added to queue.")
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+            // 24pt, not 12: at 12 the row gesture recognised inside
+            // the ScrollView's own pan threshold and competed with
+            // every scroll start (build 140). Queue threshold is
+            // 56pt, so a deliberate swipe still queues easily.
+            DragGesture(minimumDistance: 24)
                 .onChanged { value in
                     let w = value.translation.width, h = value.translation.height
                     // Direction lock (build 124): a mostly-vertical drag is a
                     // scroll -- lock swipe out for this gesture so search
                     // scrolls freely; only a clearly horizontal drag queues.
-                    if abs(h) > 14, abs(h) > abs(w) { swipeLockedOut = true; dragX = 0 }
+                    // Write state ONCE (build 140): this used to set
+                    // swipeLockedOut/dragX on every move event of a
+                    // scroll, re-rendering the touched row under the
+                    // finger for the whole drag.
+                    if !swipeLockedOut, abs(h) > 14, abs(h) > abs(w) {
+                        swipeLockedOut = true
+                        if dragX != 0 { dragX = 0 }
+                    }
                     if !swipeLockedOut, w > 24, abs(h) < w * 0.35 {
                         dragX = min(110, w)
-                        if w > 16 { swipeQueued = true }
+                        if !swipeQueued { swipeQueued = true }
                     } else if dragX != 0 {
                         // The drag turned vertical (a scroll): un-slide
                         // at once instead of leaving the row offset

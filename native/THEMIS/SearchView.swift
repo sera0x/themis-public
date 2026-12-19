@@ -88,10 +88,15 @@ struct SearchView: View {
                 .padding(.vertical, 10)
             }
             .screenBackground()
-            // Interactive, not immediate: immediate dismissal
-            // collapsed the keyboard (and the layout) the instant a
-            // scroll started, which read as the list jumping/sticking.
-            .scrollDismissesKeyboard(.never)
+            // First drag scrolls AND the keyboard leaves (build 140).
+            // Build 124 set .never, so the keyboard stayed parked
+            // over the results: the visible strip was tiny, the dock
+            // + keyboard covered the rest, and scrolling read as
+            // broken -- drag down first, then up. CI never caught it
+            // because the test tapped Done before dragging. The root
+            // ignores the keyboard safe area, so this ScrollView's
+            // frame does not resize when the keyboard goes: no jump.
+            .scrollDismissesKeyboard(.immediately)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, 190, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
