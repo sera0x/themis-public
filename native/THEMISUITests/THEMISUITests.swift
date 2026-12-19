@@ -445,8 +445,12 @@ final class THEMISUITests: XCTestCase {
             // the song for real, the miniplayer docks above the tab
             // pill, and the artist/title/Previewing stack + rail
             // must sit just above it — not floating, not hidden.
-            if app.buttons["discover-play"].exists {
-                app.buttons["discover-play"].tap(); sleep(4); dismissAlerts()
+            // Every lazy page carries a discover-play button, so a
+            // plain tap is ambiguous and aborts the test: tap the
+            // one actually on screen (hittable).
+            if let play = app.buttons.matching(identifier: "discover-play")
+                .allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                play.tap(); sleep(4); dismissAlerts()
                 shot("02j-discover-miniplayer")
                 XCTAssertTrue(app.buttons["miniplayer-open"].exists,
                               "Discover Play must dock the miniplayer")
