@@ -175,6 +175,13 @@ timeout 300 adb shell am instrument -w -r \
   > "$OUT/instrument4.log" 2>&1
 log "instrument4_exit=$?"
 grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument4.log" | tee -a "$SUMMARY"
+log "running test05 balanced quality"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.ProofTest#test05BalancedQuality' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument5.log" 2>&1
+log "instrument5_exit=$?"
+grep -E "PROOF_|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument5.log" | tee -a "$SUMMARY"
 log "running parity12 proof (16 shots)"
 timeout 600 adb shell am instrument -w -r \
   -e class 'app.themis.player.ParityProofTest' \
@@ -212,20 +219,20 @@ adb shell wm size reset > /dev/null; adb shell wm density reset > /dev/null
 adb shell settings put system font_scale 1.0
 adb shell wm size 1080x2400 > /dev/null; adb shell wm density 420 > /dev/null
 
-adb logcat -d > "$OUT/logcat-full.txt" 2>&1
+timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
 log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
 tail -n 20 "$OUT/proof-logcat.txt" | tee -a "$SUMMARY"
 
 mkdir -p "$OUT/screenshots34"
-adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots34/" \
+timeout 120 adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots34/" \
   >> "$SUMMARY" 2>&1
 log "screenshots34=$(ls "$OUT/screenshots34" 2>/dev/null | tr '\n' ' ')"
 
 timeout 20 adb emu kill || true
 sleep 5
 kill $EMU_PID 2>/dev/null
-wait $EMU_PID 2>/dev/null
+timeout 30 bash -c "wait $EMU_PID" 2>/dev/null; kill -9 $EMU_PID 2>/dev/null
 
 # --- API 29 smoke: install + launch + screenshot (non-blocking) ---
 log "api29 smoke start"
