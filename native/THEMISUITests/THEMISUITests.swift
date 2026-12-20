@@ -649,14 +649,13 @@ final class THEMISUITests: XCTestCase {
             _ = app.staticTexts["Settings"].waitForExistence(timeout: 10)
             sleep(2); shot("12-settings")
             XCTAssertTrue(app.staticTexts["Privacy"].exists || app.staticTexts["Settings"].exists,"Settings must load")
-            // Build 119: Settings carries the notifications
-            // permission row (On/Off, tap asks or opens iOS Settings).
-            for _ in 0..<8 where !app.buttons["notifications-permission-row"].isHittable {
-                app.swipeUp(); sleep(1)
-            }
-            shot("12a-settings-notifications")
-            XCTAssertTrue(app.buttons["notifications-permission-row"].exists,
-                          "Settings must carry the notifications permission row")
+            // Build 152: no notifications toggle in Settings
+            // (Excel: instant push does not work on free signing,
+            // so the row promised what it cannot deliver). The
+            // Notifications screen keeps its permission row.
+            shot("12a-settings-no-notifications")
+            XCTAssertFalse(app.buttons["notifications-permission-row"].exists,
+                           "Settings must not carry a notifications toggle")
             // Sing + AutoMix controls live here now (off the player).
             for _ in 0..<12 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
             shot("12b-settings-sing-automix")

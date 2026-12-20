@@ -50,7 +50,6 @@ struct SettingsView: View {
                     identity
                     nameSection
                     details
-                    notificationsSection
                     countrySection
                     appearanceSection
                     motionSection
@@ -210,13 +209,6 @@ struct SettingsView: View {
         ("BR", "Brazil"), ("JP", "Japan"), ("DE", "Germany"),
         ("FR", "France"),
     ]
-
-    private var notificationsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Notifications")
-            NotificationPermissionRow()
-        }
-    }
 
     private var countrySection: some View {
         VStack(alignment: .leading, spacing: 10) {
