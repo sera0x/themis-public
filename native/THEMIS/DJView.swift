@@ -245,16 +245,16 @@ private struct DJDotRing: View {
                 for i in 0..<dots {
                     let a = Double(i) / Double(dots) * 2 * Double.pi
                     // Morph: two slow lobes breathing around the ring.
-                    let morph = 1.0
+                    let morph: Double = 1.0
                         + 0.16 * sin(a * 2 + t * 0.55)
                         + 0.10 * sin(a * 3 - t * 0.38)
                     let r = base * morph
                     let p = CGPoint(x: centre.x + cos(a) * r,
                                     y: centre.y + sin(a) * r * 0.92)
                     // Bright size-wave travelling around the ring.
-                    let wave = pow(0.5 + 0.5 * sin(a * 2 - t * 1.6), 3)
-                    let radius = 1.1 + 3.4 * wave
-                    let alpha = 0.22 + 0.78 * wave
+                    let wave: Double = pow(0.5 + 0.5 * sin(a * 2 - t * 1.6), 3)
+                    let radius: CGFloat = CGFloat(1.1 + 3.4 * wave)
+                    let alpha: Double = 0.22 + 0.78 * wave
                     context.fill(
                         Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius,
                                                width: radius * 2, height: radius * 2)),
@@ -277,10 +277,11 @@ private struct DJDotRing: View {
                 let gap: CGFloat = 9
                 let totalW = CGFloat(bars) * barW + CGFloat(bars - 1) * gap
                 for i in 0..<bars {
-                    let phase = Double(i) * 0.85
-                    let amp = playing ? (0.35 + 0.65 * abs(sin(t * 2.6 + phase))) : 0.3
-                    let h = CGFloat(14 + 34 * amp * (1 - abs(Double(i) - 6) / 9))
-                    let x = centre.x - totalW / 2 + CGFloat(i) * (barW + gap)
+                    let phase: Double = Double(i) * 0.85
+                    let amp: Double = playing ? (0.35 + 0.65 * abs(sin(t * 2.6 + phase))) : 0.3
+                    let taper: Double = 1.0 - abs(Double(i) - 6.0) / 9.0
+                    let h: CGFloat = CGFloat(14.0 + 34.0 * amp * taper)
+                    let x: CGFloat = centre.x - totalW / 2 + CGFloat(i) * (barW + gap)
                     context.fill(
                         Path(roundedRect: CGRect(x: x, y: centre.y - h / 2,
                                                  width: barW, height: h),
