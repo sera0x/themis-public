@@ -589,7 +589,26 @@ final class THEMISUITests: XCTestCase {
                 // Build 103: Add to playlist is a popup sheet like
                 // playback speed -- Done / title / list, prominent
                 // Create new playlist first.
-                let more = app.buttons["More options"].firstMatch
+                // Build155 CI: after the scroll drags every row's
+                // "..." was off-screen, firstMatch was not hittable
+                // and the sheet proof was skipped. Scroll back to
+                // the top and take the first Hittable "...".
+                for _ in 0..<3 {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                        .press(forDuration: 0.05, thenDragTo:
+                            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
+                    sleep(1)
+                }
+                let moreOptions = app.buttons.matching(
+                    NSPredicate(format: "label == %@", "More options"))
+                var more = moreOptions.firstMatch
+                for i in 0..<moreOptions.count {
+                    let candidate = moreOptions.element(boundBy: i)
+                    if candidate.exists, candidate.isHittable {
+                        more = candidate
+                        break
+                    }
+                }
                 if more.waitForExistence(timeout: 10), more.isHittable {
                     more.tap(); sleep(2); shot("03e-track-action-sheet")
                     // Build155 proof: Copy link (SF link) + Translate
@@ -974,16 +993,39 @@ final class THEMISUITests: XCTestCase {
         guard app.textFields.count > 0 else { return }
         let field = app.textFields.firstMatch
         guard field.waitForExistence(timeout: 10) else { return }
-        field.tap()
+        // Build155 CI: field existed but was not hittable (leftover
+        // "@themisdemo1" query + covered field) and field.tap()
+        // threw, ending the test before the player section. Wait
+        // for hittable, fall back to a coordinate tap on the
+        // field's centre, and clear any leftover query first --
+        // typing onto it ("@themisdemo1tems") finds nothing.
+        for _ in 0..<10 where !field.isHittable { sleep(1) }
+        if field.isHittable {
+            field.tap()
+        } else {
+            let f = field.frame
+            app.coordinate(withNormalizedOffset:
+                CGVector(dx: f.midX / app.frame.width,
+                         dy: f.midY / app.frame.height)).tap()
+        }
+        sleep(1)
+        if let existing = field.value as? String, !existing.isEmpty,
+           existing != "tems" {
+            field.typeText(String(
+                repeating: XCUIKeyboardKey.delete.rawValue,
+                count: existing.count + 2))
+            sleep(1)
+        }
         field.typeText("tems")
         sleep(5)
         // Dismiss the keyboard: it covers the lower result rows, and
         // a tap on a half-covered row never reaches the row Button.
         // The "Done" button floats over the results while typing.
-        if app.buttons["Done"].exists {
+        if app.buttons["Done"].exists, app.buttons["Done"].isHittable {
             app.buttons["Done"].tap()
             sleep(1)
-        } else {
+        } else if app.keyboards.buttons["Search"].exists,
+                  app.keyboards.buttons["Search"].isHittable {
             app.keyboards.buttons["Search"].tap()
             sleep(1)
         }
@@ -1006,7 +1048,7 @@ final class THEMISUITests: XCTestCase {
         var loaded = false
         for title in titles {
             let row = app.staticTexts[title]
-            guard row.waitForExistence(timeout: 5) else { continue }
+            guard row.waitForExistence(timeout: 5), row.isHittable else { continue }
             print("[THEMIS-TEST] tapping search result: \(title)")
             row.tap()
             if app.buttons["Play or pause"].waitForExistence(timeout: 10) {
@@ -1040,6 +1082,10 @@ final class THEMISUITests: XCTestCase {
             shot("05c-not-playing")
             return
         }
+        // The YouTube sign-in prompt sheets over the player on a
+        // fresh install (build155 deeplink shot) and would cover
+        // the cover + block the repeat taps below. Dismiss first.
+        dismissAlerts(); sleep(1)
         shot("05-player")
         // Sing + AutoMix moved OFF the player into Settings
         // (Excel 2026-12-16): no pills here any more.
