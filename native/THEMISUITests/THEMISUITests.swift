@@ -147,6 +147,29 @@ final class THEMISUITests: XCTestCase {
         app.launchArguments = ["-THEMIS_FORCE_SOCIAL_HIDDEN"]
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
+        // DJ MODE first (build 147): Home is fresh here.
+        // DJ MODE (build 147): DJ is the FIRST card in the Pick a
+        // mood row on Home. Shot the mood row, tap the DJ card,
+        // shot hi + playing, tap Switch (pivot), shot again,
+        // close via the DJ pill.
+        shot("02d0-home-dj-mood-row")
+        let djButton = app.buttons["home-dj-button"]
+        if djButton.waitForExistence(timeout: 15), djButton.isHittable {
+            djButton.tap(); sleep(2); shot("02d-dj-hi")
+            XCTAssertTrue(app.staticTexts["dj-headline"].exists, "DJ headline must show")
+            XCTAssertTrue(app.buttons["dj-switch"].exists, "DJ Switch pill must show")
+            sleep(6); shot("02d2-dj-playing")
+            if app.buttons["dj-switch"].isHittable {
+                app.buttons["dj-switch"].tap(); sleep(3); shot("02d3-dj-switched")
+            }
+            if app.buttons["dj-close"].isHittable {
+                app.buttons["dj-close"].tap(); sleep(2); shot("02d4-dj-closed-home")
+            }
+        } else {
+            print("[THEMIS-TEST] DJ mood-row card not hittable on Home")
+            shot("02d-dj-entry-missing")
+        }
+        tapTab("Home"); sleep(2)
         tapTab("You"); sleep(3); shot("11a-profile-social-hidden")
         XCTAssertFalse(app.buttons["Inbox"].exists,"Inbox tab must be hidden before follow/interact")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must never show notes (inbox only)")
@@ -435,27 +458,6 @@ final class THEMISUITests: XCTestCase {
             if app.staticTexts["Trending now on THEMIS"].exists { break }
         }
         tapTab("Home"); let homeOK=waitText("Today's picks",45) || waitText("Trending now on THEMIS",10); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
-        // DJ MODE (build 147): DJ is the FIRST card in the Pick a
-        // mood row on Home. Shot the mood row, tap the DJ card,
-        // shot hi + playing, tap Switch (pivot), shot again,
-        // close via the DJ pill.
-        shot("02d0-home-dj-mood-row")
-        let djButton = app.buttons["home-dj-button"]
-        if djButton.waitForExistence(timeout: 15), djButton.isHittable {
-            djButton.tap(); sleep(2); shot("02d-dj-hi")
-            XCTAssertTrue(app.staticTexts["dj-headline"].exists, "DJ headline must show")
-            XCTAssertTrue(app.buttons["dj-switch"].exists, "DJ Switch pill must show")
-            sleep(6); shot("02d2-dj-playing")
-            if app.buttons["dj-switch"].isHittable {
-                app.buttons["dj-switch"].tap(); sleep(3); shot("02d3-dj-switched")
-            }
-            if app.buttons["dj-close"].isHittable {
-                app.buttons["dj-close"].tap(); sleep(2); shot("02d4-dj-closed-home")
-            }
-        } else {
-            print("[THEMIS-TEST] DJ mood-row card not hittable on Home")
-            shot("02d-dj-entry-missing")
-        }
         // HOME CHARTS: three rows in order -- THEMIS, global,
         // country. Empty charts hide, so global/country are
         // reported, not asserted; the THEMIS row must exist
