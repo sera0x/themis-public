@@ -435,6 +435,26 @@ final class THEMISUITests: XCTestCase {
             if app.staticTexts["Trending now on THEMIS"].exists { break }
         }
         tapTab("Home"); let homeOK=waitText("Today's picks",45) || waitText("Trending now on THEMIS",10); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
+        // DJ MODE (build 146, option C): entry pill on Home opens
+        // the DJ screen -- logo mark top-left, "Hi, I'm your DJ",
+        // auto-play, small DJ Switch pill. Shot hi + playing,
+        // tap Switch, shot again, close via the DJ pill.
+        let djButton = app.buttons["home-dj-button"]
+        if djButton.waitForExistence(timeout: 15), djButton.isHittable {
+            djButton.tap(); sleep(2); shot("02d-dj-hi")
+            XCTAssertTrue(app.staticTexts["dj-headline"].exists, "DJ headline must show")
+            XCTAssertTrue(app.buttons["dj-switch"].exists, "DJ Switch pill must show")
+            sleep(6); shot("02d2-dj-playing")
+            if app.buttons["dj-switch"].isHittable {
+                app.buttons["dj-switch"].tap(); sleep(3); shot("02d3-dj-switched")
+            }
+            if app.buttons["dj-close"].isHittable {
+                app.buttons["dj-close"].tap(); sleep(2); shot("02d4-dj-closed-home")
+            }
+        } else {
+            print("[THEMIS-TEST] DJ entry pill not hittable on Home")
+            shot("02d-dj-entry-missing")
+        }
         // HOME CHARTS: three rows in order -- THEMIS, global,
         // country. Empty charts hide, so global/country are
         // reported, not asserted; the THEMIS row must exist
