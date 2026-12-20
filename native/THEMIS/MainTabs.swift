@@ -559,7 +559,7 @@ struct MiniPlayer: View {
             // One HStack label (art, titles, spacer) so nothing can
             // top-align inside the button; no size/design change.
             HStack(alignment: .center, spacing: 12) {
-                Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [])
+                Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [], placeholderInitial: player.current?.displayTitle)
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .matchedGeometryEffect(id: "playerArt", in: namespace)

@@ -291,7 +291,17 @@ struct Track: Identifiable, Codable, Hashable {
         // not the first fallback a struggling connection must pull.
         var list: [URL?] = []
         if let videoId, !videoId.isEmpty {
-            list.append(URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"))
+            // Strip yt:/ytm: prefixes like artURL does: a prefixed
+            // id in the ytimg path 404s, so the fallback never
+            // rescued a blank cover for cached/imported rows.
+            var vid = videoId
+            for pre in ["ytm:", "yt:"] where vid.hasPrefix(pre) {
+                vid = String(vid.dropFirst(pre.count)); break
+            }
+            // Small server sleeve before the raw CDN frame: square
+            // real art, fast even when the 1280/768 primary is slow.
+            list.append(API.artURL(videoId: vid, size: 480))
+            list.append(URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"))
         }
         list.append(thumbnail.flatMap(URL.init(string:)))
         list.append(thumbnailHD.flatMap(URL.init(string:)))

@@ -92,7 +92,7 @@ struct HeroArtwork: View {
             color = nil
             for candidate in [url] + fallbacks {
                 if Task.isCancelled { return }
-                if let image = await ImageStore.shared.image(for: candidate) {
+                if let image = await ImageStore.shared.image(for: candidate, deadline: 4) {
                     if !Task.isCancelled {
                         loaded = image
                         color = image.averageColor

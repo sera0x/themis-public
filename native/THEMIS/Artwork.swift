@@ -141,6 +141,27 @@ final class ImageStore: @unchecked Sendable {
         return result
     }
 
+    /// Like image(for:), but gives up after `deadline` seconds so
+    /// the caller can try its next candidate instead of sitting
+    /// blank behind a slow primary (20s request timeout + retry
+    /// meant up to ~40s of blank cover before any fallback was
+    /// even tried). The fetch itself keeps running and lands in
+    /// cache, so the next visit is instant.
+    func image(for url: URL?, deadline: Double) async -> UIImage? {
+        guard let url else { return nil }
+        if let cached = cachedImage(for: url) { return cached }
+        return await withTaskGroup(of: UIImage?.self) { group in
+            group.addTask { await self.image(for: url) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(deadline * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
     private func fetchImage(for url: URL) async -> UIImage? {
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
@@ -279,7 +300,7 @@ struct Artwork: View {
             var loaded: UIImage?
             for candidate in [url] + fallbacks {
                 if Task.isCancelled { return }
-                if let found = await ImageStore.shared.image(for: candidate) { loaded = found; break }
+                if let found = await ImageStore.shared.image(for: candidate, deadline: 4) { loaded = found; break }
             }
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.26)) { image = loaded } }
         }

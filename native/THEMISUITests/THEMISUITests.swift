@@ -1046,15 +1046,28 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
         XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
         dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
-        // Repeat cycle all queues: off -> all(dot) -> one(1) -> off
+        // Repeat cycle all queues: off -> all(dot) -> one(1) -> off.
+        // Build155: a repeat tap must NEVER change the track
+        // (Limerence -> IGWAGBD report): title identical after
+        // every tap, cover visible in the player shot.
         if app.buttons["Repeat off"].exists {
+            let titleBefore = app.staticTexts["player-title"].label
             shot("05g-repeat-off")
             app.buttons["Repeat off"].tap(); sleep(1); shot("05h-repeat-all")
             XCTAssertTrue(app.buttons["Repeat all"].exists, "first tap must be repeat-all")
+            XCTAssertEqual(app.staticTexts["player-title"].label, titleBefore,
+                           "repeat off->all must not change the track")
             app.buttons["Repeat all"].tap(); sleep(1); shot("05i-repeat-one")
             XCTAssertTrue(app.buttons["Repeat one"].exists, "second tap must be repeat-one")
+            XCTAssertEqual(app.staticTexts["player-title"].label, titleBefore,
+                           "repeat all->one must not change the track")
             app.buttons["Repeat one"].tap(); sleep(1); shot("05j-repeat-off-again")
             XCTAssertTrue(app.buttons["Repeat off"].exists, "third tap must be off")
+            XCTAssertEqual(app.staticTexts["player-title"].label, titleBefore,
+                           "repeat one->off must not change the track")
+            sleep(3); shot("05k-player-cover-repeat-track-unchanged")
+            XCTAssertEqual(app.staticTexts["player-title"].label, titleBefore,
+                           "track must still be the same after repeat cycle")
         }
         if app.buttons["Lyrics"].exists { app.buttons["Lyrics"].tap(); sleep(4); shot("05d-lyrics") }
         // Tap a synced lyric line: seeks + plays from that line.

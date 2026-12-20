@@ -108,6 +108,7 @@ struct NowPlayingView: View {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing")
+                        .accessibilityIdentifier("player-title")
                             .font(.system(size: 22, weight: .bold))
                             .tracking(-0.5)
                             .foregroundStyle(Theme.text)

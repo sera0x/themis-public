@@ -1818,16 +1818,31 @@ final class Player {
         }
         publishNowPlaying(reloadWidget: true)
     }
+    /// When repeat was last tapped, and on which track. A repeat tap
+    /// must NEVER change the current track (Excel: Limerence ->
+    /// IGWAGBD on a repeat tap): end-advances landing within the
+    /// guard window after the tap are deferred and rechecked, so a
+    /// catalogue-cap / safety-net / end-event advance coinciding
+    /// with the tap cannot read as the tap changing the song.
+    private var lastRepeatTapAt = Date.distantPast
+    private var lastRepeatTapTrackId: String?
+    private var repeatGuardRecheckPending = false
+
     func toggleRepeat() {
         // All queues: off -> all (dot) -> one (1 badge) -> off.
+        // The tap changes ONLY the mode: never index, queue or track.
         repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
-        // Turning repeat-one ON must stop an advance already running: a
-        // crossfade triggered before the tap would otherwise finish and
-        // move to the next track even though repeat-one is now on.
-        // cancelCrossfade restores the outgoing volume and stops the
-        // incoming player; the track then ends naturally and
-        // advanceAfterEnd replays it.
-        if repeatMode == .one { cancelCrossfade() }
+        lastRepeatTapAt = Date()
+        lastRepeatTapTrackId = current?.id
+        // ANY repeat tap must stop an advance already running, not
+        // only turning repeat-one on: a crossfade triggered before
+        // an off->all or one->off tap otherwise finishes seconds
+        // later and finishCrossfade moves to the next track -- the
+        // tap appears to change the song. cancelCrossfade restores
+        // the outgoing volume and stops the incoming player; the
+        // track then ends naturally and advanceAfterEnd applies
+        // the new mode (replay for repeat-one).
+        cancelCrossfade()
         publishNowPlaying(reloadWidget: true)
     }
     func next() {
@@ -3678,6 +3693,40 @@ final class Player {
     ///   by the end observer before its Task hop. Nil when the caller does
     ///   not know (a track with no audio id in loadCurrent).
     private func advanceAfterEnd(endedTrackId: String? = nil) {
+        // Repeat-tap guard (see toggleRepeat): an end-advance for
+        // the tapped track landing within 2.5s of the tap is
+        // deferred, then rechecked once. Repeat-one is exempt: its
+        // branch replays the same track, which is what the tap
+        // asked for. A genuinely ended track still advances, just
+        // after the window, so the tap never reads as a skip.
+        if repeatMode != .one,
+           let tapId = lastRepeatTapTrackId, tapId == current?.id,
+           endedTrackId == nil || endedTrackId == tapId {
+            let sinceTap = Date().timeIntervalSince(lastRepeatTapAt)
+            if sinceTap < 2.5 {
+                if !repeatGuardRecheckPending {
+                    repeatGuardRecheckPending = true
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64((2.6 - sinceTap) * 1_000_000_000))
+                        guard let self else { return }
+                        self.repeatGuardRecheckPending = false
+                        // Only advance if the track really is at its
+                        // end now; otherwise the deferred event was
+                        // a coinciding cap/net trigger and the song
+                        // simply keeps playing.
+                        let raw = self.player.currentTime().seconds
+                        let itemDur = self.player.currentItem?.duration.seconds ?? 0
+                        let atEnd = (self.duration > 5 && raw.isFinite && raw >= self.duration - 2)
+                            || (itemDur.isFinite && itemDur > 5 && raw.isFinite && raw >= itemDur - 2)
+                            || self.player.rate == 0
+                        if self.current?.id == tapId, atEnd, !self.userStopped {
+                            self.advanceAfterEnd(endedTrackId: tapId)
+                        }
+                    }
+                }
+                return
+            }
+        }
         // (du/151) SINGLE-OWNER ADVANCE. The end observer and
         // finishCrossfade both advance the index; both firing for one
         // track end skipped a song. Two guards, in order:
@@ -4307,8 +4356,17 @@ final class Player {
                     } else {
                         self.stalledSince = nil
                     }
-                    if abs(self.position - self.lastAdvancePosition) > 0.5 {
-                        self.lastAdvancePosition = self.position
+                    // Frozen detection on the RAW playhead, never the
+                    // catalogue-capped position: position pins at the
+                    // catalogue duration while a longer file's tail
+                    // still plays (Limerence file 11:36, song 5:48),
+                    // so capped-position freeze falsely fired the
+                    // safety net / stall detector at the cap. Raw
+                    // seconds keep moving through the tail; only a
+                    // genuinely stuck player freezes them.
+                    let rawPos = seconds.isFinite ? seconds : self.position
+                    if abs(rawPos - self.lastAdvancePosition) > 0.5 {
+                        self.lastAdvancePosition = rawPos
                         self.lastAdvanceAt = Date()
                     }
                     // A cold song is a server-side download that can take
@@ -4321,7 +4379,7 @@ final class Player {
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {
                         self.stalledSince = nil
                         self.lastAdvanceAt = Date()
-                        self.lastAdvancePosition = self.position
+                        self.lastAdvancePosition = seconds.isFinite ? seconds : self.position
                         // A stall partway through a song that was
                         // playing is a hold-and-retry, not a dead
                         // track: the mid-song path holds the position
