@@ -231,8 +231,6 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
     }
 }
 
-}
-
 /// Dynamic DJ lines from the real queue (ported from dj_lines.py):
 /// real artists + count slots, rotating templates, pronunciation
 /// fixes for TTS. Display text in the UI stays the original names.
