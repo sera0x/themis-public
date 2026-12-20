@@ -74,13 +74,12 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
                 Button { nav.showDJ = true } label: {
-                    ZStack {
-                        LinearGradient(
-                            colors: [Color.black, Color(white: 0.16), Color(white: 0.88)],
-                            startPoint: .topTrailing, endPoint: .bottomLeading)
-                        DJDotRing(playing: false)
-                            .padding(moodCardWidth * 0.07)
-                    }
+                    // Approved mockup art exactly (dj-under-mood):
+                    // vertical silver horizon gradient, upright dot
+                    // oval, thin light bars. NOT the DJ screen's
+                    // morphing ring -- at card size that distorted
+                    // into a horizontal blob with oversized bars.
+                    DJCardArt()
                     .frame(width: moodCardWidth, height: moodCardWidth)
                     .clipShape(RoundedRectangle(cornerRadius: moodCardWidth * 0.14,
                                                 style: .continuous))
@@ -785,4 +784,67 @@ struct Mood: Identifiable {
         Mood(key: "afrobeats-heat", name: "Afrobeats Heat", sub: "outside energy",
              kind: .diagonal, pattern: .checker, pairIndex: 5),
     ]
+}
+
+/// DJ home card art, restored to Excel's approved mockup
+/// (themis-dj-under-mood) exactly: black top fading to a silver
+/// horizon glow at the bottom, an upright oval of white dots
+/// (largest bottom-left, smallest top-right) around thin light
+/// bars. All geometry scales with the card, so it matches the
+/// mockup at any screen size. Static -- the morphing ring lives
+/// on the DJ screen only.
+private struct DJCardArt: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(white: 0.055), location: 0),
+                    .init(color: Color(white: 0.10), location: 0.45),
+                    .init(color: Color(white: 0.22), location: 0.68),
+                    .init(color: Color(white: 0.42), location: 0.85),
+                    .init(color: Color(white: 0.62), location: 0.95),
+                    .init(color: Color(white: 0.78), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom)
+            // Horizon glow, bottom centre.
+            RadialGradient(
+                colors: [Color.white.opacity(0.45), Color.white.opacity(0)],
+                center: UnitPoint(x: 0.5, y: 1.05),
+                startRadius: 0, endRadius: 80)
+            Canvas { context, size in
+                let w = size.width
+                let centre = CGPoint(x: w * 0.5, y: size.height * 0.48)
+                // Upright dot oval.
+                let dots = 72
+                for i in 0..<dots {
+                    let a = Double(i) / Double(dots) * 2 * Double.pi
+                    let wave = pow(0.5 + 0.5 * cos(a - 2.36), 2)
+                    let radius = w * CGFloat(0.004 + 0.0095 * wave)
+                    let p = CGPoint(x: centre.x + cos(a) * w * 0.265,
+                                    y: centre.y + sin(a) * size.height * 0.30)
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius,
+                                               width: radius * 2, height: radius * 2)),
+                        with: .color(.white.opacity(0.35 + 0.65 * wave)))
+                }
+                // Thin light bars, mockup heights.
+                let heights: [Double] = [0.35, 0.55, 0.82, 0.48, 0.92, 0.62, 1.0,
+                                         0.58, 0.86, 0.5, 0.76, 0.46, 0.62]
+                let totalW = w * 0.47
+                let barW = w * 0.016
+                let gap = (totalW - CGFloat(heights.count) * barW)
+                    / CGFloat(heights.count - 1)
+                for (i, frac) in heights.enumerated() {
+                    let h = size.height * 0.145 * CGFloat(frac)
+                    let x = centre.x - totalW / 2 + CGFloat(i) * (barW + gap)
+                    context.fill(
+                        Path(roundedRect: CGRect(x: x, y: centre.y - h / 2,
+                                                 width: barW, height: h),
+                             cornerRadius: barW / 2),
+                        with: .color(.white))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
 }
