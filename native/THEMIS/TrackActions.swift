@@ -286,7 +286,7 @@ struct TrackActionSheet: View {
                     // one of them on a track that has no lyrics.
                     if lyricsAvail.state(for: track) != .noLyrics {
                         let lstate = lyricsAvail.state(for: track)
-                        row(.swap_horizontal, "Translate lyrics",
+                        row(.language_outline, "Translate lyrics",
                             lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.translateOn ? "\(lyricsSettings.translateLanguage) · On" : lyricsSettings.translateLanguage),
                             checked: lyricsSettings.translateOn,
                             disabled: lstate != .hasLyrics) {

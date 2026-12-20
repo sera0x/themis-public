@@ -56,7 +56,8 @@ enum WebIconName: String, CaseIterable {
     case swap_horizontal = "swap-horizontal"
     case albums = "albums"
     case musical_notes = "musical-notes"
-    case link = "link"
+    case link = "link-outline"
+    case language_outline = "language-outline"
     case logo_whatsapp = "logo-whatsapp"
     case logo_instagram = "logo-instagram"
     case people = "people"
@@ -133,7 +134,8 @@ private enum WebIconPaths {
         case .swap_horizontal: return 512
         case .albums: return 512
         case .musical_notes: return 512
-        case .link: return 24
+        case .link: return 512
+        case .language_outline: return 512
         case .logo_whatsapp: return 512
         case .logo_instagram: return 512
         case .people: return 512
@@ -209,7 +211,8 @@ private enum WebIconPaths {
         case .swap_horizontal: return 0.0625
         case .albums: return 0.0625
         case .musical_notes: return 0.0625
-        case .link: return 0.0833
+        case .link: return 0.0625
+        case .language_outline: return 0.0625
         case .logo_whatsapp: return 0.0000
         case .logo_instagram: return 0.0000
         case .people: return 0.0625
@@ -666,16 +669,7 @@ private enum WebIconPaths {
         case .videocam_outline:
             break
         case .swap_horizontal:
-            p.move(to: CGPoint(x: 304, y: 48))
-            p.addLine(to: CGPoint(x: 416, y: 160))
-            p.addLine(to: CGPoint(x: 304, y: 272))
-            p.move(to: CGPoint(x: 398.87, y: 160))
-            p.addLine(to: CGPoint(x: 96, y: 160))
-            p.move(to: CGPoint(x: 208, y: 464))
-            p.addLine(to: CGPoint(x: 96, y: 352))
-            p.addLine(to: CGPoint(x: 208, y: 240))
-            p.move(to: CGPoint(x: 114, y: 352))
-            p.addLine(to: CGPoint(x: 416, y: 352))
+            break
         case .albums:
             p.move(to: CGPoint(x: 368, y: 96))
             p.addLine(to: CGPoint(x: 144, y: 96))
@@ -739,18 +733,9 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 421.84, y: 37.37), control1: CGPoint(x: 432.04, y: 49.91), control2: CGPoint(x: 428.28, y: 42.27))
             p.closeSubpath()
         case .link:
-            p.move(to: CGPoint(x: 10.25, y: 8.0))
-            p.addLine(to: CGPoint(x: 7.0, y: 8.0))
-            p.addCurve(to: CGPoint(x: 3.000, y: 12.000), control1: CGPoint(x: 4.791, y: 8.000), control2: CGPoint(x: 3.000, y: 9.791))
-            p.addCurve(to: CGPoint(x: 7.000, y: 16.000), control1: CGPoint(x: 3.000, y: 14.209), control2: CGPoint(x: 4.791, y: 16.000))
-            p.addLine(to: CGPoint(x: 10.25, y: 16.0))
-            p.move(to: CGPoint(x: 13.75, y: 8.0))
-            p.addLine(to: CGPoint(x: 17.0, y: 8.0))
-            p.addCurve(to: CGPoint(x: 21.000, y: 12.000), control1: CGPoint(x: 19.209, y: 8.000), control2: CGPoint(x: 21.000, y: 9.791))
-            p.addCurve(to: CGPoint(x: 17.000, y: 16.000), control1: CGPoint(x: 21.000, y: 14.209), control2: CGPoint(x: 19.209, y: 16.000))
-            p.addLine(to: CGPoint(x: 13.75, y: 16.0))
-            p.move(to: CGPoint(x: 8.0, y: 12.0))
-            p.addLine(to: CGPoint(x: 16.0, y: 12.0))
+            break
+        case .language_outline:
+            break
         case .people:
             p.move(to: CGPoint(x: 336, y: 256))
             p.addCurve(to: CGPoint(x: 280, y: 230.16), control1: CGPoint(x: 315.44, y: 256), control2: CGPoint(x: 295.56, y: 246.82))
@@ -1875,13 +1860,48 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 268, y: 384), control1: CGPoint(x: 319.92, y: 360.68), control2: CGPoint(x: 296.68, y: 383.92))
             p.closeSubpath()
         case .swap_horizontal:
-            break
+            p.move(to: CGPoint(x: 304, y: 48))
+            p.addLine(to: CGPoint(x: 416, y: 160))
+            p.addLine(to: CGPoint(x: 304, y: 272))
+            p.move(to: CGPoint(x: 398.87, y: 160))
+            p.addLine(to: CGPoint(x: 96, y: 160))
+            p.move(to: CGPoint(x: 208, y: 464))
+            p.addLine(to: CGPoint(x: 96, y: 352))
+            p.addLine(to: CGPoint(x: 208, y: 240))
+            p.move(to: CGPoint(x: 114, y: 352))
+            p.addLine(to: CGPoint(x: 416, y: 352))
         case .albums:
             break
         case .musical_notes:
             break
         case .link:
-            break
+            // Ionicons link-outline (MIT), exact upstream stroke paths
+            p.move(to: CGPoint(x: 208, y: 352))
+            p.addLine(to: CGPoint(x: 144, y: 352))
+            p.addCurve(to: CGPoint(x: 48, y: 256), control1: CGPoint(x: 90.98, y: 352), control2: CGPoint(x: 48, y: 309.02))
+            p.addCurve(to: CGPoint(x: 144, y: 160), control1: CGPoint(x: 48, y: 202.98), control2: CGPoint(x: 90.98, y: 160))
+            p.addLine(to: CGPoint(x: 208, y: 160))
+            p.move(to: CGPoint(x: 304, y: 160))
+            p.addLine(to: CGPoint(x: 368, y: 160))
+            p.addCurve(to: CGPoint(x: 464, y: 256), control1: CGPoint(x: 421.02, y: 160), control2: CGPoint(x: 464, y: 202.98))
+            p.addCurve(to: CGPoint(x: 368, y: 352), control1: CGPoint(x: 464, y: 309.02), control2: CGPoint(x: 421.02, y: 352))
+            p.addLine(to: CGPoint(x: 304, y: 352))
+            p.move(to: CGPoint(x: 163.29, y: 256))
+            p.addLine(to: CGPoint(x: 350.71, y: 256))
+        case .language_outline:
+            // Ionicons language-outline (MIT), exact upstream stroke paths:
+            // M48 112h288 M192 64v48 m80 336l96-224l96 224 m-162.5-64h133
+            // M281.3 112S257 206 199 277S80 384 80 384 / M256 336s-35-27-72-75s-56-85-56-85
+            p.move(to: CGPoint(x: 48, y: 112)); p.addLine(to: CGPoint(x: 336, y: 112))
+            p.move(to: CGPoint(x: 192, y: 64)); p.addLine(to: CGPoint(x: 192, y: 112))
+            p.move(to: CGPoint(x: 272, y: 448)); p.addLine(to: CGPoint(x: 368, y: 224)); p.addLine(to: CGPoint(x: 464, y: 448))
+            p.move(to: CGPoint(x: 301.5, y: 384)); p.addLine(to: CGPoint(x: 434.5, y: 384))
+            p.move(to: CGPoint(x: 281.3, y: 112))
+            p.addCurve(to: CGPoint(x: 199, y: 277), control1: CGPoint(x: 257, y: 206), control2: CGPoint(x: 199, y: 277))
+            p.addCurve(to: CGPoint(x: 80, y: 384), control1: CGPoint(x: 199, y: 277), control2: CGPoint(x: 80, y: 384))
+            p.move(to: CGPoint(x: 256, y: 336))
+            p.addCurve(to: CGPoint(x: 184, y: 261), control1: CGPoint(x: 221, y: 309), control2: CGPoint(x: 184, y: 261))
+            p.addCurve(to: CGPoint(x: 128, y: 176), control1: CGPoint(x: 184, y: 261), control2: CGPoint(x: 128, y: 176))
         case .people:
             break
         case .person_add:
@@ -1976,11 +1996,86 @@ private enum WebIconPaths {
     }
 }
 
+extension WebIconName {
+    /// Native SF Symbol equivalent (Apple library, iOS 17 target).
+    /// Nil only for brand marks with no SF equivalent (WhatsApp/Instagram),
+    /// which keep the exact Ionicons path below.
+    var sfSymbol: String? {
+        switch self {
+        case .home_outline: return "house"
+        case .home: return "house.fill"
+        case .compass_outline, .compass: return "safari"
+        case .search_outline, .search: return "magnifyingglass"
+        case .library_outline: return "books.vertical"
+        case .library: return "books.vertical.fill"
+        case .heart_outline: return "heart"
+        case .heart: return "heart.fill"
+        case .person_outline: return "person"
+        case .person: return "person.fill"
+        case .settings_outline: return "gearshape"
+        case .list_outline, .list: return "list.bullet"
+        case .ellipsis_horizontal: return "ellipsis"
+        case .chevron_down: return "chevron.down"
+        case .chevron_back: return "chevron.backward"
+        case .chevron_forward: return "chevron.forward"
+        case .close: return "xmark"
+        case .close_circle_outline: return "xmark.circle"
+        case .checkmark: return "checkmark"
+        case .add: return "plus"
+        case .add_circle_outline: return "plus.circle"
+        case .download_outline: return "tray.and.arrow.down"
+        case .sparkles_outline: return "sparkles"
+        case .time_outline: return "clock"
+        case .share_outline, .share24: return "square.and.arrow.up"
+        case .image_outline: return "photo"
+        case .copy_outline: return "doc.on.doc"
+        case .reorder_three_outline: return "line.3.horizontal"
+        case .document_text_outline: return "doc.text"
+        case .browsers_outline: return "rectangle.on.rectangle"
+        case .shuffle_outline, .shuffle, .shuffle24: return "shuffle"
+        case .repeat_outline, .repeatIcon, .repeat24: return "repeat"
+        case .play_skip_forward, .next24: return "forward.end.fill"
+        case .play_skip_back, .prev24: return "backward.end.fill"
+        case .play, .play24: return "play.fill"
+        case .pause, .pause24: return "pause.fill"
+        case .play_back: return "backward.fill"
+        case .play_forward: return "forward.fill"
+        case .open_outline: return "arrow.up.right.square"
+        case .chatbubble_outline: return "bubble.left"
+        case .videocam_outline: return "video"
+        case .swap_horizontal: return "arrow.left.arrow.right"
+        case .albums: return "rectangle.stack"
+        case .musical_notes: return "music.note"
+        case .link: return "link"
+        case .language_outline: return "translate"
+        case .people: return "person.2"
+        case .person_add: return "person.badge.plus"
+        case .trash: return "trash"
+        case .sunny: return "sun.max.fill"
+        case .water: return "drop.fill"
+        case .flame: return "flame.fill"
+        case .moon: return "moon.fill"
+        case .leaf: return "leaf.fill"
+        case .sync: return "arrow.triangle.2.circlepath"
+        case .checkmark_circle: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .lyrics24: return "quote.bubble"
+        case .mute24: return "speaker.slash"
+        case .logo_whatsapp, .logo_instagram: return nil
+        }
+    }
+}
+
 /// One web icon, drawn at `size` points, tinted by the caller's foregroundStyle.
 struct WebIcon: View {
     let name: WebIconName
     var size: CGFloat = 20
     var body: some View {
+        if let symbol = name.sfSymbol {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.92))
+                .frame(width: size, height: size)
+        } else {
         ZStack {
             // The website's lyrics symbol is fill-rule="evenodd": the line
             // rectangles punch holes in the bubble. Non-zero fill made it
@@ -1991,6 +2086,7 @@ struct WebIcon: View {
                 .stroke(style: StrokeStyle(lineWidth: max(1, size * WebIconPaths.strokeRatio(name)), lineCap: .round, lineJoin: .round))
         }
         .frame(width: size, height: size)
+        }
     }
 }
 

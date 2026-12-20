@@ -827,32 +827,16 @@ struct LyricsPanel: View {
     @State private var meaningsFailed = false
     /// A silent meanings reload is in flight (toggle-on / retry).
     @State private var meaningsLoading = false
+    /// Bumped when a reload publishes lines, so the panel scrolls
+    /// back to the line playing now instead of leaving the user
+    /// at earlier lyrics after a Meanings/Translate toggle.
+    @State private var reloadGeneration = 0
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let translatingLanguage {
-                        HStack(spacing: 8) {
-                            WavyLoader()
-                                .controlSize(.small)
-                            Text("Translating to \(translatingLanguage)\u{2026}")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.dim)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if meaningsLoading {
-                        HStack(spacing: 8) {
-                            WavyLoader()
-                                .controlSize(.small)
-                            Text("Loading meanings\u{2026}")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.dim)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                     if loading {
                         WavyLoader().padding(.top, 120)
                     } else if lines.isEmpty {
@@ -919,6 +903,17 @@ struct LyricsPanel: View {
                                     Image(systemName: "info.circle")
                                         .font(.system(size: 13))
                                         .foregroundStyle(Theme.dim.opacity(0.7))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                        .accessibilityLabel("Show meaning for this line")
+                                        .accessibilityIdentifier("lyric_meaning_\(i)")
+                                        .highPriorityGesture(TapGesture().onEnded {
+                                            expandedMeaning = i
+                                            if !meaningHintSeen {
+                                                meaningHintSeen = true
+                                                UserDefaults.standard.set(true, forKey: Self.meaningHintKey)
+                                            }
+                                        })
                                 }
                             }
                             .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
@@ -943,31 +938,36 @@ struct LyricsPanel: View {
                             .accessibilityAddTraits(.isButton)
                             .accessibilityLabel("Play from this line: \(line.text)")
                             .accessibilityIdentifier("lyric_line_\(i)")
-                            .onTapGesture {
-                                if !seekHintSeen {
-                                    seekHintSeen = true
-                                    UserDefaults.standard.set(true, forKey: Self.seekHintKey)
-                                }
-                                player.seek(line.start)
-                                if !player.isPlaying { player.resume() }
-                            }
-                            // Meanings keep their gesture, one step
-                            // deeper: hold a line to expand/collapse.
-                            .onLongPressGesture {
-                                if line.meaning != nil {
-                                    if expandedMeaning == i {
-                                        expandedMeaning = nil
-                                    } else {
-                                        expandedMeaning = i
-                                        // First expansion: the hint has
-                                        // done its job, never show it again.
-                                        if !meaningHintSeen {
-                                            meaningHintSeen = true
-                                            UserDefaults.standard.set(true, forKey: Self.meaningHintKey)
+                            // Exclusive gestures: hold = meaning,
+                            // tap = seek. With separate onTapGesture
+                            // + onLongPressGesture, releasing a hold
+                            // ALSO fired the tap, seeking back to
+                            // that line -- "tap meaning and it goes
+                            // back to the previous lyrics".
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.45)
+                                    .onEnded { _ in
+                                        if line.meaning != nil {
+                                            if expandedMeaning == i {
+                                                expandedMeaning = nil
+                                            } else {
+                                                expandedMeaning = i
+                                                if !meaningHintSeen {
+                                                    meaningHintSeen = true
+                                                    UserDefaults.standard.set(true, forKey: Self.meaningHintKey)
+                                                }
+                                            }
                                         }
                                     }
-                                }
-                            }
+                                    .exclusively(before: TapGesture().onEnded {
+                                        if !seekHintSeen {
+                                            seekHintSeen = true
+                                            UserDefaults.standard.set(true, forKey: Self.seekHintKey)
+                                        }
+                                        player.seek(line.start)
+                                        if !player.isPlaying { player.resume() }
+                                    })
+                            )
                         }
                     }
                     if !lines.isEmpty, !seekHintSeen
@@ -1009,7 +1009,30 @@ struct LyricsPanel: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 12)
             }
+            .onChange(of: reloadGeneration) { _, _ in
+                if let i = lines.lastIndex(where: { $0.start <= player.position }) {
+                    withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) {
+                        proxy.scrollTo(i, anchor: .center)
+                    }
+                }
+            }
+            }
         }
+        .overlay(alignment: .topLeading) {
+            // Loading overlays the scroll instead of sitting inside
+            // it: inserting/removing a row at the top shifted every
+            // line and read as jumping back to earlier lyrics.
+            if translatingLanguage != nil || meaningsLoading {
+                HStack(spacing: 8) {
+                    WavyLoader().controlSize(.small)
+                    Text(translatingLanguage.map { "Translating to \($0)\u{2026}" } ?? "Loading meanings\u{2026}")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Theme.bg.opacity(0.85), in: Capsule())
+                .padding(8)
+            }
         }
         .task(id: track?.id) { await load() }
         .onChange(of: lyricsSettings.translateOn) { _, _ in
@@ -1117,14 +1140,24 @@ struct LyricsPanel: View {
                 videoId: vid,
                 hasLyrics: payload.available && (!payload.lines.isEmpty || !(payload.plain ?? "").isEmpty))
             if payload.available, !payload.lines.isEmpty {
+                plain = nil
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }
                     .map { (start: $0.startMs / 1000, text: $0.text,
                             words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000, end: $0.endMs / 1000) },
                             translation: $0.translation, meaning: $0.meaning) }
                     .sorted { $0.start < $1.start }
+                reloadGeneration += 1
             } else if let text = payload.plain, !text.isEmpty {
+                // Plain-only payload: clear timed lines so a silent
+                // reload never leaves the previous lyrics on screen.
+                lines = []
+                expandedMeaning = nil
                 plain = text
+            } else if !silent {
+                lines = []
+                expandedMeaning = nil
+                plain = payload.label
             }
             // Meanings were requested and there are timed lines, but
             // none of them has one: the enrichment failed. Say so
