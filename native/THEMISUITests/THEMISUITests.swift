@@ -693,7 +693,15 @@ final class THEMISUITests: XCTestCase {
             shot("12b-settings-sing-automix")
             XCTAssertTrue(app.staticTexts["Sing"].exists, "Sing control must be in Settings")
             XCTAssertTrue(app.staticTexts["AutoMix"].exists, "AutoMix control must be in Settings")
-            goBack()
+            // Settings is a sheet with Done; goBack()'s swipeRight
+            // never dismissed it (build155 CI: the people-search
+            // query was typed into Settings' Display Name field and
+            // every later section ran behind the sheet). Tap Done.
+            if app.buttons["Done"].exists, app.buttons["Done"].isHittable {
+                app.buttons["Done"].tap(); sleep(2)
+            } else {
+                goBack()
+            }
         }
         // PEOPLE-FIRST SEARCH: an @handle finds the person, above songs.
         tapTab("Search"); sleep(2)
@@ -990,6 +998,13 @@ final class THEMISUITests: XCTestCase {
     // MARK: - Search
 
     private func searchForTemsIfPossible() {
+        // Never type into a sheet's field (Settings Display Name
+        // ate the query in build155 CI): close any Done sheet.
+        if app.staticTexts["Settings"].exists,
+           app.buttons["Done"].exists, app.buttons["Done"].isHittable {
+            app.buttons["Done"].tap(); sleep(2)
+            tapTab("Search"); sleep(2)
+        }
         guard app.textFields.count > 0 else { return }
         let field = app.textFields.firstMatch
         guard field.waitForExistence(timeout: 10) else { return }
