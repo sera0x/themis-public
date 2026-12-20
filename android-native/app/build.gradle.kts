@@ -11,18 +11,38 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.5.7"
+        versionCode = 40
+        versionName = "0.5.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // Stable release signing (0.5.8): ONE keystore for every build,
+    // from CI secrets (ANDROID_KEYSTORE_* -- the same sideload key
+    // the Capacitor build already uses, same applicationId). Every
+    // CI debug key differed per runner, so each APK conflicted with
+    // the installed one. CI fails if the secret is missing (see
+    // android-proof.yml); a local build without the env falls back
+    // to debug and must never be shipped. First install of 0.5.8
+    // over a debug-signed 0.5.7 needs one uninstall; every build
+    // after that installs over the previous.
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("THEMIS_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("THEMIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("THEMIS_KEY_ALIAS")
+                keyPassword = System.getenv("THEMIS_KEYSTORE_PASSWORD")
+            }
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Signed with the debug key until a real release keystore is
-            // provisioned in Codemagic: installable on a phone today,
-            // not Play-Store ready. Do not ship this signature publicly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                if (!System.getenv("THEMIS_KEYSTORE_PATH").isNullOrBlank())
+                    signingConfigs.getByName("release")
+                else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

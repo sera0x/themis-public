@@ -1,7 +1,12 @@
 package app.themis.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -21,8 +26,13 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.common.util.BitmapLoader
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import okhttp3.Request
 
 /**
  * Background playback. ExoPlayer reads through the SAME OkHttp client
@@ -61,9 +71,33 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    @UnstableApi
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
+        // Lockscreen player (0.5.8, Media3 pattern): explicit
+        // provider, ID 2001 (messages own 2101-2103; Media3's
+        // default 1001 collided with them and XOS rendered
+        // nothing), LOW-importance public channel, Kubai stat icon.
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm?.getNotificationChannel("themis_playback") == null) {
+                nm?.createNotificationChannel(NotificationChannel(
+                    "themis_playback", "Playback",
+                    NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Now playing controls"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                })
+            }
+        }
+        val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(2001)
+            .setChannelId("themis_playback")
+            .setChannelName(R.string.playback_channel_name)
+            .build()
+        provider.setSmallIcon(R.drawable.ic_stat_themis)
+        setMediaNotificationProvider(provider)
         OnDeviceResolver.init(this)
         Downloads.init(this)
         // DefaultDataSource wraps OkHttp: http(s) keeps the session
@@ -255,6 +289,10 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
+            // Authenticated 1280 artwork for lockscreen/full art:
+            // the default loader fetches artworkUri with no session
+            // cookie, so /artwork 401'd and the lockscreen was blank.
+            .setBitmapLoader(ThemisBitmapLoader(this))
             .build()
         handler.postDelayed(proofTicker, 5000)
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -377,4 +415,70 @@ private class ResolvingDataSource(
         active.responseHeaders
 
     override fun close() = active.close()
+}
+
+/** Media3 BitmapLoader through Api's authenticated OkHttp client
+ *  (session cookie jar), centre-cropped square at 1280 for the
+ *  lockscreen / full-screen art. Cached by URI; launcher art is the
+ *  fallback so the notification never renders icon-only. */
+@UnstableApi
+private class ThemisBitmapLoader(
+    private val ctx: android.content.Context,
+) : BitmapLoader {
+    private val cache = object : android.util.LruCache<String, Bitmap>(8) {}
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        Thread {
+            val bmp = runCatching {
+                BitmapFactory.decodeByteArray(data, 0, data.size)
+            }.getOrNull()
+            if (bmp != null) future.set(square1280(bmp))
+            else future.setException(
+                IllegalArgumentException("undecodable artwork"))
+        }.apply { isDaemon = true }.start()
+        return future
+    }
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        val key = uri.toString()
+        cache.get(key)?.let {
+            return com.google.common.util.concurrent.Futures
+                .immediateFuture(it)
+        }
+        val future = SettableFuture.create<Bitmap>()
+        Thread {
+            val bmp = runCatching {
+                Api.client.newCall(Request.Builder().url(key).build())
+                    .execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else resp.body?.byteStream()?.use {
+                            BitmapFactory.decodeStream(it)
+                        }
+                    }
+            }.getOrNull()
+            val out = bmp?.let { square1280(it) } ?: fallback()
+            if (out != null) {
+                cache.put(key, out)
+                future.set(out)
+            } else {
+                future.setException(
+                    IllegalStateException("artwork load failed"))
+            }
+        }.apply { isDaemon = true }.start()
+        return future
+    }
+
+    private fun fallback(): Bitmap? = runCatching {
+        BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
+            ?.let { square1280(it) }
+    }.getOrNull()
+
+    private fun square1280(src: Bitmap): Bitmap {
+        val side = minOf(src.width, src.height).coerceAtLeast(1)
+        val cropped = Bitmap.createBitmap(src,
+            (src.width - side) / 2, (src.height - side) / 2, side, side)
+        return if (side == 1280) cropped
+            else Bitmap.createScaledBitmap(cropped, 1280, 1280, true)
+    }
 }

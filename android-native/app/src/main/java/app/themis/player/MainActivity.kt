@@ -17,6 +17,7 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.util.Base64
 import java.io.ByteArrayOutputStream
+import android.media.AudioManager
 import android.widget.VideoView
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -107,6 +108,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -154,7 +156,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -936,7 +940,9 @@ data class TabDef(val id: String, val label: String, val tag: String,
 // free); launchers that ignore notification badges show no number,
 // and nothing here can change that without push or a badger library.
 private const val INBOX_CHANNEL = "themis_messages_v2" // HIGH; themis_inbox was DEFAULT, importance immutable
-private const val INBOX_NOTIF_ID = 1001
+// 2101: media notification owns 2001 (0.5.8); the old 1001
+// collided with Media3's default media ID.
+private const val INBOX_NOTIF_ID = 2101
 
 private fun ensureInboxChannel(ctx: Context) {
     val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -947,6 +953,8 @@ private fun ensureInboxChannel(ctx: Context) {
                 NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Messages, shared songs and new followers"
                 setShowBadge(true)
+                lockscreenVisibility =
+                    android.app.Notification.VISIBILITY_PRIVATE
             })
     }
 }
@@ -970,7 +978,7 @@ private fun showInboxNotification(ctx: Context, info: UnreadInfo): Boolean {
         else -> "1 unread message"
     }
     val notif = NotificationCompat.Builder(ctx, INBOX_CHANNEL)
-        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setSmallIcon(R.drawable.ic_stat_themis)
         .setContentTitle(title)
         .setContentText(text)
         .apply { info.latestText?.let { setStyle(NotificationCompat.BigTextStyle().bigText(it)) } }
@@ -1105,6 +1113,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemisApp(
     forceSocialHidden: Boolean = false,
@@ -1157,9 +1166,15 @@ fun ThemisApp(
             baseDensity.density,
             baseDensity.fontScale.coerceIn(0.85f, 1.15f),
         )
+        // No tap box (0.5.8): iPhone has no highlight; the default
+        // bounded ripple drew a grey box behind every tap. Kill the
+        // indication + ripple at the theme root, generally.
         CompositionLocalProvider(
             LocalTextStyle provides TextStyle(fontFamily = Inter),
             LocalDensity provides cappedDensity,
+            LocalIndication provides null,
+            LocalRippleConfiguration provides RippleConfiguration(
+                color = Color.Transparent),
         ) {
         Box(Modifier.fillMaxSize().background(Bg)) {
         // Every screen (login, onboarding, tabs, Connect YouTube,
@@ -1747,7 +1762,6 @@ sealed interface Dest {
     data class Blend(val code: String = "") : Dest
     data class Collab(val code: String = "") : Dest
     data object Recs : Dest
-    data class ShareCard(val track: Track) : Dest
     data object Accounts : Dest
     data object QuickActions : Dest
     data object Avatar : Dest
@@ -1794,7 +1808,12 @@ fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.displayArtist).setAlbumTitle(t.album)
-            .setArtworkUri(t.art(720)?.let { Uri.parse(it) })
+            // 1280 for lockscreen/full art; PlaybackService's
+            // authenticated BitmapLoader fetches it with the session
+            // cookie (default loader 401'd on /artwork).
+            .setArtworkUri(t.art(1280)?.let { Uri.parse(it) })
+            .setIsBrowsable(false).setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setExtras(Bundle().apply { putString("track_json", t.toJson().toString()) })
             .build()
     )
@@ -1849,8 +1868,28 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // badge each conversation; opening the inbox clears the tab badge.
     var inboxUnreadBySender by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var inboxThreadOpen by remember { mutableStateOf(false) }
+    // Unread reveals Inbox (0.5.8): a message for an unrevealed
+    // account used to be swallowed with no badge anywhere.
     val socialRevealed = chatProofDemo ||
-        (!forceSocialHidden && (social?.revealed ?: cachedRevealed))
+        (!forceSocialHidden && ((social?.revealed ?: cachedRevealed) ||
+            unread > 0 || notifExtra > 0))
+    // Lifecycle truth for mark-read: only a RESUMED inbox is being
+    // looked at. Backgrounded-on-inbox used to auto-mark-read.
+    var resumed by remember { mutableStateOf(true) }
+    var resumeSignal by remember { mutableIntStateOf(0) }
+    DisposableEffect(ctx) {
+        val act = ctx as? ComponentActivity
+        val obs = object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                resumed = true; resumeSignal++
+            }
+            override fun onPause(owner: LifecycleOwner) { resumed = false }
+        }
+        act?.lifecycle?.addObserver(obs)
+        onDispose { act?.lifecycle?.removeObserver(obs) }
+    }
+    val resumedNow by rememberUpdatedState(resumed)
+    val tabNow by rememberUpdatedState(tab)
     LaunchedEffect(chatProofDemo) {
         if (chatProofDemo) { tab = "inbox"; unread = 4 }
     }
@@ -1860,27 +1899,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Reveal check, refreshed so following/interacting elsewhere
         // surfaces Inbox without an app restart. Hidden until proven.
         while (true) {
-            runCatching { Api.socialMe() }.onSuccess {
-                social = it
-                cachedRevealed = it.revealed
-                gatePrefs.edit()
-                    .putBoolean("social_revealed_$userId", it.revealed)
-                    .putString("social_handle_$userId", it.handle)
-                    .apply()
-            }
-            // Unread rides the same 15s poll: tab badge + local
-            // notification on increase. No push/FCM, no WorkManager
-            // dependency in the build, so this only runs while the
-            // app process is alive. A 404 (server not yet deployed)
-            // just leaves the badge at its last value.
-            // Shares/followers ride the same poll: badge extra +
-            // local banners (messages banner via showInboxNotification).
-            if (!chatProofDemoNow) {
-                runCatching {
-                    NotificationCentre.poll(ctx, bannerMessages = false)
-                }
-                notifExtra = NotificationCentre.extraBadge
-            }
+            // Unread FIRST (0.5.8): the badge used to wait behind
+            // socialMe + centre polls (5 requests) and could lag
+            // far past the 15s tick.
             val info = if (chatProofDemoNow) null
                 else runCatching { Api.unread() }.getOrNull()
             if (info != null) {
@@ -1890,8 +1911,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     (!forceSocialHidden && (social?.revealed ?: cachedRevealed))
                 val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                 when {
-                    tab == "inbox" && revealedNow -> {
-                        // Looking at the inbox: new arrivals are read.
+                    tabNow == "inbox" && revealedNow && resumedNow -> {
+                        // Looking at the inbox (resumed): arrivals read.
                         if (info.unread > 0) runCatching { Api.markRead() }
                         unread = 0
                         prefs.edit().putInt("inbox_last_unread", 0).apply()
@@ -1913,17 +1934,48 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     else -> unread = info.unread
                 }
             }
+            if (!chatProofDemoNow) {
+                runCatching {
+                    NotificationCentre.poll(ctx, bannerMessages = false)
+                }
+                notifExtra = NotificationCentre.extraBadge
+            }
+            runCatching { Api.socialMe() }.onSuccess {
+                social = it
+                cachedRevealed = it.revealed
+                gatePrefs.edit()
+                    .putBoolean("social_revealed_$userId", it.revealed)
+                    .putString("social_handle_$userId", it.handle)
+                    .apply()
+            }
             delay(15_000)
         }
     }
     LaunchedEffect(socialRevealed) {
         if (!socialRevealed && tab == "inbox") tab = "home"
     }
+    // Resume = refresh unread now (badge within seconds of opening,
+    // not up to a poll tick later).
+    LaunchedEffect(resumeSignal) {
+        if (resumeSignal == 0 || chatProofDemo) return@LaunchedEffect
+        val info = runCatching { Api.unread() }.getOrNull()
+            ?: return@LaunchedEffect
+        if (tabNow == "inbox" && socialRevealed) {
+            inboxUnreadBySender = info.bySender
+            unread = 0
+            clearInboxNotification(ctx)
+            runCatching { Api.markRead() }
+        } else {
+            unread = info.unread
+        }
+        notifExtra = NotificationCentre.extraBadge
+    }
     // Opening Inbox marks read server-side and clears the badge +
     // notification. If markRead fails, the next poll restores the
     // server-truth count (and re-marks while the tab stays open).
-    LaunchedEffect(tab, socialRevealed) {
-        if (tab == "inbox" && socialRevealed && !chatProofDemo) {
+    LaunchedEffect(tab, socialRevealed, resumeSignal) {
+        if (tab == "inbox" && socialRevealed && !chatProofDemo &&
+            resumedNow) {
             // Snapshot per-sender counts before marking read, or the
             // conversation badges would always read zero.
             runCatching { Api.unread() }.onSuccess {
@@ -2401,7 +2453,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // still measuring the stream. End pattern copied from
             // SimpMusic/Auvalys (STATE_ENDED advances); catalogue
             // cap below ends a stream that runs long.
-            player.duration = if (catDur > 0) catDur else 0L
+            player.duration = if (catDur >= 15_000) catDur else 0L
             if (player.duration > 0 && player.position > player.duration)
                 player.position = player.duration
             // Extra-duration tail (Cross 4:06 stream vs 2:47 song):
@@ -2409,7 +2461,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // Repeat-one restarts THIS track at the cap (it used to
             // seek next / pause, breaking repeat-one); repeat-all
             // wraps; off pauses at the end of the queue.
-            if (catDur > 0 && streamDur > catDur + 3_000 && c.isPlaying &&
+            if (catDur >= 15_000 && streamDur > catDur + 3_000 && c.isPlaying &&
                 c.currentPosition >= catDur - 250 &&
                 System.currentTimeMillis() - lastCapAt > 2_000) {
                 lastCapAt = System.currentTimeMillis()
@@ -2588,7 +2640,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             if (confirmed != null) break
             if (attempt == 0) delay(3_000)
         }
-        val ms = confirmed ?: return@LaunchedEffect
+        // 15s floor: a bogus ~2s confirm must never patch the queue
+        // (that was the Tems 0-2s loop, repeat-one included).
+        val ms = confirmed?.takeIf { it >= 15_000 } ?: return@LaunchedEffect
         if (player.current?.videoId != vid) return@LaunchedEffect
         if (cur.durationMs == ms) return@LaunchedEffect
         player.queue = player.queue.map {
@@ -2757,7 +2811,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // masters come down, quiet ones stay full).
     LaunchedEffect(player.current?.videoId, ParityAudio.normaliseOn) {
         val c = player.controller ?: return@LaunchedEffect
-        if (!ParityAudio.normaliseOn) { c.volume = 1f; return@LaunchedEffect }
+        // Reset first, every track: the previous song's gain must
+        // never bleed into this one while loudness loads.
+        c.volume = 1f
+        if (!ParityAudio.normaliseOn) return@LaunchedEffect
         val vid = player.current?.videoId ?: return@LaunchedEffect
         val factor = Api.loudnessFactor(vid)
         // Api resumes off the main thread; MediaController volume
@@ -2876,7 +2933,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.Blend -> BlendScreen(d.code, actions) { popDest() }
                 d is Dest.Collab -> CollabScreen(d.code, actions) { popDest() }
                 d is Dest.Recs -> RecsScreen(actions) { popDest() }
-                d is Dest.ShareCard -> ShareCardScreen(d.track, actions) { popDest() }
                 d is Dest.Accounts -> AccountsScreen(me, actions,
                     onSwitchAccount, onAddAccount) { popDest() }
                 d is Dest.QuickActions -> QuickActionsScreen(actions) { popDest() }
@@ -2914,6 +2970,51 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 Spacer(Modifier.height(8.dp))
                 LaunchedEffect(toast) { delay(3500); toast = "" }
+            }
+            // Notifications denied = visible route back, not a dead
+            // end (0.5.8): banner once the ask has happened and the
+            // permission is still off; rationale re-asks, permanent
+            // denial deep-links to system settings. Re-checked on
+            // every resume via resumeSignal.
+            val notifOff = remember(resumeSignal) {
+                Build.VERSION.SDK_INT >= 33 &&
+                    ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+                        .getBoolean("notif_asked_v2", false) &&
+                    ContextCompat.checkSelfPermission(ctx,
+                        Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+            }
+            if (notifOff && !inboxThreadOpen) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(CardRaised)
+                    .clickable {
+                        val act = ctx as? Activity
+                        if (act != null && ActivityCompat
+                                .shouldShowRequestPermissionRationale(act,
+                                    Manifest.permission.POST_NOTIFICATIONS)) {
+                            notifLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            runCatching { ctx.startActivity(Intent(
+                                android.provider.Settings
+                                    .ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings
+                                    .EXTRA_APP_PACKAGE, ctx.packageName)) }
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("notif_permission_banner_main"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Notifications off", color = Color.White,
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Messages won't banner until you turn them on",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Text("Turn on", color = Color.White, fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
             }
             // Download queue pill (Inkmic queue control): live
             // aggregate progress + pause/resume, tap opens Downloads.
@@ -3276,12 +3377,13 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
 @Composable
 fun TrackRow(
     t: Track, actions: Actions, onClick: () -> Unit,
-    subtitle: String? = null,
+    subtitle: String? = null, rank: Int? = null,
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
     var sendToFriend by remember { mutableStateOf(false) }
+    var shareSheet by remember { mutableStateOf(false) }
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
     val downloadRecords by Downloads.records.collectAsState()
     val download = downloadRecords.firstOrNull { it.key == t.videoId }
@@ -3367,6 +3469,12 @@ fun TrackRow(
             .testTag("track_${t.videoId ?: t.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (rank != null) {
+            Text("$rank", color = Dim, fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(28.dp)
+                    .testTag("track_rank_$rank"))
+        }
         Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
             Modifier.size(48.dp), radius = 8,
             fallbacks = t.artFallbacks())
@@ -3383,34 +3491,39 @@ fun TrackRow(
             Text(subtitle ?: t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
                 overflow = TextOverflow.Ellipsis)
         }
-        if (t.videoId in actions.likedIds) {
-            Icon(KubaiIcons.HeartFilled, "Liked", tint = Color.White,
-                modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-        }
-        when (download?.status) {
-            DownloadStatus.DONE -> {
-                Icon(KubaiIcons.Download, "Downloaded", tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                        .testTag("downloaded_${t.videoId}"))
-                Spacer(Modifier.width(4.dp))
+        // Fixed 44dp status slot, always composed (0.5.8): liked /
+        // download state used to insert into a zero-width slot and
+        // the three-dots row visibly expanded on download.
+        Box(Modifier.width(44.dp).testTag("track_status_slot"),
+            contentAlignment = Alignment.CenterEnd) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End) {
+                if (t.videoId in actions.likedIds) {
+                    Icon(KubaiIcons.HeartFilled, "Liked",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp))
+                }
+                when (download?.status) {
+                    DownloadStatus.DONE -> Icon(KubaiIcons.Download,
+                        "Downloaded", tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                            .testTag("downloaded_${t.videoId}"))
+                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED ->
+                        Text(
+                            if (download.status ==
+                                DownloadStatus.DOWNLOADING)
+                                "${download.percent}%" else "Queued",
+                            color = Dim, fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            modifier = Modifier
+                                .testTag("downloading_${t.videoId}"))
+                    DownloadStatus.PAUSED, DownloadStatus.ERROR ->
+                        Icon(KubaiIcons.Download, "Download paused",
+                            tint = Dim.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp))
+                    null -> {}
+                }
             }
-            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
-                Text(
-                    if (download.status == DownloadStatus.DOWNLOADING)
-                        "${download.percent}%" else "Queued",
-                    color = Dim, fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("downloading_${t.videoId}"))
-                Spacer(Modifier.width(4.dp))
-            }
-            DownloadStatus.PAUSED, DownloadStatus.ERROR -> {
-                Icon(KubaiIcons.Download, "Download paused",
-                    tint = Dim.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-            }
-            null -> {}
         }
         Box {
             IconButton(onClick = { menu = true },
@@ -3434,11 +3547,10 @@ fun TrackRow(
                 )
                 DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                     onClick = { menu = false; actions.openArtist(t.displayArtist) })
-                DropdownMenuItem(text = { Text("Send to a friend", color = Color.White) },
+                DropdownMenuItem(text = { Text("Send to friend", color = Color.White) },
                     onClick = { menu = false; sendToFriend = true })
                 DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
-                    menu = false
-                    shareText(ctx, "${t.title} \u2014 ${t.displayArtist}\n${ShareLinks.track(t)}")
+                    menu = false; shareSheet = true
                 })
                 DropdownMenuItem(text = { Text("Copy link", color = Color.White) }, onClick = {
                     menu = false
@@ -3451,6 +3563,7 @@ fun TrackRow(
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
     if (sendToFriend) SendToFriendSheet(t, actions) { sendToFriend = false }
+    if (shareSheet) ShareSheet(t, actions) { shareSheet = false }
 }
 
 /** Copy a THEMIS share link (never the YouTube source). */
@@ -4902,6 +5015,14 @@ private fun DiscoverVideoLayer(resolved: OnDeviceResolver.Resolved,
             .setDefaultRequestProperties(resolved.headers)
             .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
         ExoPlayer.Builder(ctx)
+            // Decorative muted layer: never request audio focus, or
+            // it pauses the real preview (same class as VideoView).
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(
+                        androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(), false)
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(2_000, 6_000, 1_000, 1_000)
                 .build())
@@ -6585,6 +6706,19 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions, onBack
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle(title, "${tracks.size} songs", onBack) }
         item { PlayAllRow(tracks, actions) }
+        item {
+            val unliked = tracks.filter {
+                it.videoId != null && it.videoId !in actions.likedIds
+            }
+            if (unliked.isNotEmpty()) {
+                PillBtn("Like all ${tracks.size} songs",
+                    modifier = Modifier.padding(horizontal = 20.dp,
+                        vertical = 6.dp).testTag("like_all")) {
+                    unliked.forEach { actions.toggleLike(it) }
+                    actions.toast("Liked ${unliked.size} songs")
+                }
+            }
+        }
         itemsIndexed(tracks) { i, t ->
             TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })
         }
@@ -6969,7 +7103,20 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     var image by remember { mutableStateOf<String?>(null) }
     var bio by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var releases by remember { mutableStateOf<List<Triple<String, String, List<Track>>>>(emptyList()) }
+    // Release rows keep cover/type/year (0.5.8: they were dropped).
+    data class Release(val name: String, val sub: String, val type: String,
+                       val year: String, val cover: String?,
+                       val tracks: List<Track>)
+    var releases by remember { mutableStateOf<List<Release>>(emptyList()) }
+    // Artist meta the server sends but applyPayload used to drop.
+    var genres by remember { mutableStateOf<List<String>>(emptyList()) }
+    var origin by remember { mutableStateOf("") }
+    var born by remember { mutableStateOf("") }
+    var followers by remember { mutableStateOf(0L) }
+    var listeners by remember { mutableStateOf(0L) }
+    var songCount by remember { mutableStateOf(0L) }
+    var bioExpanded by remember { mutableStateOf(false) }
+    var showAllSongs by remember { mutableStateOf(false) }
     var similar by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
     var following by remember { mutableStateOf<Boolean?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -6995,17 +7142,57 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 o.optJSONArray(key).tracks().takeIf { it.isNotEmpty() }
             }
         if (newTracks != null && newTracks.size >= tracks.size) tracks = newTracks
-        val rel = mutableListOf<Triple<String, String, List<Track>>>()
+        // Meta fields (genres/origin/born/followers/listeners/count):
+        // parse every alias the payloads use, never invent values.
+        val g = mutableListOf<String>()
+        o.optJSONArray("genres")?.let { a ->
+            for (i in 0 until a.length()) {
+                val v = a.optJSONObject(i)?.optString("name")
+                    ?: a.optString(i)
+                if (v.isNotBlank()) g += v
+            }
+        }
+        if (g.isEmpty()) o.optString("genre").takeIf { it.isNotBlank() }
+            ?.let { g += it }
+        if (g.isNotEmpty()) genres = g.distinct().take(4)
+        listOf("origin", "from", "hometown", "country", "birthplace")
+            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            ?.let { origin = it }
+        listOf("born", "birth_date", "date_of_birth", "formed")
+            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            ?.let { born = it }
+        fun countOf(vararg keys: String): Long =
+            keys.firstNotNullOfOrNull { k ->
+                o.optLong(k, 0L).takeIf { it > 0 }
+            } ?: 0L
+        countOf("followers", "follower_count", "followers_count")
+            .takeIf { it > 0 }?.let { followers = it }
+        countOf("monthly_listeners", "listeners", "listener_count")
+            .takeIf { it > 0 }?.let { listeners = it }
+        countOf("song_count", "track_count", "count", "total_tracks")
+            .takeIf { it > 0 }?.let { songCount = it }
+        val rel = mutableListOf<Release>()
         o.optJSONArray("releases")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val r = arr.optJSONObject(i) ?: continue
                 val items = (r.optJSONArray("items") ?: r.optJSONArray("tracks")).tracks()
                 if (items.isNotEmpty()) {
-                    rel += Triple(
-                        r.optString("name"),
-                        listOf(r.optString("type"), r.optString("year"))
-                            .filter { it.isNotBlank() }.joinToString(" \u00b7 "),
-                        items,
+                    val cover = listOf("cover", "thumbnail", "image",
+                        "artwork").firstNotNullOfOrNull {
+                        r.optString(it).ifBlank { null } }
+                    rel += Release(
+                        name = r.optString("name")
+                            .ifBlank { r.optString("title") },
+                        sub = listOf(r.optString("type"),
+                            r.optString("year"))
+                            .filter { it.isNotBlank() }
+                            .joinToString(" \u00b7 "),
+                        type = r.optString("type").lowercase(),
+                        year = r.optString("year"),
+                        cover = Api.mediaUrl(cover?.let {
+                            Track.hiResExternal(it, 480) })
+                            ?: items.firstOrNull()?.art(480),
+                        tracks = items,
                     )
                 }
             }
@@ -7135,11 +7322,31 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 .padding(top = 14.dp)) {
                 Text(displayName, color = Color.White, fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp)
-                if (tracks.isNotEmpty()) {
+                    letterSpacing = (-0.5).sp,
+                    modifier = Modifier.testTag("artist_name"))
+                val meta = listOf(
+                    genres.joinToString(" · "),
+                    origin, born.takeIf { it.isNotBlank() }
+                        ?.let { "Born $it" } ?: "",
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                if (meta.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text("${tracks.size} songs", color = Dim,
-                        fontSize = 13.sp)
+                    Text(meta, color = Dim, fontSize = 13.sp,
+                        modifier = Modifier.testTag("artist_meta"))
+                }
+                val counts = listOf(
+                    if (listeners > 0)
+                        "${fmtCount(listeners)} monthly listeners" else "",
+                    if (followers > 0)
+                        "${fmtCount(followers)} followers" else "",
+                    if (songCount > 0) "$songCount songs"
+                    else if (tracks.isNotEmpty())
+                        "${tracks.size} songs" else "",
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                if (counts.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(counts, color = Dim, fontSize = 13.sp,
+                        modifier = Modifier.testTag("artist_listeners"))
                 }
             }
         }
@@ -7227,10 +7434,130 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 }
             }
         }
+        if (tracks.isNotEmpty()) {
+            item {
+                Row(Modifier.padding(horizontal = 16.dp)
+                    .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillBtn("Shuffle", modifier = Modifier.weight(1f)
+                        .testTag("artist_shuffle")) {
+                        actions.playQueueContext(tracks.shuffled(), 0,
+                            displayName)
+                    }
+                    PillBtn("Make playlist", modifier = Modifier.weight(1f)
+                        .testTag("artist_make_playlist")) {
+                        scope.launch {
+                            val created = runCatching {
+                                val o = Api.post("playlists", JSONObject()
+                                    .put("name", displayName))
+                                val root = o.optJSONObject("playlist") ?: o
+                                PlaylistSummary.from(root)
+                                    .takeIf { it.id.isNotBlank() }
+                            }.getOrNull()
+                            if (created == null) {
+                                actions.toast(
+                                    "Could not make the playlist. Try again.")
+                            } else {
+                                var added = 0
+                                for (t in tracks.take(50)) {
+                                    val body = JSONObject()
+                                        .put("video_id", t.videoId ?: "")
+                                        .put("title", t.title)
+                                        .put("artist", t.displayArtist)
+                                    t.durationMs?.let {
+                                        body.put("duration_ms", it) }
+                                    if (runCatching {
+                                            Api.post(
+                                                "playlists/${created.id}/tracks",
+                                                body)
+                                        }.isSuccess) added++
+                                }
+                                actions.toast(
+                                    "Playlist $displayName · $added songs")
+                            }
+                        }
+                    }
+                }
+            }
+            // Latest release card -> release page (TrackList + like-all).
+            releases.firstOrNull()?.let { latest ->
+                item {
+                    SectionHeader("Latest release")
+                    Row(Modifier.fillMaxWidth()
+                        .clickable {
+                            actions.openDest(Dest.TrackList(
+                                latest.name.ifBlank { "Latest release" },
+                                latest.tracks))
+                        }
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .testTag("artist_latest_release"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Cover(latest.cover, Modifier.size(64.dp), radius = 10,
+                            desc = latest.name)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(latest.name, color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(listOf(latest.sub,
+                                "${latest.tracks.size} songs")
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · "),
+                                color = Dim, fontSize = 13.sp)
+                        }
+                        Text("›", color = Dim, fontSize = 22.sp)
+                    }
+                }
+            }
+            // Liked songs by this artist.
+            val likedHere = tracks.filter {
+                it.videoId != null && it.videoId in actions.likedIds }
+            if (likedHere.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth()
+                        .clickable {
+                            actions.openDest(Dest.TrackList(
+                                "Liked · $displayName", likedHere))
+                        }
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .testTag("artist_liked"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(KubaiIcons.HeartFilled, null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Liked songs", color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text("${likedHere.size} songs", color = Dim,
+                                fontSize = 13.sp)
+                        }
+                        Text("›", color = Dim, fontSize = 22.sp)
+                    }
+                }
+            }
+        }
         bio?.let { b ->
             item {
-                Text(b, color = Dim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    maxLines = 6, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    SectionHeader("About")
+                    Text(b, color = Dim,
+                        maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("artist_about"))
+                    if (b.length > 220) {
+                        Text(if (bioExpanded) "Show less" else "More",
+                            color = Color.White, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable { bioExpanded = !bioExpanded }
+                                .padding(vertical = 6.dp)
+                                .testTag("artist_about_more"))
+                    }
+                }
             }
         }
         if (!loading && error.isBlank() && tracks.isEmpty()) {
@@ -7240,19 +7567,68 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             }
         }
         if (tracks.isNotEmpty()) {
-            item { SectionHeader("Top songs") }
-            itemsIndexed(tracks.take(15)) { i, t ->
-                TrackRow(t, actions, onClick = { actions.playQueueContext(tracks, i, displayName) })
+            item { SectionHeader("Popular") }
+            itemsIndexed(tracks.take(10)) { i, t ->
+                TrackRow(t, actions, rank = i + 1,
+                    onClick = { actions.playQueueContext(tracks, i, displayName) })
+            }
+            if (tracks.size > 10) {
+                item {
+                    Text(if (showAllSongs) "Show less"
+                        else "All songs (${tracks.size})",
+                        color = Color.White, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { showAllSongs = !showAllSongs }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .testTag("artist_all_songs"))
+                }
+                if (showAllSongs) {
+                    itemsIndexed(tracks.drop(10)) { i, t ->
+                        TrackRow(t, actions,
+                            onClick = { actions.playQueueContext(
+                                tracks, i + 10, displayName) })
+                    }
+                }
             }
         }
-        for ((relName, relSub, relTracks) in releases) {
-            item(key = "rel-$relName") {
-                SectionHeader(relName)
-                Text(relSub, color = Dim, fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp))
-            }
-            itemsIndexed(relTracks) { i, t ->
-                TrackRow(t, actions, onClick = { actions.playQueueContext(relTracks, i, displayName) })
+        // Albums / Singles shelves -> release page per card.
+        for ((shelfTitle, shelf) in listOf(
+            "Albums" to releases.filter {
+                it.type.contains("album") || it.tracks.size > 3 },
+            "Singles" to releases.filter {
+                it.type.contains("single") || it.tracks.size <= 3 },
+        )) {
+            if (shelf.isEmpty()) continue
+            item(key = "shelf-$shelfTitle") {
+                SectionHeader(shelfTitle)
+                LazyRow(Modifier.fillMaxWidth()
+                    .testTag("artist_shelf_$shelfTitle"),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(shelf) { rel ->
+                        Column(Modifier.width(132.dp)
+                            .clickable {
+                                actions.openDest(Dest.TrackList(
+                                    rel.name.ifBlank { shelfTitle },
+                                    rel.tracks))
+                            }
+                            .testTag("artist_release_${rel.name}")) {
+                            Cover(rel.cover, Modifier.size(132.dp),
+                                radius = 12, desc = rel.name)
+                            Spacer(Modifier.height(6.dp))
+                            Text(rel.name, color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(rel.sub, color = Dim, fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
         if (similar.isNotEmpty()) {
@@ -10571,6 +10947,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
+    var shareSheet by remember { mutableStateOf(false) }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     // Preload lyrics for this song and the next one as soon as the
@@ -10606,7 +10983,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         // Catalogue duration caps the stream tail (never extra duration).
         // Catalogue total only; unknown catalogue = unknown
         // state (--:--, empty bar), never 0:01 / full bar.
-        val dur = track.durationMs?.takeIf { it > 0 } ?: player.duration
+        val dur = track.durationMs?.takeIf { it >= 15_000 } ?: player.duration
         val pos = scrubbing?.let { (it * dur).toLong() } ?: player.position
         val liked = track.videoId in actions.likedIds
 
@@ -10652,10 +11029,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                     menu = false; onClose(); actions.openArtist(track.displayArtist)
                                 })
                             DropdownMenuItem(text = { Text("Share", color = Color.White) },
+                                onClick = { menu = false; shareSheet = true })
+                            DropdownMenuItem(
+                                text = { Text(if (liked) "Co-signed" else "Co-sign",
+                                    color = Color.White) },
                                 onClick = {
-                                    menu = false
-                                    shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
+                                    menu = false; actions.toggleLike(track)
                                 })
+                            DropdownMenuItem(
+                                text = { Text("Sleep timer", color = Color.White) },
+                                onClick = { menu = false; showSleep = true })
                             DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
                                 onClick = {
                                     menu = false
@@ -10697,6 +11080,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 AndroidView(
                                     factory = { c ->
                                         VideoView(c).apply {
+                                            // Muted art must never take
+                                            // audio focus: the default
+                                            // AUDIOFOCUS_GAIN paused
+                                            // ExoPlayer on mini-pill tap
+                                            // and on lyrics close.
+                                            setAudioFocusRequest(
+                                                AudioManager.AUDIOFOCUS_NONE)
                                             setVideoURI(Uri.parse(Api.motionArtUrl(track)))
                                             setOnPreparedListener { mp ->
                                                 mp.setVolume(0f, 0f)
@@ -10712,6 +11102,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                         val uri = Uri.parse(Api.motionArtUrl(track))
                                         if (view.tag != uri.toString()) {
                                             view.tag = uri.toString()
+                                            view.setAudioFocusRequest(
+                                                AudioManager.AUDIOFOCUS_NONE)
                                             view.setVideoURI(uri)
                                             view.setOnPreparedListener { mp ->
                                                 mp.setVolume(0f, 0f); mp.isLooping = true
@@ -10723,6 +11115,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                             }
                                         }
                                     },
+                                    onRelease = { it.stopPlayback() },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 if (!motionReady) Cover(track.art(720),
@@ -10941,8 +11334,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
-                        size = 40, iconSize = 24) {
-                        shareText(ctx, "${track.title} — ${track.displayArtist}\n${ShareLinks.track(track)}")
+                        size = 40, iconSize = 24,
+                        modifier = Modifier.testTag("np_share_btn")) {
+                        shareSheet = true
                     }
                 }
                 // Parity12: visualizer, co-sign, sleep timer, share card.
@@ -10950,27 +11344,15 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     VisualizerBars(player.playing)
                 }
-                Spacer(Modifier.height(12.dp))
-                CoSignRow(track, actions)
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    PillBtn(
-                        if (ParityAudio.sleepUntilMs > 0 ||
-                            ParityAudio.sleepAtTrackEnd)
-                            "Sleep timer on" else "Sleep timer",
-                        active = ParityAudio.sleepUntilMs > 0 ||
-                            ParityAudio.sleepAtTrackEnd,
-                        compact = true,
-                        modifier = Modifier.testTag("np_sleep_btn")) {
-                        showSleep = true
-                    }
+                // 0.5.8: no Co-sign / Sleep / Share-card text pills
+                // in the player (iPhone has none). Sleep lives in
+                // Settings + the overflow menu; co-sign and share
+                // exports live in the overflow / share sheet. An
+                // armed sleep timer still shows its countdown.
+                if (ParityAudio.sleepUntilMs > 0 ||
+                    ParityAudio.sleepAtTrackEnd) {
+                    Spacer(Modifier.height(10.dp))
                     SleepCountdownText()
-                    PillBtn("Share card", compact = true,
-                        modifier = Modifier.testTag("np_share_card_btn")) {
-                        actions.openDest(Dest.ShareCard(track))
-                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -10980,6 +11362,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         }
         if (showSleep) SleepTimerDialog { showSleep = false }
         if (showQueue) QueueSheet(player) { showQueue = false }
+        // Share sheet composes OVER the player (ModalBottomSheet),
+        // never a destination hidden behind it (0.5.8).
+        if (shareSheet) ShareSheet(track, actions) { shareSheet = false }
         if (artFull) {
             // Full-screen artwork: black, edge-to-edge cover,
             // title/artist under it, tap anywhere or X to close.

@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -124,7 +125,7 @@ object ParityAudio {
     var sleepAtTrackEnd by mutableStateOf(false)
     var sleepLabel by mutableStateOf("")
     var crossfeedOn by mutableStateOf(false)
-    var normaliseOn by mutableStateOf(true)
+    var normaliseOn by mutableStateOf(false)
     var visualizerOn by mutableStateOf(false)
     var levels by mutableStateOf(FloatArray(24))
     var audioSessionId: Int = 0
@@ -133,7 +134,16 @@ object ParityAudio {
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
         crossfeedOn = p.getBoolean("parity_crossfeed", false)
-        normaliseOn = p.getBoolean("parity_normalise", true)
+        // 0.5.8: normalise is attenuate-only (player volume caps at
+        // 1, no boost), so a persisted ON just made everything
+        // quieter and bled gain across tracks. Default OFF until a
+        // real boost exists; one-time migration clears the old
+        // default-ON value, the Settings toggle can re-enable it.
+        if (!p.getBoolean("parity_normalise_v2", false)) {
+            p.edit().putBoolean("parity_normalise", false)
+                .putBoolean("parity_normalise_v2", true).apply()
+        }
+        normaliseOn = p.getBoolean("parity_normalise", false)
         visualizerOn = p.getBoolean("parity_visualizer", false)
     }
 
@@ -463,6 +473,27 @@ fun ParityAudioSettings() {
                 else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
             } else ParityAudio.stopVisualizer()
         }
+        // Sleep timer lives in Settings (iPhone), not as a player
+        // pill (0.5.8). Player overflow menu opens the same dialog.
+        var showSleep by remember { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+                .clickable { showSleep = true }
+                .padding(vertical = 10.dp)
+                .testTag("settings_sleep")) {
+            Column(Modifier.weight(1f)) {
+                Text("Sleep timer", color = Color.White,
+                    fontWeight = FontWeight.SemiBold)
+                Text(if (ParityAudio.sleepUntilMs > 0 ||
+                        ParityAudio.sleepAtTrackEnd)
+                        ParityAudio.sleepLabel.ifBlank { "On" }
+                    else "Pause playback after a while",
+                    color = PDim, fontSize = 13.sp)
+            }
+            Text("›", color = PDim, fontSize = 22.sp)
+        }
+        SleepCountdownText()
+        if (showSleep) SleepTimerDialog { showSleep = false }
     }
 }
 
@@ -941,148 +972,364 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------- share card
+// ---------------------------------------------------------------- share sheet
 
-/** Share card (iPhone ShareExport): B/W 1080x1350 card with art,
- *  title, artist; share sheet, save to Pictures, copy link. */
+/** Share bottom sheet (0.5.8): in-app popup over the player, never a
+ *  destination page hidden behind it and never a bare text chooser.
+ *  Rows: send to friend, artwork (Spine 1080x1080), story card
+ *  (1080x1920), lyrics card (1080x1350, max 4 lines, 6 B/W themes),
+ *  copy link, translate, meanings, co-sign. Each export row shares
+ *  on tap and saves to Pictures/THEMIS from its Save button.
+ *  Art is fetched through Api.client (session cookie) -- the old
+ *  card renderer used a bare URL stream, so /artwork 401'd. */
+data class ShareTheme(val name: String, val bg: Int, val fg: Int, val dim: Int)
+val ShareThemes = listOf(
+    ShareTheme("Black", android.graphics.Color.BLACK,
+        android.graphics.Color.WHITE, android.graphics.Color.rgb(154, 154, 163)),
+    ShareTheme("White", android.graphics.Color.WHITE,
+        android.graphics.Color.BLACK, android.graphics.Color.rgb(90, 90, 98)),
+    ShareTheme("Charcoal", android.graphics.Color.rgb(26, 26, 28),
+        android.graphics.Color.WHITE, android.graphics.Color.rgb(154, 154, 163)),
+    ShareTheme("Paper", android.graphics.Color.rgb(242, 240, 235),
+        android.graphics.Color.rgb(18, 18, 20), android.graphics.Color.rgb(110, 108, 100)),
+    ShareTheme("Outline", android.graphics.Color.BLACK,
+        android.graphics.Color.WHITE, android.graphics.Color.rgb(200, 200, 205)),
+    ShareTheme("Inverse", android.graphics.Color.rgb(16, 16, 18),
+        android.graphics.Color.rgb(242, 242, 245), android.graphics.Color.rgb(120, 120, 128)),
+)
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ShareCardScreen(track: Track, actions: Actions, onBack: () -> Unit) {
+fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var card by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(track.videoId, track.title) {
-        card = withContext(Dispatchers.IO) {
-            runCatching { renderShareCard(track) }.getOrNull()
-        }
-    }
-    Column(Modifier.fillMaxSize().testTag("share_card_screen")) {
-        ScreenTitle("Share card", track.title, onBack)
-        Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            val bmp = card
-            if (bmp != null) {
-                Image(bmp.asImageBitmap(), "Share card",
-                    Modifier.fillMaxWidth().aspectRatio(1080f / 1350f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(1.dp, PHairline, RoundedCornerShape(20.dp))
-                        .testTag("share_card_preview"),
-                    contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.fillMaxWidth().aspectRatio(1080f / 1350f)
-                    .clip(RoundedCornerShape(20.dp)).background(PCard),
-                    Alignment.Center) {
-                    Text("Making your card…", color = PDim)
-                }
+    var sendToFriend by remember { mutableStateOf(false) }
+    var themeIdx by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true)
+
+    fun export(kind: String, save: Boolean) {
+        if (busy.isNotBlank()) return
+        busy = kind
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (kind) {
+                        "artwork" -> renderShareArtwork(track)
+                        "story" -> renderShareStory(track)
+                        else -> renderShareLyrics(track, ShareThemes[themeIdx])
+                    }
+                }.getOrNull()
             }
-            Spacer(Modifier.height(20.dp))
-            PillBtn("Share card", active = true,
-                modifier = Modifier.fillMaxWidth().testTag("share_card_send")) {
-                val b = card ?: return@PillBtn
-                scope.launch {
-                    runCatching {
-                        val file = withContext(Dispatchers.IO) {
-                            val dir = File(ctx.cacheDir, "share")
-                                .apply { mkdirs() }
-                            File(dir, "themis-card.png").apply {
-                                FileOutputStream(this).use {
-                                    b.compress(Bitmap.CompressFormat.PNG,
-                                        100, it)
-                                }
+            busy = ""
+            if (bmp == null) {
+                actions.toast("Could not make that image. Try again.")
+                return@launch
+            }
+            if (save) {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { saveCardToPictures(ctx, bmp) }
+                        .getOrDefault(false)
+                }
+                actions.toast(if (ok) "Saved to Pictures/THEMIS"
+                    else "Could not save image")
+            } else {
+                runCatching {
+                    val file = withContext(Dispatchers.IO) {
+                        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+                        File(dir, "themis-$kind.png").apply {
+                            FileOutputStream(this).use {
+                                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
                             }
                         }
-                        val uri = FileProvider.getUriForFile(ctx,
-                            ctx.packageName + ".fileprovider", file)
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/png"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_TEXT,
-                                "${track.title} — ${track.displayArtist}\n" +
-                                    ShareLinks.track(track))
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        ctx.startActivity(
-                            Intent.createChooser(intent, "Share card"))
-                    }.onFailure { actions.toast("Could not share card") }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            PillBtn("Save to photos",
-                modifier = Modifier.fillMaxWidth().testTag("share_card_save")) {
-                val b = card ?: return@PillBtn
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) {
-                        runCatching { saveCardToPictures(ctx, b) }
-                            .getOrDefault(false)
                     }
-                    actions.toast(if (ok) "Saved to Pictures/THEMIS"
-                        else "Could not save card")
+                    val uri = FileProvider.getUriForFile(ctx,
+                        ctx.packageName + ".fileprovider", file)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT,
+                            "${track.title} — ${track.displayArtist}\n" +
+                                ShareLinks.track(track))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(Intent.createChooser(intent, "Share"))
+                }.onFailure { actions.toast("Could not share image") }
+            }
+        }
+    }
+
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PCardRaised,
+        contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp)
+                .size(width = 36.dp, height = 4.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White.copy(alpha = 0.25f)))
+        },
+        modifier = Modifier.testTag("share_sheet"),
+    ) {
+        Column(Modifier.fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(bottom = 20.dp)) {
+            Row(Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Cover(track.art(240), Modifier.size(46.dp), radius = 8,
+                    desc = track.title)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(track.displayArtist, color = PDim, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("Share", color = Color.White, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold)
+            }
+            @Composable
+            fun ShareRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
+                    label: String, tag: String, saveKind: String? = null,
+                    onTap: () -> Unit) {
+                Row(Modifier.fillMaxWidth().height(54.dp)
+                    .clickable { onTap() }
+                    .padding(horizontal = 20.dp)
+                    .testTag(tag),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Icon(icon, null,
+                        tint = Color.White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(if (busy == saveKind) "Making…" else label,
+                        color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    if (saveKind != null) {
+                        Text("Save", color = PDim, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable { export(saveKind, save = true) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("save_$saveKind"))
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            PillBtn("Copy song link",
-                modifier = Modifier.fillMaxWidth().testTag("share_card_copy")) {
-                val cm = ctx.getSystemService(
-                    android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText(
-                    "THEMIS song", ShareLinks.track(track)))
-                actions.toast("Link copied")
+            ShareRow(KubaiIcons.MessageCircle, "Send to a friend",
+                "share_send_friend") { sendToFriend = true }
+            ShareRow(KubaiIcons.Disc, "Share artwork", "share_artwork",
+                saveKind = "artwork") { export("artwork", save = false) }
+            ShareRow(KubaiIcons.Share, "Share story card", "share_story",
+                saveKind = "story") { export("story", save = false) }
+            ShareRow(KubaiIcons.Lyrics, "Share lyrics", "share_lyrics",
+                saveKind = "lyrics") { export("lyrics", save = false) }
+            // Lyrics-card themes (6, B/W identity).
+            Row(Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .testTag("share_themes"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShareThemes.forEachIndexed { i, t ->
+                    Box(Modifier.size(34.dp).clip(CircleShape)
+                        .background(Color(t.bg))
+                        .border(if (i == themeIdx) 2.dp else 1.dp,
+                            if (i == themeIdx) Color.White else PHairline,
+                            CircleShape)
+                        .clickable { themeIdx = i }
+                        .testTag("share_theme_$i"),
+                        Alignment.Center) {
+                        Text("♪", color = Color(t.fg), fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(ShareThemes[themeIdx].name, color = PDim,
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.CenterVertically))
             }
-            Spacer(Modifier.height(32.dp))
+            ShareRow(KubaiIcons.Share2, "Copy link", "share_copy_link") {
+                copyLink(ctx, ShareLinks.track(track))
+                actions.toast("Link copied.")
+            }
+            ShareRow(KubaiIcons.Lyrics, "Translate lyrics", "share_translate") {
+                scope.launch {
+                    note = runCatching {
+                        val o = Api.get("lyrics/translate", mapOf(
+                            "video_id" to (track.videoId ?: ""),
+                            "title" to track.title,
+                            "artist" to track.displayArtist))
+                        o.optString("text").ifBlank {
+                            o.optString("translation") }
+                    }.getOrNull()?.ifBlank { null }
+                        ?: "Translation is not available for this song yet."
+                }
+            }
+            ShareRow(KubaiIcons.List, "Lyric meanings", "share_meanings") {
+                scope.launch {
+                    note = runCatching {
+                        val o = Api.get("lyrics/meanings", mapOf(
+                            "video_id" to (track.videoId ?: ""),
+                            "title" to track.title,
+                            "artist" to track.displayArtist))
+                        o.optString("text").ifBlank {
+                            o.optString("meaning") }
+                    }.getOrNull()?.ifBlank { null }
+                        ?: "Meanings are not available for this song yet."
+                }
+            }
+            if (note.isNotBlank()) {
+                Text(note, color = PDim, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .testTag("share_note"))
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                CoSignRow(track, actions)
+            }
         }
+    }
+    if (sendToFriend) SendToFriendSheet(track, actions) {
+        sendToFriend = false
     }
 }
 
-private fun renderShareCard(track: Track): Bitmap {
-    val w = 1080; val h = 1350
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(android.graphics.Color.BLACK)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    // Art block.
-    val artUrl = track.art(720)
-    val art = artUrl?.let {
-        runCatching {
-            URL(it).openStream().use { s -> BitmapFactory.decodeStream(s) }
-        }.getOrNull()
-    }
-    val artRect = RectF(90f, 90f, w - 90f, 90f + (w - 180f))
+/** Authenticated cover fetch for export renders (Api.client carries
+ *  the session cookie; a bare URL stream 401s on /artwork). */
+private fun fetchArt(track: Track, size: Int = 1080): Bitmap? {
+    val url = track.art(size) ?: return null
+    return runCatching {
+        Api.client.newCall(
+            okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
+            if (!resp.isSuccessful) null
+            else resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
+        }
+    }.getOrNull()
+}
+
+private fun drawArtBlock(canvas: AndroidCanvas, art: Bitmap?,
+                         rect: RectF, paint: Paint) {
     if (art != null) {
         val side = min(art.width, art.height)
         val src = android.graphics.Rect(
             (art.width - side) / 2, (art.height - side) / 2,
             (art.width + side) / 2, (art.height + side) / 2)
-        canvas.drawBitmap(art, src, artRect, paint)
+        canvas.drawBitmap(art, src, rect, paint)
     } else {
         paint.color = android.graphics.Color.rgb(26, 26, 28)
-        canvas.drawRoundRect(artRect, 36f, 36f, paint)
+        canvas.drawRoundRect(rect, 36f, 36f, paint)
         paint.color = android.graphics.Color.WHITE
         paint.textSize = 220f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("♪", w / 2f, artRect.centerY() + 76f, paint)
+        canvas.drawText("♪", rect.centerX(), rect.centerY() + 76f, paint)
+        paint.textAlign = Paint.Align.LEFT
     }
-    paint.textAlign = Paint.Align.LEFT
-    paint.color = android.graphics.Color.WHITE
+}
+
+private fun drawTitleBlock(canvas: AndroidCanvas, track: Track,
+                           x: Float, y: Float, maxW: Float,
+                           fg: Int, dim: Int) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = fg
     paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
     paint.textSize = 64f
-    val title = ellipsize(track.title, paint, w - 180f)
-    canvas.drawText(title, 90f, artRect.bottom + 110f, paint)
+    canvas.drawText(ellipsize(track.title, paint, maxW), x, y, paint)
     paint.typeface = android.graphics.Typeface.DEFAULT
-    paint.color = android.graphics.Color.rgb(154, 154, 163)
+    paint.color = dim
     paint.textSize = 46f
-    canvas.drawText(ellipsize(track.displayArtist, paint, w - 180f),
-        90f, artRect.bottom + 180f, paint)
-    paint.color = android.graphics.Color.WHITE
+    canvas.drawText(ellipsize(track.displayArtist, paint, maxW),
+        x, y + 70f, paint)
+    paint.color = fg
     paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
     paint.textSize = 40f
-    canvas.drawText("THEMIS", 90f, h - 80f, paint)
-    paint.typeface = android.graphics.Typeface.DEFAULT
-    paint.color = android.graphics.Color.rgb(154, 154, 163)
-    paint.textSize = 34f
-    paint.textAlign = Paint.Align.RIGHT
-    canvas.drawText("Your chief music officer", w - 90f, h - 80f, paint)
+    canvas.drawText("THEMIS", x, y + 150f, paint)
+}
+
+/** Spine artwork card: 1080x1080, art full-bleed top, title spine. */
+private fun renderShareArtwork(track: Track): Bitmap {
+    val w = 1080; val h = 1080
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    canvas.drawColor(android.graphics.Color.BLACK)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    drawArtBlock(canvas, fetchArt(track),
+        RectF(0f, 0f, w.toFloat(), 780f), paint)
+    drawTitleBlock(canvas, track, 72f, 880f, w - 144f,
+        android.graphics.Color.WHITE,
+        android.graphics.Color.rgb(154, 154, 163))
     return bmp
 }
+
+/** Story card: 1080x1920. */
+private fun renderShareStory(track: Track): Bitmap {
+    val w = 1080; val h = 1920
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    canvas.drawColor(android.graphics.Color.BLACK)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    drawArtBlock(canvas, fetchArt(track),
+        RectF(90f, 360f, w - 90f, 360f + (w - 180f)), paint)
+    drawTitleBlock(canvas, track, 90f, 360f + (w - 180f) + 130f,
+        w - 180f, android.graphics.Color.WHITE,
+        android.graphics.Color.rgb(154, 154, 163))
+    return bmp
+}
+
+/** Lyrics card: 1080x1350, at most 4 lines, themed. Lines come from
+ *  the same LyricsCache the player uses; no lyrics = title card. */
+private suspend fun renderShareLyrics(track: Track,
+                                      theme: ShareTheme): Bitmap {
+    val entry = LyricsCache.load(track)
+    val lines = (entry?.lines?.map { it.second }?.filter { it.isNotBlank() }
+        ?: entry?.plain?.lines()?.filter { it.isNotBlank() }
+        ?: emptyList()).take(4)
+    val w = 1080; val h = 1350
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    canvas.drawColor(theme.bg)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    if (theme.name == "Outline") {
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4f
+        paint.color = theme.fg
+        canvas.drawRoundRect(RectF(36f, 36f, w - 36f, h - 36f),
+            36f, 36f, paint)
+        paint.style = Paint.Style.FILL
+    }
+    drawArtBlock(canvas, fetchArt(track, 480),
+        RectF(90f, 90f, 330f, 330f), paint)
+    drawTitleBlock(canvas, track, 370f, 190f, w - 460f,
+        theme.fg, theme.dim)
+    paint.color = theme.fg
+    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+    paint.textSize = 58f
+    var y = 520f
+    val shown = lines.ifEmpty { listOf(track.title) }
+    for (line in shown) {
+        // Wrap long lines to the card width, max 2 visual rows each.
+        var rest = line
+        var rows = 0
+        while (rest.isNotEmpty() && rows < 2) {
+            var cut = rest.length
+            while (cut > 1 && paint.measureText(rest.substring(0, cut)) > w - 180f)
+                cut--
+            if (cut < rest.length) {
+                val sp = rest.lastIndexOf(' ', cut)
+                if (sp > 8) cut = sp
+            }
+            canvas.drawText(rest.substring(0, cut).trim(), 90f, y, paint)
+            rest = rest.substring(cut).trim()
+            y += 76f; rows++
+        }
+        y += 18f
+    }
+    return bmp
+}
+
 
 private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
     if (paint.measureText(text) <= maxWidth) return text
@@ -1093,7 +1340,7 @@ private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
 }
 
 private fun saveCardToPictures(ctx: Context, bmp: Bitmap): Boolean {
-    val name = "themis-card-${System.currentTimeMillis()}.png"
+    val name = "themis-share-${System.currentTimeMillis()}.png"
     return if (Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)

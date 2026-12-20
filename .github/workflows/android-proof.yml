@@ -25,11 +25,34 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Stable release signing: decode the one sideload keystore
+      # from secrets; FAIL if missing so a debug-signed APK can
+      # never ship again. Values never printed.
+      - name: Configure stable release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::ANDROID_KEYSTORE_* secrets missing; refusing to ship a debug-signed APK"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/themis-release.p12"
+          echo "THEMIS_KEYSTORE_PATH=$RUNNER_TEMP/themis-release.p12" >> "$GITHUB_ENV"
+          echo "THEMIS_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "THEMIS_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "stable signing configured (keystore decoded, not printed)"
       - name: Build APKs
         run: |
           cd android-native
           gradle wrapper --gradle-version 8.9
           ./gradlew assembleDebug assembleRelease assembleDebugAndroidTest
+          # Prove the release APK carries the stable cert (fingerprint
+          # only, never key material).
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk | grep -i "SHA-256 digest" | head -2
       # Report-only until lifecycle/resolve assertions fixed (Excel
       # 2026-12-19): known datacenter class must not mask real breaks.
       # APK build above and screenshot existence below stay blocking.

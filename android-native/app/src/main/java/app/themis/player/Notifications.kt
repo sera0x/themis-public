@@ -97,9 +97,13 @@ data class NotifItem(
 object NotificationCentre {
     private const val PREFS = "themis_notif"
     const val CHANNEL = "themis_messages_v2" // HIGH; old themis_inbox was DEFAULT (no heads-up) and channel importance is immutable, so a new id is the only fix
-    const val ID_MESSAGES = 1001
-    const val ID_SHARES = 1002
-    const val ID_FOLLOWS = 1003
+    // 0.5.8: media notification owns 2001; messages/shares/follows
+    // own 2101-2103. The old 1001 collided with Media3's default
+    // media ID, so media and message banners overwrote each other
+    // (no badge, no lockscreen player).
+    const val ID_MESSAGES = 2101
+    const val ID_SHARES = 2102
+    const val ID_FOLLOWS = 2103
 
     /** New shares + new followers from the last poll (badge extra). */
     @Volatile var extraBadge: Int = 0
@@ -142,7 +146,8 @@ object NotificationCentre {
                         info.latestText?.ifBlank { null }
                             ?: if (info.unread == 1) "1 unread message"
                                else "${info.unread} unread messages",
-                        info.unread)) notified += key
+                        info.unread,
+                        category = NotificationCompat.CATEGORY_MESSAGE)) notified += key
                 }
             }
         }
@@ -222,7 +227,8 @@ object NotificationCentre {
      *  event notified on true alone, so a permission-off moment never
      *  burns a message/share/follow that should banner after granting. */
     fun postAlert(ctx: Context, id: Int, title: String, body: String,
-                  number: Int, openHandle: String? = null): Boolean {
+                  number: Int, openHandle: String? = null,
+                  category: String = NotificationCompat.CATEGORY_SOCIAL): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
                 ctx, Manifest.permission.POST_NOTIFICATIONS)
@@ -238,6 +244,8 @@ object NotificationCentre {
                     NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Messages, shared songs and new followers"
                     setShowBadge(true)
+                    lockscreenVisibility =
+                        android.app.Notification.VISIBILITY_PRIVATE
                 })
         }
         val open = Intent(ctx, MainActivity::class.java).apply {
@@ -250,13 +258,15 @@ object NotificationCentre {
         val pi = PendingIntent.getActivity(ctx, id, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return runCatching { nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_themis)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setNumber(number.coerceAtLeast(1))
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setCategory(category)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)

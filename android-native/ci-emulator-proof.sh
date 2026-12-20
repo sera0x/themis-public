@@ -189,6 +189,15 @@ timeout 600 adb shell am instrument -w -r \
   > "$OUT/instrument-parity.log" 2>&1
 log "instrument_parity_exit=$?"
 grep -E "PROOF_PARITY|FAILURES|INSTRUMENTATION" "$OUT/instrument-parity.log" | tee -a "$SUMMARY"
+log "running 0.5.8 batch proof (asserts + labelled shots)"
+timeout 600 adb shell am instrument -w -r \
+  -e class 'app.themis.player.Batch058ProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-058.log" 2>&1
+log "instrument_058_exit=$?"
+grep -E "PROOF_058|FAILURES|INSTRUMENTATION" "$OUT/instrument-058.log" | tee -a "$SUMMARY"
+# Lockscreen/media notification state after playback proof:
+adb shell dumpsys notification --noredact 2>/dev/null | grep -iE "themis|2001|2101" | head -20 | tee -a "$SUMMARY" || true
 log "running widget proof (render medium+small, next/toggle/prev broadcasts)"
 timeout 300 adb shell am instrument -w -r \
   -e class 'app.themis.player.WidgetProofTest#widgetRenderAndControls' \
@@ -199,8 +208,8 @@ grep -E "PROOF_WIDGET|FAILURES|INSTRUMENTATION" "$OUT/instrument-widget.log" | t
 
 # --- Density/insets proof: Infinix-class, default+large-font, high dpi.
 # Header must clear the status bar; mini-player/art inside display.
-log "density proof (320/420+font1.3/560 dpi)"
-for spec in "d320 720x1600 320 1.0" "d420f13 1080x2400 420 1.3" "d560 1440x3120 560 1.0"; do
+log "density proof (360/393+font1.3/430dp widths + 320dpi)"
+for spec in "w360 1080x2400 480 1.0" "w393 1080x2400 440 1.3" "w430 1290x2796 480 1.0" "d320 720x1600 320 1.0"; do
   set -- $spec
   adb shell wm size "$2" > /dev/null
   adb shell wm density "$3" > /dev/null
@@ -270,8 +279,8 @@ if grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \
    grep -q "PROOF_REPEAT_DONE" "$OUT/instrument4.log" && \
    grep -q "PROOF_WIDGET_DONE" "$OUT/instrument-widget.log" && \
-   grep -q "PROOF_DENSITY_DONE label=d320" "$OUT/instrument-density-d320.log" && \
-   grep -q "PROOF_DENSITY_DONE label=d560" "$OUT/instrument-density-d560.log"; then
+   grep -q "PROOF_DENSITY_DONE label=w360" "$OUT/instrument-density-w360.log" && \
+   grep -q "PROOF_DENSITY_DONE label=w430" "$OUT/instrument-density-w430.log"; then
   log "PROOF_RESULT=PASS"
   exit 0
 else

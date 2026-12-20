@@ -181,19 +181,14 @@ class ParityProofTest {
             clickTag("mini_player")
             if (waitTag("now_playing", 30_000)) {
                 Thread.sleep(4000)
-                shot("24-cosign")
-                // Sleep sheet, then active countdown.
-                if (waitTag("np_sleep_btn", 10_000)) {
-                    clickTag("np_sleep_btn")
-                    waitTag("sleep_timer_sheet", 10_000)
-                    Thread.sleep(800)
-                    shot("20-sleep-timer")
-                    if (waitTag("sleep_15", 5_000)) {
-                        clickTag("sleep_15")
-                        Thread.sleep(1500)
-                        shot("20b-sleep-active")
-                    }
-                }
+                // 0.5.8: no co-sign/sleep/share-card pills in player;
+                // sleep is in Settings + overflow, share is a sheet.
+                shot("24-player-no-pills")
+                println("PROOF_PARITY pills_absent=" +
+                    (compose.onAllNodesWithTag("np_sleep_btn")
+                        .fetchSemanticsNodes().isEmpty() &&
+                     compose.onAllNodesWithTag("np_share_card_btn")
+                        .fetchSemanticsNodes().isEmpty()))
                 // Visualizer playing vs paused.
                 Thread.sleep(2000)
                 shot("21-visualizer-playing")
@@ -204,12 +199,12 @@ class ParityProofTest {
                     clickTag("np_play") // resume
                     Thread.sleep(1000)
                 }
-                // Share card.
-                if (waitTag("np_share_card_btn", 5_000)) {
-                    clickTag("np_share_card_btn")
-                    waitTag("share_card_screen", 15_000)
-                    Thread.sleep(4000)
-                    shot("26-share-card")
+                // Share bottom sheet over the player.
+                if (waitTag("np_share_btn", 5_000)) {
+                    clickTag("np_share_btn")
+                    waitTag("share_sheet", 15_000)
+                    Thread.sleep(1500)
+                    shot("26-share-sheet")
                     back()
                 }
                 back()
