@@ -3334,6 +3334,10 @@ final class Player {
     private static let savedUserQueuedKey = "themis.savedUserQueued"
     private static let savedIndexKey = "themis.savedIndex"
     private static let savedPositionKey = "themis.savedPosition"
+    /// Was the song actually playing when last saved? A force-close
+    /// while playing resumes on reopen; a song the user paused
+    /// stays paused (no autoplay for an intentional pause).
+    private static let savedWasPlayingKey = "themis.savedWasPlaying"
     /// The playable proxy URL for the last track, saved with the queue:
     /// the in-memory prefetchedURLs is lost on a force-close, so without
     /// this the reopened app re-resolves the song (4-6s on 3G). The proxy
@@ -3374,6 +3378,7 @@ final class Player {
         d.set(Array(userQueuedIds), forKey: Self.savedUserQueuedKey)
         d.set(index, forKey: Self.savedIndexKey)
         d.set(position, forKey: Self.savedPositionKey)
+        d.set((isPlaying || playbackIntent) && !userStopped, forKey: Self.savedWasPlayingKey)
         // The playable URL for this track, so a reopened app resumes
         // from it instead of re-resolving. The tick calls this every
         // 2s and the track-change/background paths call it too, so the
@@ -3450,8 +3455,11 @@ final class Player {
         if !PlaybackRoute.phoneFirst, let vid = queue[index].videoId {
             ServerWarm.prepare(videoId: vid, download: true)
         }
-        if autoplay {
-            // Explicit widget/deep-link resume: actually play.
+        let wasPlaying = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
+        if autoplay || wasPlaying {
+            // Explicit widget/deep-link resume, or the song was
+            // playing when the app was force-closed: actually play.
+            // A user-paused song (wasPlaying false) restores paused.
             // autoplay used to be accepted and then ignored -- this
             // always restored paused and never loaded an item, so
             // toggleOrResumeLast()/resume() with nothing loaded
@@ -3463,11 +3471,8 @@ final class Player {
             userStopped = false
             loadCurrent(autoplay: true, preferProxy: true)
         } else {
-            // Paused unless the caller explicitly asked to play
-            // (widget resume): the cached URL still makes play
-            // instant when the user presses play.
-            // No load on launch at all: first tap on play loads it.
-            // (No-autoplay-on-open rule unchanged.)
+            // Paused: the user had paused it before closing.
+            // Cached URL still makes play instant on tap.
             userStopped = true
             isPlaying = false
         }
