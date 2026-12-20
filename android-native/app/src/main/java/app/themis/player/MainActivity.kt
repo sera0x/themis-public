@@ -108,8 +108,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.Indication
-import androidx.compose.foundation.IndicationInstance
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -1117,17 +1118,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** No tap box: an indication that draws content only. */
-private object NoIndication : Indication {
-    @Composable
-    override fun rememberUpdatedInstance(
+/** No tap box: an indication node that draws content only. */
+private class NoIndicationNode : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() { drawContent() }
+}
+private object NoIndication : IndicationNodeFactory {
+    override fun create(
         interactionSource: InteractionSource,
-    ): IndicationInstance =
-        object : IndicationInstance {
-            override fun ContentDrawScope.drawIndication() {
-                drawContent()
-            }
-        }
+    ): DelegatableNode = NoIndicationNode()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
