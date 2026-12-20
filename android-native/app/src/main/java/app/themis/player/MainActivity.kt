@@ -4454,6 +4454,40 @@ private fun DjDotRing(playing: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+/** Static DJ card art (approved mockup): upright dot oval, dots
+ *  largest bottom-left, 13 thin light bars. Morph ring stays on
+ *  the DJ screen only -- at card size it distorts into a blob. */
+@Composable
+private fun DjCardArt(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val cx = size.width * 0.46f; val cy = size.height * 0.46f
+        val rx = size.width * 0.30f; val ry = size.height * 0.38f
+        val dots = 90
+        for (i in 0 until dots) {
+            val a = i.toDouble() / dots * 2 * Math.PI
+            val p = Offset(cx + (kotlin.math.cos(a) * rx).toFloat(),
+                cy + (kotlin.math.sin(a) * ry).toFloat())
+            // largest at bottom-left (a ~ 135deg in screen coords)
+            val d = kotlin.math.abs(kotlin.math.sin((a - 2.36) / 2))
+            val wave = Math.pow(1.0 - d, 3.0)
+            drawCircle(Color.White.copy(alpha = (0.25 + 0.75 * wave).toFloat()),
+                radius = (0.8 + 2.6 * wave).toFloat() * density, center = p)
+        }
+        val bars = 13
+        val barW = size.width * 0.012f; val gap = size.width * 0.038f
+        val totalW = bars * barW + (bars - 1) * gap
+        val heights = listOf(0.10f,0.14f,0.18f,0.22f,0.26f,0.30f,0.32f,
+            0.30f,0.26f,0.22f,0.18f,0.14f,0.10f)
+        for (i in 0 until bars) {
+            val h = size.height * heights[i]
+            val x = cx - totalW / 2 + i * (barW + gap)
+            drawRoundRect(Color.White, topLeft = Offset(x, cy - h / 2),
+                size = Size(barW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2, barW / 2))
+        }
+    }
+}
+
 // ---------------------------------------------------------------- mood row
 
 /** One Home mood card. The look is fixed per mood (mockup order):
@@ -4544,8 +4578,7 @@ fun MoodRow(actions: Actions) {
                         .background(Brush.verticalGradient(listOf(
                             Color(0xFF1B1B1F), Color(0xFF000000),
                             Color(0xFF3A3A40), Color(0xFFE8E8EC))))) {
-                        DjDotRing(actions.playerPlaying,
-                            Modifier.fillMaxSize().padding(cardDp * 0.07f))
+                        DjCardArt(Modifier.fillMaxSize())
                         Box(Modifier.align(Alignment.BottomEnd)
                             .padding(10.dp).size(38.dp).clip(CircleShape)
                             .background(Color.White), Alignment.Center) {

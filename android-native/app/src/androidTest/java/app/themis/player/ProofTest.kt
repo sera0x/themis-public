@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performTouchInput
@@ -997,8 +1000,19 @@ class ProofTest {
         // Settings shot: You tab -> Audio quality chips, tap Balanced.
         runCatching { compose.onNodeWithText("You").performClick() }
         Thread.sleep(3000)
-        val chip = compose.onAllNodesWithTag("quality_balanced")
-            .fetchSemanticsNodes().isNotEmpty()
+        var chip = false
+        repeat(6) {
+            chip = compose.onAllNodesWithTag("quality_balanced")
+                .fetchSemanticsNodes().isNotEmpty()
+            if (!chip) {
+                runCatching {
+                    compose.onRoot().performTouchInput {
+                        swipeUp(startY = height * 0.8f, endY = height * 0.3f)
+                    }
+                }
+                Thread.sleep(1200)
+            }
+        }
         println("PROOF_BALANCED chip=$chip")
         if (chip) {
             runCatching {
