@@ -108,7 +108,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1113,6 +1116,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** No tap box: an indication that draws content only. */
+private object NoIndication : Indication {
+    @Composable
+    override fun rememberUpdatedInstance(
+        interactionSource: InteractionSource,
+    ): Indication.IndicationInstance =
+        object : Indication.IndicationInstance {
+            override fun ContentDrawScope.drawIndication() {
+                drawContent()
+            }
+        }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemisApp(
@@ -1172,7 +1188,7 @@ fun ThemisApp(
         CompositionLocalProvider(
             LocalTextStyle provides TextStyle(fontFamily = Inter),
             LocalDensity provides cappedDensity,
-            LocalIndication provides null,
+            LocalIndication provides NoIndication,
             LocalRippleConfiguration provides RippleConfiguration(
                 color = Color.Transparent),
         ) {

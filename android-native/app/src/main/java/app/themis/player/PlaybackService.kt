@@ -427,6 +427,8 @@ private class ThemisBitmapLoader(
 ) : BitmapLoader {
     private val cache = object : android.util.LruCache<String, Bitmap>(8) {}
 
+    override fun supportsMimeType(mimeType: String): Boolean = true
+
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
         Thread {
