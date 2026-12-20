@@ -1126,6 +1126,8 @@ private object NoIndication : IndicationNodeFactory {
     override fun create(
         interactionSource: InteractionSource,
     ): DelegatableNode = NoIndicationNode()
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = System.identityHashCode(this)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
