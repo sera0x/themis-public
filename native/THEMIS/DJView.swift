@@ -276,18 +276,18 @@ struct DJView: View {
         if player.isPlaying { player.pause() }  // duck under the line
         Task {
             defer { switching = false }
-            async let moodTracks: [Track] = {
+            let moodTask = Task { () -> [Track] in
                 do {
                     let payload = try await API.shared.mood(key: vibe.key)
                     return payload.items.filter { $0.isPlayable }
                 } catch { return [] }
-            }()
+            }
             await DJVoice.shared.speak(
                 DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount))
             // Voice done: give the queue a short grace, then play
             // whatever we have -- never hold the music hostage.
             let tracks = await withTaskGroup(of: [Track]?.self) { group in
-                group.addTask { await moodTracks }
+                group.addTask { await moodTask.value }
                 group.addTask {
                     try? await Task.sleep(for: .seconds(6))
                     return nil
