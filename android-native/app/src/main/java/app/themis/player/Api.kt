@@ -343,11 +343,14 @@ data class Track(
                 durationMs = when {
                     o.has("duration_ms") && !o.isNull("duration_ms") -> {
                         val v = o.optLong("duration_ms")
-                        // Some sources send seconds in duration_ms.
-                        // 15s floor (0.5.8): a tiny bogus catalogue
-                        // duration (Tems ~2s) capped playback into a
-                        // 0-2s loop; below-floor = unknown, never truth.
-                        (if (v in 1..9_999) v * 1000 else v)
+                        // Some sources send seconds in duration_ms
+                        // (187 = 3:07), but 2000 is 2s of junk, not
+                        // 2000 seconds: only sub-1000 values are
+                        // seconds. 15s floor (0.5.8): a tiny bogus
+                        // catalogue duration (Tems ~2s) capped
+                        // playback into a 0-2s loop; below-floor =
+                        // unknown, never truth.
+                        (if (v in 1..999) v * 1000 else v)
                             .takeIf { it >= 15_000 }
                     }
                     o.has("duration_s") && !o.isNull("duration_s") -> {

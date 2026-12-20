@@ -204,6 +204,8 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -3328,6 +3330,9 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             .pointerInput(t.videoId) {
                 detectTapGestures { onOpen() }
             }
+            // Tap is pointerInput (drag coexists); expose the same
+            // action to accessibility/tests as a real OnClick.
+            .semantics { onClick { onOpen(); true } }
             .pointerInput(t.videoId) {
                 val threshold = 40.dp.toPx()
                 detectHorizontalDragGestures(
