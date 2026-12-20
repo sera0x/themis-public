@@ -17,7 +17,6 @@ struct HomeView: View {
     /// onAppear fires again on every re-render, so without this the
     /// same card would log an impression per scroll.
     @State private var loggedImpressions: Set<String> = []
-    @State private var showDJ = false
 
     private func logImpression(shelf: Shelf, track: Track, position: Int) {
         let key = "\(shelf.id):\(track.id)"
@@ -55,7 +54,7 @@ struct HomeView: View {
                 .foregroundStyle(Theme.dim)
             // DJ mode entry (option C, Excel approved): one pill,
             // opens the DJ screen which talks and starts playing.
-            Button { showDJ = true } label: {
+            Button { nav.showDJ = true } label: {
                 HStack(spacing: 8) {
                     Image("LaunchLogo")
                         .resizable()
@@ -78,7 +77,6 @@ struct HomeView: View {
             .padding(.top, 4)
         }
         .padding(.horizontal, 16)
-        .fullScreenCover(isPresented: $showDJ) { DJView() }
     }
 
     // Web .card: flex 0 0 43%, max 184px.

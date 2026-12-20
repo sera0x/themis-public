@@ -8,7 +8,7 @@ import SwiftUI
 /// built from the real queue (artists, count, time of day) and
 /// rotate, never one hardcoded script.
 struct DJView: View {
-    @Environment(\.dismiss) private var dismiss
+    @State private var nav = Navigation.shared
     @State private var player = Player.shared
     @State private var session = Session.shared
     @State private var phase = 0          // 0 hi, 1 coming up, 2 playing
@@ -84,7 +84,7 @@ struct DJView: View {
                         .frame(width: 44, height: 28)
                         .accessibilityLabel("THEMIS")
                     Spacer()
-                    Button { dismiss() } label: {
+                    Button { nav.showDJ = false } label: {
                         Text("DJ")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)

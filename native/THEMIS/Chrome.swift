@@ -21,6 +21,7 @@ final class Navigation {
     /// open and can show a back button instead of the settings gear.
     var homePath: [String] = []
     var showSettings = false
+    var showDJ = false
     /// Set by a tapped share/follower banner: Profile pushes the
     /// Notifications screen on arrival.
     var showNotifications = false

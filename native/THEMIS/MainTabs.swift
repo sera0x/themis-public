@@ -98,7 +98,7 @@ struct MainTabs: View {
             // liquid-glass circles, so the floating back/gear/avatar
             // sat beside the page's own back button -- two backs.
             // Removal resigns focus and leaves one back: the page's.
-            if !nav.isPushed {
+            if !nav.isPushed && !nav.showDJ {
                 TopScrim()
 
                 // Build 103: no full-screen VStack+Spacer overlay.
@@ -118,7 +118,7 @@ struct MainTabs: View {
             // the glass mini-player + tab pill and read as overlap.
             // Fade content out behind the stack instead.
             // No scrim in a thread: it dimmed the composer/messages.
-            if !nav.chatPushed {
+            if !nav.chatPushed && !nav.showDJ {
                 // Same build-103 rule: gradient pinned by alignment,
                 // never a Spacer stack over the scroll surface, and
                 // the whole scrim is touch-transparent.
@@ -131,7 +131,7 @@ struct MainTabs: View {
                     .allowsHitTesting(false)
             }
 
-            VStack(spacing: 8) {
+            if !nav.showDJ { VStack(spacing: 8) {
                 // Global download queue pill (Inkmic pattern): progress
                 // + pause/resume for the whole queue, on every tab,
                 // above the mini player. A chat thread owns the bottom
@@ -173,6 +173,7 @@ struct MainTabs: View {
                     .onTapGesture {}
             }
 
+            } // !showDJ bottom stack
             // Offline: stop hiding it and offer the downloads instead
             // of letting every screen retry a dead connection.
             if Connectivity.shared.isOffline && !nav.chatPushed {
@@ -264,6 +265,14 @@ struct MainTabs: View {
                 NowPlayingView(namespace: playerNamespace, onClose: { showNowPlaying = false })
                     .transition(.opacity)
                     .zIndex(5)
+            }
+            // DJ mode overlay at MainTabs level (build 146 fix):
+            // presented from Home it sat under the floating top bar
+            // and tab pill, so the DJ close pill was not hittable.
+            if nav.showDJ {
+                DJView()
+                    .transition(.opacity)
+                    .zIndex(6)
             }
         }
         // The tab pill/mini player must not float above the keyboard,
