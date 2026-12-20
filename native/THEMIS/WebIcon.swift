@@ -669,7 +669,16 @@ private enum WebIconPaths {
         case .videocam_outline:
             break
         case .swap_horizontal:
-            break
+            p.move(to: CGPoint(x: 304, y: 48))
+            p.addLine(to: CGPoint(x: 416, y: 160))
+            p.addLine(to: CGPoint(x: 304, y: 272))
+            p.move(to: CGPoint(x: 398.87, y: 160))
+            p.addLine(to: CGPoint(x: 96, y: 160))
+            p.move(to: CGPoint(x: 208, y: 464))
+            p.addLine(to: CGPoint(x: 96, y: 352))
+            p.addLine(to: CGPoint(x: 208, y: 240))
+            p.move(to: CGPoint(x: 114, y: 352))
+            p.addLine(to: CGPoint(x: 416, y: 352))
         case .albums:
             p.move(to: CGPoint(x: 368, y: 96))
             p.addLine(to: CGPoint(x: 144, y: 96))
@@ -1860,16 +1869,7 @@ private enum WebIconPaths {
             p.addCurve(to: CGPoint(x: 268, y: 384), control1: CGPoint(x: 319.92, y: 360.68), control2: CGPoint(x: 296.68, y: 383.92))
             p.closeSubpath()
         case .swap_horizontal:
-            p.move(to: CGPoint(x: 304, y: 48))
-            p.addLine(to: CGPoint(x: 416, y: 160))
-            p.addLine(to: CGPoint(x: 304, y: 272))
-            p.move(to: CGPoint(x: 398.87, y: 160))
-            p.addLine(to: CGPoint(x: 96, y: 160))
-            p.move(to: CGPoint(x: 208, y: 464))
-            p.addLine(to: CGPoint(x: 96, y: 352))
-            p.addLine(to: CGPoint(x: 208, y: 240))
-            p.move(to: CGPoint(x: 114, y: 352))
-            p.addLine(to: CGPoint(x: 416, y: 352))
+            break
         case .albums:
             break
         case .musical_notes:
@@ -1997,71 +1997,17 @@ private enum WebIconPaths {
 }
 
 extension WebIconName {
-    /// Native SF Symbol equivalent (Apple library, iOS 17 target).
-    /// Nil only for brand marks with no SF equivalent (WhatsApp/Instagram),
-    /// which keep the exact Ionicons path below.
+    /// SF Symbols ONLY where the Ionicons path rendered broken
+    /// (sheet Copy link blob / Translate triangles, fixed build150).
+    /// Everything else renders the exact pre-SF build149 Ionicons
+    /// paths below -- fullscreen player share/lyrics/play/pause/
+    /// next/previous/shuffle/repeat were never bad (Excel,
+    /// 2026-12-20: revert the general SF swap, keep only these two).
     var sfSymbol: String? {
         switch self {
-        case .home_outline: return "house"
-        case .home: return "house.fill"
-        case .compass_outline, .compass: return "safari"
-        case .search_outline, .search: return "magnifyingglass"
-        case .library_outline: return "books.vertical"
-        case .library: return "books.vertical.fill"
-        case .heart_outline: return "heart"
-        case .heart: return "heart.fill"
-        case .person_outline: return "person"
-        case .person: return "person.fill"
-        case .settings_outline: return "gearshape"
-        case .list_outline, .list: return "list.bullet"
-        case .ellipsis_horizontal: return "ellipsis"
-        case .chevron_down: return "chevron.down"
-        case .chevron_back: return "chevron.backward"
-        case .chevron_forward: return "chevron.forward"
-        case .close: return "xmark"
-        case .close_circle_outline: return "xmark.circle"
-        case .checkmark: return "checkmark"
-        case .add: return "plus"
-        case .add_circle_outline: return "plus.circle"
-        case .download_outline: return "tray.and.arrow.down"
-        case .sparkles_outline: return "sparkles"
-        case .time_outline: return "clock"
-        case .share_outline, .share24: return "square.and.arrow.up"
-        case .image_outline: return "photo"
-        case .copy_outline: return "doc.on.doc"
-        case .reorder_three_outline: return "line.3.horizontal"
-        case .document_text_outline: return "doc.text"
-        case .browsers_outline: return "rectangle.on.rectangle"
-        case .shuffle_outline, .shuffle, .shuffle24: return "shuffle"
-        case .repeat_outline, .repeatIcon, .repeat24: return "repeat"
-        case .play_skip_forward, .next24: return "forward.end.fill"
-        case .play_skip_back, .prev24: return "backward.end.fill"
-        case .play, .play24: return "play.fill"
-        case .pause, .pause24: return "pause.fill"
-        case .play_back: return "backward.fill"
-        case .play_forward: return "forward.fill"
-        case .open_outline: return "arrow.up.right.square"
-        case .chatbubble_outline: return "bubble.left"
-        case .videocam_outline: return "video"
-        case .swap_horizontal: return "arrow.left.arrow.right"
-        case .albums: return "rectangle.stack"
-        case .musical_notes: return "music.note"
         case .link: return "link"
         case .language_outline: return "translate"
-        case .people: return "person.2"
-        case .person_add: return "person.badge.plus"
-        case .trash: return "trash"
-        case .sunny: return "sun.max.fill"
-        case .water: return "drop.fill"
-        case .flame: return "flame.fill"
-        case .moon: return "moon.fill"
-        case .leaf: return "leaf.fill"
-        case .sync: return "arrow.triangle.2.circlepath"
-        case .checkmark_circle: return "checkmark.circle.fill"
-        case .warning: return "exclamationmark.triangle.fill"
-        case .lyrics24: return "quote.bubble"
-        case .mute24: return "speaker.slash"
-        case .logo_whatsapp, .logo_instagram: return nil
+        default: return nil
         }
     }
 }

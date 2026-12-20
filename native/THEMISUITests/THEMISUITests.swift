@@ -592,6 +592,19 @@ final class THEMISUITests: XCTestCase {
                 let more = app.buttons["More options"].firstMatch
                 if more.waitForExistence(timeout: 10), more.isHittable {
                     more.tap(); sleep(2); shot("03e-track-action-sheet")
+                    // Build155 proof: Copy link (SF link) + Translate
+                    // lyrics (SF translate) rows sit below the fold;
+                    // scroll the sheet to them, shot, scroll back.
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                        .press(forDuration: 0.05, thenDragTo:
+                            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+                            withVelocity: XCUIGestureVelocity(rawValue: 900), thenHoldForDuration: 0)
+                    sleep(1); shot("03e2-track-sheet-copylink-translate")
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                        .press(forDuration: 0.05, thenDragTo:
+                            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)),
+                            withVelocity: XCUIGestureVelocity(rawValue: 900), thenHoldForDuration: 0)
+                    sleep(1)
                     let addToPlaylist = app.buttons["add-to-playlist"].firstMatch
                     XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 10),
                                   "action sheet must carry Add to playlist")
