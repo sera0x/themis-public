@@ -887,6 +887,10 @@ object Api {
     /** Flips true on any 401 so the UI can route back to login. */
     val sessionExpired = MutableStateFlow(false)
 
+    /** Audio quality tier, persisted: "high" (itag 140 AAC
+     *  ~128 kbps), "balanced" (itag 250 Opus ~70 kbps), "low"
+     *  Data saver (itag 139 AAC ~48 kbps). Read live at every
+     *  track resolve, so a change applies from the next song. */
     var quality: String
         get() = prefs.getString("quality", "high") ?: "high"
         set(v) { prefs.edit().putString("quality", v).apply() }
@@ -960,10 +964,17 @@ object Api {
 
     /** What ExoPlayer loads. kind=m4a (AAC) like iOS; the session token
      *  rides as ?t= AND the cookie jar sends the cookie — either alone
-     *  authenticates, both together survive a jar/domain hiccup. */
+     *  authenticates, both together survive a jar/domain hiccup.
+     *  Balanced proxy fallback: the server has no "balanced" tier, but
+     *  kind=opus&quality=low is its Opus-capped-<=96 rendition (itag
+     *  250, ~70 kbps) -- exactly the Balanced stream, no server change.
+     *  (On-device resolve is the primary path and picks itag 250
+     *  directly; this URL is only the fallback/download proxy.) */
     fun audioUrl(videoId: String): String {
         val t = jar.sessionToken()
-        val sb = StringBuilder("$BASE/audio?video_id=${enc(videoId)}&kind=m4a&quality=$quality")
+        val kindQ = if (quality == "balanced") "opus&quality=low"
+            else "m4a&quality=$quality"
+        val sb = StringBuilder("$BASE/audio?video_id=${enc(videoId)}&kind=$kindQ")
         if (t != null) sb.append("&t=").append(enc(t))
         return sb.toString()
     }

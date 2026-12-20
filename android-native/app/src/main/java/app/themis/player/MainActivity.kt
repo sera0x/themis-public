@@ -80,6 +80,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
@@ -4147,6 +4148,138 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
  * on black, logo MARK top-left only, DJ pill top-right. Talks,
  * tells what's coming, just starts playing. Small DJ Switch pill
  * switches what's playing. Lines dynamic from the real queue. */
+/** Approved DJ opening sound (Excel 2026-12-20): first hit only,
+ *  0.32s, embedded so the exact approved clip ships in the APK. */
+private const val DJ_OPENING_MP3_B64 =
+    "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" +
+    "lKhucASu2MddwUF/p9RFVn///+Sb/Yz+SJ/0i4AatJtkpaacMB9To1tA1zQ2G/Mg4AMKlK5aBYOBgFEyxgYABAoMEDGAYABgwcHAxgQB4wCBA8" +
+    "CHHH4OBAgcfB4APHHghgYMYF8GPggQIFH8H4w0cbHAuNgoODBAIMENgxsDABoICAhwQKNjAwQOBjAo8YFGGwLBDAQwLAcHjAgFMBl85jHiVoI+" +
+    "Am1jimA8PoUxHbiEvp7z1DldS+9/U5alf///1/6lf1r//r//WYMnD7HSzFxJuex5OZncB0nW4CiU6qW+3zZPW17dMlLGxkaA0bA8bapv4LZssv" +
+    "miyii3m65ubYPA/mpOJymbGxp65vrKfqr+ZLr6iixsvrm3+uqsqbmyy+qsarai6uDy/rmxvqGi4KKKGpuqbLGii34PKeqvrrLKGy+ubq+uvq5u" +
+    "arqqa2vg+qbK+bebapqsqF18380NFjfzfBdVVRRdY2UNzVRYwIvs0MCsUPD/QS2ORoBYJ2po/8op6e8OUpX+bpLsLK1f/u7f//Wr3/9H/o/WAI" +
+    "EjBGDjxWh3zCMWb40mAmXWAjZo4CAMsBNVfBnDVPap/vkzvrV1SKmxV/4CWHQ4AjisOB3ATDgCYrFYrAQFYCICQCPhwBD/w5gIYCQcATw6HfwE" +
+    "Q5gIioBIVgJisBMO/hzDvhwVAJCoOB0BIOgICsOivDmAmAnQrw74//u0ZL0PAW0FwYP+wACkLQcgfysYBaQXBg/7AALyr5xh/KxwCIdARw74rA" +
+    "QFXi8BMBMOCsV+KsO4cDgCOKxUHBWLwEvFYr8V/gJ+HK/ATFQq8BHATw7isOCoBEOioVgIB0OeAiK1TEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVMHN5eDI3kFo0oQF2MlsA5TmyQBOIYPIGrec+KX86SV0FL2VKabpKZdmPlBN+OVBFDPi9HtV91z2Xo9n/9+ucWswJniCMSCSejQ" +
+    "Dg24yO4ACE7roDYoJzbDZxjBQ5KtYgkTfu1/eKXIexydy20KdZ+nT2Lu+2jQhs0Af/7GKMQt+IDWPGc42NweNHl5A99OMoDR0HAggYaCkwcqVp" +
+    "idS0XcZc4MMPzAVO7sSp4qEQ3EoRTBcOmEhqhEeKkRsVIjw+cRMc1CRqMi0Wddvf7Pursk1Oldb36ptrzPo3L0/r9it/bVYv0+sz1t1mD3+vhk" +
+    "vyMAaekDJGULAfJ1JQZ8AhBEJAK3nPEjc0A2lj1ppCdwEELbB6//u0RIoP8gISwIP7GNA9AMgQfwkQDYUe/g/s48EeBWAB/aRQglZSkVSy78bd" +
+    "61J7a69dBmryH3o19emzR3MX9N5MQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqowU/jKNxuUUjaRCNEyioCfN8kqQuE9Yw8C4DBwcMSKnWRO16iNaWmqHLka0ETCzx96BV" +
+    "YXe91w5W5DA3qFzKrBdGwKse42thG6+uVcV01MrSt1Jsw+vpcNTgYPDXWhxUiWHDz0YyQJHQUEBxhYGRBSYriKXLxfhxnRjAEiIjEoimSkSNEV" +
+    "URKqIkKjKKeLW5Zd6qkhMBSAVc0OrYCgVDBd+gypqkJ3kRncqsK9dT23VLqIdB8fa9zJecRx7Y5D2EDBj/UQ41RJoN7oLxzJxAMMx6SlYQ6YAQ" +
+    "Tm+2wuBiwcvzY4uHEBBbAMuVtlVuIChda0C1lD0zVg8273GmseNu2pnQskQtFoClUEbciKrXXVpGi5lYoYLP5hG83K3huDxLeZXABVnWyRr1Qa" +
+    "ACC5vLYxYYFLVMPixQyKKSweaGMLqF1b6HKWXjkm2ufaeHUo//u0RKcP8poFv4P4YIBsgxfwf2kaCowm/A/gwkFbhJ+B/BhItYVvQCZu08xGs+" +
+    "0reomEUdpYibccbW4w+sxJsiBMQTBh+aY44Q9YN4yMATIaAL8R4TfAQE4kLH3QsIyIga0Uvf/6GHHBRRO+6rYLBmY3MpobjWCo5RGmgpyQDpt7" +
+    "bS4wqlyT+zHlYs128NoDGB4hnhvYSxOaL8XsmSugMoeIHi4GIG+Og6CNjMXi4cGeIyRxhMqKozDoMw6jMVFmVSvHplkrLcrKuVce0rHoPXLZUW" +
+    "R6/LOWct8rLSqV8s5ZEnlRVHpLPj2HtHuPYeo9x6D0LZaPctLSsqLR7j3HqVlRUPYrKh7lQ9R6D1LR7FZUPcsHsPUe5UVFRYPQeg9Y9iuVSsqi" +
+    "6WFZXLPKyzLJVlvkQiyMRRhpFkcwcv2+OsALnDimDqcxwwDdAnC56mDWwowjYfLzp8nC9/SWtCFykNRFY6hSk11qb0LcJYeWfNB+1u6DSEOrZo" +
+    "L1NS7aJrmL2Ii7E7xm1wZMEzCHzm+Hf00xgyrM23ATSvUVmQ7BnOCsfEuOx+fRtdnJWfrx7zA5gvUwmDDRaPRnTaORyITKPkJfIiH6NkRhpGia" +
+    "aITR5ni9Ox4eR5SSnwTs8pnh2+aSfyHcdkk8r5GTGhPPK+nNCRHvHyMRzw8pjsnfc7pZHszx7Odx4zvD66bm8nTciJNE0pUUjpEQ8Tb17Ij3j9" +
+    "+d087yd9NM+eHfNO/O59K9eTHaecz16mpXkqLmezIt6mHn//u0ZP6PIlQGQAP4YICsjOc1f00QCcgo/g/hIkNPtFxB/TxATDx7IaCJmfIpFo14" +
+    "aSKme80JfOm3z2eWYlEs81VMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVUwfv" +
+    "m+O0yE5DiNDyUxBADBPKAtG5im7sVX/uIXYKwVSPatVN7BVV0USPFAQHxrkiqsUJJGxAlgu+PuGgVRRQ1rFPG1lqn3GxcA0CznC71L5dIsx/Fi" +
+    "2gi4gAAYqrqqYKYYJq1IZm/S0nA4ECaIU9cLwt5hDIOnLAd4o+xT66/+ctHlAgYrB+gPCiEsVzCfJVoGcXaghB+KMpcL81K1QCVDHwsDiOhxax" +
+    "1jOzt9BYE9eY4EQy/azS7RPwsFsCI5hAOYTBwrHi+BLZw5x4GYH2BcnyEMPGjiOSmEva/FrcTlYtYdFAwzMjw9s7+XWxB1pu8RqdoaZDxZ+5LD" +
+    "ZpyhpZDjIxbQgDNaDS6Dxht1U4YDrDCB1qzo9ghH7w2VYztrFx9YlQJFwzIhQGOGoILTJbAlUyYEBrOkZzMA43ouLB0YAEMuVjGgMDA5e9W9y4" +
+    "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" +
+    "7/7o3/9+lMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVAADkuOdu3M9qyOJUZN3gNNSyMMtCLMNRMUDBHRHMay" +
+    "FRJFoUo9MPT5SqbgtZlL+OM6MYdZwYm/MNS+KyqnlsSMCgVAkagSE2idaJ1onQlOU+VNy2y2y2U+U6iRtkSlkWWiVlOo49RIvSLJGwlLZTonWj" +
+    "T7MVMVLTVzVy10+JGxTxLbLbLbT5T5T5LbJS5bafDnRRQRLKCBQaLBzj7mwJ4dJEpwQ3mnUwYoQpmpxuR4lJVhLKiMEqdPlW5ra9VbnQZM4MYf" +
+    "p9YxAz6yuKyomEiiYSDGBRqCRsJG2i//u0ZG2P9MdYOJu4MfJfA/YRc0YuQAABpAAAACAAADSAAAAEdstcnQkblPlGhspJLYqimKpZSSWxVFNT" +
+    "ju7/9jRMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+
+private fun playDjOpeningSound(ctx: Context) {
+    runCatching {
+        val f = File(ctx.cacheDir, "dj_opening.mp3")
+        if (!f.exists() || f.length() == 0L) {
+            f.writeBytes(Base64.decode(DJ_OPENING_MP3_B64, Base64.DEFAULT))
+        }
+        android.media.MediaPlayer().apply {
+            setDataSource(f.absolutePath)
+            setOnCompletionListener { it.release() }
+            setOnErrorListener { mp, _, _ -> mp.release(); true }
+            prepare(); start()
+        }
+    }
+}
+
 @Composable
 fun DjScreen(actions: Actions, onClose: () -> Unit) {
     var phase by remember { mutableIntStateOf(0) }
@@ -4182,7 +4315,8 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         }
         scope.launch { delay(2200); phase = 1; delay(2600); phase = 2 }
     }
-    LaunchedEffect(Unit) { start() }
+    val djCtx = LocalContext.current
+    LaunchedEffect(Unit) { playDjOpeningSound(djCtx); start() }
     val headline = when (phase) {
         0 -> "Hi, I'm your DJ."
         1 -> "Coming up:"
@@ -4305,11 +4439,13 @@ private fun DjDotRing(playing: Boolean, modifier: Modifier = Modifier) {
                 center = Offset(centre.x + (kotlin.math.cos(a) * r).toFloat(),
                     centre.y + (kotlin.math.sin(a) * r * 0.92).toFloat()))
         }
-        val bars = 13; val barW = 3.5f * density; val gap = 9f * density
+        val bars = 13
+        val barScale = minOf(1f, size.width / (185f * density))
+        val barW = 3.5f * density * barScale; val gap = 9f * density * barScale
         val totalW = bars * barW + (bars - 1) * gap
         for (i in 0 until bars) {
             val amp = if (playing) 0.35 + 0.65 * kotlin.math.abs(sin(t * 2.6 + i * 0.85)) else 0.3
-            val h = ((14 + 34 * amp * (1 - kotlin.math.abs(i - 6) / 9.0)) * density).toFloat()
+            val h = ((14 + 34 * amp * (1 - kotlin.math.abs(i - 6) / 9.0)) * density * barScale).toFloat()
             val x = centre.x - totalW / 2 + i * (barW + gap)
             drawRoundRect(Color.White, topLeft = Offset(x, centre.y - h / 2),
                 size = Size(barW, h),
@@ -4381,8 +4517,11 @@ fun MoodRow(actions: Actions) {
             loadingKey = null
         }
     }
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val cardDp = (screenW * 0.34f).coerceIn(128f, 168f).dp
+    val cardRadius = (cardDp.value * 0.11f).toInt()
     Column(Modifier.padding(bottom = 24.dp).testTag("mood_row")) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
             Text("Pick a mood. Press play.", color = Color.White,
                 fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.3).sp,
@@ -4391,14 +4530,44 @@ fun MoodRow(actions: Actions) {
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // DJ first card (Excel 2026-12-20): C dots morph ring +
+            // light bars, silver/white gradient on black, play
+            // circle bottom-right, no text on card.
+            item(key = "dj") {
+                Column(Modifier.width(cardDp)
+                    .clickable { actions.openDest(Dest.DJ) }
+                    .testTag("home_dj_button")) {
+                    Box(Modifier.size(cardDp)
+                        .clip(RoundedCornerShape(cardRadius.dp))
+                        .background(Brush.verticalGradient(listOf(
+                            Color(0xFF1B1B1F), Color(0xFF000000),
+                            Color(0xFF3A3A40), Color(0xFFE8E8EC))))) {
+                        DjDotRing(actions.playerPlaying,
+                            Modifier.fillMaxSize().padding(cardDp * 0.07f))
+                        Box(Modifier.align(Alignment.BottomEnd)
+                            .padding(10.dp).size(38.dp).clip(CircleShape)
+                            .background(Color.White), Alignment.Center) {
+                            Icon(KubaiIcons.Play, "Open DJ",
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("DJ", color = Color.White, maxLines = 1,
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("your personal DJ", color = Dim, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             items(Moods, key = { it.key }) { mood ->
-                Column(Modifier.width(140.dp).clickable { play(mood) }
+                Column(Modifier.width(cardDp).clickable { play(mood) }
                     .testTag("mood_${mood.key}")) {
                     PlaylistCover(
                         seed = "mood:${mood.key}", name = mood.name,
-                        modifier = Modifier.size(140.dp), radius = 16,
+                        modifier = Modifier.size(cardDp), radius = cardRadius,
                         artUrls = artByKey[mood.key].orEmpty(),
                         forcedLook = mood.look,
                         onPlay = { play(mood) }, playSize = 38,
@@ -4483,22 +4652,6 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         modifier = Modifier.testTag("home_title"))
                     Text("Made from what you actually play.",
                         color = Dim, fontSize = 14.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.clip(RoundedCornerShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .clickable { actions.openDest(Dest.DJ) }
-                        .padding(horizontal = 16.dp, vertical = 11.dp)
-                        .testTag("home_dj_button"),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.themis_wave_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(width = 26.dp, height = 16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("DJ", color = Color.White, fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Hi, I'm your DJ", color = Dim, fontSize = 13.sp)
-                    }
                 }
             }
         }
@@ -9194,12 +9347,19 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 .clip(RoundedCornerShape(16.dp)).background(Card)
                 .padding(18.dp)) {
                 Text("Audio quality", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Balanced uses about half the data of High",
+                    color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for ((value, label) in listOf("high" to "High", "low" to "Data saver")) {
+                Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((value, label) in listOf(
+                        "high" to "High",
+                        "balanced" to "Balanced",
+                        "low" to "Data saver")) {
                         FilterChip(
                             selected = quality == value,
                             onClick = { quality = value; Api.quality = value },
+                            modifier = Modifier.testTag("quality_$value"),
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ToggleOn,

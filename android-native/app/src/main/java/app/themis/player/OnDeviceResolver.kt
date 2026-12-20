@@ -1,6 +1,7 @@
 package app.themis.player
 
 import android.content.Context
+import android.os.Build
 import android.webkit.CookieManager
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -212,7 +213,16 @@ object OnDeviceResolver {
                 if (until > System.currentTimeMillis()) return null
             }
         }
-        val wantItag = if (quality == "low") 139 else 140
+        // Balanced = itag 250 Opus ~70 kbps, the real middle tier
+        // (AAC has no middle: 139 ~48k, 140 ~128k). Opus decode is
+        // Android 10+ (API 29); older phones fall back to High AAC
+        // rather than a stream they cannot play.
+        val wantItag = when {
+            quality == "low" -> 139
+            quality == "balanced" &&
+                Build.VERSION.SDK_INT >= 29 -> 250
+            else -> 140
+        }
         val exclude = synchronized(cache) { bannedClient.remove(key) }
         val errors = mutableListOf<String>()
         // Signed-in state is diagnostics/label truth only: plain
@@ -536,6 +546,23 @@ object OnDeviceResolver {
                     { it.optInt("height") },
                     { it.optInt("bitrate") }))
             if (pick == null) return fail("no low video/mp4 format")
+        } else if (wantItag == 250) {
+            // Balanced: Opus-in-WebM itag 250 (~70 kbps). If a track
+            // has no 250, fall UP to High AAC 140 (same philosophy as
+            // Data saver falling up when 139 is missing: never worse
+            // than asked), then 139, then Opus 249 (~50 kbps).
+            val opus = all.filter {
+                it.optString("mimeType").contains("audio/webm")
+            }
+            val aac = all.filter {
+                it.optString("mimeType").contains("audio/mp4")
+            }
+            pick = opus.firstOrNull { it.optInt("itag") == 250 }
+                ?: aac.firstOrNull { it.optInt("itag") == 140 }
+                ?: aac.firstOrNull { it.optInt("itag") == 139 }
+                ?: opus.firstOrNull { it.optInt("itag") == 249 }
+                ?: aac.firstOrNull() ?: opus.firstOrNull()
+            if (pick == null) return fail("no balanced format")
         } else {
             // AAC only (iPhone parity; ExoPlayer also handles it
             // best here).

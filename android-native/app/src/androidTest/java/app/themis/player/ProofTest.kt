@@ -162,9 +162,11 @@ class ProofTest {
             .fetchSemanticsNodes().isEmpty()
         println("PROOF_HOME loaded=$homeLoaded skeletonGone=$skeletonGone")
         dismissYtPrompt(); shot("03-home")
-        // DJ MODE (0.5.5, option C): Home pill opens DJ screen,
-        // hi -> playing, Switch tap, close. Shots counted.
+        // DJ MODE (0.5.6): DJ is the first card in the Pick a mood
+        // row; opening sound plays, hi -> playing, Switch, close.
         runCatching {
+            compose.onNodeWithTag("home_dj_button").performScrollTo()
+            Thread.sleep(1500); shot("03c-home-dj-card")
             compose.onNodeWithTag("home_dj_button").performClick()
             Thread.sleep(2500); shot("03d-dj-hi")
             assertTrue("DJ headline missing", waitTag("dj_headline", 10_000))
@@ -975,5 +977,41 @@ class ProofTest {
         compose.onNodeWithTag("np_repeat").performClick(); Thread.sleep(1000); shot("06d-repeat-off-again")
         assertTrue("third tap off", compose.onAllNodesWithContentDescription("Repeat off").fetchSemanticsNodes().isNotEmpty())
         println("PROOF_REPEAT_DONE")
+    }
+
+    @Test
+    fun test05BalancedQuality() {
+        // Balanced must be a real tier: persists, and the proxy
+        // fallback URL asks the server for its middle Opus rendition.
+        Thread.sleep(3000)
+        val before = Api.quality
+        Api.quality = "balanced"
+        assertTrue("balanced did not persist", Api.quality == "balanced")
+        val url = Api.audioUrl("aqz-KE-bpKQ")
+        println("PROOF_BALANCED url=$url")
+        assertTrue("balanced proxy url wrong: $url",
+            url.contains("kind=opus&quality=low"))
+        Api.quality = "high"
+        assertTrue("high proxy url wrong",
+            Api.audioUrl("aqz-KE-bpKQ").contains("kind=m4a&quality=high"))
+        // Settings shot: You tab -> Audio quality chips, tap Balanced.
+        runCatching { compose.onNodeWithText("You").performClick() }
+        Thread.sleep(3000)
+        val chip = compose.onAllNodesWithTag("quality_balanced")
+            .fetchSemanticsNodes().isNotEmpty()
+        println("PROOF_BALANCED chip=$chip")
+        if (chip) {
+            runCatching {
+                compose.onNodeWithTag("quality_balanced")
+                    .performScrollTo()
+            }
+            Thread.sleep(1000); shot("19-audio-quality")
+            compose.onNodeWithTag("quality_balanced").performClick()
+            Thread.sleep(1000); shot("19b-balanced-selected")
+            assertTrue("tap did not select balanced",
+                Api.quality == "balanced")
+        }
+        Api.quality = before
+        println("PROOF_BALANCED_DONE chip=$chip")
     }
 }
