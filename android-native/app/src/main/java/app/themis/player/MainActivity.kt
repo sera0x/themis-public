@@ -4286,7 +4286,12 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
     var switchCount by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val djCtx = LocalContext.current
+    val djVoice = remember { DJVoice(djCtx.applicationContext) }
+    val lineSeed = remember { kotlin.random.Random.nextInt(1000) }
+    DisposableEffect(Unit) { onDispose { djVoice.stop() } }
     val upcoming = if (actions.queueIndex + 1 < actions.queue.size)
         actions.queue.drop(actions.queueIndex + 1) else emptyList()
     val comingArtists = run {
@@ -4298,24 +4303,54 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         }
         out
     }
+    // Opening sound first (LaunchedEffect below), then the DJ
+    // voice speaks the dynamic hi / coming-up line (server Kokoro
+    // am_echo, on-device TTS fallback -- see DJVoice) with the
+    // music paused, then playback starts. The voice route always
+    // returns (watchdog), so play is never blocked.
     fun start() {
-        if (actions.currentTrack == null && !loading) {
-            loading = true; failed = false
-            scope.launch {
+        if (loading) return
+        scope.launch {
+            delay(350)  // let the opening hit land
+            var pending: List<Track> = emptyList()
+            if (actions.currentTrack == null) {
+                loading = true; failed = false
                 runCatching {
                     Api.get("feed", mapOf("user_id" to actions.userId, "section" to "home", "k" to "30"))
                 }.onSuccess { o ->
                     val tracks = o.optJSONArray("items").tracks()
                         .filter { !it.videoId.isNullOrBlank() }
-                    if (tracks.isEmpty()) failed = true
-                    else actions.playQueue(tracks, 0)
+                    if (tracks.isEmpty()) failed = true else pending = tracks
                 }.onFailure { failed = true }
                 loading = false
+            } else if (actions.playerPlaying) {
+                actions.togglePlayer()  // pause under the DJ line
+            }
+            val phaseJob = launch { delay(2200); if (phase == 0) phase = 1 }
+            val line = when {
+                failed -> "Hi, I'm your DJ. I could not line up songs. " +
+                    "Hit Switch to try again."
+                pending.isNotEmpty() -> {
+                    val artists = pending.map { it.displayArtist }
+                        .distinctBy { it.lowercase() }.take(2)
+                    DJLines.opening(artists, pending.size, lineSeed)
+                }
+                else -> {
+                    val artists = listOfNotNull(
+                        actions.currentTrack?.displayArtist,
+                        comingArtists.firstOrNull())
+                    DJLines.opening(artists, upcoming.size + 1, lineSeed)
+                }
+            }
+            djVoice.speak(line)
+            phaseJob.cancel()
+            phase = 2
+            when {
+                pending.isNotEmpty() -> actions.playQueue(pending, 0)
+                actions.currentTrack != null && !failed -> actions.togglePlayer()
             }
         }
-        scope.launch { delay(2200); phase = 1; delay(2600); phase = 2 }
     }
-    val djCtx = LocalContext.current
     LaunchedEffect(Unit) { playDjOpeningSound(djCtx); start() }
     val headline = when (phase) {
         0 -> "Hi, I'm your DJ."
@@ -4397,8 +4432,22 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White)
                 .clickable {
+                    if (switching) return@clickable
                     switchCount++; phase = 2
-                    if (actions.currentTrack != null) actions.nextPlayer() else start()
+                    if (actions.currentTrack == null) {
+                        start()
+                    } else {
+                        switching = true
+                        val nextArtist = upcoming.firstOrNull()?.displayArtist
+                        if (actions.playerPlaying) actions.togglePlayer()
+                        scope.launch {
+                            djVoice.speak(DJLines.pivot(
+                                nextArtist, lineSeed + switchCount))
+                            actions.nextPlayer()
+                            actions.togglePlayer()  // play the pivot
+                            switching = false
+                        }
+                    }
                 }
                 .padding(horizontal = 26.dp, vertical = 15.dp)
                 .testTag("dj_switch")) {
