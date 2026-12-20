@@ -435,10 +435,11 @@ final class THEMISUITests: XCTestCase {
             if app.staticTexts["Trending now on THEMIS"].exists { break }
         }
         tapTab("Home"); let homeOK=waitText("Today's picks",45) || waitText("Trending now on THEMIS",10); shot("02-home"); XCTAssertTrue(homeOK,"Home content must load")
-        // DJ MODE (build 146, option C): entry pill on Home opens
-        // the DJ screen -- logo mark top-left, "Hi, I'm your DJ",
-        // auto-play, small DJ Switch pill. Shot hi + playing,
-        // tap Switch, shot again, close via the DJ pill.
+        // DJ MODE (build 147): DJ is the FIRST card in the Pick a
+        // mood row on Home. Shot the mood row, tap the DJ card,
+        // shot hi + playing, tap Switch (pivot), shot again,
+        // close via the DJ pill.
+        shot("02d0-home-dj-mood-row")
         let djButton = app.buttons["home-dj-button"]
         if djButton.waitForExistence(timeout: 15), djButton.isHittable {
             djButton.tap(); sleep(2); shot("02d-dj-hi")
@@ -452,7 +453,7 @@ final class THEMISUITests: XCTestCase {
                 app.buttons["dj-close"].tap(); sleep(2); shot("02d4-dj-closed-home")
             }
         } else {
-            print("[THEMIS-TEST] DJ entry pill not hittable on Home")
+            print("[THEMIS-TEST] DJ mood-row card not hittable on Home")
             shot("02d-dj-entry-missing")
         }
         // HOME CHARTS: three rows in order -- THEMIS, global,

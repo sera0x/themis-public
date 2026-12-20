@@ -52,35 +52,63 @@ struct HomeView: View {
             Text("Made from what you actually play.")
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.dim)
-            // DJ mode entry (option C, Excel approved): one pill,
-            // opens the DJ screen which talks and starts playing.
-            Button { nav.showDJ = true } label: {
-                HStack(spacing: 8) {
-                    Image("LaunchLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 26, height: 16)
-                    Text("DJ")
-                        .font(.system(size: 15, weight: .bold))
-                    Text("Hi, I'm your DJ")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.dim)
-                }
-                .foregroundStyle(Theme.text)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .background(Capsule().fill(Color.white.opacity(0.06)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityIdentifier("home-dj-button")
-            .padding(.top, 4)
         }
         .padding(.horizontal, 16)
     }
 
     // Web .card: flex 0 0 43%, max 184px.
     private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.43, 184) }
+
+    /// Mood/DJ row card: square, clamp(128, 34% of screen, 168)
+    /// so the next card always peeks on any phone width.
+    private var moodCardWidth: CGFloat {
+        min(max(UIScreen.main.bounds.width * 0.34, 128), 168)
+    }
+
+    /// DJ entry (Excel approved 2026-12-20): FIRST card in the
+    /// Pick a mood row, same square card + labels below as the
+    /// moods. No text on the card: C dots morph ring + light
+    /// bars, silver/white gradient on black, play circle
+    /// bottom-right. Opens the DJ screen.
+    private var djCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                Button { nav.showDJ = true } label: {
+                    ZStack {
+                        LinearGradient(
+                            colors: [Color.black, Color(white: 0.16), Color(white: 0.88)],
+                            startPoint: .topTrailing, endPoint: .bottomLeading)
+                        DJDotRing(playing: false)
+                            .padding(moodCardWidth * 0.07)
+                    }
+                    .frame(width: moodCardWidth, height: moodCardWidth)
+                    .clipShape(RoundedRectangle(cornerRadius: moodCardWidth * 0.14,
+                                                style: .continuous))
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-dj-button")
+                .accessibilityLabel("DJ, your personal DJ")
+                CoverPlayButton(busy: false) { nav.showDJ = true }
+                    .padding(8)
+            }
+            Button { nav.showDJ = true } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DJ")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text("your personal DJ")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+        }
+        .frame(width: moodCardWidth, alignment: .leading)
+    }
 
     /// "Pick a mood. Press play." -- six mood cards under the hero.
     /// Each mood keeps one curated cover style / stock pair / pattern
@@ -101,7 +129,8 @@ struct HomeView: View {
             }
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 13) {
+                HStack(spacing: 12) {
+                    djCard
                     ForEach(Mood.all) { mood in
                         VStack(alignment: .leading, spacing: 8) {
                             ZStack(alignment: .bottomTrailing) {
@@ -110,7 +139,7 @@ struct HomeView: View {
                                                       kind: mood.kind,
                                                       pattern: mood.pattern,
                                                       pairIndex: mood.pairIndex)
-                                        .frame(width: 132, height: 132)
+                                        .frame(width: moodCardWidth, height: moodCardWidth)
                                 }
                                 .buttonStyle(PlainHit())
                                 CoverPlayButton(busy: loadingMoodKey == mood.key) {
@@ -134,7 +163,7 @@ struct HomeView: View {
                             }
                             .buttonStyle(PlainHit())
                         }
-                        .frame(width: 132, alignment: .leading)
+                        .frame(width: moodCardWidth, alignment: .leading)
                     }
                 }
                 .padding(.horizontal, 16)
