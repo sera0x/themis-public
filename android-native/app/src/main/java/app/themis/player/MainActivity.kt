@@ -7449,10 +7449,10 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             ?.let { g += it }
         if (g.isNotEmpty()) genres = g.distinct().take(4)
         listOf("origin", "from", "hometown", "country", "birthplace")
-            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }
             ?.let { origin = it }
         listOf("born", "birth_date", "date_of_birth", "formed")
-            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }
             ?.let { born = it }
         fun countOf(vararg keys: String): Long =
             keys.firstNotNullOfOrNull { k ->
@@ -7619,7 +7619,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     modifier = Modifier.testTag("artist_name"))
                 val meta = listOf(
                     genres.joinToString(" · "),
-                    origin, born.takeIf { it.isNotBlank() }
+                    origin.takeIf { it != "null" } ?: "", born.takeIf { it.isNotBlank() && it != "null" }
                         ?.let { "Born $it" } ?: "",
                 ).filter { it.isNotBlank() }.joinToString(" · ")
                 if (meta.isNotBlank()) {
