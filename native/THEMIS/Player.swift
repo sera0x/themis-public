@@ -152,6 +152,13 @@ final class Player {
     /// The track the current radio queue was seeded from. When a different
     /// track starts, the queue re-seeds from it and this moves to it.
     private var radioSeedId: String?
+    /// Bumped on every explicit new play / context switch. A refill
+    /// captures it at claim; if it changed while the fetch was in
+    /// flight, the rows belong to the OLD context and are dropped
+    /// (VIØXS refill landing after fakemink started, 2026-12-20).
+    /// Natural track advance does not bump it: same-context refill
+    /// stays valid.
+    private var queueContextGeneration = 0
 
     /// Audio quality: 0 = Auto, 1 = High, 2 = Data saver. DEFAULT IS
     /// HIGH (build 87): unset used to read 0 = Auto, and Auto on mobile
@@ -977,6 +984,9 @@ final class Player {
         // Cleaned (" - Topic"/VEVO off) and Unknown means no context.
         let cleanArtist = artist?.themisArtist
         radioArtist = (cleanArtist?.isUnknownArtist ?? true) ? nil : cleanArtist
+        // New explicit play = new context: any refill still fetching
+        // for the previous one is stale and must not land here.
+        queueContextGeneration += 1
         // Capture the track that is actually playing BEFORE swapping the
         // queue: capturing it after the swap reads the new queue's track at
         // the old index, which made Shuffle resume the same audio.
@@ -1063,7 +1073,8 @@ final class Player {
         topUpRadio(seed: vid, seedTrack: cur, allowBeyondHorizon: true)
     }
 
-    private func topUpRadio(seed: String, seedTrack: Track? = nil, allowBeyondHorizon: Bool = false, attempt: Int = 0) {
+    private func topUpRadio(seed: String, seedTrack: Track? = nil, allowBeyondHorizon: Bool = false, attempt: Int = 0, generation entryGeneration: Int? = nil) {
+        let entryGeneration = entryGeneration ?? queueContextGeneration
         guard claimExtending() else {
             // A refill is already in flight: a like/full-listen
             // trigger must not be silently dropped. Retry shortly
@@ -1071,7 +1082,7 @@ final class Player {
             if attempt < 2 {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(3))
-                    self?.topUpRadio(seed: seed, seedTrack: seedTrack, allowBeyondHorizon: allowBeyondHorizon, attempt: attempt + 1)
+                    self?.topUpRadio(seed: seed, seedTrack: seedTrack, allowBeyondHorizon: allowBeyondHorizon, attempt: attempt + 1, generation: entryGeneration)
                 }
             }
             return
@@ -1081,10 +1092,38 @@ final class Player {
         let seedArtist = seedTrack.flatMap {
             $0.displayArtist.isUnknownArtist ? nil : $0.displayArtist.themisArtist
         }
+        // Context switched while this waited for the refill slot:
+        // its seed belongs to the old artist. Drop it and refill
+        // for the track playing now (alternating fakemink/VIØXS
+        // switches must never land each other's rows).
+        guard entryGeneration == queueContextGeneration else {
+            releaseExtending()
+            print("[THEMIS-QUEUE] stale refill retry dropped seed=\(seedArtist ?? "none") now=\(radioArtist ?? current?.displayArtist ?? "none")")
+            if upcomingCount < 10 { topUpFromCurrent(reason: "stale-retry") }
+            return
+        }
         let contextArtist = seedArtist ?? radioArtist
+        let generation = entryGeneration
         Task { [weak self] in
             defer { self?.releaseExtending() }
             guard let self else { return }
+            // Stale-refill guard: the user switched context while
+            // this fetched. Drop the rows and refill for the track
+            // playing NOW instead of landing the old artist ahead
+            // of the new queue.
+            var staleReported = false
+            @MainActor func stale() -> Bool {
+                guard generation != self.queueContextGeneration else { return false }
+                if staleReported { return true }
+                staleReported = true
+                print("[THEMIS-QUEUE] stale refill dropped context=\(contextArtist ?? "none") now=\(self.radioArtist ?? self.current?.displayArtist ?? "none")")
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let self, self.upcomingCount < 10 else { return }
+                    self.topUpFromCurrent(reason: "stale-refill")
+                }
+                return true
+            }
             let queued = self.queue.map { $0.id }
             // An artist radio is running: stay in that artist's world
             // (more of them, similar artists, same-feel tracks), endlessly.
@@ -1094,10 +1133,11 @@ final class Player {
                        artist: artist, userId: Session.shared.userId,
                        exclude: queued)
                }),
-               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
+               !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 // Artist radio, not automixing: the pill stays for flow.
                 return
             }
+            if stale() { return }
             // With an artist context, NEVER fall through to personal
             // Flow: Flow is listening-habit mix, so a short Tems
             // artist-radio topped up with Alex G (indie habit) --
@@ -1108,7 +1148,7 @@ final class Player {
                                              userId: Session.shared.userId,
                                              exclude: queued)
                }),
-               !flow.isEmpty, self.enqueueNext(flow, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
+               !flow.isEmpty, !stale(), self.enqueueNext(flow, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 self.isAutomixing = true
                 return
             }
@@ -1117,9 +1157,10 @@ final class Player {
                 try await API.shared.radio(seedVideoId: seed,
                                            userId: Session.shared.userId)
             }),
-               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
+               !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
             }
+            if stale() { return }
             // Every fetch failed or handed back only duplicates: fall
             // back to a fresh fetch for the track playing NOW (its
             // artist's radio), then radio from an earlier queue track
@@ -1131,7 +1172,7 @@ final class Player {
                        artist: artist, userId: Session.shared.userId,
                        exclude: queued)
                }),
-               !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
+               !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
             }
             // Earlier-track radio only with no artist context: an
@@ -1142,7 +1183,7 @@ final class Player {
                     if let vid = track.videoId,
                        let radio = try? await API.shared.radio(seedVideoId: vid,
                                                                userId: Session.shared.userId),
-                       !radio.isEmpty, self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
+                       !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                         return
                     }
                 }
@@ -1160,6 +1201,7 @@ final class Player {
     /// last track's artist radio, then to radio from an earlier queue
     /// track. Only when every fallback is empty does the caller stop.
     private func extendQueue(from seed: String) async {
+        let entryGeneration = queueContextGeneration
         if extending {
             // A top-up is already in flight for this song; wait for it
             // to land (up to 10s -- a slow 3G refill that landed just
@@ -1172,13 +1214,17 @@ final class Player {
         }
         guard claimExtending() else { return }
         defer { releaseExtending() }
+        // Switched context while waiting: the new play's own refill
+        // owns the queue now.
+        guard entryGeneration == queueContextGeneration else { return }
+        let generation = entryGeneration
         let queued = queue.map { $0.id }
         // An artist radio is running: stay in that artist's world.
         if let artist = radioArtist,
            let radio = try? await API.shared.artistRadio(
                artist: artist, userId: Session.shared.userId,
                exclude: queued),
-           !radio.isEmpty, enqueueNext(radio) > 0 {
+           !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
             // Artist radio, not automixing: the pill stays for flow.
             return
         }
@@ -1186,14 +1232,14 @@ final class Player {
            let flow = try? await API.shared.flow(seedVideoId: seed,
                                                  userId: Session.shared.userId,
                                                  exclude: queued),
-           !flow.isEmpty, enqueueNext(flow) > 0 {
+           !flow.isEmpty, generation == queueContextGeneration, enqueueNext(flow) > 0 {
             isAutomixing = true
             return
         }
         if !hasArtistContext,
            let radio = try? await API.shared.radio(seedVideoId: seed,
                                                    userId: Session.shared.userId),
-           !radio.isEmpty, enqueueNext(radio) > 0 {
+           !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
             return
         }
         // Nothing new from the seed: the last track's artist radio (with
@@ -1204,7 +1250,7 @@ final class Player {
            let radio = try? await API.shared.artistRadio(
                artist: artist, userId: Session.shared.userId,
                exclude: queued),
-           !radio.isEmpty, enqueueNext(radio) > 0 {
+           !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
             return
         }
         if !hasArtistContext {
@@ -1212,7 +1258,7 @@ final class Player {
                 if let vid = track.videoId,
                    let radio = try? await API.shared.radio(seedVideoId: vid,
                                                            userId: Session.shared.userId),
-                   !radio.isEmpty, enqueueNext(radio) > 0 {
+                   !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
                     return
                 }
             }
@@ -1919,6 +1965,9 @@ final class Player {
         } else if let t = current {
             API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
+        if track.artist.lowercased() != current?.artist.lowercased() {
+            queueContextGeneration += 1
+        }
         if let found = queue.firstIndex(where: { $0.id == track.id }) {
             index = found
             switchQueueContextIfNeeded(to: track)
@@ -1983,6 +2032,7 @@ final class Player {
               !track.artist.isUnknownArtist,
               track.artist.lowercased() != radio.lowercased() else { return }
         pruneStaleUpcoming(seed: track, strict: true)
+        queueContextGeneration += 1
         // The tapped track's artist is the new context: refill
         // follows them, not the old artist and not generic radio.
         radioArtist = track.artist.themisArtist
@@ -2039,6 +2089,15 @@ final class Player {
             return b
         }
         let seedArtist = (seedArtistOverride ?? radioArtist ?? current?.displayArtist ?? "").lowercased()
+        // Belt: the same-artist bypass is only for the LIVE context
+        // (pinned radio artist or the track playing now). A captured
+        // seed artist from an old context must not wave its rows
+        // past the gate into a new queue -- they are strangers here
+        // and need a server verdict or genre+BPM vs current.
+        let liveArtists = Set([radioArtist, current?.displayArtist, current?.artist]
+            .compactMap { $0?.themisArtist.lowercased() })
+        let bypassArtist = liveArtists.contains(seedArtist.themisArtist)
+            ? seedArtist : (radioArtist ?? current?.displayArtist ?? "").lowercased()
         let seedFamily = current?.genreFamily
         let seedFold = foldBpm(current?.bpm)
         func bpmDistance(_ track: Track) -> Double? {
@@ -2141,8 +2200,8 @@ final class Player {
         // run out. Strangers and derivative mismatches never relax.
         var starvation: [Track] = []
         for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
-            let sameArtist = !seedArtist.isEmpty
-                && track.displayArtist.lowercased() == seedArtist
+            let sameArtist = !bypassArtist.isEmpty
+                && track.displayArtist.lowercased() == bypassArtist
             let serverGated = !(track.gate ?? "").isEmpty
             let genreOK = seedFamily != nil && track.genreFamily != nil
                 && (track.genreFamily == seedFamily
