@@ -11,8 +11,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.5.3"
+        versionCode = 36
+        versionName = "0.5.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {

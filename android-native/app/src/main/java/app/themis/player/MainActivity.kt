@@ -2303,12 +2303,18 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 if (toAppend.isNotEmpty() && generation == player.queueGeneration &&
                     (player.queue.any { it.videoId == seedVideoId } ||
                         player.queue.any { it.videoId == player.contextSeedVideoId })) {
+                    var landed = false
                     withContext(Dispatchers.Main) {
-                        player.queue = player.queue + toAppend
-                        player.controller?.addMediaItems(
-                            toAppend.map { mediaItemOf(it) })
+                        // Recheck on Main: a new queue started after
+                        // the check above must not receive old rows.
+                        if (generation == player.queueGeneration) {
+                            player.queue = player.queue + toAppend
+                            player.controller?.addMediaItems(
+                                toAppend.map { mediaItemOf(it) })
+                            landed = true
+                        }
                     }
-                    appended = toAppend.size
+                    appended = if (landed) toAppend.size else 0
                     Api.logProof(
                         "refill horizon10 context=$contextArtist artistRadio=$artistCount " +
                             "flow=$flowCount appended=$appended queue=${player.queue.size} " +
@@ -3864,9 +3870,22 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                         val at = player.queue
                                             .indexOfFirst { it === t }
                                         if (at >= 0) {
+                                            if (isUsableArtistName(t.displayArtist) &&
+                                                !t.displayArtist.equals(
+                                                    player.contextArtist, true)) {
+                                                player.queueGeneration++
+                                                player.contextArtist =
+                                                    t.displayArtist
+                                                player.contextSeedVideoId =
+                                                    t.videoId
+                                                player.lastRefillEmptyAt = 0L
+                                                player.lastRefillEmptyIndex = -1
+                                            }
                                             player.controller
                                                 ?.seekTo(at, 0L)
                                             player.controller?.play()
+                                            // Refill fires from the poll
+                                            // loop / stale-fetch finally.
                                         }
                                     },
                                     onLongClick = { },
