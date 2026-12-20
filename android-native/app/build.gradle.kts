@@ -16,8 +16,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Stable release signing (0.5.8): ONE keystore for every build,
-    // from CI secrets (ANDROID_KEYSTORE_* -- the same sideload key
-    // the Capacitor build already uses, same applicationId). Every
+    // from CI secrets (ANDROID_KEYSTORE_* in themis-public,
+    // generated 2026-12-20 for the native app; root-only backup on
+    // the VPS). Every
     // CI debug key differed per runner, so each APK conflicted with
     // the installed one. CI fails if the secret is missing (see
     // android-proof.yml); a local build without the env falls back
@@ -28,6 +29,7 @@ android {
         create("release") {
             val ksPath = System.getenv("THEMIS_KEYSTORE_PATH")
             if (!ksPath.isNullOrBlank()) {
+                storeType = "PKCS12"
                 storeFile = file(ksPath)
                 storePassword = System.getenv("THEMIS_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("THEMIS_KEY_ALIAS")
