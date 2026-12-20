@@ -162,6 +162,18 @@ class ProofTest {
             .fetchSemanticsNodes().isEmpty()
         println("PROOF_HOME loaded=$homeLoaded skeletonGone=$skeletonGone")
         dismissYtPrompt(); shot("03-home")
+        // DJ MODE (0.5.5, option C): Home pill opens DJ screen,
+        // hi -> playing, Switch tap, close. Shots counted.
+        runCatching {
+            compose.onNodeWithTag("home_dj_button").performClick()
+            Thread.sleep(2500); shot("03d-dj-hi")
+            assertTrue("DJ headline missing", waitTag("dj_headline", 10_000))
+            Thread.sleep(6000); shot("03d2-dj-playing")
+            compose.onNodeWithTag("dj_switch").performClick()
+            Thread.sleep(3000); shot("03d3-dj-switched")
+            compose.onNodeWithTag("dj_close").performClick()
+            Thread.sleep(2000); shot("03d4-dj-closed-home")
+        }.onFailure { println("PROOF_DJ failed: " + it.message); shot("03d-dj-failed") }
 
         // Home chart rows in order: THEMIS, global, country.
         // Empty rows are hidden by design; THEMIS + global must show.

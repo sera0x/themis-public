@@ -1750,6 +1750,7 @@ sealed interface Dest {
     data object Accounts : Dest
     data object QuickActions : Dest
     data object Avatar : Dest
+    data object DJ : Dest
 }
 
 class PlayerUi {
@@ -2710,6 +2711,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             if (c != null && c.currentPosition > 3000) c.seekTo(0)
             else c?.seekToPreviousMediaItem()
         },
+        queue = player.queue,
+        queueIndex = player.index,
     )
 
     // ---- Parity12 audio: sleep timer, normalise, quick actions ----
@@ -2877,6 +2880,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     onSwitchAccount, onAddAccount) { popDest() }
                 d is Dest.QuickActions -> QuickActionsScreen(actions) { popDest() }
                 d is Dest.Avatar -> AvatarScreen(me, actions) { popDest() }
+                d is Dest.DJ -> DjScreen(actions) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
@@ -3032,6 +3036,8 @@ class Actions(
     val togglePlayer: () -> Unit = {},
     val nextPlayer: () -> Unit = {},
     val prevPlayer: () -> Unit = {},
+    val queue: List<Track> = emptyList(),
+    val queueIndex: Int = -1,
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -4135,6 +4141,183 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
 }
 
 
+
+// ---------------------------------------------------------------- DJ mode
+/** DJ mode (Excel approved option C): dot-morph ring + light bars
+ * on black, logo MARK top-left only, DJ pill top-right. Talks,
+ * tells what's coming, just starts playing. Small DJ Switch pill
+ * switches what's playing. Lines dynamic from the real queue. */
+@Composable
+fun DjScreen(actions: Actions, onClose: () -> Unit) {
+    var phase by remember { mutableIntStateOf(0) }
+    var switchCount by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val upcoming = if (actions.queueIndex + 1 < actions.queue.size)
+        actions.queue.drop(actions.queueIndex + 1) else emptyList()
+    val comingArtists = run {
+        val seen = mutableSetOf(actions.currentTrack?.displayArtist?.lowercase() ?: "")
+        val out = mutableListOf<String>()
+        for (t in upcoming) {
+            if (seen.add(t.displayArtist.lowercase())) out.add(t.displayArtist)
+            if (out.size == 2) break
+        }
+        out
+    }
+    fun start() {
+        if (actions.currentTrack == null && !loading) {
+            loading = true; failed = false
+            scope.launch {
+                runCatching {
+                    Api.get("feed", mapOf("user_id" to actions.userId, "section" to "home", "k" to "30"))
+                }.onSuccess { o ->
+                    val tracks = o.optJSONArray("items").tracks()
+                        .filter { !it.videoId.isNullOrBlank() }
+                    if (tracks.isEmpty()) failed = true
+                    else actions.playQueue(tracks, 0)
+                }.onFailure { failed = true }
+                loading = false
+            }
+        }
+        scope.launch { delay(2200); phase = 1; delay(2600); phase = 2 }
+    }
+    LaunchedEffect(Unit) { start() }
+    val headline = when (phase) {
+        0 -> "Hi, I'm your DJ."
+        1 -> "Coming up:"
+        else -> listOf("Playing now.", "Locked in.", "Keeping it rolling.", "This one's yours.")[(switchCount) % 4]
+    }
+    val subline = when (phase) {
+        0 -> {
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val greet = when { hour < 5 -> "Late night session."; hour < 12 -> "Morning session."
+                hour < 18 -> "Afternoon session."; else -> "Evening session." }
+            if (upcoming.isNotEmpty()) "$greet We got ${upcoming.size} songs coming up."
+            else "$greet We got tons of songs coming up."
+        }
+        1 -> when {
+            comingArtists.size >= 2 -> "${comingArtists[0]}, then ${comingArtists[1]}. Same scene, keeping it locked."
+            comingArtists.size == 1 -> "${comingArtists[0]} next. Same scene, keeping it locked."
+            else -> "More from this scene, queued behind this one."
+        }
+        else -> if (switchCount > 0) "Switched. Don't like it? Hit Switch again."
+            else "Don't like it? Hit Switch."
+    }
+    Column(Modifier.fillMaxSize().background(Color.Black)
+        .padding(horizontal = 24.dp).testTag("dj_screen")) {
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.themis_wave_logo),
+                contentDescription = "THEMIS",
+                modifier = Modifier.size(width = 44.dp, height = 28.dp))
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.clip(RoundedCornerShape(99.dp))
+                .clickable { onClose() }
+                .padding(horizontal = 22.dp, vertical = 9.dp)
+                .testTag("dj_close")) {
+                Text("DJ", color = Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+        DjDotRing(actions.playerPlaying,
+            Modifier.fillMaxWidth().height(340.dp).padding(top = 26.dp))
+        Text(headline, color = Color.White, fontSize = 34.sp, lineHeight = 38.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp,
+            modifier = Modifier.testTag("dj_headline"))
+        Spacer(Modifier.height(8.dp))
+        Text(subline, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp,
+            modifier = Modifier.testTag("dj_subline"))
+        val cur = actions.currentTrack
+        if (cur != null) {
+            Spacer(Modifier.height(30.dp))
+            Text("Now playing", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
+            Text(cleanTitle(cur.title), color = Color.White, fontSize = 24.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            Text(cur.displayArtist, color = Color.White.copy(alpha = 0.72f),
+                fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            upcoming.firstOrNull()?.let { next ->
+                Spacer(Modifier.height(10.dp))
+                Text("Next: ${next.displayArtist} — same scene",
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(2.dp)
+                .background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(actions.playerProgress.coerceIn(0f, 1f))
+                    .height(2.dp).background(Color.White))
+            }
+        } else if (loading) {
+            Spacer(Modifier.height(30.dp))
+            Text("Lining up your songs…", color = Color.White.copy(alpha = 0.72f),
+                fontSize = 15.sp)
+        } else if (failed) {
+            Spacer(Modifier.height(30.dp))
+            Text("Could not line up songs. Hit Switch to try again.",
+                color = Color.White.copy(alpha = 0.72f), fontSize = 15.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White)
+                .clickable {
+                    switchCount++; phase = 2
+                    if (actions.currentTrack != null) actions.nextPlayer() else start()
+                }
+                .padding(horizontal = 26.dp, vertical = 15.dp)
+                .testTag("dj_switch")) {
+                Text("DJ Switch", color = Color.Black, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(34.dp))
+    }
+}
+
+@Composable
+private fun DjDotRing(playing: Boolean, modifier: Modifier = Modifier) {
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) { tick = System.currentTimeMillis(); delay(33) }
+    }
+    Canvas(modifier) {
+        val t = tick / 1000.0
+        val centre = Offset(size.width / 2, size.height / 2)
+        val base = minOf(size.width, size.height) * 0.36f
+        val dots = 110
+        for (i in 0 until dots) {
+            val a = i.toDouble() / dots * 2 * Math.PI
+            val morph = 1.0 + 0.16 * sin(a * 2 + t * 0.55) + 0.10 * sin(a * 3 - t * 0.38)
+            val r = base * morph
+            val p = Offset(centre.x + (kotlin.math.cos(a) * r).toFloat(),
+                centre.y + (kotlin.math.sin(a) * r * 0.92).toFloat())
+            val wave = Math.pow(0.5 + 0.5 * sin(a * 2 - t * 1.6), 3.0)
+            drawCircle(Color.White.copy(alpha = (0.22 + 0.78 * wave).toFloat()),
+                radius = (1.1 + 3.4 * wave).toFloat() * density, center = p)
+        }
+        for (i in 0 until 26) {
+            val seed = i * 2.399963
+            val a = seed + t * 0.02
+            val r = base * (1.25 + 0.35 * sin(seed * 7))
+            drawCircle(Color.White.copy(alpha = 0.35f), radius = density,
+                center = Offset(centre.x + (kotlin.math.cos(a) * r).toFloat(),
+                    centre.y + (kotlin.math.sin(a) * r * 0.92).toFloat()))
+        }
+        val bars = 13; val barW = 3.5f * density; val gap = 9f * density
+        val totalW = bars * barW + (bars - 1) * gap
+        for (i in 0 until bars) {
+            val amp = if (playing) 0.35 + 0.65 * kotlin.math.abs(sin(t * 2.6 + i * 0.85)) else 0.3
+            val h = ((14 + 34 * amp * (1 - kotlin.math.abs(i - 6) / 9.0)) * density).toFloat()
+            val x = centre.x - totalW / 2 + i * (barW + gap)
+            drawRoundRect(Color.White, topLeft = Offset(x, centre.y - h / 2),
+                size = Size(barW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2, barW / 2))
+        }
+    }
+}
+
 // ---------------------------------------------------------------- mood row
 
 /** One Home mood card. The look is fixed per mood (mockup order):
@@ -4300,6 +4483,22 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         modifier = Modifier.testTag("home_title"))
                     Text("Made from what you actually play.",
                         color = Dim, fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .clickable { actions.openDest(Dest.DJ) }
+                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                        .testTag("home_dj_button"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.themis_wave_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(width = 26.dp, height = 16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("DJ", color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Hi, I'm your DJ", color = Dim, fontSize = 13.sp)
+                    }
                 }
             }
         }
