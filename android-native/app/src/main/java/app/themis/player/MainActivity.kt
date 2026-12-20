@@ -109,6 +109,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationInstance
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -1121,8 +1122,8 @@ private object NoIndication : Indication {
     @Composable
     override fun rememberUpdatedInstance(
         interactionSource: InteractionSource,
-    ): Indication.IndicationInstance =
-        object : Indication.IndicationInstance {
+    ): IndicationInstance =
+        object : IndicationInstance {
             override fun ContentDrawScope.drawIndication() {
                 drawContent()
             }
