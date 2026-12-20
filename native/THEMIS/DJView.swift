@@ -59,7 +59,7 @@ struct DJView: View {
                 : hour < 18 ? "Afternoon session." : "Evening session."
             return count > 0
                 ? "\(greet) We got \(count) songs coming up."
-                : "\(greet) We got tons of songs coming up."
+                : "\(greet) Lining up your queue."
         case 1:
             if comingArtists.count >= 2 {
                 return "\(comingArtists[0]), then \(comingArtists[1]). Same scene, keeping it locked."
@@ -196,6 +196,7 @@ struct DJView: View {
                 .padding(.bottom, 34)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dj-screen")
         .task { await start() }
     }
