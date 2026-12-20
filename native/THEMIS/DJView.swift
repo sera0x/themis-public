@@ -16,7 +16,7 @@ struct DJView: View {
     @State private var switchCount = 0
     @State private var loading = false
     @State private var failed = false
-    @State private var lineSeed = Int.random(in: 0..<1000)
+    @State private var lineSeed = DJVoice.shared.sessionSeed  // stable: Home prefetch line == tap line
     @State private var openingPlayer: AVAudioPlayer?
     @State private var pivotLabel: String?
     @State private var switching = false
@@ -198,14 +198,19 @@ struct DJView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dj-screen")
-        .task { await start() }
+        .task {
+            DJVoice.shared.onDuck = { Player.shared.duckForDJVoice() }
+            DJVoice.shared.onUnduck = { Player.shared.unduckAfterDJVoice() }
+            await start()
+        }
         .onDisappear { DJVoice.shared.stop() }
     }
 
     /// Talk, tell what's coming, start playing. Opening sound
     /// first, then the DJ voice speaks the dynamic hi / coming-up
-    /// line (server Kokoro am_echo, on-device TTS fallback -- see
-    /// DJVoice) with the music paused, then playback starts. The
+    /// line (server Kokoro am_echo ONLY, prefetched from Home --
+    /// see DJVoice) with the music paused, then playback starts.
+    /// If synth is late the voice joins over ducked music. The
     /// voice route always returns (watchdog), so play never blocks.
     private func start() async {
         playOpeningSound()
@@ -254,6 +259,7 @@ struct DJView: View {
         } else if player.current != nil, !failed {
             player.resume()
         }
+        player.ensureAudibleAfterDJ()
     }
 
     /// DJ Switch: pivot to a different vibe, labelled. The DJ
@@ -299,8 +305,10 @@ struct DJView: View {
             if !tracks.isEmpty {
                 pivotLabel = vibe.label
                 player.play(tracks, startAt: 0)
+                player.ensureAudibleAfterDJ()
             } else if player.current != nil {
                 player.next()
+                player.ensureAudibleAfterDJ()
             } else {
                 await start()
             }

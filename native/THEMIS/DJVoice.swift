@@ -1,59 +1,153 @@
 import Foundation
 import AVFoundation
 
-/// DJ voice (Excel 2026-12-20: "The voice isnt talking" -- build 148
-/// shipped text + opening sound only, the voice was never wired).
+/// DJ voice (Excel 2026-12-20 build153 report: "This isn't the
+/// voice I chose / And it's not instant" + song ticks silent).
 ///
-/// Route, in order, so the DJ ALWAYS talks and music is never blocked:
-/// 1. Server Kokoro voice (Excel's pick: Kokoro5 am_echo):
-///    GET https://themis.dkit.name.ng/dj/voice?text=<line>&wait=0
-///    with the session cookie + ?t= token, exactly like /audio.
-///    Live contract (2026-12-20): 200 audio/mpeg (cache hit is
-///    instant, common greetings pre-generated), 202 pending
-///    (retry after 3s), 503 busy. Synth can take ~20s under load,
-///    so: request early with wait=0, poll a 202 once after 3s, and
-///    if it is not ready by speak-time fall through to TTS.
-/// 2. On-device system TTS (AVSpeechSynthesizer, smooth male,
-///    rate 0.48, pitch 0.92) -- free, offline, instant.
-/// speak() returns when the line finishes, or on a watchdog timeout
-/// if anything wedges, so the caller can always start playback.
+/// Root causes fixed here, generally:
+/// 1. WRONG VOICE: dynamic lines are a server cache miss first
+///    time; synth takes 15-30s on the 1-CPU box, the old client
+///    polled once after 3s then fell back to on-device system TTS
+///    -- a different voice Excel never chose. System TTS is gone.
+///    The DJ only ever speaks Kokoro am_echo (Excel's pick 5).
+/// 2. NOT INSTANT: the request fired at speak time. Now the exact
+///    opening line is prefetched when the Home DJ card appears
+///    (stable per-launch seed, so prefetch line == tap line while
+///    the queue is unchanged), pivot lines are pre-generated
+///    server-side, and speak() only waits a short grace over the
+///    heartbeat. If synth is still not ready, music starts and
+///    the voice JOINS over ducked music when ready -- never a
+///    substitute voice, never silence held hostage.
+/// 3. SONG TICKS SILENT: the old voice session was
+///    .spokenAudio + .duckOthers and was never restored, leaving
+///    the music player ducked while its position advanced. Voice
+///    now uses the SAME .playback/.default session as music (the
+///    caller pauses music under the line, so no ducking option is
+///    needed), and finish/stop restores that session explicitly.
 @MainActor
-final class DJVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+final class DJVoice: NSObject, AVAudioPlayerDelegate {
     static let shared = DJVoice()
 
-    private let synth = AVSpeechSynthesizer()
+    /// Stable per launch so the Home prefetch and the DJ tap build
+    /// the identical line (same template) for the same queue.
+    let sessionSeed = Int.random(in: 0..<1000)
+
+    /// Duck/unduck hooks wired by DJView to the music player, used
+    /// only when the voice joins after music already started.
+    var onDuck: (() -> Void)?
+    var onUnduck: (() -> Void)?
+
     private var audioPlayer: AVAudioPlayer?
     private var continuation: CheckedContinuation<Void, Never>?
     private var generation = 0
     private var watchdog: Task<Void, Never>?
+    private var joinTask: Task<Void, Never>?
 
-    override init() {
-        super.init()
-        synth.delegate = self
+    /// Exact-line audio cache + in-flight dedupe, so prefetch,
+    /// speak and join share one request per line.
+    private var cache: [String: Data] = [:]
+    private var inFlight: [String: Task<Data?, Never>] = [:]
+
+    // MARK: - Prefetch (Home DJ card appear / queue known)
+
+    /// Warm the exact opening line for the current queue in the
+    /// background. Server synth is load-guarded and serialized;
+    /// this fires once per distinct line.
+    func prefetchOpening() {
+        guard let line = DJLines.openingForCurrentQueue(seed: sessionSeed)
+        else { return }
+        prefetch(line)
     }
 
-    /// Speak one dynamic line. Music must already be paused/ducked
-    /// by the caller; playback starts when this returns.
-    func speak(_ line: String) async {
-        stopCurrent()  // a new line replaces any line still talking
+    func prefetch(_ line: String) {
+        _ = fetchTask(for: line)
+    }
+
+    private func fetchTask(for line: String) -> Task<Data?, Never> {
+        if let data = cache[line] {
+            return Task { data }
+        }
+        if let task = inFlight[line] { return task }
+        let task = Task<Data?, Never> { [weak self] in
+            // wait=25 lets the server finish synth in one request;
+            // 503 (load guard) / 202 retry a few times, bounded.
+            for attempt in 0..<4 {
+                if Task.isCancelled { return nil }
+                let (data, status) = await Self.fetchVoice(line)
+                if status == 200, let data {
+                    await MainActor.run { self?.cache[line] = data }
+                    return data
+                }
+                if attempt < 3 {
+                    try? await Task.sleep(for: .seconds(status == 503 ? 6 : 3))
+                }
+            }
+            return nil
+        }
+        inFlight[line] = task
+        Task { [weak self] in
+            _ = await task.value
+            await MainActor.run { self?.inFlight[line] = nil }
+        }
+        return task
+    }
+
+    // MARK: - Speak (am_echo only, instant or join)
+
+    /// Speak one line if its audio is ready within `grace`
+    /// seconds (the heartbeat covers this). Returns true when the
+    /// line played. When not ready, returns false at once so the
+    /// caller starts music, and the voice joins over ducked music
+    /// as soon as synth lands (bounded ~35s). Never system TTS.
+    @discardableResult
+    func speak(_ line: String, grace: Double = 2.2) async -> Bool {
+        stopCurrent()
         generation += 1
         let gen = generation
-        activateSpokenSession()
-        if await speakFromServer(line, gen: gen) { return }
-        guard gen == generation, !Task.isCancelled else { return }
-        await speakOnDevice(line, gen: gen)
+        let task = fetchTask(for: line)
+        let data: Data?
+        if let cached = cache[line] {
+            data = cached
+        } else {
+            data = await withTaskGroup(of: Data?.self) { group in
+                group.addTask { await task.value }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(grace))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+        }
+        guard gen == generation, !Task.isCancelled else { return false }
+        if let data {
+            await play(data, gen: gen)
+            return true
+        }
+        // Not ready: music starts now, voice joins when ready.
+        joinTask = Task { [weak self] in
+            guard let self, let data = await task.value,
+                  gen == self.generation, !Task.isCancelled else { return }
+            self.onDuck?()
+            await self.play(data, gen: gen)
+            self.onUnduck?()
+        }
+        return false
     }
 
-    /// Stop talking now (DJ closed / new line). Any awaiter returns.
+    /// Stop talking now (DJ closed / new line). Any awaiter returns
+    /// and the music session is restored, never left ducked.
     func stop() {
         generation += 1
+        joinTask?.cancel(); joinTask = nil
         stopCurrent()
+        restoreMusicSession()
     }
 
     private func stopCurrent() {
         watchdog?.cancel(); watchdog = nil
         audioPlayer?.stop(); audioPlayer = nil
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         continuation?.resume(); continuation = nil
     }
 
@@ -62,60 +156,49 @@ final class DJVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         watchdog?.cancel(); watchdog = nil
         audioPlayer?.stop(); audioPlayer = nil
         continuation?.resume(); continuation = nil
+        restoreMusicSession()
     }
 
-    private func activateSpokenSession() {
+    /// Same session config as Player.activateSession: voice and
+    /// music share one .playback/.default session, so nothing can
+    /// duck or steal the music output.
+    private func restoreMusicSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio,
-                                 options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
     }
 
-    // MARK: - 1. Server Kokoro voice
-
-    private func speakFromServer(_ line: String, gen: Int) async -> Bool {
-        // wait=0: never hold the line hostage to a slow synth.
-        // 200 -> play it. 202 -> poll once after retry_after (3s).
-        // 503 / error / still pending -> on-device TTS speaks now;
-        // the server keeps synthesising and caches for next time.
-        for attempt in 0..<2 {
-            guard gen == generation, !Task.isCancelled else { return false }
-            let (data, status) = await fetchVoice(line)
-            if status == 200, let data,
-               let player = try? AVAudioPlayer(data: data),
-               player.duration > 0.3 {
-                audioPlayer = player
-                player.delegate = self
-                player.prepareToPlay()
-                guard player.play() else { audioPlayer = nil; return false }
-                await waitForFinish(gen: gen, cap: player.duration + 3)
-                return true
-            }
-            if status != 202 || attempt == 1 { return false }
-            try? await Task.sleep(for: .seconds(3))
-        }
-        return false
+    private func play(_ data: Data, gen: Int) async {
+        guard let player = try? AVAudioPlayer(data: data),
+              player.duration > 0.3 else { return }
+        restoreMusicSession()
+        audioPlayer = player
+        player.delegate = self
+        player.volume = 1
+        player.prepareToPlay()
+        guard player.play() else { audioPlayer = nil; return }
+        await waitForFinish(gen: gen, cap: player.duration + 3)
     }
 
-    private func fetchVoice(_ line: String) async -> (Data?, Int) {
+    private static func fetchVoice(_ line: String) async -> (Data?, Int) {
         var components = URLComponents(
             url: API.base.appendingPathComponent("dj/voice"),
             resolvingAgainstBaseURL: false)
         var items = [URLQueryItem(name: "text", value: line),
-                     URLQueryItem(name: "wait", value: "0")]
+                     URLQueryItem(name: "wait", value: "25")]
         if let token = API.sessionToken() {
             items.append(URLQueryItem(name: "t", value: token))
         }
         components?.queryItems = items
         guard let url = components?.url else { return (nil, 0) }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 5
+        request.timeoutInterval = 30
         if let token = API.sessionToken() {
             request.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
         }
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 5
-        config.timeoutIntervalForResource = 6
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 32
         config.waitsForConnectivity = false
         do {
             let (body, response) = try await URLSession(configuration: config).data(for: request)
@@ -124,37 +207,6 @@ final class DJVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         } catch {
             return (nil, 0)
         }
-    }
-
-    // MARK: - 2. On-device system TTS (always talks)
-
-    private func speakOnDevice(_ line: String, gen: Int) async {
-        let utterance = AVSpeechUtterance(string: line)
-        utterance.voice = smoothMaleVoice()
-        utterance.rate = 0.48
-        utterance.pitchMultiplier = 0.92
-        utterance.volume = 1.0
-        synth.speak(utterance)
-        // ~11 chars/sec at this rate, plus slack; capped so a wedged
-        // synthesizer can never hold the music hostage.
-        let cap = min(18.0, max(5.0, Double(line.count) / 11.0 + 3.0))
-        await waitForFinish(gen: gen, cap: cap)
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-    }
-
-    private func smoothMaleVoice() -> AVSpeechSynthesisVoice? {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix("en") }
-        let maleNames = ["Aaron", "Arthur", "Daniel", "Fred", "Alex", "Tom", "Oliver"]
-        func isMale(_ v: AVSpeechSynthesisVoice) -> Bool {
-            maleNames.contains { v.name.contains($0) }
-        }
-        return voices.sorted { a, b in
-            if a.quality.rawValue != b.quality.rawValue {
-                return a.quality.rawValue > b.quality.rawValue
-            }
-            return isMale(a) && !isMale(b)
-        }.first ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
     private func waitForFinish(gen: Int, cap: Double) async {
@@ -177,16 +229,8 @@ final class DJVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         Task { @MainActor in finish(gen: generation) }
     }
+}
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in finish(gen: generation) }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in finish(gen: generation) }
-    }
 }
 
 /// Dynamic DJ lines from the real queue (ported from dj_lines.py):
@@ -219,6 +263,30 @@ enum DJLines {
             "Hi, I'm your DJ. First up \(a), then \(b). Same scene, same energy.",
         ]
         return lines[seed % lines.count]
+    }
+
+    /// The exact opening line DJView will speak for the queue as
+    /// it stands now -- used to prefetch its am_echo audio when
+    /// the Home DJ card appears, so the tap speaks instantly.
+    /// Nil when nothing is queued yet (line depends on the feed
+    /// DJView fetches; that path joins over ducked music instead).
+    @MainActor
+    static func openingForCurrentQueue(seed: Int) -> String? {
+        let player = Player.shared
+        guard let current = player.current else { return nil }
+        var artists = [current.displayArtist]
+        var seen: Set<String> = [current.displayArtist.lowercased()]
+        var upcoming = 0
+        if player.index + 1 < player.queue.count {
+            for t in player.queue[(player.index + 1)...] {
+                upcoming += 1
+                if artists.count < 2,
+                   seen.insert(t.displayArtist.lowercased()).inserted {
+                    artists.append(t.displayArtist)
+                }
+            }
+        }
+        return opening(artists: artists, count: upcoming + 1, seed: seed)
     }
 
     static func pivot(label: String, seed: Int) -> String {

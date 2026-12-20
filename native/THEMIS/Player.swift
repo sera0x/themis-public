@@ -1444,6 +1444,53 @@ final class Player {
     /// ``.ended`` never arrived (some apps release the session without one).
     /// A plain return to the app must NOT start playback: reopening THEMIS
     /// leaves the song on rest until the play button is tapped.
+    // MARK: - DJ voice ducking / audible restore (build154)
+    // Excel build153: DJ song duration ticked but no audio played.
+    // The DJ voice session (.spokenAudio + .duckOthers, never
+    // restored) left this player ducked while position advanced.
+    // DJVoice now shares the music session; these hooks cover the
+    // voice-joins-late path and prove output after DJ starts music.
+
+    private var djDucked = false
+
+    /// Lower music under a late-joining DJ line; unduck restores
+    /// the exact manual/loudness volume.
+    func duckForDJVoice() {
+        guard !djDucked else { return }
+        djDucked = true
+        player.volume = Float(manualVolume ?? loudnessFactor) * 0.22
+    }
+
+    func unduckAfterDJVoice() {
+        guard djDucked else { return }
+        djDucked = false
+        activateSession()
+        player.volume = Float(manualVolume ?? loudnessFactor)
+    }
+
+    /// After DJ starts/resumes music: session back to music
+    /// config, volume restored, and if the player claims intent
+    /// but rate is 0 shortly after, play again. Position ticking
+    /// with silent output must never be the resting state.
+    func ensureAudibleAfterDJ() {
+        djDucked = false
+        activateSession()
+        player.volume = Float(manualVolume ?? loudnessFactor)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            guard let self, self.playbackIntent, !self.userStopped,
+                  self.player.currentItem != nil else { return }
+            self.activateSession()
+            if !self.djDucked {
+                self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+            }
+            if self.player.rate == 0 {
+                self.player.play()
+                self.isPlaying = true
+            }
+        }
+    }
+
     func resumeIfInterrupted() {
         guard userPlayedThisLaunch, hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
         resumeRetries = 0

@@ -107,6 +107,10 @@ struct HomeView: View {
             .buttonStyle(PlainHit())
         }
         .frame(width: moodCardWidth, alignment: .leading)
+        // Warm the exact DJ opening line (am_echo) while browsing,
+        // so tapping DJ speaks instantly instead of waiting on
+        // server synth or falling back to a wrong voice.
+        .onAppear { DJVoice.shared.prefetchOpening() }
     }
 
     /// "Pick a mood. Press play." -- six mood cards under the hero.
