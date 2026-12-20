@@ -199,40 +199,68 @@ struct DJView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dj-screen")
         .task { await start() }
+        .onDisappear { DJVoice.shared.stop() }
     }
 
-    /// Talk, tell what's coming, start playing. If a song is
-    /// already playing the DJ keeps it and announces the queue
-    /// behind it; otherwise it lines up a feed queue and plays.
+    /// Talk, tell what's coming, start playing. Opening sound
+    /// first, then the DJ voice speaks the dynamic hi / coming-up
+    /// line (server Kokoro am_echo, on-device TTS fallback -- see
+    /// DJVoice) with the music paused, then playback starts. The
+    /// voice route always returns (watchdog), so play never blocks.
     private func start() async {
-        // Approved opening sound (0.32s first hit) plays first,
-        // then the hi / coming-up lines, then the music.
         playOpeningSound()
         try? await Task.sleep(for: .seconds(0.35))
+        var pending: [Track] = []
         if player.current == nil {
             loading = true
             do {
                 let tracks = try await API.shared.feed(userId: session.userId, section: "home", k: 30)
-                if tracks.isEmpty {
-                    failed = true
-                } else {
-                    player.play(tracks, startAt: 0)
-                }
+                if tracks.isEmpty { failed = true } else { pending = tracks }
             } catch {
                 failed = true
             }
             loading = false
+        } else if player.isPlaying {
+            player.pause()  // duck under the DJ line
         }
-        try? await Task.sleep(for: .seconds(2.2))
-        if !Task.isCancelled { phase = 1 }
-        try? await Task.sleep(for: .seconds(2.6))
-        if !Task.isCancelled { phase = 2 }
+        // Phase text follows the voice: hi -> coming up -> playing.
+        let phaseTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled { phase = 1 }
+        }
+        let line: String
+        if failed {
+            line = "Hi, I'm your DJ. I could not line up songs. Hit Switch to try again."
+        } else if !pending.isEmpty {
+            var seen: Set<String> = []
+            var artists: [String] = []
+            for t in pending where seen.insert(t.displayArtist.lowercased()).inserted {
+                artists.append(t.displayArtist)
+                if artists.count == 2 { break }
+            }
+            line = DJLines.opening(artists: artists, count: pending.count, seed: lineSeed)
+        } else {
+            var artists: [String] = []
+            if let cur = player.current { artists.append(cur.displayArtist) }
+            if let next = comingArtists.first { artists.append(next) }
+            line = DJLines.opening(artists: artists, count: upcoming.count + 1, seed: lineSeed)
+        }
+        await DJVoice.shared.speak(line)
+        phaseTask.cancel()
+        guard !Task.isCancelled else { return }
+        phase = 2
+        if !pending.isEmpty {
+            player.play(pending, startAt: 0)
+        } else if player.current != nil, !failed {
+            player.resume()
+        }
     }
 
-    /// DJ Switch: pivot to a different vibe, labelled. Each tap
-    /// rotates to the next mood queue (server-gated, same model
-    /// as Home moods) and plays it; if that fetch fails it just
-    /// skips within the current queue -- never a dead tap.
+    /// DJ Switch: pivot to a different vibe, labelled. The DJ
+    /// speaks a short pivot line (same voice route) while the mood
+    /// queue loads, then the new queue plays. If that fetch fails
+    /// it just skips within the current queue -- never a dead tap,
+    /// and the voice watchdog means play is never blocked.
     private func switchSong() {
         guard !switching else { return }
         switchCount += 1
@@ -245,20 +273,36 @@ struct DJView: View {
         ]
         let vibe = vibes[(lineSeed + switchCount - 1) % vibes.count]
         switching = true
+        if player.isPlaying { player.pause() }  // duck under the line
         Task {
             defer { switching = false }
-            do {
-                let payload = try await API.shared.mood(key: vibe.key)
-                let tracks = payload.items.filter { $0.isPlayable }
-                if tracks.isEmpty {
-                    if player.current != nil { player.next() }
-                } else {
-                    pivotLabel = vibe.label
-                    player.play(tracks, startAt: 0)
+            async let moodTracks: [Track] = {
+                do {
+                    let payload = try await API.shared.mood(key: vibe.key)
+                    return payload.items.filter { $0.isPlayable }
+                } catch { return [] }
+            }()
+            await DJVoice.shared.speak(
+                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount))
+            // Voice done: give the queue a short grace, then play
+            // whatever we have -- never hold the music hostage.
+            let tracks = await withTaskGroup(of: [Track]?.self) { group in
+                group.addTask { await moodTracks }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(6))
+                    return nil
                 }
-            } catch {
-                if player.current != nil { player.next() }
-                else { await start() }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first ?? []
+            }
+            if !tracks.isEmpty {
+                pivotLabel = vibe.label
+                player.play(tracks, startAt: 0)
+            } else if player.current != nil {
+                player.next()
+            } else {
+                await start()
             }
         }
     }
