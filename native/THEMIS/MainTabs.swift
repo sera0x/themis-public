@@ -421,6 +421,9 @@ struct MainTabs: View {
                 Task { await badges.refreshPermissionStatus() }
                 downloads.nudgeQueue()
                 player.resumeIfInterrupted()
+                // Opening the app must never silence intended
+                // playback: re-verify session/output on return.
+                player.ensureAudibleAfterOpen()
                 // Widget tap woke the app: act on its command at once
                 // instead of waiting up to 0.5s for the poll timer.
                 player.checkWidgetCommands()

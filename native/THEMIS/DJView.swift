@@ -212,6 +212,9 @@ struct DJView: View {
             DJVoice.shared.onUnduck = { Player.shared.unduckAfterDJVoice() }
             await start()
         }
+        // Same overlay class as the player: a field focused
+        // underneath keeps its keyboard over DJ. Drop it on open.
+        .onAppear { hideKeyboard() }
         .onDisappear { DJVoice.shared.stop(); player.restoreQueueAfterDJ() }
     }
 

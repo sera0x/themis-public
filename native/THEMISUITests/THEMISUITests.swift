@@ -1179,6 +1179,11 @@ final class THEMISUITests: XCTestCase {
         // the cover + block the repeat taps below. Dismiss first.
         dismissAlerts(); sleep(1)
         shot("05-player")
+        // KEYBOARD LEAK (Excel 2026-12-21): a field focused under
+        // the player overlay/cover kept its keyboard over the full
+        // player. NowPlayingView drops it on appear, every path.
+        XCTAssertEqual(app.keyboards.count, 0,
+                       "keyboard must not sit over the full player")
         // Sing + AutoMix moved OFF the player into Settings
         // (Excel 2026-12-16): no pills here any more.
         XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")

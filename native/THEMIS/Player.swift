@@ -969,6 +969,7 @@ final class Player {
                 guard let self else { return }
                 self.activateSession()
                 if self.resumeAfterInterruption || (self.isPlaying && !self.userStopped) {
+                    self.resumeAfterInterruption = true
                     self.resumeRetries = 0
                     self.attemptResume()
                 }
@@ -986,10 +987,38 @@ final class Player {
                     // `.shouldResume` afterwards depends on which app took the
                     // session, and it is usually absent when another player
                     // grabbed it and has since gone away.
-                    self.resumeAfterInterruption = self.isPlaying && !self.userStopped
+                    // Buffering counts: build156 honest state keeps
+                    // isPlaying false until audio really plays, so an
+                    // interruption during launch-autoplay buffering
+                    // used to record no intent and never resume --
+                    // opening the app went silent for good.
+                    self.resumeAfterInterruption = (self.isPlaying || self.playbackIntent) && !self.userStopped
                     self.player.pause()
                     self.isPlaying = false
                     self.publishNowPlaying(reloadWidget: true)
+                    // WhatsApp (build155 report): merely opening it
+                    // activates its audio session and interrupts us,
+                    // but it often never sends `.ended` while it sits
+                    // in the foreground playing nothing -- music stayed
+                    // dead the whole time Excel was in WhatsApp. If
+                    // nothing else is actually sounding
+                    // (secondaryAudioShouldBeSilencedHint false: no
+                    // call, no voice note), take the session back and
+                    // resume. A real call/voice note sets the hint and
+                    // is left alone; its `.ended` resumes us as before.
+                    if self.resumeAfterInterruption {
+                        for delay in [3.0, 8.0, 20.0] {
+                            Task { @MainActor [weak self] in
+                                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                                guard let self, self.resumeAfterInterruption,
+                                      !self.userStopped, !self.isPlaying,
+                                      !AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+                                else { return }
+                                self.resumeRetries = 0
+                                self.attemptResume()
+                            }
+                        }
+                    }
                 } else {
                     // Only resume when the interruption began while music was
                     // playing. An interruption that began while paused must
@@ -1017,10 +1046,52 @@ final class Player {
 
     // MARK: - Session
 
-    private func activateSession() {
+    @discardableResult
+    private func activateSession() -> Bool {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [])
-        try? session.setActive(true)
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+            return true
+        } catch {
+            // Swallowing this was the opening-app silence: cold
+            // launch activation can fail while another app owns
+            // audio, player.play() then ticks silently and no
+            // path ever re-activated. Callers that start playback
+            // must verify via ensureAudibleAfterOpen().
+            return false
+        }
+    }
+
+    /// Audible watchdog for launch/foreground playback (Excel
+    /// 2026-12-21: opening the app, sound goes silent, build155/159).
+    /// DJ got ensureAudibleAfterDJ in build156; launch resume
+    /// autoplay and foreground return never did. If playback is
+    /// intended, re-activate the session and re-play at 0.8/2.5/6s
+    /// until rate proves output. Never starts a user-paused song
+    /// (playbackIntent false), never steals over a sounding call /
+    /// voice note (secondaryAudioShouldBeSilencedHint).
+    func ensureAudibleAfterOpen() {
+        guard playbackIntent, !userStopped else { return }
+        for delay in [0.8, 2.5, 6.0] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, self.playbackIntent, !self.userStopped,
+                      self.player.currentItem != nil,
+                      !AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+                else { return }
+                let active = self.activateSession()
+                if !self.djDucked {
+                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                }
+                if active, self.player.rate == 0 {
+                    self.resetStallClock()
+                    self.player.play()
+                    self.isPlaying = self.player.timeControlStatus == .playing
+                    self.isLoading = !self.isPlaying
+                }
+            }
+        }
     }
 
     // MARK: - Queue
@@ -1629,10 +1700,13 @@ final class Player {
     /// paused until it was tapped.
     private func attemptResume() {
         guard userPlayedThisLaunch, hasTrack, !userStopped else { return }
-        guard resumeRetries < 6 else {
-            resumeAfterInterruption = false
-            return
-        }
+        // WhatsApp build155: the old cap was 6 tries over ~3s, then
+        // the flag was cleared and music never came back until a tap.
+        // Another app can hold the session far longer than that.
+        // Keep retrying with backoff for about a minute, and only
+        // clear resumeAfterInterruption once playback is confirmed
+        // (rate > 0 below) or the user pauses/plays explicitly.
+        guard resumeRetries < 24 else { return }
         resumeRetries += 1
         let session = AVAudioSession.sharedInstance()
         do {
@@ -1650,25 +1724,31 @@ final class Player {
         isPlaying = true
         isLoading = player.timeControlStatus != .playing
         publishNowPlaying(reloadWidget: true)
-        resumeAfterInterruption = false
         // If the player did not actually start (the route is still owned by
         // the other app), try again shortly instead of pretending to play.
+        // The flag stays set until rate > 0 proves we are audible, so
+        // the foreground-return resume (resumeIfInterrupted) also still
+        // works if every retry here misses.
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard let self else { return }
             if self.player.rate == 0, !self.userStopped {
+                self.isPlaying = false
                 self.retryResumeLater()
             } else {
+                self.resumeAfterInterruption = false
                 self.resumeRetries = 0
             }
         }
     }
 
     private func retryResumeLater() {
-        guard resumeRetries < 6 else { return }
+        guard resumeRetries < 24 else { return }
+        // Backoff: 0.5s doubling to an 8s ceiling (~1 minute total).
+        let delay = min(0.5 * pow(2.0, Double(resumeRetries)), 8.0)
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard let self, !self.userStopped else { return }
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !self.userStopped, self.resumeAfterInterruption else { return }
             self.attemptResume()
         }
     }
@@ -3468,6 +3548,7 @@ final class Player {
             // stopped/failed shows play -- never pause over silence.
             isPlaying = player.timeControlStatus == .playing
             isLoading = !isPlaying
+            ensureAudibleAfterOpen()
         } else if autoplay {
             // Paused while this item was resolving: load it silent.
             isPlaying = false
@@ -3614,6 +3695,7 @@ final class Player {
             userPlayedThisLaunch = true
             userStopped = false
             loadCurrent(autoplay: true)
+            ensureAudibleAfterOpen()
         } else {
             // Paused: the user had paused it before closing.
             // Cached URL still makes play instant on tap.

@@ -263,6 +263,15 @@ struct NowPlayingView: View {
         }
 
         .onAppear {
+            // The player is an overlay (MainTabs) or a cover over a
+            // pushed page (artist/playlist): a field focused
+            // underneath -- global search, Liked Songs filter, chat
+            // composer -- keeps first responder, so its keyboard sat
+            // over the full player (Excel 2026-12-21). The player has
+            // no text field of its own; drop the keyboard on open,
+            // every path. Sheets opened FROM the player (create
+            // playlist name) still raise it normally.
+            hideKeyboard()
             if player.presentLyrics { showLyrics = true; player.presentLyrics = false }
             if player.presentQueue { showQueue = true; player.presentQueue = false }
             maybeShowYouTubePrompt()
