@@ -1123,23 +1123,14 @@ final class THEMISUITests: XCTestCase {
         let tapX = (f.minX - 80) / app.frame.width
         let tapY = f.midY / app.frame.height
         app.coordinate(withNormalizedOffset: CGVector(dx: tapX, dy: tapY)).tap()
-        // The full player's play button reads "Pause" while playing or
-        // loading, "Play" only when paused.
-        guard waitFor(app.buttons["Pause"], timeout: 20) else {
-            print("[THEMIS-TEST] Pause button never appeared -- track not playing")
-            shot("05c-not-playing")
-            return
-        }
-        // The YouTube sign-in prompt sheets over the player on a
-        // fresh install (build155 deeplink shot) and would cover
-        // the cover + block the repeat taps below. Dismiss first.
-        dismissAlerts(); sleep(1)
-        shot("05-player")
-        // Sing + AutoMix moved OFF the player into Settings
-        // (Excel 2026-12-16): no pills here any more.
-        XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
-        XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
-        dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
+        // Build 157 proof runs BEFORE the Pause gate below: on a
+        // datacenter simulator the track can be unavailable
+        // (honest Play icon, YouTube prompt over the player), and
+        // that must not block proving the player surface itself.
+        // Dismiss the prompt first so the pill is hittable and
+        // the shot is clean.
+        sleep(2); dismissAlerts(); sleep(1)
+        shot("05-player-opened")
         // Build 157 (Excel pick B): DJ pill bottom row centre,
         // between Lyrics and Share. Prove position by frame, tap
         // it, DJ screen opens over the player with the same track,
@@ -1172,6 +1163,24 @@ final class THEMISUITests: XCTestCase {
                 XCTFail("DJ pill exists but is not hittable")
             }
         }
+        dismissAlerts(); sleep(1)
+        // The full player's play button reads "Pause" while playing or
+        // loading, "Play" only when paused.
+        guard waitFor(app.buttons["Pause"], timeout: 20) else {
+            print("[THEMIS-TEST] Pause button never appeared -- track not playing")
+            shot("05c-not-playing")
+            return
+        }
+        // The YouTube sign-in prompt sheets over the player on a
+        // fresh install (build155 deeplink shot) and would cover
+        // the cover + block the repeat taps below. Dismiss first.
+        dismissAlerts(); sleep(1)
+        shot("05-player")
+        // Sing + AutoMix moved OFF the player into Settings
+        // (Excel 2026-12-16): no pills here any more.
+        XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
+        XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
+        dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
         // Repeat cycle all queues: off -> all(dot) -> one(1) -> off.
         // Build155: a repeat tap must NEVER change the track
         // (Limerence -> IGWAGBD report): title identical after
