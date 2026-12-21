@@ -1212,8 +1212,9 @@ private class PressFeedbackNode(
         val maxDimDp = maxOf(size.width, size.height) / density
         val shrink = (2.6f / maxDimDp).coerceIn(0.005f, 0.06f)
         val scale = 1f - shrink * p
+        val scope = this
         withTransform({ scale(scale, scale, center) }) {
-            drawContent()
+            scope.drawContent()
         }
     }
 }
@@ -1334,7 +1335,6 @@ fun ThemisApp(
             LocalIndication provides PressFeedbackIndication,
             LocalRippleConfiguration provides RippleConfiguration(
                 color = Color.Transparent),
-            ),
         ) {
         Box(Modifier.fillMaxSize().background(Bg)) {
         // Every screen (login, onboarding, tabs, Connect YouTube,
