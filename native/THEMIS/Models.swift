@@ -559,12 +559,16 @@ struct PrivacyState: Codable {
         let privateAccount: Bool
         let ghost: Bool
         let hideLists: Bool
+        /// Who may DM you: "followers" (people you follow) or
+        /// "everyone". Server default followers (2026-12-21).
+        let messages: String
         enum CodingKeys: String, CodingKey {
             case showRecent = "show_recent"
             case showFollows = "show_follows"
             case showActivity = "show_activity"
             case privateAccount = "private_account"
             case ghost, hideLists = "hide_lists"
+            case messages
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -574,6 +578,7 @@ struct PrivacyState: Codable {
             privateAccount = try c.decodeIfPresent(Bool.self, forKey: .privateAccount) ?? false
             ghost = try c.decodeIfPresent(Bool.self, forKey: .ghost) ?? false
             hideLists = try c.decodeIfPresent(Bool.self, forKey: .hideLists) ?? false
+            messages = try c.decodeIfPresent(String.self, forKey: .messages) ?? "followers"
         }
     }
     let privacy: Flags
@@ -669,6 +674,11 @@ struct SocialProfile: Codable, Identifiable {
     /// /social/me only: inbox revealed (followed someone new, or
     /// received a first incoming message). Nil on other profiles.
     let socialRevealed: Bool?
+    /// Server message gate for the viewer (2026-12-21): false =
+    /// composer must not be offered. Defaults true when absent so
+    /// an older server never locks the composer.
+    let canMessage: Bool
+    let messageGate: String
 
     /// Rows for the Followers list page.
     var followersList: [SocialListItem] {
@@ -702,6 +712,8 @@ struct SocialProfile: Codable, Identifiable {
         case followsYou = "follows_you"
         case privateAccount = "private_account"
         case socialRevealed = "social_revealed"
+        case canMessage = "can_message"
+        case messageGate = "message_gate"
     }
 
     init(from decoder: Decoder) throws {
@@ -727,6 +739,8 @@ struct SocialProfile: Codable, Identifiable {
         artists = (try c.decodeIfPresent([String].self, forKey: .artists)) ?? []
         nowPlaying = (try? c.decodeIfPresent(NowPlayingInfo.self, forKey: .nowPlaying)) ?? nil
         socialRevealed = try c.decodeIfPresent(Bool.self, forKey: .socialRevealed)
+        canMessage = (try c.decodeIfPresent(Bool.self, forKey: .canMessage)) ?? true
+        messageGate = (try c.decodeIfPresent(String.self, forKey: .messageGate)) ?? ""
     }
 }
 

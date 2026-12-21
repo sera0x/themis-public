@@ -872,7 +872,7 @@ struct LyricsPanel: View {
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if loading {
-                        WavyLoader().padding(.top, 120)
+                        WavyLoader().padding(.top, 120).centeredLoader()
                     } else if lines.isEmpty {
                         Text(plain ?? "No lyrics for this one")
                             .font(.system(size: 16))

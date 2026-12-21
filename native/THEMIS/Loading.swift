@@ -145,8 +145,10 @@ struct EqBars: View {
                 bars(at: 0)
             }
         }
-        .frame(width: 12.5, height: height)
-        .clipped()
+        // Breathing room, no clip (build 158): the old exact-fit
+        // 12.5 frame + .clipped() shaved the left bar's edge at
+        // subpixel rounding -- Excel: "playing wave clipped left".
+        .frame(width: 16, height: height)
     }
 
     private func bars(at t: TimeInterval) -> some View {
@@ -173,6 +175,16 @@ struct OfflineBadge: View {
     }
 }
 
+extension View {
+    /// Centre a page-level loader across the full width. Bare
+    /// loaders in leading stacks hug the far-left edge and clip
+    /// (Excel 2026-12-21, Recs). Inline loaders (buttons, rows,
+    /// miniplayer) do NOT use this.
+    func centeredLoader() -> some View {
+        frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
 struct WavyLoader: View {
     var color: Color = .white
     var body: some View {
@@ -186,9 +198,9 @@ struct WavyLoader: View {
                 }
             }
         }
-        // Fixed box + clip: bars can never paint outside the loader,
-        // and TimelineView stops the moment the loader leaves screen.
-        .frame(width: 27, height: 18)
-        .clipped()
+        // Fixed box with breathing room (build 158, same left-clip
+        // class as EqBars: exact-fit 27 + clip shaved the first
+        // bar). TimelineView stops when the loader leaves screen.
+        .frame(width: 31, height: 18)
     }
 }

@@ -49,7 +49,7 @@ struct DiscoverView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if loading {
-                    WavyLoader()
+                    WavyLoader().centeredLoader()
                 } else if let error, feed.isEmpty {
                     ErrorNote(message: error) { loadTask = Task { await load(); loadTask = nil } }.padding(18)
                 } else {

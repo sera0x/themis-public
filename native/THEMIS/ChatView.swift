@@ -951,6 +951,9 @@ struct ChatThreadView: View {
     /// Failed sends stay as bubbles with tap-to-retry (build 144);
     /// they used to vanish and only restore the draft.
     @State private var failed: [ChatMessage] = []
+    /// Failed ids the server permanently rejected (403 gate):
+    /// bubble shows "Not sent" with NO tap-to-retry (build 158).
+    @State private var failedPermanent: Set<String> = []
     @State private var session = Session.shared
     @State private var player = Player.shared
     @Environment(\.dismiss) private var dismiss
@@ -1065,6 +1068,7 @@ struct ChatThreadView: View {
                                         onReply: { setReply(m) },
                                         failed: failed.contains {
                                             $0.id == m.id },
+                                        failedPermanent: failedPermanent.contains(m.id),
                                         onRetry: {
                                             Task { await retry(m) }
                                         })
@@ -1089,7 +1093,11 @@ struct ChatThreadView: View {
                     }
                 }
             }
-            composerBar
+            if profile?.canMessage == false {
+                gateBanner
+            } else {
+                composerBar
+            }
         }
         // The thread covers the full screen OPAQUE. It used to rely on
         // screenBackground() alone with a bottom pad reserving room
@@ -1171,6 +1179,43 @@ struct ChatThreadView: View {
                 guard !Task.isCancelled else { break }
                 await refresh()
             }
+        }
+    }
+
+    /// Honest gate state (build 158): the server says this
+    /// listener only accepts messages from people they follow,
+    /// so no composer/share-song is offered at all instead of a
+    /// send that 403s behind a generic retry toast. Thread stays
+    /// readable; a follow-back unlocks via the poll in refresh().
+    private var gateBanner: some View {
+        Text(profile?.messageGate == "blocked"
+             ? "You can't message \(name)."
+             : "\(name) only accepts messages from people they follow. They don't follow you yet.")
+            .font(.system(size: 14))
+            .foregroundStyle(Theme.dim)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+            .background(Theme.bg)
+            .accessibilityIdentifier("chat_gate_banner")
+    }
+
+    /// One honest failure path for send/retry: permanent server
+    /// rejections show the server's own reason and get no retry;
+    /// transport/5xx/429 keep tap-to-retry.
+    private func markFailed(_ bubble: ChatMessage, error: Error) {
+        pending.removeAll { $0.id == bubble.id }
+        failed.append(bubble)
+        if let apiError = error as? APIError, !apiError.isRetryable {
+            failedPermanent.insert(bubble.id)
+            ToastCenter.shared.show(apiError.localizedDescription)
+            // Gate state may have changed under us: re-read it so
+            // the banner replaces the composer right away.
+            Task { profile = (try? await API.shared.socialUser(handle)) ?? profile }
+        } else {
+            ToastCenter.shared.show(
+                "Message did not send — tap it to retry")
         }
     }
 
@@ -1284,6 +1329,12 @@ struct ChatThreadView: View {
         if let fresh = try? await API.shared.chatMessages() {
             messages = fresh
         }
+        // While gated, re-check the gate on the same poll so a
+        // follow-back unlocks the composer without leaving.
+        if profile?.canMessage == false,
+           let fresh = try? await API.shared.socialUser(handle) {
+            profile = fresh
+        }
     }
 
     private static func nowISO() -> String {
@@ -1311,15 +1362,15 @@ struct ChatThreadView: View {
                 text, to: handle, reply: reply)
             confirm(optimistic, stored: stored)
         } catch {
-            // A server that rejects the reply keys still gets the text.
-            if reply != nil,
+            // A server that rejects the reply keys still gets the
+            // text -- but never re-POST a permanent rejection
+            // (403 gate): that second 403 was pure noise.
+            let retryable = (error as? APIError)?.isRetryable ?? true
+            if reply != nil, retryable,
                let stored = try? await API.shared.sendChat(text, to: handle) {
                 confirm(optimistic, stored: stored)
             } else {
-                pending.removeAll { $0.id == optimistic.id }
-                failed.append(optimistic)
-                ToastCenter.shared.show(
-                    "Message did not send — tap it to retry")
+                markFailed(optimistic, error: error)
             }
         }
     }
@@ -1327,6 +1378,7 @@ struct ChatThreadView: View {
     /// Tap-to-retry a failed bubble: same text, fresh bubble.
     private func retry(_ message: ChatMessage) async {
         failed.removeAll { $0.id == message.id }
+        failedPermanent.remove(message.id)
         let optimistic = ChatMessage(
             from: message.from, text: message.text,
             ts: Self.nowISO(), to: handle,
@@ -1338,10 +1390,7 @@ struct ChatThreadView: View {
                 message.text, to: handle)
             confirm(optimistic, stored: stored)
         } catch {
-            pending.removeAll { $0.id == optimistic.id }
-            failed.append(optimistic)
-            ToastCenter.shared.show(
-                "Message did not send — tap it to retry")
+            markFailed(optimistic, error: error)
         }
     }
 
@@ -1367,6 +1416,7 @@ struct ChatBubble: View {
     let replyName: String
     var onReply: () -> Void = {}
     var failed: Bool = false
+    var failedPermanent: Bool = false
     var onRetry: () -> Void = {}
     @State private var dragX: CGFloat = 0
     @State private var showReport = false
@@ -1376,7 +1426,13 @@ struct ChatBubble: View {
             if mine { Spacer(minLength: 56) }
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 bubble
-                if failed {
+                if failed, failedPermanent {
+                    Text("Not sent")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("chat_failed_permanent")
+                } else if failed {
                     Button { onRetry() } label: {
                         Text("Not sent · Tap to retry")
                             .font(.system(size: 12, weight: .semibold))
@@ -1630,8 +1686,7 @@ struct ChatSongPicker: View {
                                 .padding(.top, 12)
                         }
                     } else if searching {
-                        WavyLoader().padding(.top, 24)
-                            .frame(maxWidth: .infinity)
+                        WavyLoader().padding(.top, 24).centeredLoader()
                     } else if results.isEmpty {
                         Text("No songs found.")
                             .font(.system(size: 14))
@@ -1719,7 +1774,13 @@ struct ChatSongPicker: View {
                 onSent(track)
                 dismiss()
             } catch {
-                self.error = "Could not share that song. Try again."
+                // Same gate, same honesty: show the server reason
+                // for a permanent rejection, generic only otherwise.
+                if let apiError = error as? APIError, !apiError.isRetryable {
+                    self.error = apiError.localizedDescription
+                } else {
+                    self.error = "Could not share that song. Try again."
+                }
                 sendingId = nil
             }
         }

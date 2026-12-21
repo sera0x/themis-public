@@ -65,6 +65,18 @@ struct OtherProfileView: View {
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
                         NavigationLink { ChatView(toHandle: handle) } label: { Text("Message") }
                             .buttonStyle(.bordered)
+                            .accessibilityIdentifier("profile_message")
+                    }
+                    if !p.canMessage {
+                        // Honest gate state (build 158): button stays
+                        // (tapping opens the thread + banner), but
+                        // the reason is visible before the tap.
+                        Text(p.messageGate == "blocked"
+                             ? "You can't message \(p.displayName)."
+                             : "\(p.displayName) only accepts messages from people they follow.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.dim)
+                            .accessibilityIdentifier("profile_message_gate")
                     }
                     if !p.artists.isEmpty {
                         Text("TOP ARTISTS").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
@@ -96,8 +108,8 @@ struct OtherProfileView: View {
                     // leading-aligned stack rendered as a narrow
                     // 27pt vertical strip at the left edge -- the
                     // "loading strip" screenshot.
-                    WavyLoader()
-                        .frame(maxWidth: .infinity, minHeight: 240)
+                    WavyLoader().centeredLoader()
+                        .frame(minHeight: 240)
                 }
             }.padding(16)
         }

@@ -569,6 +569,65 @@ final class Player {
     private var sleepTask: Task<Void, Never>?
 
     private(set) var queue: [Track] = []
+
+    // DJ queue restore (Excel 2026-12-21: "When dj is stopped,
+    // does my queue go back to normal?" -- it did not: DJ Switch
+    // replaced the whole queue with a mood queue and the old
+    // queue was lost). Snapshot on DJ entry; only a DJ replace
+    // (feed start / Switch mood queue) arms the restore. Closing
+    // DJ keeps the playing song and puts the pre-DJ upcoming
+    // back behind it, so Next is the normal queue again.
+    private var preDJQueue: [Track]?
+    private var preDJIndex = 0
+    private var preDJUserQueuedIds: Set<String> = []
+    private var preDJRadioArtist: String?
+    private var preDJIsRadioQueue = false
+    private var preDJRadioSeedId: String?
+    private var djReplacedQueue = false
+
+    func snapshotQueueForDJ() {
+        guard preDJQueue == nil else { return }
+        preDJQueue = queue
+        preDJIndex = index
+        preDJUserQueuedIds = userQueuedIds
+        preDJRadioArtist = radioArtist
+        preDJIsRadioQueue = isRadioQueue
+        preDJRadioSeedId = radioSeedId
+        djReplacedQueue = false
+    }
+
+    func markDJReplacedQueue() {
+        if preDJQueue != nil { djReplacedQueue = true }
+    }
+
+    /// Idempotent: close pill and onDisappear both call this.
+    /// No DJ replace = queue never left normal, nothing to do.
+    func restoreQueueAfterDJ() {
+        guard let saved = preDJQueue else { return }
+        let replaced = djReplacedQueue
+        preDJQueue = nil
+        djReplacedQueue = false
+        guard replaced, !saved.isEmpty else { return }
+        let upcoming = saved.dropFirst(min(preDJIndex + 1, saved.count))
+            .filter { $0.id != current?.id }
+        if let cur = current {
+            queue = [cur] + upcoming
+            index = 0
+        } else {
+            queue = saved
+            index = min(preDJIndex, saved.count - 1)
+        }
+        userQueuedIds = preDJUserQueuedIds
+            .intersection(Set(queue.map(\.id)))
+        radioArtist = preDJRadioArtist
+        isRadioQueue = preDJIsRadioQueue
+        radioSeedId = preDJRadioSeedId
+        // Any refill still fetching for the DJ queue is stale.
+        queueContextGeneration += 1
+        isShuffled = false
+        originalQueue = []
+        publishNowPlaying(reloadWidget: true)
+    }
     /// Tracks the user explicitly queued (Add to queue / Play next).
     /// The radio reseed (reseedRadio) rebuilds everything after the
     /// current track from the new song's algorithm, and without this

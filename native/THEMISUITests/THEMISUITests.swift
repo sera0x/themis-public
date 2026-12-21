@@ -226,6 +226,28 @@ final class THEMISUITests: XCTestCase {
             let btn = app.buttons[label].firstMatch
             if btn.waitForExistence(timeout: 10), btn.isHittable {
                 btn.tap(); sleep(3); shot(shotName)
+                if label == "Recs" {
+                    // Build 158: Recs must never be blank black --
+                    // loading (centred), empty, error+retry, or rows.
+                    let loading = app.descendants(matching: .any)["recs_loading"].firstMatch
+                    let empty = app.descendants(matching: .any)["recs_empty"].firstMatch
+                    let retry = app.buttons["recs_retry"].firstMatch
+                    let hasRows = app.staticTexts["SENT TO YOU"].exists
+                        || app.staticTexts["YOU SENT"].exists
+                        || app.staticTexts["CO-SIGNED"].exists
+                    print("[THEMIS-TEST] Recs loading=\(loading.exists) empty=\(empty.exists) retry=\(retry.exists) rows=\(hasRows)")
+                    XCTAssertTrue(loading.exists || empty.exists || retry.exists || hasRows,
+                                  "Recs must show loading/empty/error/rows, never blank black")
+                    if loading.exists {
+                        XCTAssertEqual(loading.frame.midX, app.frame.midX, accuracy: 4,
+                                       "Recs loading wave must be centred, not far-left clipped")
+                    }
+                    if empty.exists {
+                        XCTAssertEqual(empty.frame.midX, app.frame.midX, accuracy: 4,
+                                       "Recs empty state must be centred")
+                    }
+                    shot("11k2b-recs-not-blank")
+                }
                 let bars = app.navigationBars.count
                 print("[THEMIS-TEST] " + label + " nav bars: " + String(bars))
                 XCTAssertEqual(bars, 1, label + " must show exactly one navigation bar")
@@ -688,6 +710,17 @@ final class THEMISUITests: XCTestCase {
             shot("12a-settings-no-notifications")
             XCTAssertFalse(app.buttons["notifications-permission-row"].exists,
                            "Settings must not carry a notifications toggle")
+            // Build 158: Privacy carries the messages gate toggle.
+            for _ in 0..<12 where !app.staticTexts["Privacy"].isHittable { app.swipeUp(); sleep(1) }
+            if app.staticTexts["Privacy"].isHittable {
+                app.staticTexts["Privacy"].tap(); sleep(3)
+                let msgToggle = app.switches["privacy_messages_everyone"].firstMatch
+                _ = msgToggle.waitForExistence(timeout: 10)
+                shot("12a2-privacy-messages-toggle")
+                XCTAssertTrue(msgToggle.exists,
+                              "Privacy must expose Accept messages from everyone")
+                goBack(); sleep(2)
+            }
             // Sing + AutoMix controls live here now (off the player).
             for _ in 0..<12 where !app.staticTexts["Sing"].exists { app.swipeUp(); sleep(1) }
             shot("12b-settings-sing-automix")

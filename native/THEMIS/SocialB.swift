@@ -9,6 +9,35 @@ func displayNameOnly(_ name: String) -> String {
     name.firstIndex(of: "@").map { String(name[..<$0]) } ?? name
 }
 
+/// Lossy list decode: one malformed item must never sink the
+/// whole Recs page into blank black (build 158).
+struct LossyList<T: Decodable>: Decodable {
+    let items: [T]
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var out: [T] = []
+        while !c.isAtEnd {
+            if let item = try? c.decode(T.self) { out.append(item) }
+            else { _ = try? c.decode(LossySkip.self) }
+        }
+        items = out
+    }
+    private struct LossySkip: Decodable {
+        init(from decoder: Decoder) throws {
+            if var c = try? decoder.unkeyedContainer() {
+                while !c.isAtEnd { _ = try? c.decode(LossySkip.self) }
+            } else if let c = try? decoder.container(keyedBy: AnyKey.self) {
+                for key in c.allKeys { _ = try? c.decode(LossySkip.self, forKey: key) }
+            }
+        }
+        private struct AnyKey: CodingKey {
+            var stringValue: String; var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+    }
+}
+
 struct CoSignItem: Decodable, Identifiable {
     let id: String
     let fromName: String
@@ -22,6 +51,16 @@ struct CoSignItem: Decodable, Identifiable {
         case fromName = "from_name"
         case fromHandle = "from_handle"
         case toHandle = "to_handle"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        fromName = (try c.decodeIfPresent(String.self, forKey: .fromName)) ?? ""
+        fromHandle = try c.decodeIfPresent(String.self, forKey: .fromHandle)
+        toHandle = try c.decodeIfPresent(String.self, forKey: .toHandle)
+        track = try c.decode(Track.self, forKey: .track)
+        reason = (try c.decodeIfPresent(String.self, forKey: .reason)) ?? ""
+        mine = try c.decodeIfPresent(Bool.self, forKey: .mine)
     }
 }
 
@@ -40,6 +79,17 @@ struct RecItem: Decodable, Identifiable {
         case toName = "to_name"
         case fromHandle = "from_handle"
         case toHandle = "to_handle"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        fromName = (try c.decodeIfPresent(String.self, forKey: .fromName)) ?? ""
+        toName = (try c.decodeIfPresent(String.self, forKey: .toName)) ?? ""
+        fromHandle = try c.decodeIfPresent(String.self, forKey: .fromHandle)
+        toHandle = try c.decodeIfPresent(String.self, forKey: .toHandle)
+        track = try c.decode(Track.self, forKey: .track)
+        note = (try c.decodeIfPresent(String.self, forKey: .note)) ?? ""
+        state = (try c.decodeIfPresent(String.self, forKey: .state)) ?? "sent"
     }
 }
 
@@ -157,11 +207,20 @@ struct RecsView: View {
     @State private var sent: [RecItem] = []
     @State private var cosigns: [CoSignItem] = []
     @State private var loading = true
+    @State private var loadFailed = false
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                if loading { WavyLoader().padding(.top, 40) }
+                if loading {
+                    VStack(spacing: 12) {
+                        WavyLoader()
+                        Text("Loading recs…")
+                            .font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    }
+                    .padding(.top, 80).centeredLoader()
+                    .accessibilityIdentifier("recs_loading")
+                }
                 section("Sent to you", inbox, inboxMode: true)
                 section("You sent", sent, inboxMode: false)
                 if !cosigns.isEmpty {
@@ -172,9 +231,22 @@ struct RecsView: View {
                         }
                     }
                 }
-                if !loading && inbox.isEmpty && sent.isEmpty && cosigns.isEmpty {
+                if !loading && loadFailed && inbox.isEmpty && sent.isEmpty && cosigns.isEmpty {
+                    VStack(spacing: 12) {
+                        Text("Couldn't load recs. Check your connection.")
+                            .foregroundStyle(Theme.dim)
+                            .multilineTextAlignment(.center)
+                        Button("Try again") { Task { await load() } }
+                            .buttonStyle(.bordered).tint(.white)
+                            .accessibilityIdentifier("recs_retry")
+                    }
+                    .padding(.top, 80).padding(.horizontal, 32).centeredLoader()
+                } else if !loading && inbox.isEmpty && sent.isEmpty && cosigns.isEmpty {
                     Text("No recs yet. Send a song from any track menu.")
-                        .foregroundStyle(Theme.dim).padding(.horizontal, 16)
+                        .foregroundStyle(Theme.dim)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 80).padding(.horizontal, 32).centeredLoader()
+                        .accessibilityIdentifier("recs_empty")
                 }
             }.padding(.vertical, 16)
         }
@@ -225,10 +297,17 @@ struct RecsView: View {
     }
 
     private func load() async {
+        loading = true
         async let r = API.shared.recs()
         async let c = API.shared.cosigns()
-        if let r = try? await r { inbox = r.inbox; sent = r.sent }
-        cosigns = (try? await c) ?? []
+        // Honest failure (build 158): a swallowed throw used to
+        // leave blank black / a fake empty state. Either call
+        // failing with nothing to show = error + retry.
+        var failed = false
+        do { let r = try await r; inbox = r.inbox; sent = r.sent }
+        catch { failed = true }
+        do { cosigns = try await c } catch { failed = true }
+        loadFailed = failed
         loading = false
     }
 }

@@ -100,7 +100,7 @@ struct DJView: View {
                         .frame(width: 44, height: 28)
                         .accessibilityLabel("THEMIS")
                     Spacer()
-                    Button { if let onClose { onClose() } else { nav.showDJ = false } } label: {
+                    Button { player.restoreQueueAfterDJ(); if let onClose { onClose() } else { nav.showDJ = false } } label: {
                         Text("DJ")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
@@ -212,7 +212,7 @@ struct DJView: View {
             DJVoice.shared.onUnduck = { Player.shared.unduckAfterDJVoice() }
             await start()
         }
-        .onDisappear { DJVoice.shared.stop() }
+        .onDisappear { DJVoice.shared.stop(); player.restoreQueueAfterDJ() }
     }
 
     /// Talk, tell what's coming, start playing. Opening sound
@@ -230,6 +230,7 @@ struct DJView: View {
         // The old order paused music, awaited speak() grace, and
         // only then played -- a cold/rate-limited synth meant
         // silence at 0:00 with a pause icon.
+        player.snapshotQueueForDJ()
         playOpeningSound()
         phase = 0
         let phaseTask = Task {
@@ -263,6 +264,7 @@ struct DJView: View {
                 return
             }
             // Music first, voice over it.
+            player.markDJReplacedQueue()
             player.play(tracks, startAt: 0)
             player.ensureAudibleAfterDJ()
             var seen: Set<String> = []
@@ -323,6 +325,7 @@ struct DJView: View {
             }
             if !tracks.isEmpty {
                 pivotLabel = vibe.label
+                player.markDJReplacedQueue()
                 player.play(tracks, startAt: 0)
                 player.ensureAudibleAfterDJ()
             } else if player.current != nil {

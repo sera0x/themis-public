@@ -3,14 +3,29 @@ import Foundation
 enum APIError: Error, LocalizedError {
     case unauthorized
     case status(Int)
-    case message(String)
+    /// Server detail text + HTTP status (code kept so chat can
+    /// tell a permanent 403 gate rejection from a retryable
+    /// transport/5xx/429 failure -- build 158).
+    case message(String, code: Int)
     case transport(String)
+
+    /// True only when tapping retry could ever succeed:
+    /// transport, 429, or 5xx. A 403 gate rejection retried
+    /// 4 times on Excel's phone (2026-12-21) and could never land.
+    var isRetryable: Bool {
+        switch self {
+        case .transport: return true
+        case .status(let code): return code == 429 || code >= 500
+        case .message(_, let code): return code == 429 || code >= 500
+        case .unauthorized: return false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
         case .unauthorized: return "Not signed in"
         case .status(let code): return "Server returned \(code)"
-        case .message(let text): return text
+        case .message(let text, _): return text
         case .transport(let message): return message
         }
     }
@@ -681,8 +696,8 @@ final class API: @unchecked Sendable {
         // Co-sign alone never reveals the inbox.
     }
     func cosigns() async throws -> [CoSignItem] {
-        struct R: Decodable { let items: [CoSignItem] }
-        return (try await get("social/cosigns") as R).items
+        struct R: Decodable { let items: LossyList<CoSignItem> }
+        return (try await get("social/cosigns") as R).items.items
     }
     func peopleSearch(_ q: String) async throws -> [PersonHit] {
         struct R: Decodable { let items: [PersonHit] }
@@ -694,9 +709,9 @@ final class API: @unchecked Sendable {
         // A rec alone never reveals the inbox.
     }
     func recs() async throws -> (inbox: [RecItem], sent: [RecItem]) {
-        struct R: Decodable { let inbox: [RecItem]; let sent: [RecItem] }
+        struct R: Decodable { let inbox: LossyList<RecItem>; let sent: LossyList<RecItem> }
         let r: R = try await get("social/recs")
-        return (r.inbox, r.sent)
+        return (r.inbox.items, r.sent.items)
     }
     func recState(id: String, state: String) async {
         struct R: Decodable { let ok: Bool }
@@ -1162,7 +1177,7 @@ final class API: @unchecked Sendable {
                 // off .unauthorized, so 401 must mean exactly that.
                 throw APIError.unauthorized
             }
-            if let text = detail(data) { throw APIError.message(text) }
+            if let text = detail(data) { throw APIError.message(text, code: code) }
             throw APIError.status(code)
         }
     }
