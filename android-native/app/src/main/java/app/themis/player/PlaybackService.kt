@@ -121,8 +121,7 @@ class PlaybackService : MediaSessionService() {
         val streamUpstream = OkHttpDataSource.Factory(streamClient)
         val resolvingFactory = DataSource.Factory {
             ResolvingDataSource(this@PlaybackService,
-                upstream.createDataSource(),
-                streamUpstream.createDataSource())
+                upstream, streamUpstream)
         }
         val dataSourceFactory = DefaultDataSource.Factory(
             this, resolvingFactory)
@@ -181,6 +180,11 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 retries = 0
                 NowPlayingWidget.publish(this@PlaybackService, player)
+                // Opt-in full-screen lock art (default off): cover
+                // becomes the lock wallpaper. No-op when off.
+                LockscreenArt.applyIfEnabled(this@PlaybackService,
+                    item?.mediaMetadata?.artworkUri?.toString(),
+                    item?.mediaId)
                 Api.logProof("transition reason=$reason id=${item?.mediaId} idx=${player.currentMediaItemIndex}")
                 // Preload/resolve the next track while this one plays.
                 val next = player.currentMediaItemIndex + 1
@@ -362,16 +366,33 @@ class PlaybackService : MediaSessionService() {
 
 /** Rewrites THEMIS /audio requests to a device-resolved googlevideo
  *  URL (with client headers) when resolve succeeds; otherwise passes
- *  the original server-proxy request through untouched. */
+ *  the original server-proxy request through untouched.
+ *
+ *  Song cache (0.5.11, PlayerCache): a chunk already on disk plays
+ *  with NO resolve and NO network -- replay/offline/weak-net no
+ *  longer re-downloads a song already heard. A chunk fetched from
+ *  googlevideo is written to the cache under videoId+quality (never
+ *  the signed URL, which expires). The server-proxy fallback
+ *  bypasses the cache: it can serve a different rendition, and its
+ *  bytes must never mix into a googlevideo cache entry. */
 @UnstableApi
 private class ResolvingDataSource(
     private val ctx: android.content.Context,
-    private val upstream: DataSource,
-    private val streamUpstream: DataSource,
+    private val upstreamFactory: DataSource.Factory,
+    private val streamUpstreamFactory: DataSource.Factory,
 ) : DataSource {
-    private var active: DataSource = upstream
+    private var active: DataSource? = null
+    private var pendingListener: TransferListener? = null
+
     override fun addTransferListener(transferListener: TransferListener) {
-        upstream.addTransferListener(transferListener)
+        pendingListener = transferListener
+        active?.addTransferListener(transferListener)
+    }
+
+    private fun activate(source: DataSource): DataSource {
+        pendingListener?.let { source.addTransferListener(it) }
+        active = source
+        return source
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -379,42 +400,83 @@ private class ResolvingDataSource(
         val videoId = uri.getQueryParameter("video_id")
         val isThemisAudio = uri.path?.endsWith("/audio") == true &&
             !videoId.isNullOrBlank()
-        if (isThemisAudio) {
+        if (isThemisAudio && videoId != null) {
+            // SimpMusic chunking: cap each open at 5 MiB so
+            // ExoPlayer re-opens (and re-checks cache / re-resolves
+            // from the URL cache) per chunk instead of one unbounded
+            // googlevideo GET, which the CDN refuses/throttles
+            // mid-stream (ExoPlayer 2004 after a passing probe).
+            val chunk = PlayerCache.chunkLength(dataSpec)
+            val cache = runCatching { PlayerCache.get(ctx) }.getOrNull()
+            val key = PlayerCache.key(videoId, Api.quality)
+            if (cache != null && PlayerCache.isChunkCached(
+                    cache, key, dataSpec.position, chunk)) {
+                PlaybackDiag.cacheHits++
+                PlaybackDiag.cacheMb = cache.cacheSpace / (1024 * 1024)
+                PlaybackDiag.save(ctx)
+                Api.logProof("cache hit id=$videoId " +
+                    "pos=${dataSpec.position} " +
+                    "cacheBytes=${cache.cacheSpace}")
+                val cached = activate(PlayerCache.dataSource(
+                    cache, key,
+                    DataSource.Factory { NoNetworkDataSource() }))
+                return cached.open(dataSpec.buildUpon()
+                    .setKey(key).setLength(chunk).build())
+            }
             val resolved = runCatching {
                 OnDeviceResolver.resolveBlocking(ctx, videoId, Api.quality)
             }.getOrNull()
             if (resolved != null) {
-                // SimpMusic chunking: cap each open at 5 MiB so
-                // ExoPlayer re-opens (and re-resolves from cache)
-                // per chunk instead of one unbounded googlevideo
-                // GET, which the CDN refuses/throttles mid-stream
-                // (ExoPlayer 2004 after a passing probe).
-                val chunk = 5L * 1024 * 1024
-                val length = if (dataSpec.length == C.LENGTH_UNSET.toLong())
-                    chunk else minOf(dataSpec.length, chunk)
                 val rewritten = dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.url))
                     .setHttpRequestHeaders(resolved.headers)
-                    .setLength(length)
+                    .setKey(key)
+                    .setLength(chunk)
                     .build()
-                active = streamUpstream
-                return streamUpstream.open(rewritten)
+                if (cache == null) {
+                    val direct = activate(
+                        streamUpstreamFactory.createDataSource())
+                    return direct.open(rewritten)
+                }
+                PlaybackDiag.cacheMisses++
+                PlaybackDiag.cacheMb = cache.cacheSpace / (1024 * 1024)
+                PlaybackDiag.save(ctx)
+                val caching = activate(PlayerCache.dataSource(
+                    cache, key, streamUpstreamFactory))
+                val opened = caching.open(rewritten)
+                // True total for final-chunk cache detection: from
+                // Content-Range when present, else a short final
+                // chunk proves EOF at position+opened.
+                val total = PlayerCache.totalFromHeaders(
+                    caching.responseHeaders)
+                    ?: if (opened in 0 until chunk)
+                        dataSpec.position + opened else null
+                if (total != null) {
+                    PlayerCache.rememberTotal(cache, key, total)
+                }
+                Api.logProof("cache miss id=$videoId " +
+                    "pos=${dataSpec.position} " +
+                    "cacheBytes=${cache.cacheSpace}")
+                return opened
             }
             Api.logProof("resolve fallback to server proxy id=$videoId")
         }
-        active = upstream
-        return upstream.open(dataSpec)
+        val proxy = activate(upstreamFactory.createDataSource())
+        return proxy.open(dataSpec)
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        active.read(buffer, offset, length)
+        active?.read(buffer, offset, length) ?: -1
 
-    override fun getUri(): Uri? = active.uri
+    override fun getUri(): Uri? = active?.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> =
-        active.responseHeaders
+        active?.responseHeaders ?: emptyMap()
 
-    override fun close() = active.close()
+    override fun close() {
+        active?.close()
+        active = null
+    }
 }
 
 /** Media3 BitmapLoader through Api's authenticated OkHttp client

@@ -27,6 +27,11 @@ object PlaybackDiag {
     @Volatile var resolveFail: Int = 0
     @Volatile var signedIn: Boolean = false
     @Volatile var lastAttempts: String = ""
+    // Song cache (0.5.11): chunk hits/misses + MB on disk, so
+    // Settings proves caching instead of Excel guessing.
+    @Volatile var cacheHits: Int = 0
+    @Volatile var cacheMisses: Int = 0
+    @Volatile var cacheMb: Long = 0
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
@@ -39,6 +44,9 @@ object PlaybackDiag {
         resolveFail = p.getInt("fail", 0)
         signedIn = p.getBoolean("signedIn", false)
         lastAttempts = p.getString("attempts", "") ?: ""
+        cacheHits = p.getInt("cacheHits", 0)
+        cacheMisses = p.getInt("cacheMisses", 0)
+        cacheMb = PlayerCache.diskBytes(ctx) / (1024 * 1024)
     }
 
     fun save(ctx: Context) {
@@ -48,7 +56,9 @@ object PlaybackDiag {
             .putString("exo", lastExoError).putInt("ok", resolveOk)
             .putInt("fail", resolveFail)
             .putBoolean("signedIn", signedIn)
-            .putString("attempts", lastAttempts).apply()
+            .putString("attempts", lastAttempts)
+            .putInt("cacheHits", cacheHits)
+            .putInt("cacheMisses", cacheMisses).apply()
     }
 
     fun line(): String {
@@ -62,7 +72,8 @@ object PlaybackDiag {
         }
         val attempts = if (lastAttempts.isNotBlank())
             " · $lastAttempts" else ""
-        return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err$attempts"
+        return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err$attempts" +
+            " · song cache $cacheMb MB · hits $cacheHits"
     }
 }
 

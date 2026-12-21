@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Opt-in lock-screen cover wallpaper only (Settings, default off). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- Visualizer FFT only; requested when the toggle turns on. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application

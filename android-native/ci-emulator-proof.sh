@@ -141,6 +141,14 @@ timeout 240 adb shell am instrument -w -r \
 log "instrument_tap_exit=$?"
 grep -E "PROOF_TAP|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-tap.log" | tee -a "$SUMMARY"
 
+log "running song cache proof (hit replay/seek/final, LRU, key)"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.CacheProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-cache.log" 2>&1
+log "instrument_cache_exit=$?"
+grep -E "PROOF_CACHE|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-cache.log" | tee -a "$SUMMARY"
+
 log "running chat proof (badge/thread/profile photos)"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
@@ -281,7 +289,9 @@ timeout 20 adb emu kill || true
 sleep 5
 kill $EMU_PID 2>/dev/null
 
-if grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
+if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" && \
+   grep -q "PROOF_CACHE lru ok" "$OUT/instrument-cache.log" && \
+   grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \

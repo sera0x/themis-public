@@ -906,6 +906,15 @@ object Api {
         get() = prefs.getBoolean("animatedArt", true)
         set(v) { prefs.edit().putBoolean("animatedArt", v).apply() }
 
+    /** Opt-in full-screen lock art (default OFF): set each track's
+     *  cover as the LOCK wallpaper. Android/Xiaomi cap the media
+     *  card itself (no app API for iOS-style full-screen animated
+     *  lock art), so this is the only legit full-screen route and
+     *  it replaces the user's lock wallpaper -- never default. */
+    var lockArtWallpaper: Boolean
+        get() = prefs.getBoolean("lockArtWallpaper", false)
+        set(v) { prefs.edit().putBoolean("lockArtWallpaper", v).apply() }
+
     /** Muted low-res video over the Discover cover (0.5.3). */
     var discoverVideo: Boolean
         get() = prefs.getBoolean("discoverVideo", true)
@@ -955,6 +964,10 @@ object Api {
     fun clearSession() {
         jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0
         chartsCache = null; chartsCacheAt = 0
+        val ed = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("homeCache_") }
+            .forEach { ed.remove(it) }
+        ed.apply()
     }
     fun onUnauthorized() { sessionExpired.value = true }
 
@@ -1014,14 +1027,20 @@ object Api {
         }.apply { isDaemon = true }.start()
     }
 
-    /** Tall (3:4) animated art like iOS full-screen, token in query.
-     *  Static cover stays underneath; VideoView error -> still. */
+    /** Square (1:1) animated art for the square player stage, token
+     *  in query. iOS parity: MotionCache picks payload.square in-app;
+     *  the tall 3:4 asset is only for the iOS lock-screen keys
+     *  (MPNowPlaying 3x4), which Android has no equivalent of.
+     *  Asking for tall here put a portrait 810x1080 video in a square
+     *  box (Gratitude/Asake, 2026-12-21). Server falls back to tall
+     *  only when a release has no square asset; the player layer
+     *  centre-crops that case. Static cover stays underneath. */
     fun motionArtUrl(track: Track): String {
         prefetchMediaToken()
         val t = mediaToken?.takeIf { System.currentTimeMillis() < mediaTokenExp }
             ?: jar.sessionToken()
         val sb = StringBuilder(
-            "$BASE/motion-art.mp4?variant=tall&artist=${enc(track.displayArtist)}" +
+            "$BASE/motion-art.mp4?variant=square&artist=${enc(track.displayArtist)}" +
                 "&album=${enc(track.album ?: "")}&title=${enc(track.title)}")
         if (t != null) sb.append("&t=").append(enc(t))
         return sb.toString()
@@ -1037,9 +1056,18 @@ object Api {
     private fun parse(resp: Response, path: String): JSONObject {
         val text = resp.body?.string() ?: ""
         if (!resp.isSuccessful) {
-            val detail = runCatching { JSONObject(text).optString("detail") }.getOrNull()
+            // Only app 4xx detail is user-facing. A 5xx detail is
+            // Cloudflare/origin internals ("The origin web server
+            // returned an invalid or incomplete response...") --
+            // never show that raw (2026-12-21 Android Home).
+            val detail = if (resp.code < 500) {
+                runCatching { JSONObject(text).optString("detail") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() && it.length < 200 }
+            } else null
             if (resp.code == 401 && !path.startsWith("auth/")) sessionExpired.value = true
-            throw ApiException(resp.code, detail?.ifBlank { null } ?: "Server returned ${resp.code}")
+            throw ApiException(resp.code, detail ?: if (resp.code >= 500)
+                "Server hiccup — try again in a moment."
+            else "Server returned ${resp.code}")
         }
         if (text.isBlank()) return JSONObject()
         return runCatching { JSONObject(text) }.getOrElse {
@@ -1051,9 +1079,20 @@ object Api {
 
     suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url(path, query))
-                .header("Accept", "application/json").build()
-            client.newCall(req).execute().use { parse(it, path) }
+            fun once(): JSONObject {
+                val req = Request.Builder().url(url(path, query))
+                    .header("Accept", "application/json").build()
+                return client.newCall(req).execute().use { parse(it, path) }
+            }
+            try {
+                once()
+            } catch (e: ApiException) {
+                // One retry rides out a server restart window
+                // (deploy = ~45s origin gap) instead of erroring.
+                if (e.code !in 502..504) throw e
+                Thread.sleep(2_000)
+                once()
+            }
         }
 
     suspend fun post(path: String, body: JSONObject = JSONObject()): JSONObject =
@@ -1168,9 +1207,23 @@ object Api {
 
     suspend fun me(): JSONObject = get("me")
 
+    /** Home failsoft: last good /personal/home JSON kept on disk;
+     *  a server flap (restart window, Cloudflare 502) serves the
+     *  cached shelves instead of an error wall. */
     suspend fun home(userId: String): List<Shelf> {
-        val o = get("personal/home", mapOf("user_id" to userId, "k" to "20"))
-        return parseShelves(o.optJSONArray("shelves"))
+        val key = "homeCache_$userId"
+        return try {
+            val o = get("personal/home", mapOf("user_id" to userId, "k" to "20"))
+            if (o.optJSONArray("shelves")?.length()?.let { it > 0 } == true) {
+                prefs.edit().putString(key, o.toString()).apply()
+            }
+            parseShelves(o.optJSONArray("shelves"))
+        } catch (e: Exception) {
+            val cached = prefs.getString(key, null)
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val shelves = cached?.let { parseShelves(it.optJSONArray("shelves")) }
+            if (!shelves.isNullOrEmpty()) shelves else throw e
+        }
     }
 
     suspend fun homeMore(userId: String, offset: Int): Pair<List<Shelf>, Boolean> {
@@ -1242,7 +1295,13 @@ object Api {
         chartsCache?.let {
             if (now - chartsCacheAt < 60_000) return it
         }
-        val o = get("charts/home", mapOf("limit" to limit.toString()))
+        val o = try {
+            get("charts/home", mapOf("limit" to limit.toString()))
+        } catch (e: Exception) {
+            // Stale charts beat missing rows during a server flap.
+            chartsCache?.let { return it }
+            throw e
+        }
         val country = o.optString("country")
         val countryName = o.optString("country_name").ifBlank { country }
         fun row(key: String, field: String, fallbackTitle: String): ChartRow? {

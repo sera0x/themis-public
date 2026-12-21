@@ -17,8 +17,6 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.util.Base64
 import java.io.ByteArrayOutputStream
-import android.media.AudioManager
-import android.widget.VideoView
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -140,6 +138,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.unit.Density
@@ -1337,14 +1338,18 @@ fun ThemisApp(
                 color = Color.Transparent),
         ) {
         Box(Modifier.fillMaxSize().background(Bg)) {
-        // Every screen (login, onboarding, tabs, Connect YouTube,
-        // Now Playing, chat) inherits status-bar / cutout /
-        // navigation-bar padding from here; insets are consumed so
-        // child imePadding()/navigationBarsPadding() only add the
-        // remainder. Splash overlay below stays full-bleed.
+        // Edge-to-edge (0.5.11 black-band fix): root pads sides +
+        // bottom only, so screen backgrounds (player cover wash)
+        // draw behind the transparent status bar instead of a
+        // black band above them. Foreground top inset is applied
+        // per surface below (MainScreen content, login,
+        // onboarding, player column) -- same total spacing as
+        // before, background now full-bleed. Splash full-bleed.
         Surface(
             Modifier.fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Horizontal +
+                        WindowInsetsSides.Bottom)),
             color = Bg,
         ) {
             var me by remember { mutableStateOf<JSONObject?>(null) }
@@ -1500,6 +1505,7 @@ fun LoginScreen(onDone: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 20.dp),
     ) {
         Spacer(Modifier.height(48.dp))
@@ -1796,6 +1802,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             .put("skip", skip))
     }.isSuccess
     Column(Modifier.fillMaxSize().background(Bg)
+        .windowInsetsPadding(WindowInsets.statusBars)
         .padding(vertical = 20.dp)) {
         Spacer(Modifier.height(24.dp))
         Text("Pick your artists", color = Color.White, fontSize = 32.sp,
@@ -2928,6 +2935,22 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
         queue = player.queue,
         queueIndex = player.index,
+        restoreUpcomingAfterDj = { upcoming ->
+            val c = player.controller
+            if (c != null) {
+                // Timeline edit behind the playing item only:
+                // current song keeps playing, Next becomes the
+                // restored normal queue.
+                while (c.mediaItemCount > player.index + 1) {
+                    c.removeMediaItem(c.mediaItemCount - 1)
+                }
+                upcoming.forEach { c.addMediaItem(mediaItemOf(it)) }
+                player.queue = player.queue.take(player.index + 1) + upcoming
+                // Refill still fetching for the DJ queue is stale.
+                player.queueGeneration++
+                Api.logProof("dj restore upcoming n=${upcoming.size}")
+            }
+        },
     )
 
     // ---- Parity12 audio: sleep timer, normalise, quick actions ----
@@ -3076,7 +3099,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             player.current != null -> 176.dp
             else -> 108.dp
         } + if (showDownloadPill) 60.dp else 0.dp
-        Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
+        Box(Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(bottom = bottomPad)) {
             when {
                 d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
                 d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { popDest() }
@@ -3300,6 +3325,9 @@ class Actions(
     val prevPlayer: () -> Unit = {},
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
+    // DJ stop: put the pre-DJ upcoming back behind the playing
+    // song without cutting it (Excel 2026-12-21 queue restore).
+    val restoreUpcomingAfterDj: (List<Track>) -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -4890,7 +4918,23 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
     val djCtx = LocalContext.current
     val djVoice = remember { DJVoice(djCtx.applicationContext) }
     val lineSeed = remember { kotlin.random.Random.nextInt(1000) }
-    DisposableEffect(Unit) { onDispose { djVoice.stop() } }
+    // Pre-DJ queue snapshot (first composition = DJ entry).
+    // Only a DJ replace (cold feed start) arms the restore;
+    // Switch here is a plain next, queue never leaves normal.
+    val latestActions by rememberUpdatedState(actions)
+    val preDjQueue = remember { actions.queue }
+    val preDjIndex = remember { actions.queueIndex }
+    var djReplacedQueue by remember { mutableStateOf(false) }
+    fun restoreQueueAfterDj() {
+        if (!djReplacedQueue || preDjQueue.isEmpty()) return
+        djReplacedQueue = false
+        val curId = latestActions.currentTrack?.id
+        val restored = preDjQueue
+            .drop((preDjIndex + 1).coerceIn(0, preDjQueue.size))
+            .filter { it.id != curId }
+        latestActions.restoreUpcomingAfterDj(restored)
+    }
+    DisposableEffect(Unit) { onDispose { djVoice.stop(); restoreQueueAfterDj() } }
     val upcoming = if (actions.queueIndex + 1 < actions.queue.size)
         actions.queue.drop(actions.queueIndex + 1) else emptyList()
     val comingArtists = run {
@@ -4944,7 +4988,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
             phaseJob.cancel()
             phase = 2
             when {
-                pending.isNotEmpty() -> actions.playQueue(pending, 0)
+                pending.isNotEmpty() -> { djReplacedQueue = true; actions.playQueue(pending, 0) }
                 actions.currentTrack != null && !failed -> actions.togglePlayer()
             }
         }
@@ -4989,7 +5033,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
                 modifier = Modifier.size(width = 44.dp, height = 28.dp))
             Spacer(Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(99.dp))
-                .clickable { onClose() }
+                .clickable { restoreQueueAfterDj(); onClose() }
                 .padding(horizontal = 22.dp, vertical = 9.dp)
                 .testTag("dj_close")) {
                 Text("DJ", color = Color.White, fontSize = 14.sp,
@@ -5941,7 +5985,25 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SolidCircleButton(KubaiIcons.Share, "Share",
+                        // Bottom DJ pill (Excel pick, 0.5.11): centre
+                    // of lyrics/share row, same outline pill
+                    // language as DJ screen. Song keeps playing;
+                    // player closes so DJ dest is not under it.
+                    Box(Modifier.height(40.dp).pressFeedback(0.92f)
+                        .clip(RoundedCornerShape(99.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f),
+                            RoundedCornerShape(99.dp))
+                        .clickable {
+                            onClose()
+                            actions.openDest(Dest.DJ)
+                        }
+                        .padding(horizontal = 22.dp)
+                        .testTag("np_dj_btn"),
+                        Alignment.Center) {
+                        Text("DJ", color = Color.White, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    SolidCircleButton(KubaiIcons.Share, "Share",
                             size = 44, iconSize = 22) {
                             shareText(ctx, "${t.title} — ${t.displayArtist}\n${ShareLinks.track(t)}")
                         }
@@ -9996,6 +10058,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
     var discoverVideo by remember { mutableStateOf(Api.discoverVideo) }
+    var lockArt by remember { mutableStateOf(Api.lockArtWallpaper) }
     var singVocal by remember { mutableStateOf(Api.singVocalLevel) }
     var autoMix by remember { mutableStateOf(Api.autoMixOn) }
     // Chart country: server override if set on the account, else the
@@ -10383,6 +10446,22 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     Switch(checked = animated, onCheckedChange = {
                         animated = it; Api.animatedArt = it
                     }, colors = SwitchDefaults.colors(
+                        checkedTrackColor = ToggleOn,
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Highlight,
+                        uncheckedThumbColor = Dim,
+                        uncheckedBorderColor = Color.Transparent))
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Full-screen lock art", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Android caps the music card, so this sets each song's cover as your lock wallpaper (still image, from the next song). It replaces your lock wallpaper; turn it off and re-pick yours to undo.", color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = lockArt, onCheckedChange = {
+                        lockArt = it; Api.lockArtWallpaper = it
+                    }, modifier = Modifier.testTag("settings_lock_art"),
+                    colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
                         checkedThumbColor = Color.White,
                         uncheckedTrackColor = Highlight,
@@ -11476,6 +11555,69 @@ Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), r
 
 // ---------------------------------------------------------------- now playing
 
+/** Animated cover layer for the square player stage. Same proven
+ *  pattern as DiscoverVideoLayer: muted ExoPlayer (never requests
+ *  audio focus, so it cannot pause playback) + PlayerView
+ *  RESIZE_MODE_ZOOM centre-crop fill. Token rides in the URL query
+ *  (Api.motionArtUrl), so a plain HTTP source is enough. Any error
+ *  (404 no animated art, 202 still converting) -> still cover. */
+@Composable
+private fun MotionArtLayer(track: Track, onReady: () -> Unit,
+                           onFailed: () -> Unit) {
+    val ctx = LocalContext.current
+    val uri = remember(track.videoId, track.title) { Api.motionArtUrl(track) }
+    val exo = remember(uri) {
+        val http = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
+        ExoPlayer.Builder(ctx)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(
+                        androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(), false)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_000, 6_000, 1_000, 1_000)
+                .build())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .build().apply {
+                volume = 0f
+                repeatMode = Player.REPEAT_MODE_ONE
+                setMediaItem(MediaItem.fromUri(uri))
+                prepare()
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) onReady()
+            }
+            override fun onPlayerError(
+                error: androidx.media3.common.PlaybackException) {
+                Api.logProof("motion art error code=${error.errorCode}")
+                onFailed()
+            }
+        }
+        exo.addListener(listener)
+        onDispose {
+            exo.removeListener(listener)
+            exo.stop(); exo.release()
+        }
+    }
+    AndroidView(
+        factory = { c ->
+            PlayerView(c).apply {
+                player = exo
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            }
+        },
+        modifier = Modifier.fillMaxSize().testTag("np_motion_art"),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
@@ -11566,7 +11708,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         Box(Modifier.fillMaxSize()
             .background(Brush.verticalGradient(
                 listOf(wash.copy(alpha = 0.45f), Color.Black, Color.Black)))) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            Column(Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 24.dp)) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SolidCircleButton(KubaiIcons.ChevronDown, "Close",
@@ -11681,47 +11825,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 .testTag("np_art"),
                         ) {
                             if (Api.animatedArt && !motionFailed) {
-                                AndroidView(
-                                    factory = { c ->
-                                        VideoView(c).apply {
-                                            // Muted art must never take
-                                            // audio focus: the default
-                                            // AUDIOFOCUS_GAIN paused
-                                            // ExoPlayer on mini-pill tap
-                                            // and on lyrics close.
-                                            setAudioFocusRequest(
-                                                AudioManager.AUDIOFOCUS_NONE)
-                                            setVideoURI(Uri.parse(Api.motionArtUrl(track)))
-                                            setOnPreparedListener { mp ->
-                                                mp.setVolume(0f, 0f)
-                                                mp.isLooping = true; motionReady = true
-                                                start()
-                                            }
-                                            setOnErrorListener { _, _, _ ->
-                                                motionFailed = true; true
-                                            }
-                                        }
-                                    },
-                                    update = { view ->
-                                        val uri = Uri.parse(Api.motionArtUrl(track))
-                                        if (view.tag != uri.toString()) {
-                                            view.tag = uri.toString()
-                                            view.setAudioFocusRequest(
-                                                AudioManager.AUDIOFOCUS_NONE)
-                                            view.setVideoURI(uri)
-                                            view.setOnPreparedListener { mp ->
-                                                mp.setVolume(0f, 0f); mp.isLooping = true
-                                                motionReady = true
-                                                view.start()
-                                            }
-                                            view.setOnErrorListener { _, _, _ ->
-                                                motionFailed = true; true
-                                            }
-                                        }
-                                    },
-                                    onRelease = { it.stopPlayback() },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                // Square asset in the square stage,
+                                // centre-crop fill (ZOOM) like the
+                                // Discover video layer: a portrait-
+                                // only fallback fills the box instead
+                                // of pillarboxing/squeezing, which is
+                                // what VideoView (fit-only, no crop
+                                // control) did with the tall asset.
+                                MotionArtLayer(track,
+                                    onReady = { motionReady = true },
+                                    onFailed = { motionFailed = true })
                                 if (!motionReady) Cover(track.art(720),
                                     Modifier.fillMaxSize(), radius = 16, desc = track.title)
                             } else {
