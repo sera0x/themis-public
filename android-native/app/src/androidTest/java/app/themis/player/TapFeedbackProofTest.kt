@@ -60,11 +60,13 @@ class TapFeedbackProofTest {
         a: android.graphics.Bitmap,
         b: android.graphics.Bitmap,
     ): Int {
-        assertEquals(a.width, b.width)
-        assertEquals(a.height, b.height)
-        var diff = 0
-        for (y in 0 until a.height) {
-            for (x in 0 until a.width) {
+        // Shrink changes captured bounds (212->204 in CI): compare overlap.
+        val w = minOf(a.width, b.width)
+        val h = minOf(a.height, b.height)
+        var diff = kotlin.math.abs(a.width - b.width) * h +
+            kotlin.math.abs(a.height - b.height) * w
+        for (y in 0 until h) {
+            for (x in 0 until w) {
                 val pa = a.getPixel(x, y)
                 val pb = b.getPixel(x, y)
                 val d = maxOf(
