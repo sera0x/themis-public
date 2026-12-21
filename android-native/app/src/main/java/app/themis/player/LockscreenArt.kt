@@ -41,15 +41,7 @@ object LockscreenArt {
                             BitmapFactory.decodeStream(it)
                         }
                     } ?: return@runCatching
-                val dm = appCtx.resources.displayMetrics
-                val full = centreCropToAspect(bmp, dm.widthPixels, dm.heightPixels)
-                val wm = WallpaperManager.getInstance(appCtx)
-                if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) {
-                    Api.logProof("lock art wallpaper not allowed")
-                    return@runCatching
-                }
-                val id = wm.setBitmap(full, null, true, WallpaperManager.FLAG_LOCK)
-                Api.logProof("lock art wallpaper set id=$id media=$mediaId")
+                applyBitmap(appCtx, bmp, mediaId)
             }.onFailure {
                 // Never let wallpaper work touch playback; allow a
                 // retry on the next transition of the same track.
@@ -57,6 +49,24 @@ object LockscreenArt {
                 Api.logProof("lock art wallpaper failed ${it.javaClass.simpleName}")
             }
         }.apply { isDaemon = true }.start()
+    }
+
+    /** Synchronous core (fetch path runs it on a daemon thread;
+     *  LockscreenProofTest calls it directly on the API 35 /
+     *  Xiaomi-shape emulator). Returns the new lock-wallpaper id,
+     *  or -1 when the OS refuses. */
+    fun applyBitmap(ctx: Context, bmp: Bitmap, mediaId: String): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1
+        val dm = ctx.resources.displayMetrics
+        val full = centreCropToAspect(bmp, dm.widthPixels, dm.heightPixels)
+        val wm = WallpaperManager.getInstance(ctx)
+        if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) {
+            Api.logProof("lock art wallpaper not allowed")
+            return -1
+        }
+        val id = wm.setBitmap(full, null, true, WallpaperManager.FLAG_LOCK)
+        Api.logProof("lock art wallpaper set id=$id media=$mediaId")
+        return id
     }
 
     /** Centre-crop (fill, never stretch) to the screen aspect, then

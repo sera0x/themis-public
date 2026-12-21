@@ -37,17 +37,21 @@ fi
 log "arch=$ARCH abi=$ABI accel=${ACCEL:-kvm}"
 
 yes | sdkmanager --licenses > /dev/null 2>&1
-timeout 600 sdkmanager "platform-tools" "emulator" "system-images;android-33;default;$ABI" \
+# Main proof emulator: API 35 (Android 15, = targetSdk) google_apis
+# image -- up from API 33 default (Excel 2026-12-21: at least a
+# higher Android version). Stock Android, NOT HyperOS: shape can
+# match his Xiaomi, SystemUI/lockscreen behaviour cannot.
+timeout 600 sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;$ABI" \
   >> "$OUT/sdk.log" 2>&1
-log "sdkmanager34_exit=$?"
+log "sdkmanager35_exit=$?"
 
-echo no | avdmanager create avd -n proof34 \
-  -k "system-images;android-33;default;$ABI" --force >> "$OUT/sdk.log" 2>&1
-log "avd34_exit=$?"
+echo no | avdmanager create avd -n proof35 \
+  -k "system-images;android-35;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
+log "avd35_exit=$?"
 
-emulator -avd proof34 -no-window -no-audio -no-boot-anim \
+emulator -avd proof35 -no-window -no-audio -no-boot-anim \
   -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 4 $ACCEL \
-  > "$OUT/emulator34.log" 2>&1 &
+  > "$OUT/emulator35.log" 2>&1 &
 EMU_PID=$!
 
 timeout 120 adb wait-for-device
@@ -58,17 +62,19 @@ for i in $(seq 1 120); do
   if [ "$B" = "1" ]; then BOOTED=1; break; fi
   sleep 5
 done
-log "boot34=${BOOTED:-timeout} after ~$((i * 5))s"
+log "boot35=${BOOTED:-timeout} after ~$((i * 5))s"
 if [ -z "$BOOTED" ]; then
-  tail -n 60 "$OUT/emulator34.log" | tee -a "$SUMMARY"
+  tail -n 60 "$OUT/emulator35.log" | tee -a "$SUMMARY"
   kill $EMU_PID 2>/dev/null
-  log "PROOF_RESULT=FAIL emulator34 did not boot"
+  log "PROOF_RESULT=FAIL emulator35 did not boot"
   exit 0
 fi
 
-adb shell wm size 1080x2400
-adb shell wm density 420
-log "display=$(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r') width_dp=411"
+# Xiaomi shape: Excel's 24129PN74C is 1200x2670. Density 460.
+adb shell wm size 1200x2670
+adb shell wm density 460
+log "display=$(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r')"
+log "android_release=$(adb shell getprop ro.build.version.release | tr -d '\r') sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') model=$(adb shell getprop ro.product.model | tr -d '\r')"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -90,7 +96,7 @@ mkdir -p "$OUT/launcher"
 adb shell input keyevent HOME
 sleep 3
 adb exec-out screencap -p > "$OUT/launcher/launcher-home.png"
-adb shell input swipe 540 1900 540 700 300
+adb shell input swipe 600 2200 600 800 300
 sleep 3
 adb exec-out screencap -p > "$OUT/launcher/launcher-drawer.png"
 log "launcher_home bytes=$(stat -c%s "$OUT/launcher/launcher-home.png" 2>/dev/null) drawer bytes=$(stat -c%s "$OUT/launcher/launcher-drawer.png" 2>/dev/null)"
@@ -222,6 +228,28 @@ timeout 300 adb shell am instrument -w -r \
 log "instrument_widget_exit=$?"
 grep -E "PROOF_WIDGET|FAILURES|INSTRUMENTATION" "$OUT/instrument-widget.log" | tee -a "$SUMMARY"
 
+# --- Lockscreen proof: FLAG_LOCK path on API 35 + locked screenshot.
+# Stock Android lockscreen only -- HyperOS behaviour is phone-only.
+log "running lockscreen proof (FLAG_LOCK id change)"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.LockscreenProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-lock.log" 2>&1
+log "instrument_lock_exit=$?"
+grep -E "PROOF_LOCK|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-lock.log" | tee -a "$SUMMARY"
+mkdir -p "$OUT/lockscreen"
+adb shell dumpsys notification --noredact 2>/dev/null | grep -iE "themis|2001" | head -10 | tee -a "$SUMMARY" || true
+adb shell input keyevent 26
+sleep 3
+adb shell input keyevent 26
+sleep 3
+adb exec-out screencap -p > "$OUT/lockscreen/lockscreen-api35.png"
+log "lockscreen bytes=$(stat -c%s "$OUT/lockscreen/lockscreen-api35.png" 2>/dev/null)"
+adb shell input swipe 600 2300 600 900 300
+sleep 2
+adb shell input keyevent HOME
+sleep 1
+
 # --- Density/insets proof: Infinix-class, default+large-font, high dpi.
 # Header must clear the status bar; mini-player/art inside display.
 log "density proof (360/393+font1.3/430dp widths + 320dpi)"
@@ -242,17 +270,17 @@ for spec in "w360 1080x2400 480 1.0" "w393 1080x2400 440 1.3" "w430 1290x2796 48
 done
 adb shell wm size reset > /dev/null; adb shell wm density reset > /dev/null
 adb shell settings put system font_scale 1.0
-adb shell wm size 1080x2400 > /dev/null; adb shell wm density 420 > /dev/null
+adb shell wm size 1200x2670 > /dev/null; adb shell wm density 460 > /dev/null
 
 timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 grep "THEMIS_PROOF" "$OUT/logcat-full.txt" > "$OUT/proof-logcat.txt"
 log "themis_proof_log_lines=$(wc -l < "$OUT/proof-logcat.txt")"
 tail -n 20 "$OUT/proof-logcat.txt" | tee -a "$SUMMARY"
 
-mkdir -p "$OUT/screenshots34"
-timeout 120 adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots34/" \
+mkdir -p "$OUT/screenshots35"
+timeout 120 adb pull /sdcard/Android/data/app.themis.player/files/proof/. "$OUT/screenshots35/" \
   >> "$SUMMARY" 2>&1
-log "screenshots34=$(ls "$OUT/screenshots34" 2>/dev/null | tr '\n' ' ')"
+log "screenshots35=$(ls "$OUT/screenshots35" 2>/dev/null | tr '\n' ' ')"
 
 timeout 20 adb emu kill || true
 sleep 5
