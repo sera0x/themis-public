@@ -5985,24 +5985,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             fontWeight = FontWeight.SemiBold, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        // Bottom DJ pill (Excel pick, 0.5.11): centre
-                    // of lyrics/share row, same outline pill
-                    // language as DJ screen. Song keeps playing;
-                    // player closes so DJ dest is not under it.
-                    Box(Modifier.height(40.dp).pressFeedback(0.92f)
-                        .clip(RoundedCornerShape(99.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f),
-                            RoundedCornerShape(99.dp))
-                        .clickable {
-                            onClose()
-                            actions.openDest(Dest.DJ)
-                        }
-                        .padding(horizontal = 22.dp)
-                        .testTag("np_dj_btn"),
-                        Alignment.Center) {
-                        Text("DJ", color = Color.White, fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold)
-                    }
                     SolidCircleButton(KubaiIcons.Share, "Share",
                             size = 44, iconSize = 22) {
                             shareText(ctx, "${t.title} — ${t.displayArtist}\n${ShareLinks.track(t)}")
@@ -12056,6 +12038,24 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         active = panel == "lyrics", size = 40, iconSize = 24,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
+                    }
+                    // Bottom DJ pill (Excel pick, 0.5.11): centre
+                    // of lyrics/share row, same outline pill
+                    // language as DJ screen. Song keeps playing;
+                    // player closes so DJ dest is not under it.
+                    Box(Modifier.height(40.dp).pressFeedback(0.92f)
+                    .clip(RoundedCornerShape(99.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f),
+                        RoundedCornerShape(99.dp))
+                    .clickable {
+                        onClose()
+                        actions.openDest(Dest.DJ)
+                    }
+                    .padding(horizontal = 22.dp)
+                    .testTag("np_dj_btn"),
+                    Alignment.Center) {
+                    Text("DJ", color = Color.White, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
                         size = 40, iconSize = 24,
