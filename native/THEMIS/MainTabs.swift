@@ -599,15 +599,17 @@ struct MiniPlayer: View {
             .buttonStyle(PlainHit())
             .accessibilityLabel("Previous")
             Button { Haptics.light(); player.toggle() } label: {
-                if player.isPlaying {
-                    WebIcon(name: .pause24, size: 22).foregroundStyle(.white)
-                } else if player.isLoading {
-                    WavyLoader()
-                } else {
-                    WebIcon(name: .play24, size: 22).foregroundStyle(.white)
+                Group {
+                    if player.isPlaying {
+                        WebIcon(name: .pause24, size: 22).foregroundStyle(.white)
+                    } else if player.isLoading {
+                        WavyLoader()
+                    } else {
+                        WebIcon(name: .play24, size: 22).foregroundStyle(.white)
+                    }
                 }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityIdentifier("miniplayer-play-pause")

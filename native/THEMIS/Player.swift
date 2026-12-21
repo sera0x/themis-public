@@ -456,6 +456,9 @@ final class Player {
     /// pause clears it; setCurrentItem honours it over its autoplay
     /// argument, so a late installer loads paused instead of playing.
     private var playbackIntent = false
+    /// When the current cold load began; a play tap on a load
+    /// wedged >8s force-recovers instead of cancelling intent.
+    private var loadStartedAt: Date?
     private var userPlayedThisLaunch = false
     private var extending = false
     /// When the current refill started. A refill's awaits are bounded
@@ -1270,7 +1273,27 @@ final class Player {
         // resolves records the intent, and the late resolve then
         // loads paused (setCurrentItem honours playbackIntent)
         // instead of starting over the listener.
-        if isLoading && !isPlaying { pause(); return }
+        if isLoading && !isPlaying {
+            // Build 156: pressing play on a WEDGED cold load must
+            // unstick it, not cancel the intent (cold DJ -> manual
+            // play -> stuck, Excel 2026-12-21). A young load can
+            // still be cancelled by tapping; a load older than 8s
+            // at 0:00 force-recovers device-first or skips+toast.
+            let age = loadStartedAt.map { Date().timeIntervalSince($0) } ?? 99
+            if age > 8, position <= 0.5, let track = current,
+               let vid = track.videoId {
+                playbackIntent = true
+                userStopped = false
+                userPlayedThisLaunch = true
+                activateSession()
+                recoverColdStart(track: track, videoId: vid,
+                                 quality: isDataSaver ? "low" : "high",
+                                 error: nil)
+            } else {
+                pause()
+            }
+            return
+        }
         isPlaying ? pause() : resume()
     }
 
@@ -1393,7 +1416,10 @@ final class Player {
                 // reload from the queue, resuming from the paused
                 // position instead of restarting at 0.
                 if position > 1 { pendingResumeAt = max(0, position - 1) }
-                loadCurrent(autoplay: true, preferProxy: true)
+                // Build 156: cold resume loads device-first. The
+                // old preferProxy cold path went straight into
+                // the /audio 502 wave and stuck at 0:00.
+                loadCurrent(autoplay: true)
             } else {
                 // No track at all: restore the last-played track and
                 // play it -- resume() is only called from an explicit play.
@@ -2695,9 +2721,10 @@ final class Player {
     /// the server already has the audio cached from the last play, so
     /// a reopened app resumes immediately instead of waiting on a
     /// slow 3G resolve.
-    private func loadCurrent(autoplay: Bool, preferProxy: Bool = false, startSeconds: Double = 0) {
+    private func loadCurrent(autoplay: Bool, startSeconds: Double = 0) {
         let autoplay = autoplay && userPlayedThisLaunch
         playbackIntent = autoplay
+        loadStartedAt = Date()
         cancelCrossfade()
         // DESYNC FIX: stop the old audio the moment a new track is chosen.
         // The async resolve Task below guards on `timeControlStatus !=
@@ -2846,8 +2873,6 @@ final class Player {
                 // URL. If it fails, handleFailure device-resolves
                 // direct at once, else skips with a toast -- never
                 // another /audio retry.
-            } else if preferProxy, let proxy = serverURL {
-                setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else if let cached = prefetchedURLs[videoId], Self.urlHasFreshExpiry(cached.url) {
                 // A URL resolved ahead of time (dur-30 prefetch) starts at
                 // once -- no on-device resolve gap between tracks.
@@ -3528,7 +3553,7 @@ final class Player {
             consecutiveFailures = 0
             userPlayedThisLaunch = true
             userStopped = false
-            loadCurrent(autoplay: true, preferProxy: true)
+            loadCurrent(autoplay: true)
         } else {
             // Paused: the user had paused it before closing.
             // Cached URL still makes play instant on tap.
