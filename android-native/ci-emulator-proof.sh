@@ -133,6 +133,14 @@ timeout 240 adb shell am instrument -w -r \
 log "instrument_splash_exit=$?"
 grep -E "PROOF_SPLASH|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-splash.log" | tee -a "$SUMMARY"
 
+log "running tap feedback proof (0.5.10 wave/tap: shrink only, no glow/box)"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.TapFeedbackProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-tap.log" 2>&1
+log "instrument_tap_exit=$?"
+grep -E "PROOF_TAP|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-tap.log" | tee -a "$SUMMARY"
+
 log "running chat proof (badge/thread/profile photos)"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
