@@ -9,6 +9,15 @@ import AVFoundation
 /// built from the real queue (artists, count, time of day) and
 /// rotate, never one hardcoded script.
 struct DJView: View {
+    /// Build 157: when DJ is opened from the player, close
+    /// dismisses that cover and returns to the player. Nil
+    /// (Home entry) keeps the existing nav.showDJ behaviour.
+    var onClose: (() -> Void)?
+
+    init(onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
+    }
+
     @State private var nav = Navigation.shared
     @State private var player = Player.shared
     @State private var session = Session.shared
@@ -91,7 +100,7 @@ struct DJView: View {
                         .frame(width: 44, height: 28)
                         .accessibilityLabel("THEMIS")
                     Spacer()
-                    Button { nav.showDJ = false } label: {
+                    Button { if let onClose { onClose() } else { nav.showDJ = false } } label: {
                         Text("DJ")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)

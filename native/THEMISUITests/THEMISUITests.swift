@@ -1107,6 +1107,38 @@ final class THEMISUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Sing"].exists, "Sing pill must not show in Now Playing")
         XCTAssertFalse(app.buttons["AutoMix"].exists, "AutoMix pill must not show in Now Playing")
         dismissAlerts(); sleep(1); shot("05f-player-no-sing-automix")
+        // Build 157 (Excel pick B): DJ pill bottom row centre,
+        // between Lyrics and Share. Prove position by frame, tap
+        // it, DJ screen opens over the player with the same track,
+        // close returns to the player with the same track.
+        let djPill = app.buttons["player-dj-button"]
+        XCTAssertTrue(djPill.waitForExistence(timeout: 5), "DJ pill must show in player bottom row")
+        if djPill.exists {
+            let pillFrame = djPill.frame
+            let lyricsFrame = app.buttons["Lyrics"].frame
+            let shareFrame = app.buttons["Share track"].frame
+            print("[THEMIS-TEST] DJ pill frame \(pillFrame) lyrics \(lyricsFrame) share \(shareFrame) app \(app.frame)")
+            XCTAssertGreaterThan(pillFrame.minX, lyricsFrame.maxX, "DJ pill must sit right of Lyrics")
+            XCTAssertLessThan(pillFrame.maxX, shareFrame.minX, "DJ pill must sit left of Share")
+            XCTAssertEqual(pillFrame.midX, app.frame.midX, accuracy: 2, "DJ pill must be bottom-row centre")
+            XCTAssertEqual(pillFrame.midY, lyricsFrame.midY, accuracy: 2, "DJ pill must share the lyrics/share row")
+            shot("05f2-player-dj-pill-bottom-centre")
+            let titleAtDJ = app.staticTexts["player-title"].label
+            if djPill.isHittable {
+                djPill.tap()
+                XCTAssertTrue(app.buttons["dj-close"].waitForExistence(timeout: 10), "tapping DJ pill must open DJ screen")
+                sleep(2); shot("05f3-dj-from-player")
+                if app.buttons["dj-close"].isHittable {
+                    app.buttons["dj-close"].tap()
+                    XCTAssertTrue(app.buttons["player-dj-button"].waitForExistence(timeout: 10), "closing DJ must return to player")
+                    sleep(1); shot("05f4-player-after-dj-close")
+                    XCTAssertEqual(app.staticTexts["player-title"].label, titleAtDJ,
+                                   "track must be unchanged after DJ open/close")
+                }
+            } else {
+                XCTFail("DJ pill exists but is not hittable")
+            }
+        }
         // Repeat cycle all queues: off -> all(dot) -> one(1) -> off.
         // Build155: a repeat tap must NEVER change the track
         // (Limerence -> IGWAGBD report): title identical after

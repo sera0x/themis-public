@@ -25,6 +25,7 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
+    @State private var showDJ = false
     @State private var showSpeed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
@@ -285,6 +286,10 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
+        .fullScreenCover(isPresented: $showDJ) {
+            DJView(onClose: { showDJ = false })
+                .preferredColorScheme(.dark)
+        }
         // Up next as a system sheet, like Playback speed (build
         // 104): the old hand-rolled overlay panel (dim scrim +
         // painted rounded rect + fixed 220pt list) never got the
@@ -619,6 +624,24 @@ struct NowPlayingView: View {
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
+            Spacer()
+            // Build 157 (Excel pick B): DJ pill bottom row centre,
+            // between lyrics and share. Pill language copied exactly
+            // from the DJ screen top-right pill (14 semibold, 22/9
+            // padding, white 0.8 capsule stroke). Tap opens DJ over
+            // the player; the song keeps playing (DJ start leaves a
+            // playing track playing), close returns to this player.
+            Button { showDJ = true } label: {
+                Text("DJ")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("player-dj-button")
+            .accessibilityLabel("Open DJ")
             Spacer()
             Button {
                 if let track { ActionCenter.shared.present(track) }
