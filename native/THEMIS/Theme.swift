@@ -229,7 +229,6 @@ struct TrackCard: View {
         }
         .buttonStyle(PlainHit())
         .trackMenu(track)
-        .onAppear { API.shared.warm(track) }
     }
 }
 
@@ -515,7 +514,6 @@ struct TrackRow: View {
                     }
                 }
         )
-        .onAppear { API.shared.warm(track) }
     }
 
     // MARK: - Genre art

@@ -1434,8 +1434,8 @@ final class Player {
         activateSession()
         player.volume = loudnessFactor
         player.play()
-        isPlaying = true
-        isLoading = player.timeControlStatus != .playing
+        isPlaying = player.timeControlStatus == .playing
+        isLoading = !isPlaying
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -2425,7 +2425,11 @@ final class Player {
         // the server proxy is slower to start and the fade would be
         // over before the next song is audible. Fall back to the proxy.
         let direct = prefetchedURLs[vid]
-        let proxy = direct == nil ? API.audioURL(videoId: vid) : nil
+        // Build 156: phone-first never crossfades into /audio; no
+        // direct URL means no fade, the track ends naturally and
+        // loadCurrent device-resolves the next one.
+        let proxy = (direct == nil && !PlaybackRoute.phoneFirst)
+            ? API.audioURL(videoId: vid) : nil
         guard direct != nil || proxy != nil else { return }
         let audioEnd = outgoingDurationForFade()
         let fade = effectiveFadeSeconds(audioEnd: audioEnd)
@@ -2606,8 +2610,8 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
         warmPreviousTrack()
+        prepareNextTwo()
         if index + 1 < queue.count, let nid = queue[index + 1].videoId {
-            ServerWarm.prepare(videoId: nid, download: true)
             // Warm up the next track's direct URL now, not only at
             // dur-30: if the user skips before then, the next song
             // starts at once instead of paying a cold resolve gap.
@@ -2630,16 +2634,11 @@ final class Player {
         guard index > 0,
               let pid = queue[index - 1].videoId,
               !DownloadStore.shared.isDownloaded(pid) else { return }
-        // The proxy URL, stored at once: a URL costs no data, so this
-        // is not gated by data saver, and loadCurrent starts from it
-        // with no on-device resolve gap.
-        if prefetchedURLs[pid] == nil,
-           let proxy = API.audioURL(videoId: pid, quality: isDataSaver ? "low" : "high") {
-            prefetchedURLs[pid] = (proxy, [:])
-        }
-        // Warm the server file now, so the proxy is hot when Previous
-        // is tapped instead of cold-resolving then.
-        ServerWarm.prepare(videoId: pid, download: true)
+        // Build 156: no proxy URL seeded into prefetchedURLs and
+        // no server prepare for the previous track (prepare is
+        // next-2 only). A seeded proxy made loadCurrent skip the
+        // phone-first resolve and play /audio straight into a
+        // 502 wave. Only the device-resolved direct URL is cached.
         // Resolve the direct URL in the background (a URL only, no
         // audio bytes), so a tap can start from it at once.
         Task {
@@ -2787,7 +2786,6 @@ final class Player {
             setCurrentItem(url: localFile, track: track, autoplay: autoplay)
         } else {
             let quality = isDataSaver ? "low" : "high"
-            let fallback = serverURL
             let trackId = track.id
             // Reopen from the cached playable URL: the proxy URL saved
             // to disk when this track started (saveLastPlayed), so a
@@ -2803,21 +2801,10 @@ final class Player {
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
                 setCurrentItem(url: cachedURL, track: track, autoplay: autoplay)
-                if let fallback = serverURL {
-                    Task { @MainActor in
-                        let deadline = Date().addingTimeInterval(6)
-                        while Date() < deadline {
-                            if self.current?.id != trackId { return }
-                            if let item = self.player.currentItem, item.status == .failed { break }
-                            if self.player.timeControlStatus == .playing { return }
-                            try? await Task.sleep(nanoseconds: 500_000_000)
-                        }
-                        guard autoplay,
-                              self.current?.id == trackId,
-                              self.player.timeControlStatus != .playing else { return }
-                        self.setCurrentItem(url: fallback, track: track, autoplay: autoplay)
-                    }
-                }
+                // Build 156: no timed proxy fallback behind a cached
+                // URL. If it fails, handleFailure device-resolves
+                // direct at once, else skips with a toast -- never
+                // another /audio retry.
             } else if preferProxy, let proxy = serverURL {
                 setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else if let cached = prefetchedURLs[videoId], Self.urlHasFreshExpiry(cached.url) {
@@ -2857,34 +2844,22 @@ final class Player {
                     }
                 }
                 }
-                // STUCK-TRACK WATCHDOG (1.17de): if this track has not
-                // started playing 20s after loadCurrent, the item is
-                // wedged (a dead URL that never becomes ready or
-                // failed). The old watchdog guarded on isLoading, and
-                // handleFailure sets isLoading = false -- so one failure
-                // disabled the timeout and the player sat silent forever.
-                // This one fires on "nothing playing" only: still this
-                // track, not playing, not stopped by the user, position
-                // still ~0. It swaps in the direct URL when the resolve
-                // landed, else installs a fresh proxy item (a wedged item
-                // never recovers on its own). If that also stalls, the
-                // tick's stall detector routes through handleFailure,
-                // which now advances the queue instead of stopping on
-                // the same song.
-                if let fallbackURL = fallback {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 20_000_000_000)
-                        guard self.current?.id == trackId,
-                              self.player.timeControlStatus != .playing,
-                              !self.userStopped,
-                              self.position <= 0.5 else { return }
-                        if let direct = self.prefetchedURLs[videoId] {
-                            self.prefetchedURLs.removeValue(forKey: videoId)
-                            self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
-                        } else {
-                            self.setCurrentItem(url: fallbackURL, track: track, autoplay: autoplay)
-                        }
-                    }
+            }
+            // Build 156 cold-start watchdog: 25s with nothing
+            // playing at 0:00 is a dead start, not a wait. Recover
+            // once via device-resolve; if that fails, skip with a
+            // toast. The old watchdog reinstalled the proxy URL,
+            // which in a bot wave was one more 502 in the loop
+            // (7x on 2026-12-21) with a pause icon lying over it.
+            if autoplay {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 25_000_000_000)
+                    guard let self, self.current?.id == trackId,
+                          self.player.timeControlStatus != .playing,
+                          !self.userStopped, self.playbackIntent,
+                          self.position <= 0.5 else { return }
+                    self.recoverColdStart(track: track, videoId: videoId,
+                                          quality: quality, error: nil)
                 }
             }
         }
@@ -2946,11 +2921,7 @@ final class Player {
             // the motion fetch is already running by the time this task
             // fires. Calling it again here would bump motionToken and
             // restart the fetch from scratch.
-            if startedIndex + 1 < self.queue.count,
-               let nextId = self.queue[startedIndex + 1].videoId,
-               !DownloadStore.shared.isDownloaded(nextId) {
-                ServerWarm.prepare(videoId: nextId, download: true)
-            }
+            self.prepareNextTwo()
             self.warmNextTrack()
             self.warmPreviousTrack()
             // Day 1 motion speed: fetch the NEXT track's motion
@@ -3015,40 +2986,30 @@ final class Player {
     private func startPhoneFirst(videoId: String, track: Track, quality: String,
                                  autoplay: Bool, proxy: URL?) {
         PlaybackDiag.bump("phone-first-start")
-        final class Flag { var installed = false }
-        let flag = Flag()
-        if let proxy {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                guard let self, self.current?.id == track.id, !flag.installed, !self.userStopped else { return }
-                flag.installed = true
-                PlaybackDiag.note("phone slow (10 s): proxy started as safety net")
-                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-            }
-        }
+        // Build 156: NO 10s safety-net proxy. Starting /audio while
+        // the phone resolve was still running put the VPS back in
+        // the resolve path on every slow track and fed the bot
+        // wave. The proxy is installed exactly once, only after
+        // the device resolve has actually failed; if that one
+        // /audio attempt 502/503s, handleFailure device-resolves
+        // again at once and otherwise skips with a toast.
         Task { @MainActor [weak self] in
             guard let self else { return }
             let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
-            guard self.current?.id == track.id else { return }
+            guard self.current?.id == track.id, !self.userStopped else { return }
             if let direct {
-                if flag.installed, self.player.timeControlStatus == .playing {
-                    // The proxy already plays: keep it, remember the direct URL.
+                if self.player.timeControlStatus == .playing {
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                     return
                 }
-                flag.installed = true
                 self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                 self.watchDirect(track: track, autoplay: autoplay, proxy: proxy)
-            } else if let proxy, !flag.installed {
-                flag.installed = true
+            } else if let proxy {
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-            } else if proxy == nil {
-                // Nothing can play at all (no direct URL, no proxy):
-                // suggest the YouTube sign-in. Only when signed out --
-                // a signed-in account that still fails gets the proxy
-                // path, not a prompt.
+            } else {
                 self.suggestYouTubeSignIn()
+                self.failFastSkip(failedId: track.id, error: nil)
             }
         }
     }
@@ -3079,9 +3040,10 @@ final class Player {
             if let proxy {
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else {
-                // (FIX 8) The direct URL failed and there is nothing to
-                // fall back to: the track could not play.
-                self.suggestYouTubeSignIn()
+                // Build 156: direct failed and no proxy fallback is
+                // allowed on this path -- skip with a toast instead
+                // of sitting silent at 0:00.
+                self.failFastSkip(failedId: track.id, error: item?.error)
             }
         }
     }
@@ -3097,6 +3059,21 @@ final class Player {
         youTubePromptEpisode += 1
     }
 
+    /// Build 156: the ONLY queue prepares. Exactly the next 2
+    /// tracks (next = download warm, next+1 = resolve warm),
+    /// deduped per session in API.prepare. Preparing the whole
+    /// queue / every visible row flooded /audio/prepare (81 in
+    /// 10s, 2026-12-21 16:01), YouTube bot-checked the VPS IP,
+    /// and the track actually playing 502'd in a loop.
+    private func prepareNextTwo() {
+        for offset in 1...2 {
+            let i = index + offset
+            guard i < queue.count, let vid = queue[i].videoId,
+                  !DownloadStore.shared.isDownloaded(vid) else { continue }
+            API.shared.prepare(videoId: vid, download: offset == 1)
+        }
+    }
+
     /// Warm the next track on the idle player at track start
     /// (1.17de), so beginCrossfade finds a pre-buffered item.
     /// Extracted from loadCurrent so reseedRadio can re-warm after
@@ -3104,66 +3081,45 @@ final class Player {
     /// so without this the warmed item was for a track that is no
     /// longer next (the user's "warm-up doesn't work").
     private func warmNextTrack() {
-        // Buffer the next track NOW, when this song starts -- not 30s
-        // before it ends. The user asked why it waited until before the
-        // end: the next track should start buffering the moment the
-        // current one starts playing, and keep doing that for every
-        // track, so it has the whole song to buffer instead of 30s.
-        // The dur-30 warm-up stays as a fallback for a queue that was
-        // topped up late.
-        if index + 1 < queue.count,
-           let nid = queue[index + 1].videoId,
-           !DownloadStore.shared.isDownloaded(nid) {
-            // The next track's warm URL, stored at once. A URL costs no
-            // data, so this is not gated by data saver; the audio
-            // buffering below still is. Without this, the next track only
-            // got a URL after the slow on-device resolve finished, which
-            // on 3G often never landed before the song ended.
-            if prefetchedURLs[nid] == nil,
-               let proxy = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
-                prefetchedURLs[nid] = (proxy, [:])
-            }
-            // (dt/150) The direct-URL resolve is a URL only — no audio
-            // bytes — so it runs even with Data saver ON. Without it the
-            // next track had no direct URL by track end whenever Data
-            // saver was on, and the crossfade fell back to a cold proxy
-            // that took ~30s to start. Only the audio pre-buffer below
-            // stays gated on Low Data / data saver.
-            Task {
-                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
-                    self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
-                    // (1.17do) Do NOT swap the idle item to the
-                    // direct URL: the proxy item is already
-                    // buffering, and replacing it discards those
-                    // bytes and downloads the track a second time
-                    // from Google. The direct URL stays in
-                    // prefetchedURLs for loadCurrent /
-                    // beginCrossfade to use if the proxy item fails;
-                    // beginCrossfade reuses the buffered proxy item.
-                }
-            }
-            // WARM-UP AT TRACK START (1.17de): put the next track's
-            // item on the idle player NOW, from the proxy URL, instead of
-            // waiting for the on-device resolve (which on 3G often never
-            // landed before the song ended). The proxy URL is ready at
-            // once, so beginCrossfade finds a pre-buffered item
-            // (prebufferedVid == vid) and starts it with no 4s wait.
-            // (dt/150 fix) NOT gated on Data saver: crossfade needs the
-            // next track buffered to work at all, and Spotify is instant
-            // with Data saver on for the same reason. Data saver still
-            // saves data — the stream is the low-quality (96k) one when
-            // it is on — but the next track is always ready. Only the
-            // immediate next track is buffered, and it is about to play
-            // anyway, so the data is not wasted.
-            if prebufferedVid != nid, !isCrossfading,
-               let proxyURL = API.audioURL(videoId: nid, quality: isDataSaver ? "low" : "high") {
-                idlePlayer.volume = 0
-                let warmItem = AVPlayerItem(url: proxyURL)
-                idlePlayer.replaceCurrentItem(with: warmItem)
-                AudioTap.attach(to: warmItem, on: idlePlayer)
-                prebufferedVid = nid
+        // Build 156: device-resolve the NEXT track only, cache the
+        // direct URL, and pre-buffer the idle player from that
+        // direct URL. The old code seeded prefetchedURLs with the
+        // server proxy URL and pre-buffered /audio on the idle
+        // player: in a bot wave that was another 502, and at track
+        // change loadCurrent played the seeded proxy first instead
+        // of resolving on the phone (device-first rule inverted).
+        guard index + 1 < queue.count,
+              let nid = queue[index + 1].videoId,
+              !DownloadStore.shared.isDownloaded(nid) else { return }
+        if let cached = prefetchedURLs[nid], Self.urlHasFreshExpiry(cached.url) {
+            prebufferIdle(videoId: nid, url: cached.url, headers: cached.headers)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self,
+                  let resolved = await OnDeviceResolver.resolve(
+                      videoId: nid, quality: self.isDataSaver ? "low" : "high")
+            else { return }
+            self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
+            // Still the next track? Pre-buffer it on the idle
+            // player so crossfade / skip starts with bytes ready.
+            if self.index + 1 < self.queue.count,
+               self.queue[self.index + 1].videoId == nid {
+                self.prebufferIdle(videoId: nid, url: resolved.url,
+                                   headers: resolved.headers)
             }
         }
+    }
+
+    private func prebufferIdle(videoId: String, url: URL, headers: [String: String]) {
+        guard prebufferedVid != videoId, !isCrossfading else { return }
+        let asset = AVURLAsset(url: url,
+                               options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let warmItem = AVPlayerItem(asset: asset)
+        idlePlayer.volume = 0
+        idlePlayer.replaceCurrentItem(with: warmItem)
+        AudioTap.attach(to: warmItem, on: idlePlayer)
+        prebufferedVid = videoId
     }
 
     /// Top the upcoming queue back up from the track that just
@@ -3381,8 +3337,11 @@ final class Player {
             // the play button fell back to the triangle. Keep
             // isLoading true until the player really is playing; the
             // time observer flips isPlaying on then.
-            if player.timeControlStatus == .playing { isPlaying = true }
-            isLoading = player.timeControlStatus != .playing
+            // Build 156 honest state: pause icon only when audio
+            // is actually playing. Loading shows the wavy loader,
+            // stopped/failed shows play -- never pause over silence.
+            isPlaying = player.timeControlStatus == .playing
+            isLoading = !isPlaying
         } else if autoplay {
             // Paused while this item was resolving: load it silent.
             isPlaying = false
@@ -3511,12 +3470,9 @@ final class Player {
             cachedPlayURL = url
             cachedPlayVideoId = vid
         }
-        // Day 1: when phone-first is on, the phone resolves the audio
-        // itself -- warming the server's cache is a wasted download
-        // behind the bot wave. Only warm when the proxy is primary.
-        if !PlaybackRoute.phoneFirst, let vid = queue[index].videoId {
-            ServerWarm.prepare(videoId: vid, download: true)
-        }
+        // Build 156: no prepare for the restored current track --
+        // prepare is next-2 only, and loadCurrent hits the route
+        // it needs directly.
         let wasPlaying = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
         if autoplay || wasPlaying {
             // Explicit widget/deep-link resume, or the song was
@@ -3941,6 +3897,46 @@ final class Player {
         }
     }
 
+    /// True when the installed item is the server /audio proxy.
+    private var currentItemIsProxy: Bool {
+        guard let url = (player.currentItem?.asset as? AVURLAsset)?.url
+        else { return false }
+        return url.host == API.base.host && url.path == "/audio"
+    }
+
+    /// Build 156: a cold start died (proxy 502/503, wedged item,
+    /// 25s watchdog). Device-resolve the direct upload IMMEDIATELY
+    /// -- once, no sleep, no proxy retry -- and play it; if the
+    /// phone cannot resolve either, skip to the next track with a
+    /// toast. Never the old loop: proxy -> retry -> proxy -> ...
+    /// (7x 502, stuck 0:00, pause icon, 2026-12-21 16:01).
+    private func recoverColdStart(track: Track, videoId: String,
+                                  quality: String, error: Error?) {
+        guard current?.id == track.id, playbackIntent, !userStopped else { return }
+        isPlaying = false
+        isLoading = true
+        PlaybackDiag.note("cold start failed: device-resolving direct")
+        OnDeviceResolver.evict(videoId: videoId, quality: quality)
+        Task { @MainActor [weak self] in
+            guard let self, self.current?.id == track.id,
+                  !self.userStopped, self.playbackIntent else { return }
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+                guard self.current?.id == track.id, !self.userStopped else { return }
+                self.resetStallClock()
+                self.setCurrentItem(url: direct.url, track: track,
+                                    autoplay: true, headers: direct.headers)
+                // Direct item also dead/silent: watchDirect's one
+                // proxy fallback would re-enter /audio in the wave,
+                // so pass no proxy -- it suggests sign-in and the
+                // watchdog/failure path skips with a toast.
+                self.watchDirect(track: track, autoplay: true, proxy: nil)
+            } else {
+                guard self.current?.id == track.id else { return }
+                self.failFastSkip(failedId: track.id, error: error)
+            }
+        }
+    }
+
     /// One retry in place, then stop — for a track that never really
     /// started. A stale session token in a queue that was built hours
     /// ago fails exactly once, and rebuilding the URL picks up the
@@ -3990,8 +3986,24 @@ final class Player {
             return
         }
         isLoading = false
+        isPlaying = false
         let failedId = current?.id
         guard let failedId else { return }
+        // Build 156: /audio 502/503 (or any cold proxy failure at
+        // 0:00) never retries the proxy and never hunts alternate
+        // uploads while the user stares at 0:00. Device-resolve
+        // direct immediately; else skip + toast (recoverColdStart).
+        if currentItemIsProxy, position <= 5,
+           let track = current, let vid = track.videoId {
+            let code = player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
+            PlaybackDiag.note("proxy failed HTTP \(code): direct resolve or skip")
+            logResolveFailure(videoId: vid, stage: "proxy-\(code)",
+                              error: error?.localizedDescription ?? "proxy failed")
+            recoverColdStart(track: track, videoId: vid,
+                             quality: isDataSaver ? "low" : "high",
+                             error: error)
+            return
+        }
         // (du/152, Claude) Don't retry deterministic failures. A
         // bot-check / 403 / 429 resolve failure will fail the same way
         // for the whole wave — retrying it 3x (0.5/1.0/1.5s sleeps +
@@ -4109,6 +4121,7 @@ final class Player {
         if consecutiveFailures >= 3 {
             if Connectivity.shared.isOffline { awaitingConnectivity = true }
             lastError = "Songs aren't available right now — tap play to try again"
+            ToastCenter.shared.show(lastError ?? "")
             publishNowPlaying(reloadWidget: true)
             return
         }
@@ -4142,6 +4155,10 @@ final class Player {
         next()
         repeatMode = savedRepeat
         lastError = why
+        // Build 156: the skip is announced, not silent -- toast
+        // wherever the user is (DJ screen included), lastError
+        // stays on Now Playing.
+        ToastCenter.shared.show(why)
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -4479,8 +4496,8 @@ final class Player {
                 if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
+                        self.prepareNextTwo()
                         if let nid = self.queue[self.index + 1].videoId {
-                            ServerWarm.prepare(videoId: nid, download: true)
                             // Resolve the direct URL now, in the background,
                             // so the next track starts at once instead of
                             // paying an on-device resolve gap.

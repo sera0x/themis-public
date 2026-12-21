@@ -54,9 +54,54 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
     /// background. Server synth is load-guarded and serialized;
     /// this fires once per distinct line.
     func prefetchOpening() {
+        // Build 156: prefetch the fixed generic opening too, so
+        // it is in the client + server cache before the tap and
+        // plays instantly over the heartbeat/music. The dynamic
+        // artist line joins ducked when its synth lands; music
+        // never waits for either.
+        prefetch(DJLines.genericOpening)
         guard let line = DJLines.openingForCurrentQueue(seed: sessionSeed)
         else { return }
         prefetch(line)
+    }
+
+    /// Opening sequence, music already playing (caller starts it
+    /// first): dynamic line at once if cached; else the cached
+    /// generic opening instantly, then the dynamic line joins
+    /// ducked when ready. Nothing here blocks music -- uncached
+    /// lines join over ducked music when synth lands, bounded by
+    /// the fetch retries. Never system TTS.
+    func speakOpening(dynamic: String) {
+        stopCurrent()
+        generation += 1
+        let gen = generation
+        let generic = DJLines.genericOpening
+        if let data = cache[dynamic] {
+            joinTask = Task { [weak self] in
+                guard let self, gen == self.generation else { return }
+                self.onDuck?()
+                await self.play(data, gen: gen)
+                if gen == self.generation { self.onUnduck?() }
+            }
+            return
+        }
+        let genericTask = fetchTask(for: generic)
+        let dynamicTask = fetchTask(for: dynamic)
+        joinTask = Task { [weak self] in
+            guard let self else { return }
+            if let data = await genericTask.value,
+               gen == self.generation, !Task.isCancelled {
+                self.onDuck?()
+                await self.play(data, gen: gen)
+                if gen == self.generation { self.onUnduck?() }
+            }
+            if let data = await dynamicTask.value,
+               gen == self.generation, !Task.isCancelled {
+                self.onDuck?()
+                await self.play(data, gen: gen)
+                if gen == self.generation { self.onUnduck?() }
+            }
+        }
     }
 
     func prefetch(_ line: String) {
@@ -122,7 +167,11 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
         }
         guard gen == generation, !Task.isCancelled else { return false }
         if let data {
+            // Build 156: music is already playing (never paused
+            // for voice); duck under the line, restore after.
+            onDuck?()
             await play(data, gen: gen)
+            if gen == generation { onUnduck?() }
             return true
         }
         // Not ready: music starts now, voice joins when ready.
@@ -235,6 +284,14 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
 /// real artists + count slots, rotating templates, pronunciation
 /// fixes for TTS. Display text in the UI stays the original names.
 enum DJLines {
+    /// Fixed generic opening: one exact line, prefetched from
+    /// Home, server-cached after first synth, so the DJ speaks
+    /// instantly even when the dynamic artist line is a cold
+    /// synth (Edge rate-limit made it land 5.5 min late,
+    /// 2026-12-21 16:01).
+    static let genericOpening =
+        "Hi, I'm your DJ. We got tons of songs coming up. Let's go."
+
     private static let pronounce: [String: String] = [
         "fakemink": "fake mink", "QKReign": "Q K Reign", "VIØXS": "vee ox",
         "jnhygs": "jin higgs", "Odetari": "oh deh tah ree",

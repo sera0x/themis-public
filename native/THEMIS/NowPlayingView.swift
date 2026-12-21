@@ -556,8 +556,18 @@ struct NowPlayingView: View {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
                         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-                    WebIcon(name: (player.isPlaying || player.isLoading) ? .pause24 : .play24, size: 34)
-                        .foregroundStyle(Color.black)
+                    // Build 156 honest icon: pause only while audio
+                    // plays, wavy loader while loading, play when
+                    // nothing is playing (never pause over 0:00 silence).
+                    if player.isPlaying {
+                        WebIcon(name: .pause24, size: 34)
+                            .foregroundStyle(Color.black)
+                    } else if player.isLoading {
+                        WavyLoader(color: .black)
+                    } else {
+                        WebIcon(name: .play24, size: 34)
+                            .foregroundStyle(Color.black)
+                    }
                 }
                 .scaleEffect(player.isPlaying ? 1.0 : 0.96)
                 .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
@@ -565,7 +575,7 @@ struct NowPlayingView: View {
             .buttonStyle(PressScale(scale: 0.9))
             // The label follows the state, so the UI test can prove
             // playback started: tapping flips it Play -> Pause.
-            .accessibilityLabel((player.isPlaying || player.isLoading) ? "Pause" : "Play")
+            .accessibilityLabel(player.isPlaying ? "Pause" : player.isLoading ? "Loading" : "Play")
             Spacer()
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 30)

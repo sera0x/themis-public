@@ -174,13 +174,14 @@ struct OfflineBadge: View {
 }
 
 struct WavyLoader: View {
+    var color: Color = .white
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(alignment: .center, spacing: 3) {
                 ForEach(0..<5, id: \.self) { i in
                     let wave = 0.5 + 0.5 * sin(t * 7.0 - Double(i) * 0.9)
-                    Capsule().fill(Color.white)
+                    Capsule().fill(color)
                         .frame(width: 3, height: 6 + 12 * CGFloat(wave))
                 }
             }

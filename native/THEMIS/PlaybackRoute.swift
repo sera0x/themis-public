@@ -17,18 +17,6 @@ enum PlaybackRoute {
     }
 }
 
-/// Server-side warming (yt-dlp prepare/download on the one-core VPS). With
-/// the phone resolving first it is pure extra load on a box YouTube is
-/// already blocking, so it is skipped. Explicit user downloads do not go
-/// through here.
-@MainActor
-enum ServerWarm {
-    static func prepare(videoId: String, download: Bool = false) {
-        guard !PlaybackRoute.phoneFirst else { return }
-        API.shared.prepare(videoId: videoId, download: download)
-    }
-}
-
 /// On-device proof of how playback started, no Mac needed. Shown in
 /// Settings > Playback route.
 enum PlaybackDiag {

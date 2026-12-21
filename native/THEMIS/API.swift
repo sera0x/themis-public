@@ -970,6 +970,20 @@ final class API: @unchecked Sendable {
     /// dropped background downloads because on the one-core server a download
     /// of a track nobody asked for starves the stream that is playing.
     func prepare(videoId: String, download: Bool = false) {
+        // Build 156: prepare is bounded to the next 2 queue tracks
+        // (Player.prepareNextTwo) plus explicit user downloads.
+        // Dedupe here so repeat calls for the same track (track
+        // start, dur-30, crossfade) cost one server request per
+        // session, not a flood: 81 prepares in 10s at the DJ tap
+        // (2026-12-21 16:01) bot-checked the VPS IP and the playing
+        // track then 502'd. A failed prepare is forgotten below so
+        // a later track start may retry it once.
+        let key = videoId + (download ? "|dl" : "|warm")
+        warmLock.lock()
+        let isNew = warmed.insert(key).inserted
+        if warmed.count > 400 { warmed.removeAll(); warmed.insert(key) }
+        warmLock.unlock()
+        guard isNew else { return }
         var components = URLComponents(url: Self.base.appendingPathComponent("audio/prepare"),
                                        resolvingAgainstBaseURL: false)
         var items = [
@@ -983,7 +997,7 @@ final class API: @unchecked Sendable {
             // A failed warm is forgotten so the next appearance retries it,
             // instead of leaving that track cold for the whole session.
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if error != nil || !ok { self?.forgetWarm(videoId) }
+            if error != nil || !ok { self?.forgetWarm(key) }
         }.resume()
     }
 
@@ -994,25 +1008,11 @@ final class API: @unchecked Sendable {
         warmLock.lock(); warmed.remove(videoId); warmLock.unlock()
     }
 
-    /// Warm a track the user can see and may tap next (a row or card that has
-    /// just appeared). Once per track per session; the web does the same for
-    /// the first tracks of every painted list, which is why its first tap is
-    /// instant and the app's was not.
-    func warm(_ track: Track) {
-        guard let id = track.videoId else { return }
-        warmLock.lock()
-        let isNew = warmed.insert(id).inserted
-        if warmed.count > 400 { warmed.removeAll() }
-        warmLock.unlock()
-        guard isNew else { return }
-        // DownloadStore is @MainActor, so the downloaded check hops there;
-        // warm() itself stays callable from any thread.
-        Task { @MainActor in
-            if !DownloadStore.shared.isDownloaded(id) {
-                self.prepare(videoId: id)
-            }
-        }
-    }
+    // Build 156: row/card onAppear warm() is deleted. Every visible
+    // row firing /audio/prepare was the flood that bot-checked the
+    // server IP; the phone resolves direct first anyway. The only
+    // prepares left are Player.prepareNextTwo (next 2 queue tracks)
+    // and explicit user downloads.
 
     /// Artist page first paint: `artist?fast=1` returns tracks /
     /// image / counts immediately with `partial: true` when the

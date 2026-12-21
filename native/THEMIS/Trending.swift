@@ -364,7 +364,6 @@ struct TrendingCard: View {
         // queue); an unresolved chart entry has none yet, so it
         // gets no menu rather than a menu of dead actions.
         .modifier(ChartTrackMenu(track: track, enabled: item.isPlayable))
-        .onAppear { if item.isPlayable { API.shared.warm(track) } }
         .accessibilityIdentifier("\(identifierPrefix)-\(item.rank)")
         .accessibilityLabel(
             "Trending number \(item.rank)"

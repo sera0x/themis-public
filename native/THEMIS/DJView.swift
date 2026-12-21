@@ -213,53 +213,59 @@ struct DJView: View {
     /// If synth is late the voice joins over ducked music. The
     /// voice route always returns (watchdog), so play never blocks.
     private func start() async {
+        // Build 156: heartbeat -> MUSIC -> voice. Music never
+        // waits for voice or prepare: the current track resumes
+        // (or the feed queue plays the moment it lands) while
+        // the cached generic opening speaks instantly and the
+        // dynamic artist line joins ducked when synth lands.
+        // The old order paused music, awaited speak() grace, and
+        // only then played -- a cold/rate-limited synth meant
+        // silence at 0:00 with a pause icon.
         playOpeningSound()
-        try? await Task.sleep(for: .seconds(0.35))
-        var pending: [Track] = []
-        if player.current == nil {
-            loading = true
-            do {
-                let tracks = try await API.shared.feed(userId: session.userId, section: "home", k: 30)
-                if tracks.isEmpty { failed = true } else { pending = tracks }
-            } catch {
-                failed = true
-            }
-            loading = false
-        } else if player.isPlaying {
-            player.pause()  // duck under the DJ line
-        }
-        // Phase text follows the voice: hi -> coming up -> playing.
+        phase = 0
         let phaseTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
             if !Task.isCancelled { phase = 1 }
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { phase = 2 }
         }
-        let line: String
-        if failed {
-            line = "Hi, I'm your DJ. I could not line up songs. Hit Switch to try again."
-        } else if !pending.isEmpty {
-            var seen: Set<String> = []
-            var artists: [String] = []
-            for t in pending where seen.insert(t.displayArtist.lowercased()).inserted {
-                artists.append(t.displayArtist)
-                if artists.count == 2 { break }
-            }
-            line = DJLines.opening(artists: artists, count: pending.count, seed: lineSeed)
-        } else {
+        _ = phaseTask
+        if player.current != nil {
+            if !player.isPlaying { player.resume() }
+            player.ensureAudibleAfterDJ()
             var artists: [String] = []
             if let cur = player.current { artists.append(cur.displayArtist) }
             if let next = comingArtists.first { artists.append(next) }
-            line = DJLines.opening(artists: artists, count: upcoming.count + 1, seed: lineSeed)
+            DJVoice.shared.speakOpening(dynamic: DJLines.opening(
+                artists: artists, count: upcoming.count + 1, seed: lineSeed))
+            return
         }
-        await DJVoice.shared.speak(line)
-        phaseTask.cancel()
-        guard !Task.isCancelled else { return }
-        phase = 2
-        if !pending.isEmpty {
-            player.play(pending, startAt: 0)
-        } else if player.current != nil, !failed {
-            player.resume()
+        loading = true
+        do {
+            let tracks = try await API.shared.feed(userId: session.userId, section: "home", k: 30)
+            loading = false
+            guard !Task.isCancelled else { return }
+            if tracks.isEmpty {
+                failed = true
+                DJVoice.shared.speakOpening(dynamic:
+                    "Hi, I'm your DJ. I could not line up songs. Hit Switch to try again.")
+                return
+            }
+            // Music first, voice over it.
+            player.play(tracks, startAt: 0)
+            player.ensureAudibleAfterDJ()
+            var seen: Set<String> = []
+            var artists: [String] = []
+            for t in tracks where seen.insert(t.displayArtist.lowercased()).inserted {
+                artists.append(t.displayArtist)
+                if artists.count == 2 { break }
+            }
+            DJVoice.shared.speakOpening(dynamic: DJLines.opening(
+                artists: artists, count: tracks.count, seed: lineSeed))
+        } catch {
+            loading = false
+            failed = true
         }
-        player.ensureAudibleAfterDJ()
     }
 
     /// DJ Switch: pivot to a different vibe, labelled. The DJ
@@ -279,7 +285,8 @@ struct DJView: View {
         ]
         let vibe = vibes[(lineSeed + switchCount - 1) % vibes.count]
         switching = true
-        if player.isPlaying { player.pause() }  // duck under the line
+        // Build 156: music keeps playing; the pivot line (pregen,
+        // cached) joins ducked and never gates the switch.
         Task {
             defer { switching = false }
             let moodTask = Task { () -> [Track] in
@@ -288,8 +295,9 @@ struct DJView: View {
                     return payload.items.filter { $0.isPlayable }
                 } catch { return [] }
             }
-            await DJVoice.shared.speak(
-                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount))
+            Task { await DJVoice.shared.speak(
+                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount),
+                grace: 0) }
             // Voice done: give the queue a short grace, then play
             // whatever we have -- never hold the music hostage.
             let tracks = await withTaskGroup(of: [Track]?.self) { group in
