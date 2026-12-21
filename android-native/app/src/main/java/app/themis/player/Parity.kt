@@ -33,6 +33,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +43,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,6 +61,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -974,14 +979,31 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
 
 // ---------------------------------------------------------------- share sheet
 
-/** Share bottom sheet (0.5.8): in-app popup over the player, never a
- *  destination page hidden behind it and never a bare text chooser.
- *  Rows: send to friend, artwork (Spine 1080x1080), story card
- *  (1080x1920), lyrics card (1080x1350, max 4 lines, 6 B/W themes),
- *  copy link, translate, meanings, co-sign. Each export row shares
- *  on tap and saves to Pictures/THEMIS from its Save button.
- *  Art is fetched through Api.client (session cookie) -- the old
- *  card renderer used a bare URL stream, so /artwork 401'd. */
+/** Track sheet (prepared, unshipped): the iPhone TrackActionSheet
+ *  rows exactly -- same order, labels and subtitles as
+ *  native/THEMIS/TrackActions.swift -- inside the Android sheet
+ *  container (ModalBottomSheet, PCardRaised, B Depth Dock identity).
+ *  Excel, 0.5.8: "Why is it different from iPhone". The old Android
+ *  sheet was a share-only subset with trailing Save labels, theme
+ *  circles + "Black" in the sheet, a "Share" header word and a
+ *  co-sign footer row; none of that is on iPhone, so none of it is
+ *  here. Export themes + Save live behind the Share artwork /
+ *  story / lyrics tap, in the card preview -- the iPhone shape
+ *  (ShareCenter preview: card first, recolour dots, Save or Share).
+ *
+ *  Rows wired to existing Android actions: queue / play next /
+ *  like (Actions), add to playlist (AddToPlaylistSheet), download
+ *  (Downloads, same states as DownloadMenuItem), don't recommend
+ *  (POST events dont_recommend, as in Discover), go to artist
+ *  (Actions.openArtist), co-sign (POST social/cosign, the iPhone
+ *  endpoint; Android's old co-sign was only a like), send to a
+ *  friend (SendToFriendSheet), artwork / story / lyrics exports
+ *  (existing renderers), copy link (ShareLinks + copyLink).
+ *  Known gaps, not faked: Song page has no Android destination
+ *  (no SongPageView equivalent; only songBubbles data exists), and
+ *  Translate / Meanings have no Android lyrics-panel reader yet --
+ *  the toggles + language persist (iPhone LyricsSettings shape)
+ *  but nothing consumes them until LyricsPanel reads them. */
 data class ShareTheme(val name: String, val bg: Int, val fg: Int, val dim: Int)
 val ShareThemes = listOf(
     ShareTheme("Black", android.graphics.Color.BLACK,
@@ -998,69 +1020,142 @@ val ShareThemes = listOf(
         android.graphics.Color.rgb(242, 242, 245), android.graphics.Color.rgb(120, 120, 128)),
 )
 
+/** iPhone TranslateLanguage.allCases, same order. The server takes
+ *  the language name (max 10 chars; "Portuguese" is exactly 10). */
+private val TranslateLanguages = listOf(
+    "English", "Spanish", "French", "Portuguese", "German",
+    "Italian", "Japanese", "Korean", "Yoruba", "Igbo", "Hausa",
+    "Pidgin")
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var sendToFriend by remember { mutableStateOf(false) }
+    var addToPlaylist by remember { mutableStateOf(false) }
+    // Export preview behind the artwork / story / lyrics tap
+    // (iPhone SharePreview), never theme circles in the sheet.
+    var exportKind by remember { mutableStateOf<String?>(null) }
     var themeIdx by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
-        skipPartiallyExpanded = true)
+    var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var exportBusy by remember { mutableStateOf(false) }
 
-    fun export(kind: String, save: Boolean) {
-        if (busy.isNotBlank()) return
-        busy = kind
-        scope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    when (kind) {
-                        "artwork" -> renderShareArtwork(track)
-                        "story" -> renderShareStory(track)
-                        else -> renderShareLyrics(track, ShareThemes[themeIdx])
-                    }
-                }.getOrNull()
-            }
-            busy = ""
-            if (bmp == null) {
-                actions.toast("Could not make that image. Try again.")
-                return@launch
-            }
-            if (save) {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching { saveCardToPictures(ctx, bmp) }
-                        .getOrDefault(false)
+    // Lyrics rows consult real availability (iPhone
+    // LyricsAvailability): unknown = shown disabled "Checking for
+    // lyrics…", no lyrics = hidden entirely, has lyrics = live.
+    // A failed fetch stays unknown, never a wrong "no lyrics".
+    var lyricsState by remember(track.videoId) {
+        mutableStateOf(
+            if (track.videoId.isNullOrBlank()) "none" else "unknown")
+    }
+    LaunchedEffect(track.videoId) {
+        if (lyricsState != "unknown") return@LaunchedEffect
+        val entry = LyricsCache.load(track) ?: return@LaunchedEffect
+        lyricsState = if (entry.lines.isNotEmpty() ||
+            !entry.plain.isNullOrBlank()) "has" else "none"
+    }
+
+    // Translate / Meanings switches (iPhone LyricsSettings):
+    // translate off until asked, meanings on by default, language
+    // remembered. GAP: Android LyricsPanel does not read these
+    // yet, so the toggles persist honestly but change nothing on
+    // screen until that reader lands -- see REPORT.md.
+    val prefs = remember {
+        ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+    }
+    var translateOn by remember {
+        mutableStateOf(prefs.getBoolean("lyricsTranslateOn", false))
+    }
+    var meaningsOn by remember {
+        mutableStateOf(prefs.getBoolean("lyricsMeaningsOn", true))
+    }
+    var translateLanguage by remember {
+        mutableStateOf(
+            prefs.getString("translateLanguage", "English")
+                ?: "English")
+    }
+    var showLanguages by remember { mutableStateOf(false) }
+
+    val liked = track.videoId != null && track.videoId in actions.likedIds
+    val downloadRecords by Downloads.records.collectAsState()
+    val download = downloadRecords.firstOrNull { it.key == track.videoId }
+    val downloaded = Downloads.isDownloaded(track.videoId)
+    // iPhone download row disables offline ("needs internet").
+    val offline = remember {
+        runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+            cm.activeNetwork == null
+        }.getOrDefault(false)
+    }
+
+    // Render the export preview when a kind is picked (and re-render
+    // the lyrics card when its theme dot changes, iPhone
+    // recolourPreview). Artwork/story keep their fixed Spine/black
+    // render; only the lyrics card is themed on Android.
+    LaunchedEffect(exportKind, themeIdx) {
+        if (exportKind == null) {
+            previewBmp = null; return@LaunchedEffect
+        }
+        val kind = exportKind!!
+        exportBusy = true
+        previewBmp = withContext(Dispatchers.IO) {
+            runCatching {
+                when (kind) {
+                    "artwork" -> renderShareArtwork(track)
+                    "story" -> renderShareStory(track)
+                    else -> renderShareLyrics(track, ShareThemes[themeIdx])
                 }
-                actions.toast(if (ok) "Saved to Pictures/THEMIS"
-                    else "Could not save image")
-            } else {
-                runCatching {
-                    val file = withContext(Dispatchers.IO) {
-                        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-                        File(dir, "themis-$kind.png").apply {
-                            FileOutputStream(this).use {
-                                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-                            }
-                        }
-                    }
-                    val uri = FileProvider.getUriForFile(ctx,
-                        ctx.packageName + ".fileprovider", file)
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "image/png"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_TEXT,
-                            "${track.title} — ${track.displayArtist}\n" +
-                                ShareLinks.track(track))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    ctx.startActivity(Intent.createChooser(intent, "Share"))
-                }.onFailure { actions.toast("Could not share image") }
+            }.getOrNull()
+        }
+        exportBusy = false
+        if (previewBmp == null)
+            actions.toast("Could not make that image. Try again.")
+    }
+
+    fun savePreview() {
+        val bmp = previewBmp ?: return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { saveCardToPictures(ctx, bmp) }
+                    .getOrDefault(false)
             }
+            actions.toast(if (ok) "Saved to Pictures/THEMIS"
+                else "Could not save image")
         }
     }
 
+    fun sharePreview() {
+        val bmp = previewBmp ?: return
+        val kind = exportKind ?: return
+        scope.launch {
+            runCatching {
+                val file = withContext(Dispatchers.IO) {
+                    val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+                    File(dir, "themis-$kind.png").apply {
+                        FileOutputStream(this).use {
+                            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                        }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(ctx,
+                    ctx.packageName + ".fileprovider", file)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TEXT,
+                        "${track.title} — ${track.displayArtist}\n" +
+                            ShareLinks.track(track))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(Intent.createChooser(intent, "Share"))
+            }.onFailure { actions.toast("Could not share image") }
+        }
+    }
+
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true)
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1075,128 +1170,454 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
         },
         modifier = Modifier.testTag("share_sheet"),
     ) {
-        Column(Modifier.fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(bottom = 20.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            // Header: cover + title + artist, no "Share" word
+            // (iPhone TrackActionSheet header).
             Row(Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp)
+                .padding(top = 18.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Cover(track.art(240), Modifier.size(46.dp), radius = 8,
+                Cover(track.art(240), Modifier.size(46.dp), radius = 6,
                     desc = track.title)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, color = Color.White, fontSize = 15.sp,
+                    Text(track.title, color = Color.White, fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
-                    Text(track.displayArtist, color = PDim, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.displayArtist, color = PDim,
+                        fontSize = 12.5.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
-                Text("Share", color = Color.White, fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold)
             }
+
+            // iPhone row(): 55 tall, 18 icon in a 24 slot, 15 medium
+            // title, 11.5 dim subtitle, checkmark when checked,
+            // disabled dimmed. Kubai icons are the equivalents.
             @Composable
-            fun ShareRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
-                    label: String, tag: String, saveKind: String? = null,
-                    onTap: () -> Unit) {
-                Row(Modifier.fillMaxWidth().height(54.dp)
-                    .clickable { onTap() }
+            fun TrackRow(
+                icon: androidx.compose.ui.graphics.vector.ImageVector,
+                title: String, subtitle: String?, tag: String,
+                checked: Boolean = false, disabled: Boolean = false,
+                onTap: () -> Unit,
+            ) {
+                Row(Modifier.fillMaxWidth().height(55.dp)
+                    .clickable(enabled = !disabled) { onTap() }
                     .padding(horizontal = 20.dp)
                     .testTag(tag),
                     verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Icon(icon, null,
-                        tint = Color.White, modifier = Modifier.size(22.dp))
+                    Box(Modifier.width(24.dp),
+                        contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.Icon(icon, null,
+                            tint = if (disabled) PDim else Color.White,
+                            modifier = Modifier.size(18.dp))
+                    }
                     Spacer(Modifier.width(14.dp))
-                    Text(if (busy == saveKind) "Making…" else label,
-                        color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f))
-                    if (saveKind != null) {
-                        Text("Save", color = PDim, fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable { export(saveKind, save = true) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                                .testTag("save_$saveKind"))
+                    Column(Modifier.weight(1f)) {
+                        Text(title,
+                            color = if (disabled) PDim else Color.White,
+                            fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!subtitle.isNullOrEmpty()) {
+                            Text(subtitle, color = PDim, fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (checked) {
+                        Spacer(Modifier.width(8.dp))
+                        androidx.compose.material3.Icon(KubaiIcons.Check,
+                            null, tint = Color.White,
+                            modifier = Modifier.size(18.dp))
                     }
                 }
             }
-            ShareRow(KubaiIcons.MessageCircle, "Send to a friend",
-                "share_send_friend") { sendToFriend = true }
-            ShareRow(KubaiIcons.Disc, "Share artwork", "share_artwork",
-                saveKind = "artwork") { export("artwork", save = false) }
-            ShareRow(KubaiIcons.Share, "Share story card", "share_story",
-                saveKind = "story") { export("story", save = false) }
-            ShareRow(KubaiIcons.Lyrics, "Share lyrics", "share_lyrics",
-                saveKind = "lyrics") { export("lyrics", save = false) }
-            // Lyrics-card themes (6, B/W identity).
-            Row(Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
-                .testTag("share_themes"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShareThemes.forEachIndexed { i, t ->
-                    Box(Modifier.size(34.dp).clip(CircleShape)
-                        .background(Color(t.bg))
-                        .border(if (i == themeIdx) 2.dp else 1.dp,
-                            if (i == themeIdx) Color.White else PHairline,
-                            CircleShape)
-                        .clickable { themeIdx = i }
-                        .testTag("share_theme_$i"),
-                        Alignment.Center) {
-                        Text("♪", color = Color(t.fg), fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold)
+
+            Column(Modifier.fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())) {
+                if (exportKind == null) {
+                    TrackRow(KubaiIcons.Plus, "Add to queue",
+                        "end of queue", "track_add_queue") {
+                        actions.addToQueue(track); onDismiss()
+                    }
+                    TrackRow(KubaiIcons.SkipForward, "Play next",
+                        "up next", "track_play_next") {
+                        actions.playNext(track); onDismiss()
+                    }
+                    TrackRow(
+                        if (liked) KubaiIcons.HeartFilled
+                        else KubaiIcons.Heart,
+                        if (liked) "Remove from Liked Songs" else "Like",
+                        null, "track_like") {
+                        actions.toggleLike(track)
+                    }
+                    TrackRow(KubaiIcons.CirclePlus, "Add to playlist",
+                        null, "track_add_playlist") {
+                        addToPlaylist = true
+                    }
+                    if (downloaded || download?.status ==
+                        DownloadStatus.DONE) {
+                        val bytes = download?.bytesDownloaded?.takeIf { it > 0 }
+                            ?: Downloads.localFile(track.videoId)
+                                ?.length() ?: 0L
+                        TrackRow(KubaiIcons.Download, "Remove download",
+                            fmtBytes(bytes), "track_remove_download") {
+                            track.videoId?.let { Downloads.remove(it) }
+                            actions.toast("Download removed.")
+                        }
+                    } else {
+                        // iPhone menuLabel(for:) wording; the tap keeps
+                        // Android DownloadMenuItem semantics
+                        // (pause / resume / retry by state).
+                        val label = when (download?.status) {
+                            DownloadStatus.QUEUED -> "Queued for download"
+                            DownloadStatus.DOWNLOADING ->
+                                if (download.percent > 0)
+                                    "Downloading… ${download.percent}%"
+                                else "Preparing download…"
+                            DownloadStatus.PAUSED -> "Resume download"
+                            DownloadStatus.ERROR -> "Retry download"
+                            else -> "Download"
+                        }
+                        TrackRow(KubaiIcons.Download, label,
+                            if (offline) "needs internet"
+                            else "keep offline",
+                            "track_download", disabled = offline) {
+                            val key = track.videoId
+                            when (download?.status) {
+                                null -> {
+                                    Downloads.enqueue(track)
+                                    actions.toast("Downloading…")
+                                    onDismiss()
+                                }
+                                DownloadStatus.QUEUED,
+                                DownloadStatus.DOWNLOADING -> {
+                                    if (key != null) Downloads.pause(key)
+                                    actions.toast("Download paused")
+                                }
+                                DownloadStatus.PAUSED,
+                                DownloadStatus.ERROR -> {
+                                    if (key != null) Downloads.resume(key)
+                                    actions.toast("Downloading…")
+                                    onDismiss()
+                                }
+                                DownloadStatus.DONE -> Unit
+                            }
+                        }
+                    }
+                    TrackRow(KubaiIcons.X, "Don't recommend this song",
+                        null, "track_dont_recommend") {
+                        // Same POST Discover's Don't recommend sends.
+                        // iPhone also drops the song from the local
+                        // queue; Android has no queue-edit action in
+                        // Actions, so that part is a listed gap.
+                        scope.launch {
+                            runCatching {
+                                Api.post("events", JSONObject()
+                                    .put("video_id", track.videoId)
+                                    .put("kind", "dont_recommend"))
+                            }
+                        }
+                        actions.toast("Won't recommend this song")
+                        onDismiss()
+                    }
+                    // GAP: no Android Song page destination exists
+                    // (iPhone SongPageView: friends, sounds like).
+                    // Row shown for parity, disabled, never faked;
+                    // wire it when a Dest.SongPage lands.
+                    TrackRow(KubaiIcons.Music, "Song page",
+                        "friends, sounds like", "track_song_page",
+                        disabled = true) {}
+                    TrackRow(KubaiIcons.UserRound, "Go to artist",
+                        null, "track_go_artist") {
+                        actions.openArtist(track.displayArtist)
+                        onDismiss()
+                    }
+                    TrackRow(KubaiIcons.Flame, "Co-sign",
+                        "put it on your people's radar",
+                        "track_cosign") {
+                        // The iPhone endpoint (POST social/cosign),
+                        // not the old Android like-only co-sign.
+                        scope.launch {
+                            runCatching {
+                                Api.post("social/cosign", JSONObject()
+                                    .put("track", JSONObject()
+                                        .put("video_id", track.videoId ?: "")
+                                        .put("title", track.title)
+                                        .put("artist", track.displayArtist)
+                                        .put("album", track.album ?: "")
+                                        .put("duration_ms",
+                                            track.durationMs ?: 0L)
+                                        .put("thumbnail",
+                                            track.thumbnail ?: "")
+                                        .put("thumbnail_hd",
+                                            track.thumbnailHd ?: ""))
+                                    .put("reason", "on repeat"))
+                            }.onSuccess { actions.toast("Co-signed") }
+                                .onFailure {
+                                    actions.toast(
+                                        "Could not co-sign. Try again.")
+                                }
+                        }
+                        onDismiss()
+                    }
+                    TrackRow(KubaiIcons.MessageCircle,
+                        "Send to a friend", null, "share_send_friend") {
+                        sendToFriend = true
+                    }
+                    TrackRow(KubaiIcons.Disc, "Share artwork",
+                        "save or send the card", "share_artwork") {
+                        exportKind = "artwork"
+                    }
+                    TrackRow(KubaiIcons.Disc, "Share story card",
+                        "9:16 for WhatsApp / IG", "share_story") {
+                        exportKind = "story"
+                    }
+                    TrackRow(KubaiIcons.Share2, "Copy link",
+                        "themis.dkit.name.ng/s/track",
+                        "share_copy_link") {
+                        copyLink(ctx, ShareLinks.track(track))
+                        actions.toast("Link copied.")
+                        onDismiss()
+                    }
+                    if (lyricsState != "none") {
+                        val checking = lyricsState != "has"
+                        TrackRow(KubaiIcons.List, "Translate lyrics",
+                            when {
+                                checking -> "Checking for lyrics…"
+                                translateOn ->
+                                    "$translateLanguage · On"
+                                else -> translateLanguage
+                            },
+                            "share_translate", checked = translateOn,
+                            disabled = checking) {
+                            translateOn = !translateOn
+                            prefs.edit()
+                                .putBoolean("lyricsTranslateOn", translateOn)
+                                .apply()
+                            showLanguages = translateOn
+                        }
+                        if (showLanguages && translateOn && !checking) {
+                            // iPhone languagePicker chips.
+                            Row(Modifier.fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp,
+                                    vertical = 6.dp)
+                                .testTag("share_languages"),
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)) {
+                                TranslateLanguages.forEach { lang ->
+                                    val selected =
+                                        translateLanguage == lang
+                                    Box(Modifier.height(32.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(
+                                            if (selected) Color.White
+                                            else PHighlight)
+                                        .clickable {
+                                            translateLanguage = lang
+                                            prefs.edit().putString(
+                                                "translateLanguage", lang)
+                                                .apply()
+                                        }
+                                        .padding(horizontal = 12.dp)
+                                        .testTag("share_language_$lang"),
+                                        Alignment.Center) {
+                                        Text(lang,
+                                            color = if (selected)
+                                                Color.Black else Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                        TrackRow(KubaiIcons.Flame, "Meanings",
+                            when {
+                                checking -> "Checking for lyrics…"
+                                meaningsOn -> "AI-generated · On"
+                                else -> "AI-generated line meanings"
+                            },
+                            "share_meanings", checked = meaningsOn,
+                            disabled = checking) {
+                            meaningsOn = !meaningsOn
+                            prefs.edit()
+                                .putBoolean("lyricsMeaningsOn", meaningsOn)
+                                .apply()
+                        }
+                        TrackRow(KubaiIcons.Lyrics, "Share lyrics",
+                            if (checking) "Checking for lyrics…"
+                            else null,
+                            "share_lyrics", disabled = checking) {
+                            exportKind = "lyrics"
+                        }
+                    }
+                } else {
+                    // Export preview (behind the tap): card, theme
+                    // dots for the lyrics card, Save / Share. This
+                    // is where the old trailing Save labels and the
+                    // theme circles + name moved to.
+                    val kind = exportKind!!
+                    Column(Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("export_preview")) {
+                        val bmp = previewBmp
+                        if (bmp != null) {
+                            Image(bmp.asImageBitmap(),
+                                contentDescription = when (kind) {
+                                    "artwork" -> "Share artwork card"
+                                    "story" -> "Share story card"
+                                    else -> "Share lyrics card"
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                                    .aspectRatio(
+                                        bmp.width.toFloat() / bmp.height)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop)
+                        } else {
+                            Box(Modifier.fillMaxWidth()
+                                .aspectRatio(when (kind) {
+                                    "story" -> 1080f / 1920f
+                                    "lyrics" -> 1080f / 1350f
+                                    else -> 1f
+                                })
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(PHighlight),
+                                Alignment.Center) {
+                                Text(if (exportBusy) "Making…"
+                                    else "Could not make that image.",
+                                    color = PDim, fontSize = 14.sp)
+                            }
+                        }
+                        if (kind == "lyrics") {
+                            Spacer(Modifier.height(14.dp))
+                            Row(Modifier.fillMaxWidth()
+                                // G10 iPhone ShareExport swipe cycles
+                                // design; swipe theme row (30dp), dots tap.
+                                .pointerInput(Unit) {
+                                    val threshold = 30.dp.toPx()
+                                    var totalX = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { totalX = 0f },
+                                        onDragEnd = {
+                                            when {
+                                                totalX < -threshold ->
+                                                    themeIdx = (themeIdx + 1) %
+                                                        ShareThemes.size
+                                                totalX > threshold ->
+                                                    themeIdx = (themeIdx - 1 +
+                                                        ShareThemes.size) %
+                                                        ShareThemes.size
+                                            }
+                                            totalX = 0f
+                                        },
+                                        onDragCancel = { totalX = 0f },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        totalX += amount
+                                    }
+                                }
+                                .testTag("share_themes"),
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)) {
+                                ShareThemes.forEachIndexed { i, t ->
+                                    Box(Modifier.size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(t.bg))
+                                        .border(
+                                            if (i == themeIdx) 2.dp
+                                            else 1.dp,
+                                            if (i == themeIdx) Color.White
+                                            else PHairline, CircleShape)
+                                        .clickable { themeIdx = i }
+                                        .testTag("share_theme_$i"),
+                                        Alignment.Center) {
+                                        Text("♪", color = Color(t.fg),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text(ShareThemes[themeIdx].name,
+                                    color = PDim, fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.align(
+                                        Alignment.CenterVertically))
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.weight(1f).height(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(PHighlight)
+                                .clickable(enabled = bmp != null) {
+                                    savePreview()
+                                }
+                                .testTag("save_$kind"),
+                                Alignment.Center) {
+                                Text("Save", color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(Modifier.weight(1f).height(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .clickable(enabled = bmp != null) {
+                                    sharePreview()
+                                }
+                                .testTag("export_share_$kind"),
+                                Alignment.Center) {
+                                Text("Share", color = Color.Black,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.fillMaxWidth().height(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PHighlight)
+                            .clickable { exportKind = null }
+                            .testTag("export_back"),
+                            Alignment.Center) {
+                            Text("Back", color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(ShareThemes[themeIdx].name, color = PDim,
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.CenterVertically))
-            }
-            ShareRow(KubaiIcons.Share2, "Copy link", "share_copy_link") {
-                copyLink(ctx, ShareLinks.track(track))
-                actions.toast("Link copied.")
-            }
-            ShareRow(KubaiIcons.Lyrics, "Translate lyrics", "share_translate") {
-                scope.launch {
-                    note = runCatching {
-                        val o = Api.get("lyrics/translate", mapOf(
-                            "video_id" to (track.videoId ?: ""),
-                            "title" to track.title,
-                            "artist" to track.displayArtist))
-                        o.optString("text").ifBlank {
-                            o.optString("translation") }
-                    }.getOrNull()?.ifBlank { null }
-                        ?: "Translation is not available for this song yet."
+
+                // Close button (iPhone): full-width surface button
+                // at the end of the scroll, never a header word.
+                Box(Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp, bottom = 20.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PHighlight)
+                    .clickable { onDismiss() }
+                    .testTag("track_sheet_close"),
+                    Alignment.Center) {
+                    Text("Close", color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold)
                 }
-            }
-            ShareRow(KubaiIcons.List, "Lyric meanings", "share_meanings") {
-                scope.launch {
-                    note = runCatching {
-                        val o = Api.get("lyrics/meanings", mapOf(
-                            "video_id" to (track.videoId ?: ""),
-                            "title" to track.title,
-                            "artist" to track.displayArtist))
-                        o.optString("text").ifBlank {
-                            o.optString("meaning") }
-                    }.getOrNull()?.ifBlank { null }
-                        ?: "Meanings are not available for this song yet."
-                }
-            }
-            if (note.isNotBlank()) {
-                Text(note, color = PDim, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .testTag("share_note"))
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.padding(horizontal = 20.dp)) {
-                CoSignRow(track, actions)
             }
         }
     }
     if (sendToFriend) SendToFriendSheet(track, actions) {
         sendToFriend = false
     }
+    if (addToPlaylist) AddToPlaylistSheet(track, actions) {
+        // Back to the track sheet (iPhone picker Done). GAP:
+        // AddToPlaylistSheet dismisses the same way after a
+        // successful add, and Android cannot tell added from
+        // closed, so after adding the track sheet stays up where
+        // iPhone closes both -- noted in REPORT.md.
+        addToPlaylist = false
+    }
 }
+
 
 /** Authenticated cover fetch for export renders (Api.client carries
  *  the session cookie; a bare URL stream 401s on /artwork). */

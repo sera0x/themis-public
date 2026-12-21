@@ -158,18 +158,33 @@ class Batch058ProofTest {
         clickTag("np_share_btn")
         assertTrue("share sheet exists", waitTag("share_sheet", 10_000))
         compose.onNodeWithTag("share_sheet").assertIsDisplayed()
-        for (tag in listOf("share_send_friend", "share_artwork",
-            "share_story", "share_lyrics", "share_copy_link",
-            "share_translate", "share_meanings", "share_themes")) {
+        // Track sheet rows = iPhone TrackActionSheet exactly
+        // (order/labels/subtitles); themes + Save live behind the
+        // Share artwork tap, never in the sheet. Lyrics rows may
+        // be hidden on a no-lyrics track, so they are not asserted
+        // here; share_themes is asserted in the preview below.
+        for (tag in listOf("track_add_queue", "track_play_next",
+            "track_like", "track_add_playlist", "track_dont_recommend",
+            "track_song_page", "track_go_artist", "track_cosign",
+            "share_send_friend", "share_artwork", "share_story",
+            "share_copy_link", "track_sheet_close")) {
             assertTrue("$tag present", waitTag(tag, 5_000))
         }
+        assertTrue("no theme circles in sheet",
+            compose.onAllNodesWithTag("share_themes")
+                .fetchSemanticsNodes().isEmpty())
         println("PROOF_058 share_sheet_over_player ok")
         shot("058-05-share-sheet")
-        // Save artwork export (Pictures/THEMIS) via Save button.
-        if (waitTag("save_artwork", 5_000)) {
-            clickTag("save_artwork")
-            Thread.sleep(6000)
-            shot("058-06-share-artwork-saved")
+        // Save artwork export (Pictures/THEMIS): tap Share artwork
+        // for the preview, then its Save button.
+        if (waitTag("share_artwork", 5_000)) {
+            clickTag("share_artwork")
+            if (waitTag("save_artwork", 15_000)) {
+                shot("058-06-share-artwork-preview")
+                clickTag("save_artwork")
+                Thread.sleep(6000)
+                shot("058-07-share-artwork-saved")
+            }
         }
         device.pressBack(); Thread.sleep(1200)
 

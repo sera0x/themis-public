@@ -31,6 +31,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -3320,6 +3323,7 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
 fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onOpen: () -> Unit, onToggle: () -> Unit,
                onPrev: () -> Unit, onNext: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp)
@@ -3334,19 +3338,31 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             // action to accessibility/tests as a real OnClick.
             .semantics { onClick { onOpen(); true } }
             .pointerInput(t.videoId) {
+                // iPhone MainTabs:632: 30pt minimum, commit past
+                // 40pt, light haptic. Cap is dp, not raw px (the
+                // old 96px cap shrank on dense screens).
                 val threshold = 40.dp.toPx()
+                val cap = 96.dp.toPx()
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         when {
-                            dragX < -threshold -> onNext()
-                            dragX > threshold -> onPrev()
+                            dragX < -threshold -> {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.LongPress)
+                                onNext()
+                            }
+                            dragX > threshold -> {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.LongPress)
+                                onPrev()
+                            }
                         }
                         dragX = 0f
                     },
                     onDragCancel = { dragX = 0f },
                 ) { change, amount ->
                     change.consume()
-                    dragX = (dragX + amount).coerceIn(-96f, 96f)
+                    dragX = (dragX + amount).coerceIn(-cap, cap)
                 }
             }
             .testTag("mini_player"),
@@ -3460,6 +3476,8 @@ fun TrackRow(
                 val cap = 110.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val downAtMs = down.uptimeMillis
+                    var lastAtMs = downAtMs
                     var overX = 0f
                     val slop = awaitTouchSlopOrCancellation(down.id) { change, over ->
                         if (over.x > 0f &&
@@ -3471,6 +3489,7 @@ fun TrackRow(
                     if (slop != null) {
                         dragX = overX.coerceIn(0f, cap)
                         val completed = horizontalDrag(slop.id) { change ->
+                            lastAtMs = change.uptimeMillis
                             val amount = change.position.x -
                                 change.previousPosition.x
                             if (dragX > 0f || amount > 0f) {
@@ -3481,7 +3500,18 @@ fun TrackRow(
                         if (completed) {
                             if (dragX > 12f) suppressClickUntil =
                                 System.currentTimeMillis() + 400
-                            if (dragX > threshold) actions.addToQueue(t)
+                            // iPhone Theme:479 also queues a flick:
+                            // predictedEndTranslation > 120 even
+                            // when the finger lifted before 56pt.
+                            // Same idea: past 24dp and faster than
+                            // 800dp/s rightward queues too.
+                            val elapsedMs = (lastAtMs - downAtMs)
+                                .coerceAtLeast(1L)
+                            val flick = dragX > 24.dp.toPx() &&
+                                dragX / elapsedMs * 1000f >
+                                    800.dp.toPx()
+                            if (dragX > threshold || flick)
+                                actions.addToQueue(t)
                         }
                         dragX = 0f
                     }
@@ -3869,7 +3899,11 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = LocalHapticFeedback.current
+    // iPhone QueueSheet: presentationDetents([.medium, .large]) --
+    // opens half-height, drag up to expand, drag down to dismiss.
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = false)
     val now = player.current
     val rest = player.queue.drop(player.index + 1)
     ModalBottomSheet(
@@ -3959,6 +3993,11 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                         val i = restIndex + player.index + 1
                         val dragging = dragIndex == i
                         val dismissState = rememberSwipeToDismissBoxState(
+                            // iPhone swipeActions commits on a full
+                            // swipe from ~80pt; Material's default
+                            // 50%-of-width threshold made removal a
+                            // long haul. 35% matches the feel.
+                            positionalThreshold = { it * 0.35f },
                             confirmValueChange = { value ->
                                 if (value ==
                                     SwipeToDismissBoxValue.EndToStart) {
@@ -4039,6 +4078,10 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                 .pointerInput(t.videoId, t.id, t.title) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
+                                            // iPhone List onMove lifts
+                                            // with a haptic.
+                                            haptics.performHapticFeedback(
+                                                HapticFeedbackType.LongPress)
                                             dragIndex = player.queue
                                                 .indexOfFirst { it === t }
                                                 .takeIf { it >= 0 }
@@ -4075,6 +4118,8 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                                     }
                                             player.controller
                                                 ?.moveMediaItem(from, to)
+                                            haptics.performHapticFeedback(
+                                                HapticFeedbackType.TextHandleMove)
                                             dragIndex = to
                                             dragOffsetY -= step * rowHeightPx
                                         }
@@ -4709,11 +4754,10 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         }
         out
     }
-    // Opening sound first (LaunchedEffect below), then the DJ
-    // voice speaks the dynamic hi / coming-up line (server Kokoro
-    // am_echo, on-device TTS fallback -- see DJVoice) with the
-    // music paused, then playback starts. The voice route always
-    // returns (watchdog), so play is never blocked.
+    // Opening heartbeat first, then Andrew speaks the dynamic
+    // line (server Edge Andrew only, NO system fallback -- see
+    // DJVoice). Cached lines play before music; cold lines join
+    // ducked after a 2.2s grace so music never blocks.
     fun start() {
         if (loading) return
         scope.launch {
@@ -4757,7 +4801,16 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(Unit) { playDjOpeningSound(djCtx); start() }
+    LaunchedEffect(Unit) {
+        // Warm Andrew cache: pivot + failed lines are pregen
+        // server-side; prefetch makes Switch instant.
+        val nextArtist = upcoming.firstOrNull()?.displayArtist
+        for (i in 1..3) djVoice.prefetch(
+            DJLines.pivot(nextArtist, lineSeed + i))
+        djVoice.prefetch("Hi, I'm your DJ. I could not line up " +
+            "songs. Hit Switch to try again.")
+        playDjOpeningSound(djCtx); start()
+    }
     val headline = when (phase) {
         0 -> "Hi, I'm your DJ."
         1 -> "Coming up:"
@@ -6596,15 +6649,28 @@ fun DownloadQueuePill(
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp)
             .offset { IntOffset(dragX.toInt(), dragY.toInt()) }
+            // iPhone Downloads:375 fades the pill out as it is
+            // dragged away (1 - dist/160).
+            .graphicsLayer {
+                val dist = kotlin.math.abs(dragX) +
+                    dragY.coerceAtLeast(0f)
+                alpha = 1f - (dist / 160.dp.toPx()).coerceIn(0f, 0.75f)
+            }
             .shadow(16.dp, RoundedCornerShape(99.dp))
             .clip(RoundedCornerShape(99.dp))
             .background(CardRaised.copy(alpha = 0.97f))
             .clickable { onOpen() }
             .pointerInput(failedOnly) {
                 if (!failedOnly) return@pointerInput
+                // iPhone thresholds are points (down > 36,
+                // |x| > 64); the old raw-px 90/160 shrank on
+                // dense screens, so the pill dismissed too easily.
+                val dismissY = 36.dp.toPx()
+                val dismissX = 64.dp.toPx()
                 detectDragGestures(
                     onDragEnd = {
-                        if (dragY > 90f || kotlin.math.abs(dragX) > 160f) {
+                        if (dragY > dismissY ||
+                            kotlin.math.abs(dragX) > dismissX) {
                             onDismissFailed()
                         }
                         dragX = 0f; dragY = 0f
@@ -6888,6 +6954,9 @@ fun DownloadRow(
 ) {
     val t = rec.track
     val dismissState = rememberSwipeToDismissBoxState(
+        // Same 35% commit as the queue (iPhone full-swipe feel),
+        // not Material's default half-width haul.
+        positionalThreshold = { it * 0.35f },
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
                 Downloads.remove(rec.key)
@@ -7984,6 +8053,12 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
     var lyricLine by remember(track?.videoId) {
         mutableStateOf<String?>(null)
     }
+    // iPhone Chat:1858 double-tap: heart burst + light haptic.
+    var burst by remember(track?.videoId) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(burst) {
+        if (burst) { delay(650); burst = false }
+    }
     LaunchedEffect(track?.videoId) {
         val t = track ?: return@LaunchedEffect
         val entry = LyricsCache.load(t) ?: return@LaunchedEffect
@@ -8033,6 +8108,9 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                     detectTapGestures(
                         onTap = { togglePlay() },
                         onDoubleTap = {
+                            burst = true
+                            haptics.performHapticFeedback(
+                                HapticFeedbackType.LongPress)
                             if (track != null && !liked)
                                 actions?.toggleLike(track)
                         },
@@ -8049,6 +8127,13 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                         Icon(KubaiIcons.Music, null, tint = Dim,
                             modifier = Modifier.size(64.dp))
                     }
+                }
+                if (burst) Box(Modifier.fillMaxSize(),
+                    Alignment.Center) {
+                    Icon(KubaiIcons.HeartFilled, null,
+                        tint = Color.White,
+                        modifier = Modifier.size(84.dp)
+                            .testTag("note_card_burst"))
                 }
                 lyricLine?.let { line ->
                     Box(Modifier.fillMaxSize()
@@ -9490,6 +9575,13 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
         else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
 
     var swipeX by remember(msg.ts, msg.text) { mutableStateOf(0f) }
+    // iPhone Chat:1552 double-tap like: heart burst + haptic,
+    // like-only (never un-like by accident).
+    var burst by remember(msg.ts, msg.text) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(burst) {
+        if (burst) { delay(650); burst = false }
+    }
     Row(Modifier.fillMaxWidth()
         .offset { IntOffset(swipeX.toInt(), 0) }
         .pointerInput(msg.ts, msg.text) {
@@ -9520,8 +9612,13 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                             // Double-tap a song card to like it
                             // (like only, never un-like by accident).
                             onDoubleClick = {
-                                if (songTrack != null && !songLiked)
-                                    actions.toggleLike(songTrack)
+                                if (songTrack != null) {
+                                    burst = true
+                                    haptics.performHapticFeedback(
+                                        HapticFeedbackType.LongPress)
+                                    if (!songLiked)
+                                        actions.toggleLike(songTrack)
+                                }
                             },
                             onLongClick = { menuOpen = true },
                         )
@@ -9610,6 +9707,14 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                         Text(msg.text, color = textColor, fontSize = 15.sp,
                             lineHeight = 20.sp)
                     }
+                }
+                if (burst) Box(
+                    Modifier.matchParentSize(),
+                    Alignment.Center) {
+                    Icon(KubaiIcons.HeartFilled, null,
+                        tint = Color.White,
+                        modifier = Modifier.size(44.dp)
+                            .testTag("song_card_burst"))
                 }
                 DropdownMenu(expanded = menuOpen,
                     onDismissRequest = { menuOpen = false }) {
@@ -10854,23 +10959,24 @@ fun RecapStory(data: JSONObject, periodLabel: String,
             // Tap halves + hold-to-pause overlay.
             Box(Modifier.fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { offset ->
-                            step(if (offset.x < size.width / 2) -1
-                                 else 1)
-                        },
-                        onPress = {
-                            val released =
-                                withTimeoutOrNull(250) {
-                                    tryAwaitRelease()
-                                }
-                            if (released == null) {
-                                paused = true
-                                tryAwaitRelease()
-                                paused = false
-                            }
-                        },
-                    )
+                    // iPhone Recap:60: tap halves step, hold
+                    // (0.25s) pauses -- exclusive. The old
+                    // detectTapGestures(onTap + onPress) fired
+                    // BOTH: releasing a hold also stepped a card.
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val up = withTimeoutOrNull(250) {
+                            waitForUpOrCancellation()
+                        }
+                        if (up != null) {
+                            step(if (down.position.x <
+                                    size.width / 2) -1 else 1)
+                        } else {
+                            paused = true
+                            waitForUpOrCancellation()
+                            paused = false
+                        }
+                    }
                 }
                 .testTag("recap_story_tap"))
             Column(Modifier.fillMaxSize()) {
@@ -11242,6 +11348,35 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var showSleep by remember { mutableStateOf(false) }
     var shareSheet by remember { mutableStateOf(false) }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
+    // Back from full-screen art closes the ART, not the player
+    // (root BackHandler would otherwise close the whole player).
+    BackHandler(enabled = artFull) { artFull = false }
+    // Stage swipe (left next / right previous / down close),
+    // shared by the artwork overlay and the empty stage around
+    // it. Debounced: a swipe starting on the art reaches both
+    // detectors and must only fire once.
+    var lastStageSwipeMs by remember { mutableLongStateOf(0L) }
+    fun stageSwipe(totalX: Float, totalY: Float, threshold: Float) {
+        val now = System.currentTimeMillis()
+        if (now - lastStageSwipeMs < 400) return
+        when {
+            totalX < -threshold -> {
+                lastStageSwipeMs = now
+                player.controller?.seekToNextMediaItem()
+            }
+            totalX > threshold -> {
+                lastStageSwipeMs = now
+                val c = player.controller
+                if (c != null && c.currentPosition > 3000)
+                    c.seekTo(0)
+                else c?.seekToPreviousMediaItem()
+            }
+            totalY > threshold -> {
+                lastStageSwipeMs = now
+                onClose()
+            }
+        }
+    }
     var speed by remember { mutableStateOf(1f) }
     // Preload lyrics for this song and the next one as soon as the
     // player shows / the track changes -- tapping the lyrics
@@ -11346,7 +11481,35 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 // BoxWithConstraints: art never exceeds the stage that
                 // actually remains after insets/title/transport.
                 BoxWithConstraints(
-                    Modifier.fillMaxWidth().weight(1f),
+                    Modifier.fillMaxWidth().weight(1f)
+                        // Swipe-down/next/prev used to work ONLY on
+                        // the art square; the empty stage around it
+                        // was dead. Same drag on the whole stage
+                        // (lyrics excluded: vertical drag there is
+                        // scroll). Art swipes debounce in stageSwipe.
+                        .pointerInput(panel, track.videoId) {
+                            if (panel == "lyrics")
+                                return@pointerInput
+                            val threshold = 60.dp.toPx()
+                            var totalX = 0f
+                            var totalY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    totalX = 0f; totalY = 0f
+                                },
+                                onDragEnd = {
+                                    stageSwipe(totalX, totalY,
+                                        threshold)
+                                },
+                                onDragCancel = {
+                                    totalX = 0f; totalY = 0f
+                                },
+                            ) { change, amount ->
+                                change.consume()
+                                totalX += amount.x
+                                totalY += amount.y
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     val stageArt = minOf(
@@ -11436,19 +11599,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                             totalX = 0f; totalY = 0f
                                         },
                                         onDragEnd = {
-                                            when {
-                                                totalX < -threshold ->
-                                                    player.controller
-                                                        ?.seekToNextMediaItem()
-                                                totalX > threshold -> {
-                                                    val c = player.controller
-                                                    if (c != null &&
-                                                        c.currentPosition > 3000)
-                                                        c.seekTo(0)
-                                                    else c?.seekToPreviousMediaItem()
-                                                }
-                                                totalY > threshold -> onClose()
-                                            }
+                                            stageSwipe(totalX, totalY,
+                                                threshold)
                                         },
                                         onDragCancel = {
                                             totalX = 0f; totalY = 0f
@@ -11508,26 +11660,38 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).testTag("np_seek")
                     .onSizeChanged { scrubW = it.width.coerceAtLeast(1) }
                     .pointerInput(dur) {
-                        detectTapGestures { off ->
-                            if (dur > 0) player.controller?.seekTo(
-                                (off.x / scrubW * dur).toLong().coerceIn(0, dur))
+                        // iPhone NowPlaying:489 DragGesture(
+                        // minimumDistance: 0): the preview follows
+                        // the finger from touch-DOWN and the seek
+                        // lands on release, tap and drag alike.
+                        // The old tap+horizontal-drag pair only
+                        // previewed after touch slop and sought a
+                        // tap on lift with no preview at all.
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            if (dur <= 0) return@awaitEachGesture
+                            scrubbing = (down.position.x / scrubW)
+                                .coerceIn(0f, 1f)
+                            var up = false
+                            while (!up) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id }
+                                    ?: break
+                                if (change.pressed) {
+                                    change.consume()
+                                    scrubbing = (change.position.x /
+                                        scrubW).coerceIn(0f, 1f)
+                                } else {
+                                    up = true
+                                }
+                            }
+                            val target = ((scrubbing ?: 0f) * dur)
+                                .toLong().coerceIn(0, dur)
+                            player.controller?.seekTo(target)
+                            Api.logProof("seek to=$target dur=$dur")
+                            scrubbing = null
                         }
-                    }
-                    .pointerInput(dur) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { off ->
-                                scrubbing = (off.x / scrubW).coerceIn(0f, 1f)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                scrubbing = (change.position.x / scrubW).coerceIn(0f, 1f)
-                            },
-                            onDragEnd = {
-                                val target = ((scrubbing ?: 0f) * dur).toLong()
-                                player.controller?.seekTo(target)
-                                Api.logProof("seek to=$target dur=$dur")
-                                scrubbing = null
-                            },
-                            onDragCancel = { scrubbing = null })
                     }) {
                     Box(Modifier.fillMaxWidth().height(6.dp)
                         .align(Alignment.CenterStart)
@@ -11700,7 +11864,11 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
  *  panel renders from it instantly. One in-flight fetch per song;
  *  failures are not cached, so a later tap can retry. */
 object LyricsCache {
-    data class Entry(val lines: List<Pair<Long, String>>, val plain: String?, val label: String? = null, val reason: String? = null)
+    data class Entry(val lines: List<Pair<Long, String>>, val plain: String?, val label: String? = null, val reason: String? = null,
+        // Per-line meanings, parallel to lines (iPhone
+        // NowPlaying:948 hold-for-meaning). Filled by
+        // loadMeanings, never blocking the lyrics themselves.
+        val meanings: List<String?> = emptyList())
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
     fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
@@ -11726,13 +11894,18 @@ object LyricsCache {
             ))
             val arr = o.optJSONArray("lines")
             val out = mutableListOf<Pair<Long, String>>()
+            val meanings = mutableListOf<String?>()
             if (arr != null) for (i in 0 until arr.length()) {
                 val l = arr.optJSONObject(i) ?: continue
                 val text = l.optString("text")
-                if (text.isNotBlank()) out += l.optDouble(
-                    "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
+                if (text.isNotBlank()) {
+                    out += l.optDouble(
+                        "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
+                    meanings += l.optString("meaning")
+                        .ifBlank { null }
+                }
             }
-            val entry = Entry(out, o.optString("plain").ifBlank { null }, o.optString("label").ifBlank { null }, o.optString("no_lyrics_reason").ifBlank { null })
+            val entry = Entry(out, o.optString("plain").ifBlank { null }, o.optString("label").ifBlank { null }, o.optString("no_lyrics_reason").ifBlank { null }, meanings)
             // Bound the cache: a long session must not grow forever.
             // Never session-cache a plain miss: instrumental classification upgrades it.
             if (entry.reason != "not_found") {
@@ -11748,8 +11921,47 @@ object LyricsCache {
             inFlight -= vid
         }
     }
+
+    /** Meanings are a second, slower fetch (iPhone sends
+     *  meanings=1; a cold explain can take seconds). Lyrics
+     *  render first, meanings land when they land and are
+     *  cached on the entry. Aligned by line startMs. */
+    suspend fun loadMeanings(track: Track): List<String?> {
+        val vid = track.videoId?.takeIf { it.isNotBlank() }
+            ?: return emptyList()
+        val cached = cache[vid] ?: load(track) ?: return emptyList()
+        if (cached.meanings.any { it != null })
+            return cached.meanings
+        return try {
+            val o = Api.get("lyrics", mapOf(
+                "video_id" to vid,
+                "title" to track.title,
+                "artist" to track.displayArtist,
+                "duration_ms" to (track.durationMs ?: 0L).toString(),
+                "meanings" to "1",
+            ))
+            val byStart = mutableMapOf<Long, String>()
+            val arr = o.optJSONArray("lines")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val l = arr.optJSONObject(i) ?: continue
+                val meaning = l.optString("meaning")
+                if (meaning.isNotBlank()) byStart[l.optDouble(
+                    "startMs", l.optDouble("start_ms", 0.0))
+                    .toLong()] = meaning
+            }
+            val aligned = cached.lines.map { byStart[it.first] }
+            if (aligned.any { it != null })
+                cache[vid] = cached.copy(meanings = aligned)
+            aligned
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LyricsPanel(track: Track, positionMs: Long,
                 onSeekPlay: (Long) -> Unit = {}) {
@@ -11757,6 +11969,10 @@ fun LyricsPanel(track: Track, positionMs: Long,
     var lines by remember(track.videoId) {
         mutableStateOf(cached?.lines ?: emptyList()) }
     var plain by remember(track.videoId) { mutableStateOf(cached?.plain) }
+    var meanings by remember(track.videoId) {
+        mutableStateOf(cached?.meanings ?: emptyList()) }
+    var expandedMeaning by remember(track.videoId) {
+        mutableStateOf<Int?>(null) }
     var status by remember(track.videoId) {
         mutableStateOf(if (cached != null) (if (cached.lines.isEmpty() && cached.plain == null) cached.label ?: "No lyrics for this one." else "") else "Loading lyrics…") }
     val listState = rememberLazyListState()
@@ -11778,6 +11994,15 @@ fun LyricsPanel(track: Track, positionMs: Long,
         }
     }
 
+    // Meanings land after the words (second fetch, cached).
+    LaunchedEffect(track.videoId, lines.isNotEmpty()) {
+        if (lines.isNotEmpty() &&
+            meanings.none { it != null }) {
+            val loaded = LyricsCache.loadMeanings(track)
+            if (loaded.any { it != null }) meanings = loaded
+        }
+    }
+
     val active = lines.indexOfLast { it.first <= positionMs }
     LaunchedEffect(active) {
         if (active > 2) runCatching { listState.animateScrollToItem(active - 2) }
@@ -11789,41 +12014,140 @@ fun LyricsPanel(track: Track, positionMs: Long,
         mutableStateOf(ctx.getSharedPreferences("themis",
             android.content.Context.MODE_PRIVATE)
             .getBoolean("lyricSeekHintSeen", false)) }
+    var meaningHintSeen by remember {
+        mutableStateOf(ctx.getSharedPreferences("themis",
+            android.content.Context.MODE_PRIVATE)
+            .getBoolean("lyricMeaningHintSeen", false)) }
+    fun markMeaningHintSeen() {
+        if (!meaningHintSeen) {
+            meaningHintSeen = true
+            ctx.getSharedPreferences("themis",
+                android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("lyricMeaningHintSeen", true)
+                .apply()
+        }
+    }
 
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
-        if (lines.isNotEmpty() && !seekHintSeen)
-            Text("Tap a line to play from there", color = Dim,
-                fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        if (lines.isNotEmpty() && (!seekHintSeen ||
+                (meanings.any { it != null } && !meaningHintSeen)))
+            Text(
+                when {
+                    !seekHintSeen &&
+                        meanings.any { it != null } ->
+                        "Tap a line to play from there · hold a line for its meaning"
+                    !seekHintSeen ->
+                        "Tap a line to play from there"
+                    else -> "Hold a line to see what it means"
+                },
+                color = Dim, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth()
+                    .padding(bottom = 8.dp))
         if (lines.isNotEmpty()) {
             LazyColumn(state = listState,
                 modifier = Modifier.fillMaxSize().testTag("np_lyrics_list"),
                 contentPadding = PaddingValues(bottom = 120.dp)) {
                 itemsIndexed(lines) { i, (startMs, text) ->
-                    Text(
-                        text,
-                        color = if (i == active) Color.White else Dim.copy(alpha = 0.55f),
-                        fontSize = if (i == active) 24.sp else 20.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = if (i == active) FontWeight.ExtraBold
-                            else FontWeight.SemiBold,
-                        // Tap a synced line: jump the song to that
-                        // line and play from there (Excel ask).
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable {
-                                if (!seekHintSeen) {
-                                    seekHintSeen = true
-                                    ctx.getSharedPreferences("themis",
-                                        android.content.Context.MODE_PRIVATE)
-                                        .edit().putBoolean("lyricSeekHintSeen", true).apply()
-                                }
-                                onSeekPlay(startMs)
-                            }
+                    val meaning = meanings.getOrNull(i)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            // Exclusive, like iPhone
+                            // NowPlaying:948 LongPress.exclusively
+                            // (before: Tap): hold = meaning, tap =
+                            // seek+play. combinedClickable never
+                            // fires the tap after a hold, so
+                            // releasing a meaning cannot seek back
+                            // to that line.
+                            .combinedClickable(
+                                onClick = {
+                                    if (!seekHintSeen) {
+                                        seekHintSeen = true
+                                        ctx.getSharedPreferences(
+                                            "themis",
+                                            android.content.Context
+                                                .MODE_PRIVATE)
+                                            .edit()
+                                            .putBoolean(
+                                                "lyricSeekHintSeen",
+                                                true).apply()
+                                    }
+                                    onSeekPlay(startMs)
+                                },
+                                onLongClick = {
+                                    if (meaning != null) {
+                                        expandedMeaning =
+                                            if (expandedMeaning == i)
+                                                null else i
+                                        markMeaningHintSeen()
+                                    }
+                                },
+                            )
                             .padding(vertical = 7.dp)
                             .testTag("np_lyric_line_$i"),
-                    )
+                    ) {
+                        Row(Modifier.fillMaxWidth(),
+                            verticalAlignment =
+                                Alignment.Top) {
+                            Text(
+                                text,
+                                color = if (i == active)
+                                    Color.White
+                                else Dim.copy(alpha = 0.55f),
+                                fontSize = if (i == active)
+                                    24.sp else 20.sp,
+                                lineHeight = 30.sp,
+                                fontWeight = if (i == active)
+                                    FontWeight.ExtraBold
+                                else FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // A line with a meaning says so
+                            // (iPhone info mark, 44pt hit area).
+                            if (meaning != null &&
+                                expandedMeaning != i) {
+                                Box(
+                                    Modifier.size(44.dp)
+                                        .clickable {
+                                            expandedMeaning = i
+                                            markMeaningHintSeen()
+                                        }
+                                        .testTag(
+                                            "lyric_meaning_$i"),
+                                    Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.size(18.dp)
+                                            .border(1.dp,
+                                                Dim.copy(
+                                                    alpha = 0.7f),
+                                                CircleShape),
+                                        Alignment.Center,
+                                    ) {
+                                        Text("i", color = Dim,
+                                            fontSize = 11.sp,
+                                            fontWeight =
+                                                FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        if (meaning != null &&
+                            expandedMeaning == i) {
+                            Text("MEANING", color =
+                                Dim.copy(alpha = 0.7f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(top = 4.dp))
+                            Text(meaning, color = Dim,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .testTag(
+                                        "lyric_meaning_text_$i"))
+                        }
+                    }
                 }
             }
         } else if (plain != null) {

@@ -5,42 +5,34 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import java.io.File
 import java.net.URLEncoder
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 
 /**
- * DJ voice (Excel 2026-12-20: "The voice isnt talking" -- 0.5.6
- * shipped text + opening sound only, the voice was never wired).
- *
- * Route, in order, so the DJ ALWAYS talks and music never blocks:
- * 1. Server Kokoro voice (Excel's pick: Kokoro5 am_echo):
- *    GET https://themis.dkit.name.ng/dj/voice?text=<line>&wait=0
- *    via Api.client (session cookie jar) + ?t= token, like /audio.
- *    Live contract (2026-12-20): 200 audio/mpeg (cache hit is
- *    instant, common greetings pre-generated), 202 pending
- *    (retry after 3s), 503 busy. Synth can take ~20s under load,
- *    so: request early with wait=0, poll a 202 once after 3s, and
- *    if it is not ready by speak-time fall through to TTS.
- * 2. On-device system TTS (TextToSpeech, smooth male, rate 0.95,
- *    pitch 0.9) -- free, offline, instant.
- * speak() returns when the line finishes, or on a watchdog timeout
- * if anything wedges, so the caller can always start playback.
+ * DJ voice: server Edge Andrew only (Excel pick 2026-12-20,
+ * option 5 en-US-AndrewNeural -5%, same as iPhone build155).
+ * NO system-TTS fallback, no substitute voice ever: if synth is
+ * late, heartbeat + music start and Andrew joins over ducked
+ * music when ready. Pregen/cache hits are instant (~0.02s);
+ * cold dynamic lines synth server-side (~10s) then cache.
+ * GET /dj/voice?text=<line>&wait=25 via Api.client + ?t= token.
  */
 class DJVoice(private val context: Context) {
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var ttsFailed = false
     private var player: MediaPlayer? = null
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, File>()
+    private val inFlight =
+        java.util.concurrent.ConcurrentHashMap<String,
+            kotlinx.coroutines.Deferred<File?>>()
 
     private val audioManager =
         context.getSystemService(AudioManager::class.java)
@@ -53,16 +45,39 @@ class DJVoice(private val context: Context) {
                     .build()
             ).build()
 
-    /** Speak one dynamic line. Music must already be paused/ducked
-     *  by the caller; playback starts when this returns. */
+    /** Warm the cache for a likely line (pivot/failed/opening). */
+    fun prefetch(line: String) { fetchAsync(line) }
+
+    private fun fetchAsync(line: String):
+            kotlinx.coroutines.Deferred<File?> {
+        cache[line]?.let {
+            return kotlinx.coroutines.CompletableDeferred(it)
+        }
+        return inFlight.computeIfAbsent(line) {
+            scope.async {
+                val f = fetchVoiceFile(line)
+                if (f != null) cache[line] = f
+                inFlight.remove(line)
+                f
+            }
+        }
+    }
+
+    /** Speak one line in Andrew's voice. Grace 2.2s over the
+     *  heartbeat: cached/pregen lines play before music; a cold
+     *  line returns after grace so music starts, then Andrew
+     *  joins ducked. Never blocks music, never substitutes. */
     suspend fun speak(line: String) {
         stop()
-        audioManager?.requestAudioFocus(focusRequest)
-        try {
-            if (speakFromServer(line)) return
-            speakOnDevice(line)
-        } finally {
-            audioManager?.abandonAudioFocusRequest(focusRequest)
+        val job = fetchAsync(line)
+        val file = withTimeoutOrNull(2_200) { job.await() }
+        if (file != null) {
+            playFile(file)
+        } else {
+            scope.launch {
+                val late = runCatching { job.await() }.getOrNull()
+                if (late != null) playFile(late)
+            }
         }
     }
 
@@ -70,149 +85,71 @@ class DJVoice(private val context: Context) {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
-        runCatching { tts?.stop() }
     }
 
-    // ---- 1. Server Kokoro voice ----
-
-    private suspend fun speakFromServer(line: String): Boolean {
-        // wait=0: never hold the line hostage to a slow synth.
-        // 200 -> play it. 202 -> poll once after retry_after (3s).
-        // 503 / error / still pending -> on-device TTS speaks now;
-        // the server keeps synthesising and caches for next time.
-        for (attempt in 0 until 2) {
-            val (file, status) = withTimeoutOrNull(5_000) {
-                withContext(Dispatchers.IO) { fetchVoiceFile(line) }
-            } ?: (null to 0)
-            if (status == 200 && file != null) return playFile(file)
-            if (status != 202 || attempt == 1) return false
-            kotlinx.coroutines.delay(3_000)
-        }
-        return false
-    }
-
-    private fun fetchVoiceFile(line: String): Pair<File?, Int> = runCatching {
+    private fun fetchVoiceFile(line: String): File? = runCatching {
         val enc = URLEncoder.encode(line, "UTF-8")
         val token = Api.currentToken()
-        val url = "$BASE/dj/voice?text=$enc&wait=0" +
+        val url = "$BASE/dj/voice?text=$enc&wait=25" +
             if (!token.isNullOrBlank()) "&t=${URLEncoder.encode(token, "UTF-8")}" else ""
         val req = Request.Builder().url(url).apply {
             if (!token.isNullOrBlank()) header("Cookie", "themis_session=$token")
         }.build()
         val client = Api.client.newBuilder()
-            .callTimeout(5, TimeUnit.SECONDS).build()
+            .callTimeout(30, TimeUnit.SECONDS).build()
         client.newCall(req).execute().use { resp ->
-            if (resp.code != 200) return@use null to resp.code
-            val bytes = resp.body?.bytes() ?: return@use null to resp.code
-            if (bytes.size <= 2_000) return@use null to resp.code
-            val f = File(context.cacheDir, "dj_voice.mp3")
+            if (resp.code != 200) return@use null
+            val bytes = resp.body?.bytes() ?: return@use null
+            if (bytes.size <= 2_000) return@use null
+            val f = File(context.cacheDir,
+                "dj_voice_${line.hashCode()}.mp3")
             f.writeBytes(bytes)
-            f to 200
+            f
         }
-    }.getOrDefault(null to 0)
+    }.getOrNull()
 
     private suspend fun playFile(file: File): Boolean {
-        val mp = MediaPlayer()
-        player = mp
-        val prepared = runCatching {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            mp.setDataSource(file.absolutePath)
-            mp.prepare()
-            mp.duration > 300
-        }.getOrDefault(false)
-        if (!prepared) {
+        audioManager?.requestAudioFocus(focusRequest)
+        try {
+            val mp = MediaPlayer()
+            player = mp
+            val prepared = runCatching {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(file.absolutePath)
+                mp.prepare()
+                mp.duration > 300
+            }.getOrDefault(false)
+            if (!prepared) {
+                runCatching { mp.release() }
+                if (player === mp) player = null
+                return false
+            }
+            val capMs = (mp.duration + 3_000).toLong().coerceAtMost(25_000)
+            val done = withTimeoutOrNull(capMs) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    mp.setOnCompletionListener {
+                        if (cont.isActive) cont.resume(true)
+                    }
+                    mp.setOnErrorListener { _, _, _ ->
+                        if (cont.isActive) cont.resume(false)
+                        true
+                    }
+                    cont.invokeOnCancellation { runCatching { mp.stop() } }
+                    runCatching { mp.start() }
+                        .onFailure { if (cont.isActive) cont.resume(false) }
+                }
+            }
             runCatching { mp.release() }
             if (player === mp) player = null
-            return false
+            return done != false
+        } finally {
+            audioManager?.abandonAudioFocusRequest(focusRequest)
         }
-        val capMs = (mp.duration + 3_000).toLong().coerceAtMost(25_000)
-        val done = withTimeoutOrNull(capMs) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                mp.setOnCompletionListener {
-                    if (cont.isActive) cont.resume(true)
-                }
-                mp.setOnErrorListener { _, _, _ ->
-                    if (cont.isActive) cont.resume(false)
-                    true
-                }
-                cont.invokeOnCancellation { runCatching { mp.stop() } }
-                runCatching { mp.start() }
-                    .onFailure { if (cont.isActive) cont.resume(false) }
-            }
-        }
-        runCatching { mp.release() }
-        if (player === mp) player = null
-        // True even on watchdog timeout: the line was talking, do
-        // not repeat it on TTS. False only on a real play error.
-        return done != false
-    }
-
-    // ---- 2. On-device system TTS (always talks) ----
-
-    private suspend fun speakOnDevice(line: String) {
-        if (!ensureTts()) return  // no engine: never block playback
-        val t = tts ?: return
-        val capMs = (line.length * 100L + 3_000).coerceIn(5_000, 18_000)
-        withTimeoutOrNull(capMs) {
-            suspendCancellableCoroutine<Unit> { cont ->
-                t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) {
-                        if (cont.isActive) cont.resume(Unit)
-                    }
-                    @Deprecated("deprecated")
-                    override fun onError(id: String?) {
-                        if (cont.isActive) cont.resume(Unit)
-                    }
-                    override fun onError(id: String?, code: Int) {
-                        if (cont.isActive) cont.resume(Unit)
-                    }
-                })
-                cont.invokeOnCancellation { runCatching { t.stop() } }
-                val r = t.speak(line, TextToSpeech.QUEUE_FLUSH, null, "dj-line")
-                if (r == TextToSpeech.ERROR && cont.isActive) cont.resume(Unit)
-            }
-        }
-        runCatching { t.stop() }
-    }
-
-    private suspend fun ensureTts(): Boolean {
-        if (ttsReady) return true
-        if (ttsFailed) return false
-        val ok = withTimeoutOrNull(3_000) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                tts = TextToSpeech(context.applicationContext) { status ->
-                    if (cont.isActive) cont.resume(status == TextToSpeech.SUCCESS)
-                }
-            }
-        } ?: false
-        if (!ok) {
-            ttsFailed = true
-            return false
-        }
-        val t = tts ?: return false
-        runCatching {
-            t.language = Locale.US
-            // Smooth male: en voice, male name hints, highest quality.
-            val male = t.voices?.filter { it.locale.language == "en" }
-                ?.sortedWith(
-                    compareByDescending<android.speech.tts.Voice> { it.quality }
-                        .thenByDescending { v ->
-                            listOf("male", "man", "david", "ryan")
-                                .any { v.name.lowercase().contains(it) }
-                        }
-                )?.firstOrNull()
-            if (male != null) t.voice = male
-            t.setSpeechRate(0.95f)
-            t.setPitch(0.9f)
-        }
-        ttsReady = true
-        return true
     }
 }
 
