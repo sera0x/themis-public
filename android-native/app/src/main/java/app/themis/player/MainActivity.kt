@@ -5365,14 +5365,23 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     val statusTopDp = with(androidx.compose.ui.platform.LocalDensity.current) {
         WindowInsets.statusBars.getTop(this).toDp()
     }
+    var headerH by remember { mutableIntStateOf(0) }
+    val headerDp = with(androidx.compose.ui.platform.LocalDensity.current) {
+        headerH.toDp()
+    }
+    Box(Modifier.fillMaxSize()) {
+        // Wash layer outside the LazyColumn (which clips its
+        // items): drawn up behind the transparent status bar.
+        if (headerH > 0) Box(Modifier.fillMaxWidth()
+            .height(headerDp + statusTopDp)
+            .offset(y = -statusTopDp)
+            .background(Brush.verticalGradient(
+                listOf(wash.copy(alpha = 0.55f), Bg))))
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             // Palette wash header: ambient cover colour fading into Bg.
             Box(Modifier.fillMaxWidth()
-                .offset(y = -statusTopDp)
-                .background(Brush.verticalGradient(
-                    listOf(wash.copy(alpha = 0.55f), Bg)))
-                .padding(top = statusTopDp)) {
+                .onSizeChanged { headerH = it.height }) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.clip(RoundedCornerShape(99.dp))
@@ -5531,6 +5540,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
     }
 }
 
