@@ -286,10 +286,22 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
-        .fullScreenCover(isPresented: $showDJ) {
-            DJView(onClose: { showDJ = false })
-                .preferredColorScheme(.dark)
+        // Build 159: DJ is an overlay in this hierarchy, not a
+        // fullScreenCover. The player also presents the YouTube
+        // sign-in alert + sheets; SwiftUI drops a cover presented
+        // while an alert is up, so a DJ tap that raced the prompt
+        // was a dead tap (CI proof 05f3: prompt over player, no
+        // DJ). Overlay pattern matches MainTabs DJ (build 146)
+        // and the action-sheet overlay above: no presentation
+        // conflict, close returns to this player, song keeps
+        // playing underneath.
+        .overlay {
+            if showDJ {
+                DJView(onClose: { showDJ = false })
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.22), value: showDJ)
         // Up next as a system sheet, like Playback speed (build
         // 104): the old hand-rolled overlay panel (dim scrim +
         // painted rounded rect + fixed 220pt list) never got the
@@ -310,7 +322,7 @@ struct NowPlayingView: View {
     /// raised it; "Not now" is the whole dismissal, no storage needed.
     private func maybeShowYouTubePrompt() {
         guard player.youTubePromptEpisode > promptedEpisode,
-              !youTubeAuth.isSignedIn else { return }
+              !youTubeAuth.isSignedIn, !showDJ else { return }
         promptedEpisode = player.youTubePromptEpisode
         showYouTubePrompt = true
     }

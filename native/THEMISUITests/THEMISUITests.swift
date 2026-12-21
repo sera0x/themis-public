@@ -1151,7 +1151,10 @@ final class THEMISUITests: XCTestCase {
             if djPill.isHittable {
                 djPill.tap()
                 XCTAssertTrue(app.buttons["dj-close"].waitForExistence(timeout: 10), "tapping DJ pill must open DJ screen")
-                sleep(2); shot("05f3-dj-from-player")
+                // The YouTube prompt can fire over DJ on a failed
+                // track; dismiss it -- DJ must be underneath.
+                sleep(2); dismissAlerts(); sleep(1)
+                shot("05f3-dj-from-player")
                 if app.buttons["dj-close"].isHittable {
                     app.buttons["dj-close"].tap()
                     XCTAssertTrue(app.buttons["player-dj-button"].waitForExistence(timeout: 10), "closing DJ must return to player")
