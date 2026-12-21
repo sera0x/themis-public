@@ -1484,7 +1484,8 @@ final class Player {
     func duckForDJVoice() {
         guard !djDucked else { return }
         djDucked = true
-        player.volume = Float(manualVolume ?? loudnessFactor) * 0.22
+        // Build 156 approved duck: 0.22 -> 0.07 under DJ voice.
+        player.volume = Float(manualVolume ?? loudnessFactor) * 0.07
     }
 
     func unduckAfterDJVoice() {
