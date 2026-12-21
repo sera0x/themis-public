@@ -42,6 +42,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.FilterChipDefaults
@@ -115,8 +117,11 @@ import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -234,6 +239,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -869,7 +875,8 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       size: Int = 52, iconSize: Int = 24,
                       modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier.size(size.dp).clip(CircleShape)
+        modifier.pressFeedback(pressedScale = 0.92f)
+            .size(size.dp).clip(CircleShape)
             .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
             .clickable { onClick() },
         contentAlignment = Alignment.Center) {
@@ -883,7 +890,8 @@ fun PillBtn(text: String, active: Boolean = false,
             modifier: Modifier = Modifier, compact: Boolean = false,
             onClick: () -> Unit) {
     Box(
-        modifier.clip(RoundedCornerShape(99.dp))
+        modifier.pressFeedback(pressedScale = 0.96f)
+            .clip(RoundedCornerShape(99.dp))
             .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
             .clickable { onClick() }
             .padding(horizontal = if (compact) 12.dp else 18.dp,
@@ -1123,16 +1131,144 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** No tap box: an indication node that draws content only. */
-private class NoIndicationNode : Modifier.Node(), DrawModifierNode {
-    override fun ContentDrawScope.draw() { drawContent() }
-}
-private object NoIndication : IndicationNodeFactory {
+/**
+ * Tap feel (0.5.10-prepared): iPhone PressScale (Motion.swift)
+ * shrinks the control on a spring (response 0.22, damping 0.72)
+ * with a light haptic; 0.5.8 killed the Android ripple box by
+ * drawing NOTHING, so taps felt dead ("doesn't do blur box/feel").
+ * This indication is the general replacement for every foundation
+ * clickable/combinedClickable in the app (rows, dock tabs, pills,
+ * sheet rows, mini-player and transport boxes): a content shrink only
+ * (Excel: no soft glow, no box)
+ * on the same spring. Shrink is size-aware: small controls move
+ * like iPhone icons, full-width rows barely move. No haptic here: iPhone rows/tabs/sheet rows
+ * are PlainHit (no haptic); haptics live in pressFeedback() below,
+ * on the surfaces iPhone gives PressScale.
+ */
+internal object PressFeedbackIndication : IndicationNodeFactory {
     override fun create(
         interactionSource: InteractionSource,
-    ): DelegatableNode = NoIndicationNode()
+    ): DelegatableNode = PressFeedbackNode(interactionSource)
     override fun equals(other: Any?): Boolean = other === this
     override fun hashCode(): Int = System.identityHashCode(this)
+}
+
+private class PressFeedbackNode(
+    private val interactionSource: InteractionSource,
+) : Modifier.Node(), DrawModifierNode {
+    private val press = Animatable(0f)
+    private var pressed = false
+    private var focused = false
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        pressed = true; animateToTarget()
+                    }
+                    is PressInteraction.Release,
+                    is PressInteraction.Cancel -> {
+                        pressed = false; animateToTarget()
+                    }
+                    is FocusInteraction.Focus -> {
+                        focused = true; animateToTarget()
+                    }
+                    is FocusInteraction.Unfocus -> {
+                        focused = false; animateToTarget()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun animateToTarget() {
+        // Keyboard/remote focus gets a quieter version of the
+        // same shrink so focus is visible without a Material box.
+        val target = when {
+            pressed -> 1f
+            focused -> 0.55f
+            else -> 0f
+        }
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            // iPhone spring(response: 0.22, dampingFraction: 0.72);
+            // stiffness ~= (2*pi/0.22)^2 ~= 816.
+            press.animateTo(
+                target,
+                spring(dampingRatio = 0.72f, stiffness = 800f),
+            )
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val p = press.value
+        if (p <= 0.001f) {
+            drawContent()
+            return
+        }
+        // Excel 2026-12-21: no soft glow, no box. Shrink only.
+        val maxDimDp = maxOf(size.width, size.height) / density
+        val shrink = (2.6f / maxDimDp).coerceIn(0.005f, 0.06f)
+        val scale = 1f - shrink * p
+        withTransform({ scale(scale, scale, center) }) {
+            drawContent()
+        }
+    }
+}
+
+/**
+ * Whole-control press feel for the surfaces iPhone gives
+ * PressScale + light haptic (player transport, like, mini-player
+ * controls) and for the shared SolidCircleButton/PillBtn
+ * definitions, so every call site inherits it. Observes the
+ * pointer without consuming it: click, long-press and scroll
+ * keep working exactly as before; moving past touch slop (a
+ * scroll taking over) cancels the pressed look. Material
+ * IconButtons need this because they use their own ripple
+ * indication, not LocalIndication.
+ */
+@Composable
+fun Modifier.pressFeedback(
+    pressedScale: Float = 0.94f,
+    haptic: Boolean = true,
+): Modifier {
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(pressed) {
+        anim.animateTo(
+            if (pressed) 1f else 0f,
+            spring(dampingRatio = 0.72f, stiffness = 800f),
+        )
+    }
+    return this
+        .graphicsLayer {
+            val p = anim.value
+            val s = 1f - (1f - pressedScale) * p
+            scaleX = s
+            scaleY = s
+            alpha = 1f - 0.06f * p.coerceIn(0f, 1f)
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                pressed = true
+                if (haptic) haptics.performHapticFeedback(
+                    HapticFeedbackType.TextHandleMove)
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes
+                        .firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if ((change.position - down.position)
+                            .getDistance() >
+                        viewConfiguration.touchSlop) break
+                }
+                pressed = false
+            }
+        }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1188,15 +1324,17 @@ fun ThemisApp(
             baseDensity.density,
             baseDensity.fontScale.coerceIn(0.85f, 1.15f),
         )
-        // No tap box (0.5.8): iPhone has no highlight; the default
-        // bounded ripple drew a grey box behind every tap. Kill the
-        // indication + ripple at the theme root, generally.
+        // Tap feel at the theme root, generally (0.5.10-prepared):
+        // foundation clickables get PressFeedbackIndication
+        // (content shrink only; Excel: no soft glow, no box).
+        // Material ripple stays transparent -- no state layer.
         CompositionLocalProvider(
             LocalTextStyle provides TextStyle(fontFamily = Inter),
             LocalDensity provides cappedDensity,
-            LocalIndication provides NoIndication,
+            LocalIndication provides PressFeedbackIndication,
             LocalRippleConfiguration provides RippleConfiguration(
                 color = Color.Transparent),
+            ),
         ) {
         Box(Modifier.fillMaxSize().background(Bg)) {
         // Every screen (login, onboarding, tabs, Connect YouTube,
@@ -3330,6 +3468,10 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             .shadow(16.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
             .background(CardRaised.copy(alpha = 0.97f))
+            // Bar tap is detectTapGestures (no indication), so the
+            // press feel is explicit: a 0.99 settle, no haptic
+            // (iPhone mini bar is PlainHit; its controls haptic).
+            .pressFeedback(pressedScale = 0.99f, haptic = false)
             .offset { IntOffset(dragX.toInt(), 0) }
             .pointerInput(t.videoId) {
                 detectTapGestures { onOpen() }
@@ -3388,20 +3530,23 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
-            Box(Modifier.size(36.dp).clip(CircleShape)
+            Box(Modifier.size(36.dp).pressFeedback(0.88f)
+                .clip(CircleShape)
                 .clickable { onPrev() }.testTag("mini_prev"),
                 Alignment.Center) {
                 Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
                     modifier = Modifier.size(21.dp))
             }
-            Box(Modifier.size(44.dp).clip(CircleShape)
+            Box(Modifier.size(44.dp).pressFeedback(0.90f)
+                .clip(CircleShape)
                 .clickable { onToggle() }.testTag("mini_toggle"),
                 Alignment.Center) {
                 Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
                     "Play/Pause", tint = Color.White,
                     modifier = Modifier.size(27.dp))
             }
-            Box(Modifier.size(36.dp).clip(CircleShape)
+            Box(Modifier.size(36.dp).pressFeedback(0.88f)
+                .clip(CircleShape)
                 .clickable { onNext() }.testTag("mini_next"),
                 Alignment.Center) {
                 Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
@@ -3533,15 +3678,18 @@ fun TrackRow(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isCurrent) {
-                    WavyLoader(Modifier.padding(end = 7.dp))
-                }
                 Text(t.title, color = Color.White,
                     maxLines = 1, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     overflow = TextOverflow.Ellipsis)
             }
             Text(subtitle ?: t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
                 overflow = TextOverflow.Ellipsis)
+        }
+        // Playing wave on the RIGHT like iPhone (Excel 2026-12-21);
+        // was left of title. TrackRow serves search/playlist/all rows.
+        if (isCurrent) {
+            WavyLoader(Modifier.padding(start = 8.dp, end = 2.dp)
+                .testTag("playing_wave_right"))
         }
         // Fixed 44dp status slot, always composed (0.5.8): liked /
         // download state used to insert into a zero-width slot and
@@ -11646,7 +11794,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(onClick = { actions.toggleLike(track) },
-                        Modifier.size(44.dp).testTag("np_like")) {
+                        Modifier.size(44.dp).pressFeedback(0.86f)
+                            .testTag("np_like")) {
                         Icon(if (liked) KubaiIcons.HeartFilled
                             else KubaiIcons.Heart,
                             "Like", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -11719,7 +11868,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    Box(Modifier.size(46.dp).clickable {
+                    Box(Modifier.size(46.dp).pressFeedback(0.90f)
+                        .clickable {
                         val c = player.controller ?: return@clickable
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
                         player.shuffle = c.shuffleModeEnabled
@@ -11735,11 +11885,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         val c = player.controller ?: return@IconButton
                         if (c.currentPosition > 3000) c.seekTo(0)
                         else c.seekToPreviousMediaItem()
-                    }, Modifier.size(52.dp).testTag("np_prev")) {
+                    }, Modifier.size(52.dp).pressFeedback(0.90f)
+                        .testTag("np_prev")) {
                         Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
-                    Box(Modifier.size(66.dp).shadow(16.dp, CircleShape)
+                    Box(Modifier.size(66.dp).pressFeedback(0.92f)
+                        .shadow(16.dp, CircleShape)
                         .clip(CircleShape).background(Color.White)
                         .clickable {
                             if (player.playing) player.controller?.pause()
@@ -11751,11 +11903,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             modifier = Modifier.size(34.dp))
                     }
                     IconButton(onClick = { player.controller?.seekToNextMediaItem() },
-                        Modifier.size(52.dp).testTag("np_next")) {
+                        Modifier.size(52.dp).pressFeedback(0.90f)
+                            .testTag("np_next")) {
                         Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
-                    Box(Modifier.size(46.dp).clickable {
+                    Box(Modifier.size(46.dp).pressFeedback(0.90f)
+                        .clickable {
                         val c = player.controller ?: return@clickable
                         c.repeatMode = when (c.repeatMode) {
                             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
