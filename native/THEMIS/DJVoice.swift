@@ -85,11 +85,16 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
             }
             return
         }
-        let genericTask = fetchTask(for: generic)
+        // Generic only when ALREADY cached (prefetched from
+        // Home): a cold generic synth must never queue ahead of
+        // the dynamic Brian line. Uncached generic is skipped;
+        // the dynamic line joins ducked when it lands.
+        let genericCached = cache[generic]
+        if genericCached == nil { prefetch(generic) }
         let dynamicTask = fetchTask(for: dynamic)
         joinTask = Task { [weak self] in
             guard let self else { return }
-            if let data = await genericTask.value,
+            if let data = genericCached,
                gen == self.generation, !Task.isCancelled {
                 self.onDuck?()
                 await self.play(data, gen: gen)
@@ -225,7 +230,14 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate {
         player.delegate = self
         player.volume = 1
         player.prepareToPlay()
-        guard player.play() else { audioPlayer = nil; return }
+        if !player.play() {
+            // Cold session: activation can fail once while another
+            // app lets go of audio. Re-activate and retry once
+            // instead of silently dropping the DJ voice.
+            restoreMusicSession()
+            player.prepareToPlay()
+            guard player.play() else { audioPlayer = nil; return }
+        }
         await waitForFinish(gen: gen, cap: player.duration + 3)
     }
 
@@ -290,7 +302,7 @@ enum DJLines {
     /// synth (Edge rate-limit made it land 5.5 min late,
     /// 2026-12-21 16:01).
     static let genericOpening =
-        "Hi, I'm your DJ. We got tons of songs coming up. Let's go."
+        "Hi, I'm your DJ. Tons of songs coming up. Let's go."
 
     private static let pronounce: [String: String] = [
         "fakemink": "fake mink", "QKReign": "Q K Reign", "VIØXS": "vee ox",

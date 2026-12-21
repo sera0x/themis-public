@@ -230,9 +230,11 @@ struct DJView: View {
             if !Task.isCancelled { phase = 2 }
         }
         _ = phaseTask
-        if player.current != nil {
-            if !player.isPlaying { player.resume() }
-            player.ensureAudibleAfterDJ()
+        // Cold or warm: one device-first autoplay call. Warm and
+        // already playing: leave it playing. Cold/paused/no item:
+        // startDJPlayback activates the session and loads direct.
+        let started = player.isPlaying || player.startDJPlayback()
+        if started {
             var artists: [String] = []
             if let cur = player.current { artists.append(cur.displayArtist) }
             if let next = comingArtists.first { artists.append(next) }
@@ -326,6 +328,13 @@ struct DJView: View {
     /// Excel-picked opening sound v3 option-5 sub heartbeat, embedded (0.85s mp3) so it
     /// always plays instantly with no network or bundle lookup.
     private func playOpeningSound() {
+        // Cold app: the session may never have activated (or
+        // another app owned audio at launch). Same .playback
+        // config as music/voice, activated before the heartbeat
+        // so heartbeat + Brian voice + music are audible cold.
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
         guard let data = Data(base64Encoded: Self.openingSoundBase64),
               let p = try? AVAudioPlayer(data: data) else { return }
         openingPlayer = p

@@ -1491,6 +1491,47 @@ final class Player {
         }
     }
 
+    /// Cold DJ start (Excel 2026-12-21: cold app, DJ tapped, no
+    /// voice and track does not autoplay -- must press play;
+    /// warm app already playing works). Root causes, generally:
+    /// 1. resume() with no item loaded (cold restore is paused
+    ///    with NO item) loaded preferProxy -- straight into the
+    ///    /audio 502 wave. The second, manual press of play took
+    ///    the failed-item branch -> loadCurrent() phone-first ->
+    ///    direct -> played. DJ now loads device-first like play.
+    /// 2. Nothing re-activated the audio session on the cold DJ
+    ///    path before heartbeat/voice/music; a session that
+    ///    failed to activate at launch (another app owned audio)
+    ///    stayed silent. Activate here, with retries.
+    /// Returns false only when there is no track at all (caller
+    /// fetches the feed queue).
+    @discardableResult
+    func startDJPlayback() -> Bool {
+        consecutiveFailures = 0
+        userPlayedThisLaunch = true
+        playbackIntent = true
+        userStopped = false
+        activateSession()
+        if current == nil { restoreLastPlayed(autoplay: true) }
+        guard current != nil else { return false }
+        if player.currentItem == nil
+            || player.currentItem?.status == .failed || lastError != nil {
+            retryCount = 0
+            midSongRetryCount = 0
+            midSongRetrying = false
+            if position > 1 { pendingResumeAt = max(0, position - 1) }
+            loadCurrent(autoplay: true)  // device-first, never preferProxy
+        } else {
+            resetStallClock()
+            player.volume = loudnessFactor
+            player.play()
+            isPlaying = player.timeControlStatus == .playing
+            isLoading = !isPlaying
+        }
+        ensureAudibleAfterDJ()
+        return true
+    }
+
     func resumeIfInterrupted() {
         guard userPlayedThisLaunch, hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
         resumeRetries = 0
