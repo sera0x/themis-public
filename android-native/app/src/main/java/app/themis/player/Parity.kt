@@ -20,6 +20,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.Icon
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
@@ -105,6 +106,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
@@ -135,20 +137,46 @@ object ParityAudio {
     var levels by mutableStateOf(FloatArray(24))
     var audioSessionId: Int = 0
     private var visualizer: Visualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var enhancerSessionId: Int = 0
+
+    /** Real boost for quiet masters, iPhone loudness parity.
+     *  Media3 player volume caps at 1 (attenuate only), so the
+     *  >1 part of the server factor goes through
+     *  LoudnessEnhancer on the playing session: target gain in
+     *  millibels = 20*log10(factor)*100, clamped to the server
+     *  +9 dB cap. factor <= 1 clears the boost (attenuation is
+     *  the caller's player-volume job). Never throws. */
+    fun applyLoudnessBoost(factor: Float) {
+        runCatching {
+            if (audioSessionId == 0) return
+            if (loudnessEnhancer == null ||
+                enhancerSessionId != audioSessionId) {
+                runCatching { loudnessEnhancer?.release() }
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+                enhancerSessionId = audioSessionId
+            }
+            val boostDb = if (factor > 1f)
+                (20.0 * log10(factor.toDouble())).coerceIn(0.0, 9.0)
+            else 0.0
+            loudnessEnhancer?.setTargetGain((boostDb * 100).toInt())
+            loudnessEnhancer?.enabled = boostDb > 0.0
+        }
+    }
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
         crossfeedOn = p.getBoolean("parity_crossfeed", false)
-        // 0.5.8: normalise is attenuate-only (player volume caps at
-        // 1, no boost), so a persisted ON just made everything
-        // quieter and bled gain across tracks. Default OFF until a
-        // real boost exists; one-time migration clears the old
-        // default-ON value, the Settings toggle can re-enable it.
-        if (!p.getBoolean("parity_normalise_v2", false)) {
-            p.edit().putBoolean("parity_normalise", false)
-                .putBoolean("parity_normalise_v2", true).apply()
+        // iPhone parity: normalise ON by default. Real boost now
+        // exists (LoudnessEnhancer below), so the 0.5.8
+        // attenuate-only default-OFF migration is superseded:
+        // v3 turns it back on once; Settings toggle still wins
+        // after that.
+        if (!p.getBoolean("parity_normalise_v3", false)) {
+            p.edit().putBoolean("parity_normalise", true)
+                .putBoolean("parity_normalise_v3", true).apply()
         }
-        normaliseOn = p.getBoolean("parity_normalise", false)
+        normaliseOn = p.getBoolean("parity_normalise", true)
         visualizerOn = p.getBoolean("parity_visualizer", false)
     }
 

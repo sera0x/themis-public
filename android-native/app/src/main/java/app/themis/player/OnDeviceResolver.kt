@@ -580,11 +580,23 @@ object OnDeviceResolver {
             val audio = all.filter {
                 it.optString("mimeType").contains("audio/mp4")
             }
-            pick = audio.firstOrNull { it.optInt("itag") == wantItag }
-                ?: audio.firstOrNull { it.optInt("itag") == 140 }
-                ?: audio.firstOrNull { it.optInt("itag") == 139 }
-                ?: audio.firstOrNull { it.optInt("itag") == 141 }
-                ?: audio.firstOrNull()
+            // High = best AAC by bitrate, iPhone parity exactly
+            // (141 ~256k > 140 ~128k > 139 ~48k). The old order
+            // forced 140 first and only fell to 141 last, so
+            // Android played 128k while iPhone played 256k on
+            // the same signed-in track. Low keeps 139 first.
+            fun kbps(f: JSONObject) =
+                maxOf(f.optInt("averageBitrate"), f.optInt("bitrate")) / 1000
+            pick = if (wantItag == 139) {
+                audio.firstOrNull { it.optInt("itag") == 139 }
+                    ?: audio.filter { kbps(it) in 1..96 }
+                        .minByOrNull { kbps(it) }
+                    ?: audio.firstOrNull { it.optInt("itag") == 140 }
+                    ?: audio.firstOrNull()
+            } else {
+                audio.maxByOrNull { kbps(it) }
+                    ?: audio.firstOrNull { it.optInt("itag") == 140 }
+            }
             if (pick == null) return fail("no AAC format")
         }
         val link = pick.optString("url")

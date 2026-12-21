@@ -2989,14 +2989,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             toast = "Sleep timer: paused"
         }
     }
-    // Normalise: server loudness factor per track -> controller
-    // volume (iPhone clamp 0.25..3, player volume caps at 1 so loud
-    // masters come down, quiet ones stay full).
+    // Normalise: server loudness factor per track, iPhone parity
+    // (clamp 0.25..3, server caps boost at +9 dB / factor 2.82).
+    // Attenuation via controller volume (caps at 1); boost via
+    // LoudnessEnhancer on the session -- quiet masters actually
+    // come UP now, not just loud ones down.
     LaunchedEffect(player.current?.videoId, ParityAudio.normaliseOn) {
         val c = player.controller ?: return@LaunchedEffect
         // Reset first, every track: the previous song's gain must
         // never bleed into this one while loudness loads.
         c.volume = 1f
+        ParityAudio.applyLoudnessBoost(1f)
         if (!ParityAudio.normaliseOn) return@LaunchedEffect
         val vid = player.current?.videoId ?: return@LaunchedEffect
         val factor = Api.loudnessFactor(vid)
@@ -3004,7 +3007,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // must be set on its application thread (proof crash).
         withContext(Dispatchers.Main) {
             if (player.current?.videoId == vid) {
-                c.volume = (factor?.toFloat() ?: 1f).coerceIn(0.25f, 1f)
+                val f = (factor?.toFloat() ?: 1f).coerceIn(0.25f, 3f)
+                c.volume = f.coerceIn(0.25f, 1f)
+                ParityAudio.applyLoudnessBoost(f)
             }
         }
     }
@@ -5354,12 +5359,20 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
 
     val quick = shelves.flatMap { it.items }.distinctBy { it.videoId }.take(6)
 
+    // Status-bar bleed (0.5.11): wash header draws up behind the
+    // transparent status bar (no black band); foreground keeps
+    // its exact position via the added top padding.
+    val statusTopDp = with(androidx.compose.ui.platform.LocalDensity.current) {
+        WindowInsets.statusBars.getTop(this).toDp()
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             // Palette wash header: ambient cover colour fading into Bg.
             Box(Modifier.fillMaxWidth()
+                .offset(y = -statusTopDp)
                 .background(Brush.verticalGradient(
-                    listOf(wash.copy(alpha = 0.55f), Bg)))) {
+                    listOf(wash.copy(alpha = 0.55f), Bg)))
+                .padding(top = statusTopDp)) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.clip(RoundedCornerShape(99.dp))
