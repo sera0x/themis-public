@@ -48,6 +48,12 @@ log "sdkmanager35_exit=$?"
 echo no | avdmanager create avd -n proof35 \
   -k "system-images;android-35;google_apis;$ABI" --force >> "$OUT/sdk.log" 2>&1
 log "avd35_exit=$?"
+# Xiaomi shape in the AVD hardware config itself: wm size override
+# caps height at 1920 on the default 320x640 framebuffer (proven
+# run 50885868679: override 1200x1920, screenshots 1200x1920).
+AVD_CFG="$ANDROID_AVD_HOME/proof35.avd/config.ini"
+sed -i.bak -E 's/^hw.lcd.width=.*/hw.lcd.width=1200/; s/^hw.lcd.height=.*/hw.lcd.height=2670/; s/^hw.lcd.density=.*/hw.lcd.density=460/' "$AVD_CFG"
+grep -E "^hw.lcd.(width|height|density)=" "$AVD_CFG" | tee -a "$SUMMARY"
 
 emulator -avd proof35 -no-window -no-audio -no-boot-anim \
   -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 4 $ACCEL \
@@ -239,14 +245,24 @@ log "instrument_lock_exit=$?"
 grep -E "PROOF_LOCK|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-lock.log" | tee -a "$SUMMARY"
 mkdir -p "$OUT/lockscreen"
 adb shell dumpsys notification --noredact 2>/dev/null | grep -iE "themis|2001" | head -10 | tee -a "$SUMMARY" || true
-adb shell input keyevent 26
+# google_apis image wakes straight to launcher (no lock by
+# default, proven run 50885868679 screenshot was home screen).
+# Set a PIN so wake really shows the lockscreen over the FLAG_LOCK
+# wallpaper, capture, then unlock and clear the PIN.
+adb shell locksettings set-pin 1234 >> "$SUMMARY" 2>&1
+adb shell input keyevent KEYCODE_SLEEP
 sleep 3
-adb shell input keyevent 26
+adb shell input keyevent KEYCODE_WAKEUP
 sleep 3
+adb shell dumpsys window windows 2>/dev/null | grep -iE "isStatusBarKeyguard|mDreamingLockscreen" | head -3 | tee -a "$SUMMARY" || true
 adb exec-out screencap -p > "$OUT/lockscreen/lockscreen-api35.png"
 log "lockscreen bytes=$(stat -c%s "$OUT/lockscreen/lockscreen-api35.png" 2>/dev/null)"
 adb shell input swipe 600 2300 600 900 300
 sleep 2
+adb shell input text 1234
+adb shell input keyevent KEYCODE_ENTER
+sleep 2
+adb shell locksettings clear --old 1234 >> "$SUMMARY" 2>&1
 adb shell input keyevent HOME
 sleep 1
 
