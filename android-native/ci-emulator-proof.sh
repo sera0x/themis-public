@@ -266,6 +266,16 @@ adb shell locksettings clear --old 1234 >> "$SUMMARY" 2>&1
 adb shell input keyevent HOME
 sleep 1
 
+# --- Audio-focus proof: permanent focus loss (WhatsApp call shape)
+# pauses, watchdog auto-resumes after abandon, user pause stays.
+log "running audio-focus proof (permanent loss auto-resume)"
+timeout 240 adb shell am instrument -w -r \
+  -e class 'app.themis.player.AudioFocusProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-focus.log" 2>&1
+log "instrument_focus_exit=$?"
+grep -E "PROOF_FOCUS|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-focus.log" | tee -a "$SUMMARY"
+
 # --- Density/insets proof: Infinix-class, default+large-font, high dpi.
 # Header must clear the status bar; mini-player/art inside display.
 log "density proof (360/393+font1.3/430dp widths + 320dpi)"

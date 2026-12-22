@@ -473,10 +473,29 @@ class ProofTest {
         }
         // Early player proof: Discover autoplay left a mini-player.
         if (compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty()) {
+            // KEYBOARD LEAK (Excel 2026-12-21): search field focused
+            // + keyboard up, tap mini-player -- the IME sat over the
+            // full player (0.5.11 proof shot). Reproduce that exact
+            // path: raise the keyboard again, then open the player
+            // and assert the IME is gone.
+            runCatching {
+                compose.onNodeWithTag("search_field").performClick()
+                Thread.sleep(1200)
+                compose.onNodeWithTag("search_field")
+                    .performTextInput("x")
+                Thread.sleep(1500); shot("03e3-search-keyboard-up-before-player")
+            }
             runCatching { compose.onNodeWithTag("mini_player")
-                .performTouchInput { click() } }
+                .performSemanticsAction(SemanticsActions.OnClick) { it() } }
             if (waitTag("now_playing", 30_000)) {
                 Thread.sleep(4000); shot("06-now-playing")
+                val imeBottom = androidx.core.view.ViewCompat
+                    .getRootWindowInsets(compose.activity.window.decorView)
+                    ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
+                    ?.bottom ?: 0
+                println("PROOF_KEYBOARD_PLAYER imeBottom=$imeBottom")
+                assertTrue("keyboard must not sit over the full player " +
+                    "(imeBottom=$imeBottom)", imeBottom == 0)
                 compose.onNodeWithTag("np_lyrics_btn")
                     .performSemanticsAction(SemanticsActions.OnClick) { it() }
                 Thread.sleep(5000); shot("11-lyrics")

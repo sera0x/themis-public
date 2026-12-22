@@ -52,6 +52,9 @@ class PlaybackService : MediaSessionService() {
     private var networkDown = false
     private var awaitingNetwork = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // Permanent audio-focus loss (WhatsApp call / other player)
+    // resume watchdog; transient loss is Media3's own handling.
+    private var focusResume: AudioFocusResume? = null
 
     private val proofTicker = object : Runnable {
         override fun run() {
@@ -291,6 +294,7 @@ class PlaybackService : MediaSessionService() {
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        focusResume = AudioFocusResume(this, player).also { it.attach() }
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             // Authenticated 1280 artwork for lockscreen/full art:
@@ -354,6 +358,8 @@ class PlaybackService : MediaSessionService() {
             }
         }
         networkCallback = null
+        focusResume?.detach()
+        focusResume = null
         // Widget keeps the last track, paused.
         session?.player?.let { NowPlayingWidget.publish(this, it, playingOverride = false) }
         handler.removeCallbacksAndMessages(null)

@@ -2167,6 +2167,22 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
     }
     var showPlayer by remember { mutableStateOf(false) }
+    // The full player and DJ are overlays over the live tab content:
+    // a field focused underneath (search, chat composer, playlist
+    // filter...) keeps focus, so its keyboard sat over the player
+    // (Excel 2026-12-21; visible in the 0.5.11 proof shot, search
+    // IME over NowPlaying). Neither overlay has a text field of its
+    // own -- dismiss the IME and clear focus on open, every path
+    // (mini-player tap, deep link). Dialogs opened FROM the player
+    // (create playlist name) still raise the keyboard normally.
+    val rootKeyboard = LocalSoftwareKeyboardController.current
+    val rootFocusManager = LocalFocusManager.current
+    LaunchedEffect(showPlayer, dest is Dest.DJ) {
+        if (showPlayer || dest is Dest.DJ) {
+            rootKeyboard?.hide()
+            rootFocusManager.clearFocus()
+        }
+    }
     val player = remember { PlayerUi() }
     val downloadRecords by Downloads.records.collectAsState()
     val downloadsActive = downloadRecords.any {
