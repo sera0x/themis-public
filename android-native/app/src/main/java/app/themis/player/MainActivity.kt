@@ -5564,7 +5564,9 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                                             actions.playQueue(quick, quick.indexOf(t))
                                         }.padding(end = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Cover(t.art(240), Modifier.size(48.dp), radius = 10)
+                                    Cover(t.art(240), Modifier.size(48.dp), radius = 8,
+                                        desc = t.title, trimBars = true,
+                                        fallbacks = t.artFallbacks())
                                     Spacer(Modifier.width(10.dp))
                                     Text(cleanTitle(t.title), color = Color.White, fontSize = 13.sp,
                                         lineHeight = 16.sp,
@@ -6496,7 +6498,8 @@ fun SearchScreen(actions: Actions) {
                         Box(Modifier.weight(1f).aspectRatio(1.6f)
                             .clip(RoundedCornerShape(12.dp)).background(Card)
                             .clickable { actions.openDest(Dest.Genre(name)) }) {
-                            Cover(cover, Modifier.fillMaxSize(), radius = 12, desc = name)
+                            Cover(cover, Modifier.fillMaxSize(), radius = 12, desc = name,
+                                trimBars = true)
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                 listOf(Color.Transparent,
                                     Color.Black.copy(alpha = 0.65f)))))
