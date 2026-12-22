@@ -3239,6 +3239,17 @@ final class Player {
             }
             guard self.current?.id == track.id, !self.userStopped,
                   self.player.timeControlStatus != .playing else { return }
+            // A track that really played (position > 5) and then
+            // buffered past this 14s watch deadline is a mid-song
+            // stall, not a dead cold start: hold and retry it in
+            // place. Skipping here jumped Limerence -> IGWAGBD at
+            // 0:16 with repeat-one ON (2026-12-21 video) -- the
+            // listener asked for this song again, and a buffering
+            // blip must never read as repeat not working.
+            if self.position > 5 {
+                self.retryMidSongStall()
+                return
+            }
             let item = self.player.currentItem
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
@@ -4302,6 +4313,20 @@ final class Player {
     /// The old fail-fast skip, extracted from handleFailure so the
     /// alternate-upload attempt can run first (Day 1 build 2).
     private func failFastSkip(failedId: String, error: Error?) {
+        // Repeat-one + a track that really played: never skip it.
+        // Every failure path (watchDirect deadline, cold-start
+        // recovery, alternate uploads) funnels here, and this
+        // function lifts repeat-one to call next() -- so one
+        // buffering failure at 0:16 advanced past a repeat-one
+        // song (Limerence -> IGWAGBD, 2026-12-21). Hold the
+        // position and retry the same track instead; the bounded
+        // mid-song retry stops ON the song if it stays dead.
+        // A repeat-one track that never started (position <= 5)
+        // still skips below, so a dead song cannot loop forever.
+        if repeatMode == .one, position > 5, current?.id == failedId, !userStopped {
+            retryMidSongStall()
+            return
+        }
         // (FIX 8) A skip past a track that could not play is a failure
         // the listener can act on: offer the YouTube sign-in.
         suggestYouTubeSignIn()

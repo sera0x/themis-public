@@ -65,12 +65,21 @@ struct HeroArtwork: View {
     /// dead /artwork left it blank -- or, before the reset below,
     /// showing the previous song's cover.
     var fallbacks: [URL?] = []
+    /// Shown while loading / when every candidate fails: a letter,
+    /// never a blank grey square (IGWAGBD, 2026-12-21).
+    var placeholderInitial: String? = nil
     var size: CGFloat
     @Binding var color: Color?
 
     var body: some View {
         ZStack {
             Theme.surfaceHi
+            if loaded == nil, let placeholderInitial,
+               let letter = placeholderInitial.trimmingCharacters(in: .whitespaces).first {
+                Text(String(letter).uppercased())
+                    .font(.system(size: size * 0.28, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.35))
+            }
             if let image = loaded {
                 // Day 1: fill the square (center-crop), the way Apple
                 // Music and Spotify do. scaledToFit letterboxed wide
@@ -90,15 +99,13 @@ struct HeroArtwork: View {
             // the new art loads, or after it fails.
             loaded = nil
             color = nil
-            for candidate in [url] + fallbacks {
-                if Task.isCancelled { return }
-                if let image = await ImageStore.shared.image(for: candidate, deadline: 4) {
-                    if !Task.isCancelled {
-                        loaded = image
-                        color = image.averageColor
-                    }
-                    return
-                }
+            // Race candidates: a slow 768 primary must not hold
+            // the square blank while the 480/CDN fallback sits
+            // untried behind its 4s deadline.
+            if let image = await ImageStore.shared.firstImage(candidates: [url] + fallbacks),
+               !Task.isCancelled {
+                loaded = image
+                color = image.averageColor
             }
         }
     }

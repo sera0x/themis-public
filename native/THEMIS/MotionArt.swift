@@ -230,7 +230,7 @@ struct NowPlayingArtwork: View {
             // 768, not 1280: the square is ~312pt, and the 1280 sleeve
             // (up to ~580KB) timed out on mobile data leaving the
             // player cover blank while fallbacks waited behind it.
-            HeroArtwork(url: track?.artURL(size: 768), fallbacks: track?.artFallbacks ?? [], size: size, color: $color)
+            HeroArtwork(url: track?.artURL(size: 768), fallbacks: track?.artFallbacks ?? [], placeholderInitial: track?.displayTitle, size: size, color: $color)
 
             // (1.17dn) Motion in the square: the video fills the
             // square over the static cover. Same source the

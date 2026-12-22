@@ -162,6 +162,33 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
+    /// First success among candidates, raced in parallel.
+    /// Sequential candidates each sat behind a 4s deadline, so a
+    /// slow primary left the player cover blank grey for 4s+
+    /// before a fast fallback was even tried (IGWAGBD blank for
+    /// its whole 3.6s on screen, 2026-12-21). Cached candidates
+    /// win instantly; the rest race and the first real cover
+    /// shows. Losers keep fetching into cache.
+    func firstImage(candidates: [URL?], deadline: Double = 4) async -> UIImage? {
+        let urls = candidates.compactMap { $0 }
+        for u in urls {
+            if let hit = cachedImage(for: u) { return hit }
+        }
+        guard !urls.isEmpty else { return nil }
+        return await withTaskGroup(of: UIImage?.self) { group in
+            for u in urls {
+                group.addTask { await self.image(for: u, deadline: deadline) }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
+        }
+    }
+
     private func fetchImage(for url: URL) async -> UIImage? {
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
@@ -297,11 +324,7 @@ struct Artwork: View {
         // on completion. Wrong art is worse than a placeholder.
         .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {
             image = nil
-            var loaded: UIImage?
-            for candidate in [url] + fallbacks {
-                if Task.isCancelled { return }
-                if let found = await ImageStore.shared.image(for: candidate, deadline: 4) { loaded = found; break }
-            }
+            let loaded = await ImageStore.shared.firstImage(candidates: [url] + fallbacks)
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.26)) { image = loaded } }
         }
     }
