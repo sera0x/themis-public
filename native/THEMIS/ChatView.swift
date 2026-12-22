@@ -1708,7 +1708,12 @@ struct ChatSongPicker: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task { liked = (try? await API.shared.likedTracks()) ?? [] }
+            // /likes returns oldest liked first (same server order
+            // as the Liked Songs page); share picker shows the most
+            // recently liked first, like the page (build 165).
+            .task { liked = PlaylistView.displayOrder(
+                (try? await API.shared.likedTracks()) ?? [],
+                isLiked: true) }
         }
         .preferredColorScheme(.dark)
     }

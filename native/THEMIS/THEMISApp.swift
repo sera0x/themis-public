@@ -173,7 +173,33 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if ProcessInfo.processInfo.arguments.contains("-THEMIS_FORCE_ONBOARDING") {
+            if ProcessInfo.processInfo.arguments.contains("-THEMIS_SEED_LIKED_ORDER") {
+                // CI screenshot proof only (set by the UI test, never
+                // in normal use): Liked Songs with canned tracks in
+                // server order (oldest liked first), proving the
+                // page displays newest first and the search field's
+                // shorter size. Titles say "seed" on purpose.
+                NavigationStack {
+                    PlaylistView(
+                        playlistId: "seed-liked",
+                        fallbackName: "Liked Songs",
+                        isLiked: true,
+                        seedTracks: [
+                            Track(id: "seed-liked-1", videoId: "seed-liked-1",
+                                  title: "1 · Oldest liked (seed)",
+                                  artist: "Seed proof", durationMs: 181_000),
+                            Track(id: "seed-liked-2", videoId: "seed-liked-2",
+                                  title: "2 · Liked second (seed)",
+                                  artist: "Seed proof", durationMs: 192_000),
+                            Track(id: "seed-liked-3", videoId: "seed-liked-3",
+                                  title: "3 · Liked third (seed)",
+                                  artist: "Seed proof", durationMs: 203_000),
+                            Track(id: "seed-liked-4", videoId: "seed-liked-4",
+                                  title: "4 · Newest liked (seed)",
+                                  artist: "Seed proof", durationMs: 214_000),
+                        ])
+                }
+            } else if ProcessInfo.processInfo.arguments.contains("-THEMIS_FORCE_ONBOARDING") {
                 // CI screenshot proof only (set by the UI test, never in
                 // normal use): the fresh-account picker without needing
                 // a fresh account on the runner.

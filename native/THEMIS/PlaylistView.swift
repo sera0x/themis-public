@@ -8,6 +8,23 @@ struct PlaylistView: View {
     let playlistId: String
     let fallbackName: String
     var isLiked: Bool = false
+    /// CI screenshot proof only (-THEMIS_SEED_LIKED_ORDER, set by the
+    /// UI test, never in normal use): canned tracks in server order
+    /// (oldest liked first) so the newest-first display order and
+    /// the search field size are provable without a seeded account.
+    var seedTracks: [Track]? = nil
+
+    /// Display order for a playlist payload. The server returns
+    /// playlist rows ORDER BY position, added_at (oldest first) and
+    /// Track carries no added-at date, so Liked Songs -- append-only,
+    /// never hand-reordered -- is reversed here: the most recently
+    /// liked song sits at the top (build 165; before, it sat at the
+    /// bottom of a 335-song list). Regular playlists keep their
+    /// authored order. Play/Shuffle/search all read `tracks`, so
+    /// they follow this order too.
+    static func displayOrder(_ items: [Track], isLiked: Bool) -> [Track] {
+        isLiked ? Array(items.reversed()) : items
+    }
 
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
@@ -72,11 +89,17 @@ struct PlaylistView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         if isLiked {
-                            HStack(spacing: 8) {
-                                WebIcon(name: .search, size: 15)
+                            // Build 165: shorter search bar. It was
+                            // 38pt tall and edge-to-edge (the only
+                            // full-bleed element on the page); now
+                            // 32pt and inset 18 to line up with the
+                            // header and rows. Still a comfortable
+                            // tap/type target.
+                            HStack(spacing: 7) {
+                                WebIcon(name: .search, size: 14)
                                     .foregroundStyle(Theme.dim)
                                 TextField("Search Liked Songs", text: $query)
-                                    .font(.system(size: 15))
+                                    .font(.system(size: 14))
                                     .foregroundStyle(Theme.text)
                                     .autocorrectionDisabled()
                                     .textInputAutocapitalization(.never)
@@ -88,11 +111,14 @@ struct PlaylistView: View {
                                     .accessibilityLabel("Clear search")
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .frame(height: 38)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                            .padding(.top, 4)
-                            .padding(.bottom, 10)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("liked-search-field")
+                            .padding(.horizontal, 18)
+                            .padding(.top, 2)
+                            .padding(.bottom, 8)
                         }
                         if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("No songs match \(query)")
@@ -415,9 +441,19 @@ struct PlaylistView: View {
     private func load() async {
         loading = tracks.isEmpty
         error = nil
+        if let seedTracks {
+            // CI seed (see seedTracks): same ordering path as a real
+            // payload, no network.
+            tracks = Self.displayOrder(seedTracks.filter { $0.isPlayable },
+                                       isLiked: isLiked)
+            if name.isEmpty { name = fallbackName }
+            loading = false
+            return
+        }
         do {
             let payload = try await API.shared.playlist(id: playlistId)
-            tracks = payload.items.filter { $0.isPlayable }
+            tracks = Self.displayOrder(payload.items.filter { $0.isPlayable },
+                                       isLiked: isLiked)
             if name.isEmpty { name = payload.name }
             cover = payload.cover
             preset = payload.preset

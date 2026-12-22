@@ -350,7 +350,12 @@ struct LibraryView: View {
     /// The play disc on a playlist card: fetch its tracks and play
     /// them as the queue, without opening the page first. A failed
     /// or empty fetch says so -- never a dead tap.
-    private func playPlaylist(_ playlist: PlaylistSummary) {
+    /// newestFirst is for the Liked Songs hero disc only: its queue
+    /// starts at the most recently liked song, matching the Liked
+    /// Songs page (build 165). Regular playlists play in authored
+    /// order.
+    private func playPlaylist(_ playlist: PlaylistSummary,
+                              newestFirst: Bool = false) {
         let card = "playlist:\(playlist.id)"
         guard playingCard == nil else { return }
         playingCard = card
@@ -358,7 +363,9 @@ struct LibraryView: View {
             defer { playingCard = nil }
             do {
                 let detail = try await API.shared.playlist(id: playlist.id)
-                let tracks = detail.items.filter { $0.isPlayable }
+                let tracks = PlaylistView.displayOrder(
+                    detail.items.filter { $0.isPlayable },
+                    isLiked: newestFirst)
                 if tracks.isEmpty {
                     ToastCenter.shared.show("No songs in \(playlist.name) yet.")
                 } else {
@@ -541,7 +548,7 @@ struct LibraryView: View {
             .buttonStyle(PlainHit())
             .overlay(alignment: .trailing) {
                 CoverPlayButton(busy: playingCard == "playlist:\(liked.id)") {
-                    playPlaylist(liked)
+                    playPlaylist(liked, newestFirst: true)
                 }
                 .padding(.trailing, 46)
             }

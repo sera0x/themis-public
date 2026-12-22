@@ -132,6 +132,64 @@ final class THEMISUITests: XCTestCase {
         app.launchArguments = ["-THEMIS_SKIP_OPENING"]
     }
 
+    /// Build 165: Liked Songs newest-first + shorter search bar.
+    /// Seed launch (-THEMIS_SEED_LIKED_ORDER) feeds PlaylistView
+    /// canned tracks in server order (oldest liked first, titles
+    /// numbered by when they were liked); the page must display
+    /// 4,3,2,1 top-to-bottom, and the search field must be the
+    /// shorter 32pt bar inset from both edges (was 38pt
+    /// edge-to-edge), still typeable.
+    func testLikedNewestFirstSeed() {
+        app.terminate()
+        app.launchArguments = ["-THEMIS_SKIP_OPENING",
+                               "-THEMIS_SEED_LIKED_ORDER"]
+        app.launch()
+        let titles = ["4 \u{00B7} Newest liked (seed)",
+                      "3 \u{00B7} Liked third (seed)",
+                      "2 \u{00B7} Liked second (seed)",
+                      "1 \u{00B7} Oldest liked (seed)"]
+        XCTAssertTrue(app.staticTexts[titles[0]].waitForExistence(timeout: 20),
+                      "seed Liked Songs must load")
+        sleep(2)
+        shot("10d-liked-seed-newest-first")
+        // Order on screen: each title strictly below the previous.
+        var lastY: CGFloat = -1
+        for title in titles {
+            let el = app.staticTexts[title].firstMatch
+            XCTAssertTrue(el.exists, "seed row missing: \(title)")
+            print("[THEMIS-TEST] liked seed row \(title) y=\(el.frame.minY)")
+            XCTAssertGreaterThan(el.frame.minY, lastY,
+                                 "newest-first order broken at \(title)")
+            lastY = el.frame.minY
+        }
+        // Shorter search bar: 32pt tall, inset from both edges,
+        // still wide enough to type in.
+        let search = app.descendants(matching: .any)["liked-search-field"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10),
+                      "Liked Songs search field must show")
+        print("[THEMIS-TEST] liked search frame=\(search.frame) app=\(app.frame)")
+        XCTAssertLessThanOrEqual(search.frame.height, 34,
+                                 "search bar must be shorter than the old 38pt")
+        XCTAssertGreaterThanOrEqual(search.frame.height, 28,
+                                    "search bar must stay a usable tap target")
+        XCTAssertLessThan(search.frame.width, app.frame.width - 24,
+                          "search bar must be inset, not edge-to-edge")
+        XCTAssertGreaterThan(search.frame.width, 200,
+                             "search bar must stay wide enough to type in")
+        // And it still filters.
+        let field = app.textFields.firstMatch
+        if field.exists, field.isHittable {
+            field.tap(); sleep(1)
+            field.typeText("Newest"); sleep(2)
+            shot("10e-liked-seed-search-filter")
+            XCTAssertTrue(app.staticTexts[titles[0]].exists,
+                          "search must keep the matching newest song")
+            XCTAssertFalse(app.staticTexts[titles[3]].exists,
+                           "search must filter out non-matching songs")
+        }
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
+    }
+
     func testScreenshotsAndPlayback() {
         shot("01-launch")
         signInIfNeeded()
@@ -678,6 +736,30 @@ final class THEMISUITests: XCTestCase {
         // LIBRARY
         tapTab("Library"); sleep(3); shot("10-library")
         XCTAssertTrue(app.staticTexts["Library"].exists || app.staticTexts["Downloads"].exists || app.buttons["Library"].exists,"Library must load")
+        // Build 165 (real account, bonus shot; the seed test above
+        // is the deterministic order/size proof): open Liked Songs
+        // from the Liked segment and screenshot the top of the list
+        // with the shorter search bar.
+        if app.buttons["Liked"].firstMatch.exists,
+           app.buttons["Liked"].firstMatch.isHittable {
+            app.buttons["Liked"].firstMatch.tap(); sleep(3)
+            shot("10f-library-liked-segment")
+            let hero = app.staticTexts["Liked Songs"].firstMatch
+            if hero.exists, hero.isHittable {
+                hero.tap()
+                let likedSearch = app.descendants(matching: .any)["liked-search-field"].firstMatch
+                _ = likedSearch.waitForExistence(timeout: 15)
+                sleep(2); shot("10g-liked-real-account")
+                if likedSearch.exists {
+                    print("[THEMIS-TEST] real liked search frame=\(likedSearch.frame)")
+                }
+                goBack(); sleep(1)
+            }
+            if app.buttons["Playlists"].firstMatch.exists,
+               app.buttons["Playlists"].firstMatch.isHittable {
+                app.buttons["Playlists"].firstMatch.tap(); sleep(2)
+            }
+        }
         // Build 119: playlist/smart tiles with real art show it plain
         // and full -- generated patterns only when no image is set.
         // The library shots are the visual proof; scroll for more tiles.
