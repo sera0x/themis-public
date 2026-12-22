@@ -3068,6 +3068,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         queue = player.queue,
         queueIndex = player.index,
         restoreUpcomingAfterDj = { upcoming ->
+            // MediaController is main-thread only; DJ entry calls
+            // this after a network fetch resumes off-main
+            // (CI 51177615447 crash). Always post to main.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
             val c = player.controller
             if (c != null) {
                 // Timeline edit behind the playing item only:
@@ -3082,8 +3086,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 player.queueGeneration++
                 Api.logProof("dj restore upcoming n=${upcoming.size}")
             }
+            }
         },
         seekToQueueIndex = { idx ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
             val c = player.controller
             if (c != null && idx in player.queue.indices) {
                 player.index = idx
@@ -3091,6 +3097,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 c.prepare()
                 c.play()
                 Api.logProof("dj switch seek idx=$idx")
+            }
             }
         },
     )

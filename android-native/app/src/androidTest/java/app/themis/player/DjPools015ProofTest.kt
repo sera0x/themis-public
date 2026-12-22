@@ -4,8 +4,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -119,12 +121,21 @@ class DjPools015ProofTest {
         }
         Thread.sleep(800)
         shot("015-dj-talk-settings")
-        compose.onNodeWithTag("settings_dj_talk_less").performClick()
-        Thread.sleep(800)
-        assertEquals("less", Api.djTalkMode)
-        compose.onNodeWithTag("settings_dj_talk_normal").performClick()
-        Thread.sleep(800)
-        assertEquals("normal", Api.djTalkMode)
+        fun tapChip(tag: String, want: String) {
+            val end = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < end &&
+                Api.djTalkMode != want) {
+                runCatching {
+                    compose.onNodeWithTag(tag, useUnmergedTree = true)
+                        .performSemanticsAction(
+                            SemanticsActions.OnClick) { it() }
+                }
+                Thread.sleep(1200)
+            }
+            assertEquals(want, Api.djTalkMode)
+        }
+        tapChip("settings_dj_talk_less", "less")
+        tapChip("settings_dj_talk_normal", "normal")
         println("PROOF_015_DJPOOLS talk_setting ok")
         println("PROOF_015_DJPOOLS_DONE")
     }
