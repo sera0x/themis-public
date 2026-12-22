@@ -251,7 +251,8 @@ struct TrackActionSheet: View {
                         ToastCenter.shared.show("Won't recommend this song")
                         ActionCenter.shared.track = nil
                     }
-                    row(.musical_notes, "Song page", nil) // iOS Song page is a real screen, not the disabled Android row {
+                    // iOS Song page is a real screen, not the disabled Android row.
+                    row(.musical_notes, "Song page", nil) {
                         showSongPage = true
                     }
                     row(.person, "Go to artist", nil) {
