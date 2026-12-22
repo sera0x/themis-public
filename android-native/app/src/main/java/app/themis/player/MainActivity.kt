@@ -5193,20 +5193,29 @@ fun rememberDjSwitch(
                         val (idx, set) = target
                         DjPools.markAnnounced(set)
                         set.diagnostic?.let { Api.logProof("dj $it") }
-                        if (set.speak && DjPools.shouldTalk(set.number)) {
-                            set.commentary?.let { djVoice.speak(it) }
-                            DjSession.pillUnlocked = true
+                        try {
+                            if (set.speak &&
+                                DjPools.shouldTalk(set.number)) {
+                                set.commentary?.let { djVoice.speak(it) }
+                                DjSession.pillUnlocked = true
+                            }
+                        } finally {
+                            // Seek even if the screen closed (scope
+                            // cancelled) during commentary.
+                            seekNow(idx)
                         }
-                        seekNow(idx)
                     } else {
-                        if (DjPools.talkMode() != DjTalkMode.OFF) {
-                            djVoice.speak(DJLines.pivot(
-                                artistNow,
-                                DjSession.lineSeed +
-                                    DjSession.switchCount))
+                        try {
+                            if (DjPools.talkMode() != DjTalkMode.OFF) {
+                                djVoice.speak(DJLines.pivot(
+                                    artistNow,
+                                    DjSession.lineSeed +
+                                        DjSession.switchCount))
+                            }
+                        } finally {
+                            nextNow()
+                            toggleNow()
                         }
-                        nextNow()
-                        toggleNow()
                     }
                 } finally {
                     DjSession.switching = false
@@ -5481,23 +5490,33 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
                                 set.diagnostic?.let {
                                     Api.logProof("dj $it")
                                 }
-                                if (set.speak && DjPools.shouldTalk(set.number)) {
-                                    set.commentary?.let {
-                                        talked = true
-                                        djVoice.speak(it)
+                                try {
+                                    if (set.speak &&
+                                        DjPools.shouldTalk(set.number)) {
+                                        set.commentary?.let {
+                                            talked = true
+                                            djVoice.speak(it)
+                                        }
                                     }
+                                } finally {
+                                    // Closing DJ during commentary
+                                    // must not cancel the switch
+                                    // (CI 51183473360: seek lost).
+                                    actions.seekToQueueIndex(idx)
                                 }
-                                actions.seekToQueueIndex(idx)
                             } else {
-                                if (DjPools.talkMode() !=
-                                    DjTalkMode.OFF) {
-                                    talked = true
-                                    djVoice.speak(DJLines.pivot(
-                                        nextArtist,
-                                        lineSeed + switchCount))
+                                try {
+                                    if (DjPools.talkMode() !=
+                                        DjTalkMode.OFF) {
+                                        talked = true
+                                        djVoice.speak(DJLines.pivot(
+                                            nextArtist,
+                                            lineSeed + switchCount))
+                                    }
+                                } finally {
+                                    actions.nextPlayer()
+                                    actions.togglePlayer()
                                 }
-                                actions.nextPlayer()
-                                actions.togglePlayer()  // play pivot
                             }
                             switching = false
                         }

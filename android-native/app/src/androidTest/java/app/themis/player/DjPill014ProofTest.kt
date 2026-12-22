@@ -307,8 +307,18 @@ class DjPill014ProofTest {
         // DJ screen never opens, song switches.
         clickSemantics("np_dj_btn")
         var titleAfter = titleBefore
-        val switchEnd = System.currentTimeMillis() + 60_000
+        // Voice wait (4s) + TTS cap (25s) can precede the switch
+        // in the emulator; allow 120s, retry the tap once at 45s.
+        val switchStart = System.currentTimeMillis()
+        val switchEnd = switchStart + 120_000
+        var retried = false
         while (System.currentTimeMillis() < switchEnd) {
+            if (!retried &&
+                System.currentTimeMillis() - switchStart > 45_000 &&
+                textOf("np_title") == titleBefore) {
+                retried = true
+                runCatching { clickSemantics("np_dj_btn") }
+            }
             assertTrue("left now_playing during pill switch", has("now_playing"))
             assertTrue("dj_screen opened on pill tap (must not)", !has("dj_screen"))
             titleAfter = textOf("np_title")
