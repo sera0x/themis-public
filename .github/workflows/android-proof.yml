@@ -6,7 +6,7 @@ on:
 jobs:
   proof:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
       THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}

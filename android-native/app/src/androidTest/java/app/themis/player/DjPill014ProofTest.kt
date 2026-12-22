@@ -136,11 +136,40 @@ class DjPill014ProofTest {
     fun djPillSessionGateAndMiniProgressBottom() {
         ensureHome()
         // Play something from Home if nothing is loaded yet.
+        // Run 51092082785: "no home tracks" after force-stop --
+        // Home can sit scrolled (chat test before us) with track
+        // rows uncomposed in the LazyColumn, and the feed can be
+        // slow. Scroll to top, then hunt rows up/down for 180s.
         if (!has("mini_player")) {
-            val end = System.currentTimeMillis() + 90_000
+            val w = device.displayWidth; val h = device.displayHeight
+            repeat(3) {
+                device.swipe(w / 2, (h * 0.30).toInt(),
+                    w / 2, (h * 0.82).toInt(), 24)
+                Thread.sleep(900)
+            }
+            dismissYtPrompt()
+            val end = System.currentTimeMillis() + 180_000
+            var hunt = 0
             while (System.currentTimeMillis() < end &&
                 compose.onAllNodes(trackMatcher()).fetchSemanticsNodes().isEmpty()) {
-                Thread.sleep(1000)
+                Thread.sleep(2000)
+                hunt++
+                if (hunt % 6 == 0) {
+                    // Reveal rows below the fold, then back up.
+                    device.swipe(w / 2, (h * 0.78).toInt(),
+                        w / 2, (h * 0.35).toInt(), 24)
+                    Thread.sleep(1500); dismissYtPrompt()
+                }
+                if (hunt % 12 == 0) {
+                    device.swipe(w / 2, (h * 0.30).toInt(),
+                        w / 2, (h * 0.82).toInt(), 24)
+                    Thread.sleep(1200); dismissYtPrompt()
+                }
+            }
+            println("PROOF_014 home_tracks=" +
+                compose.onAllNodes(trackMatcher()).fetchSemanticsNodes().size)
+            if (compose.onAllNodes(trackMatcher()).fetchSemanticsNodes().isEmpty()) {
+                shot("014-00-no-home-tracks")
             }
             val rows = compose.onAllNodes(trackMatcher()).fetchSemanticsNodes()
             assertTrue("no home tracks to play", rows.isNotEmpty())
