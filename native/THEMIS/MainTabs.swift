@@ -591,24 +591,6 @@ struct MiniPlayer: View {
             .contentShape(Rectangle())
             .accessibilityIdentifier("miniplayer-open")
             .accessibilityLabel("Open player, \(player.current?.title ?? "") by \(player.current?.artist ?? "")")
-            // Build 163 (Excel addition): after a DJ session this
-            // session, a wave-icon-only DJ button on the miniplayer
-            // (NO DJ text). Tap = DJ Switch from wherever you are:
-            // song switches, Brian talks again, no screen opens.
-            // Same 32pt slot as prev/next so title/controls only
-            // give up that one slot; absent before any DJ use.
-            if nav.djUsedThisSession {
-                Button { Haptics.light(); DJSwitch.perform() } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainHit())
-                .accessibilityIdentifier("miniplayer-dj-wave")
-                .accessibilityLabel("DJ Switch")
-            }
             // Prev / play / next. The swipe (left/right on the bar) still
             // changes the track too, but the buttons are back: the user
             // asked for them.
@@ -695,6 +677,30 @@ struct MiniPlayer: View {
         // Tapping the bar now just opens the full player (the
         // open button above); seeking lives in the full player's
         // scrubber.
+        // Build 163 (Excel placement): after a DJ session this
+        // session, a wave-icon-only DJ button ON THE EDGE of the
+        // miniplayer pill (top-right edge, straddling the corner) -- NOT
+        // between the transport buttons, NO DJ text, and as an
+        // overlay it shifts title/controls by zero. Tap = DJ
+        // Switch from wherever you are: song switches, Brian
+        // talks again, no screen opens. Absent before DJ use.
+        .overlay(alignment: .topTrailing) {
+            if nav.djUsedThisSession {
+                Button { Haptics.light(); DJSwitch.perform() } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.black))
+                        .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PlainHit())
+                .offset(x: 8, y: -12)
+                .accessibilityIdentifier("miniplayer-dj-wave")
+                .accessibilityLabel("DJ Switch")
+            }
+        }
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
     }
 }
