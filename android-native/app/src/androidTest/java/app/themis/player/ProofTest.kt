@@ -719,13 +719,19 @@ class ProofTest {
         // People section must render rows (non-fatal log if the API
         // returns none, the shot still shows the search state).
         typeInto("search_field", "themisdemo")
-        compose.onNodeWithTag("search_go").performClick()
+        // 0.5.13: duplicate search button removed; submit via
+        // the field's IME Search action (same path as keyboard).
+        compose.onNodeWithTag("search_field")
+            .performSemanticsAction(SemanticsActions.OnImeAction)
         val peopleShown = waitTag("people_themisdemo1", 60_000)
         println("PROOF_SEARCH_PEOPLE shown=$peopleShown")
         Thread.sleep(2000)
         shot("04a-search-people")
         typeInto("search_field", "tems")
-        compose.onNodeWithTag("search_go").performClick()
+        // 0.5.13: duplicate search button removed; submit via
+        // the field's IME Search action (same path as keyboard).
+        compose.onNodeWithTag("search_field")
+            .performSemanticsAction(SemanticsActions.OnImeAction)
         assertTrue("no search results", waitTracks(240_000))
         Thread.sleep(2000)
         shot("04-search-results")

@@ -64,6 +64,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.palette.graphics.Palette
 import coil.request.ImageRequest
+import coil.size.Size as CoilSize
+import coil.transform.Transformation
 import coil.ImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -255,9 +257,11 @@ private val Card = Color(0xFF101012)
 private val CardRaised = Color(0xFF1A1A1C)
 private val Dock = Color(0xFF0A0A0A)
 private val Highlight = Color(0xFF222224)
-/** ON fill for toggled controls. Never white (Excel 2026-12-16):
- *  knob/icon/text on top is white, so white fill = one solid block. */
-private val ToggleOn = Color(0xFF5C5C66)
+/** ON fill for toggled controls. Never white (Excel 2026-12-16).
+ *  0.5.13 readable toggle: mid-grey track (was #5C5C66, read as
+ *  grey-on-grey) with a black knob on switches, white text on
+ *  chips -- state reads at a glance, still pure B/W family. */
+private val ToggleOn = Color(0xFF9A9AA3)
 private val Hairline = Color.White.copy(alpha = 0.08f)
 private val Dim = Color(0xFF9A9AA3)
 
@@ -451,13 +455,118 @@ fun honestShelves(shelves: List<Shelf>, ownArtists: Set<String>): List<Shelf> {
     }
 }
 
+/**
+ * Crop-fill that removes baked-in letterbox/pillarbox bars
+ * (0.5.13). Some sleeves arrive as a square image whose actual
+ * picture is a landscape band between uniform grey/black bars;
+ * ContentScale.Crop alone keeps those bars. This trims uniform
+ * edge rows/columns (sampled luminance range <= 14) up to 42%
+ * per side, then Crop fills the square with the real picture.
+ * True square art has varied edges and passes through untouched
+ * (trim under 2% on every side = no crop at all).
+ */
+private object TrimBarsTransformation : Transformation {
+    override val cacheKey: String = "themis-trim-bars-v1"
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap {
+        val w = input.width; val h = input.height
+        if (w < 32 || h < 32) return input
+        fun lum(px: Int) = (0.299f * android.graphics.Color.red(px) +
+            0.587f * android.graphics.Color.green(px) +
+            0.114f * android.graphics.Color.blue(px))
+        fun rowUniform(y: Int): Boolean {
+            var lo = 255f; var hi = 0f
+            var x = 0
+            while (x < w) {
+                val l = lum(input.getPixel(x, y))
+                if (l < lo) lo = l; if (l > hi) hi = l
+                if (hi - lo > 14f) return false
+                x += maxOf(1, w / 48)
+            }
+            return true
+        }
+        fun colUniform(x: Int): Boolean {
+            var lo = 255f; var hi = 0f
+            var y = 0
+            while (y < h) {
+                val l = lum(input.getPixel(x, y))
+                if (l < lo) lo = l; if (l > hi) hi = l
+                if (hi - lo > 14f) return false
+                y += maxOf(1, h / 48)
+            }
+            return true
+        }
+        var top = 0; while (top < h * 42 / 100 && rowUniform(top)) top++
+        var bottom = h - 1
+        while (bottom > h - h * 42 / 100 && rowUniform(bottom)) bottom--
+        var left = 0; while (left < w * 42 / 100 && colUniform(left)) left++
+        var right = w - 1
+        while (right > w - w * 42 / 100 && colUniform(right)) right--
+        val cw = right - left + 1; val ch = bottom - top + 1
+        if (cw < w / 4 || ch < h / 4) return input
+        if (left < w / 50 && top < h / 50 &&
+            right > w - w / 50 && bottom > h - h / 50) return input
+        return Bitmap.createBitmap(input, left, top, cw, ch)
+    }
+}
+
+/** System reduced-motion: animator scale 0 = instant swaps. */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val ctx = LocalContext.current
+    return remember {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                ctx.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
+
+/**
+ * Play/pause + favourite morph (spec 2026-12-22, 420ms):
+ * dip to 0.82x by 90ms, glyph swaps at the dip (~180ms),
+ * swell (heart 1.5x, play 1.14x) by 280ms, spring settle to
+ * 1.0 by ~420ms. Un-liking dips and settles without the swell.
+ * Fast repeat taps cancel to the latest state (the effect
+ * restarts; nothing queues). Reduced motion = instant swap.
+ * Shrink + existing press haptic only; no glow (Excel rule).
+ */
+@Composable
+fun MorphGlyph(active: Boolean, swell: Float,
+               iconFor: (Boolean) -> ImageVector,
+               desc: String, tint: Color, sizeDp: Int) {
+    val reduced = rememberReducedMotion()
+    var shown by remember { mutableStateOf(active) }
+    val scale = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(active, reduced) {
+        if (first) { first = false; shown = active; return@LaunchedEffect }
+        if (reduced) { shown = active; scale.snapTo(1f); return@LaunchedEffect }
+        // Dip, swap at the bottom, swell, settle. animateTo is
+        // cancellable: a repeat tap restarts from current scale
+        // toward the latest state.
+        scale.animateTo(0.82f, tween(90))
+        delay(90)
+        shown = active
+        scale.animateTo(if (active) swell else 1.06f, tween(100))
+        scale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 420f))
+    }
+    Icon(iconFor(shown), desc, tint = tint,
+        modifier = Modifier.size(sizeDp.dp).graphicsLayer {
+            scaleX = scale.value; scaleY = scale.value
+        }.testTag("morph_glyph"))
+}
+
 /** Cover with Coil crossfade, hairline separation, one radius system. */
 fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|lyric)[^)]*\\)", RegexOption.IGNORE_CASE), "").trim().ifBlank { t }
 
 @Composable
-fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
+fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
           desc: String? = null, shadowDp: Int = 0,
           fallbacks: List<String?> = emptyList(),
+          trimBars: Boolean = false,
           onExhausted: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     // Empty-cover fallback: if the server /artwork request fails or
@@ -476,15 +585,20 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 12,
     }
     val effective = candidates.getOrNull(attempt)
         ?: if (attempt > candidates.size) null else fallback
-    val req = remember(effective) {
-        ImageRequest.Builder(ctx).data(effective).crossfade(200).build()
+    val req = remember(effective, trimBars) {
+        ImageRequest.Builder(ctx).data(effective).crossfade(200)
+            .apply { if (trimBars) transformations(TrimBarsTransformation) }
+            .build()
     }
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier
         .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
         .clip(shape).background(CardRaised)
         .border(1.dp, Hairline, shape), Alignment.Center) {
-        Text(desc?.trim()?.take(1)?.uppercase()?.ifBlank { "♪" } ?: "♪",
+        // Letter tile, never a placeholder note glyph (0.5.13):
+        // title initial, THEMIS T when the caller has no title.
+        Text(desc?.trim()?.firstOrNull { it.isLetterOrDigit() }
+                ?.uppercase() ?: "T",
             color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         AsyncImage(req, desc, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
@@ -3558,15 +3672,19 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
             .testTag("mini_player"),
     ) {
-        Box(Modifier.fillMaxWidth().height(2.dp)
-            .background(Color.White.copy(alpha = 0.16f))) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp)
+        // Visible progress on the top edge (0.5.13: 3dp, was a
+        // 2dp line the rounded clip ate at small fractions).
+        Box(Modifier.fillMaxWidth().height(3.dp)
+            .background(Color.White.copy(alpha = 0.22f))
+            .testTag("mini_progress")) {
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
                 .background(Color.White))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
-                Modifier.size(44.dp), radius = 10,
+                Modifier.size(44.dp), radius = 8, desc = t.title,
+                trimBars = true,
                 fallbacks = t.artFallbacks())
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).widthIn(min = 72.dp)) {
@@ -3583,22 +3701,23 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                 .clip(CircleShape)
                 .clickable { onPrev() }.testTag("mini_prev"),
                 Alignment.Center) {
-                Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
+                Icon(KubaiIcons.SkipBackFilled, "Previous", tint = Color.White,
                     modifier = Modifier.size(21.dp))
             }
             Box(Modifier.size(44.dp).pressFeedback(0.90f)
                 .clip(CircleShape)
                 .clickable { onToggle() }.testTag("mini_toggle"),
                 Alignment.Center) {
-                Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
-                    "Play/Pause", tint = Color.White,
-                    modifier = Modifier.size(27.dp))
+                MorphGlyph(active = playing, swell = 1.14f,
+                    iconFor = { if (it) KubaiIcons.PauseFilled
+                        else KubaiIcons.PlayFilled },
+                    desc = "Play/Pause", tint = Color.White, sizeDp = 27)
             }
             Box(Modifier.size(36.dp).pressFeedback(0.88f)
                 .clip(CircleShape)
                 .clickable { onNext() }.testTag("mini_next"),
                 Alignment.Center) {
-                Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
+                Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
                     modifier = Modifier.size(21.dp))
             }
         }
@@ -3722,7 +3841,8 @@ fun TrackRow(
                     .testTag("track_rank_$rank"))
         }
         Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
-            Modifier.size(48.dp), radius = 8,
+            Modifier.size(48.dp), radius = 8, desc = t.title,
+            trimBars = true,
             fallbacks = t.artFallbacks())
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -5281,7 +5401,7 @@ fun MoodRow(actions: Actions) {
                 fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.3).sp,
                 modifier = Modifier.testTag("mood_title"))
-            Text("Model queues songs for each mood", color = Dim, fontSize = 13.sp)
+            Text("Songs for each mood", color = Dim, fontSize = 13.sp)
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(Modifier.fillMaxWidth(),
@@ -6331,7 +6451,7 @@ fun SearchScreen(actions: Actions) {
         item {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(99.dp)).background(Card)
+                    .clip(RoundedCornerShape(12.dp)).background(Card)
                     .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(KubaiIcons.Search, null, tint = Dim,
@@ -6360,12 +6480,6 @@ fun SearchScreen(actions: Actions) {
                             modifier = Modifier.size(22.dp))
                     }
                 }
-                Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White)
-                    .clickable { runSearch(query.trim()) }.testTag("search_go"),
-                    Alignment.Center) {
-                    Icon(KubaiIcons.SearchBold, "Search", tint = Color.Black,
-                        modifier = Modifier.size(20.dp))
-                }
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -6380,9 +6494,9 @@ fun SearchScreen(actions: Actions) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for ((name, cover) in pair) {
                         Box(Modifier.weight(1f).aspectRatio(1.6f)
-                            .clip(RoundedCornerShape(16.dp)).background(Card)
+                            .clip(RoundedCornerShape(12.dp)).background(Card)
                             .clickable { actions.openDest(Dest.Genre(name)) }) {
-                            Cover(cover, Modifier.fillMaxSize(), radius = 16, desc = name)
+                            Cover(cover, Modifier.fillMaxSize(), radius = 12, desc = name)
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                 listOf(Color.Transparent,
                                     Color.Black.copy(alpha = 0.65f)))))
@@ -6434,7 +6548,7 @@ fun SearchScreen(actions: Actions) {
             item {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(16.dp)).background(Card)
+                        .clip(RoundedCornerShape(12.dp)).background(Card)
                         .clickable { actions.openArtist(artist) }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -7223,7 +7337,7 @@ fun DownloadRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
-                Modifier.size(48.dp), radius = 8)
+                Modifier.size(48.dp), radius = 8, desc = t.title)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(t.title, color = Color.White, maxLines = 1,
@@ -9296,7 +9410,7 @@ private fun ReportDialog(handle: String, messageId: String?,
                         modifier = Modifier.testTag("report_also_block"),
                         colors = SwitchDefaults.colors(
                             checkedTrackColor = ToggleOn,
-                            checkedThumbColor = Color.White,
+                            checkedThumbColor = Color.Black,
                             uncheckedTrackColor = Highlight,
                             uncheckedThumbColor = Dim,
                             uncheckedBorderColor = Color.Transparent))
@@ -10468,7 +10582,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         animated = it; Api.animatedArt = it
                     }, colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = Color.Black,
                         uncheckedTrackColor = Highlight,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent))
@@ -10484,7 +10598,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     }, modifier = Modifier.testTag("settings_lock_art"),
                     colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = Color.Black,
                         uncheckedTrackColor = Highlight,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent))
@@ -10500,7 +10614,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     }, modifier = Modifier.testTag("settings_discover_video"),
                     colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = Color.Black,
                         uncheckedTrackColor = Highlight,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent))
@@ -10551,7 +10665,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         autoMix = it; Api.autoMixOn = it
                     }, colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = Color.Black,
                         uncheckedTrackColor = Highlight,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent),
@@ -10601,6 +10715,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         }
                     }
                 }
+                // Playback diagnostics are debug-only (0.5.13):
+                // raw device/resolve/cache text never ships in the
+                // release Settings UI. Proof tests run the debug
+                // APK, so their tags still exist there.
+                if ((ctx.applicationInfo.flags and
+                        android.content.pm.ApplicationInfo
+                            .FLAG_DEBUGGABLE) != 0) {
                 Spacer(Modifier.height(16.dp))
                 Text("Playback diagnostics", color = Color.White,
                     fontWeight = FontWeight.SemiBold)
@@ -10610,6 +10731,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     modifier = Modifier.testTag("settings_device"))
                 Text(PlaybackDiag.line(), color = Dim, fontSize = 12.sp,
                     modifier = Modifier.testTag("settings_diag"))
+                }
                 Spacer(Modifier.height(20.dp))
                 // Label is cookie truth, recomputed every
                 // recomposition: it was hardcoded "Connect YouTube"
@@ -11841,8 +11963,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         }
                         else -> Box(
                             Modifier.size(stageArt.dp)
-                                .shadow(24.dp, RoundedCornerShape(16.dp))
-                                .clip(RoundedCornerShape(16.dp)).background(Card)
+                                .shadow(24.dp, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(8.dp)).background(Card)
                                 .testTag("np_art"),
                         ) {
                             if (Api.animatedArt && !motionFailed) {
@@ -11857,10 +11979,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                     onReady = { motionReady = true },
                                     onFailed = { motionFailed = true })
                                 if (!motionReady) Cover(track.art(720),
-                                    Modifier.fillMaxSize(), radius = 16, desc = track.title)
+                                    Modifier.fillMaxSize(), radius = 8,
+                                    desc = track.title, trimBars = true,
+                                    fallbacks = track.artFallbacks())
                             } else {
-                                Cover(track.art(720), Modifier.fillMaxSize(), radius = 16,
-                                    desc = track.title)
+                                Cover(track.art(720), Modifier.fillMaxSize(), radius = 8,
+                                    desc = track.title, trimBars = true,
+                                    fallbacks = track.artFallbacks())
                             }
                             // iPhone stage gestures: swipe the art
                             // left = next, right = previous, down =
@@ -11930,9 +12055,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     IconButton(onClick = { actions.toggleLike(track) },
                         Modifier.size(44.dp).pressFeedback(0.86f)
                             .testTag("np_like")) {
-                        Icon(if (liked) KubaiIcons.HeartFilled
-                            else KubaiIcons.Heart,
-                            "Like", tint = Color.White, modifier = Modifier.size(22.dp))
+                        MorphGlyph(active = liked, swell = 1.5f,
+                            iconFor = { if (it) KubaiIcons.HeartFilled
+                                else KubaiIcons.Heart },
+                            desc = "Like", tint = Color.White, sizeDp = 22)
                     }
                 }
 
@@ -11983,7 +12109,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Box(Modifier.fillMaxWidth(frac).height(6.dp)
                             .background(Color.White))
                     }
-                    if (scrubbing != null) Box(
+                    // Knob always visible (0.5.13), not only while
+                    // scrubbing: filled track + knob read as progress.
+                    Box(
                         Modifier.size(12.dp)
                             .offset(x = (maxWidth * frac) - 6.dp)
                             .align(Alignment.CenterStart)
@@ -12021,7 +12149,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         else c.seekToPreviousMediaItem()
                     }, Modifier.size(52.dp).pressFeedback(0.90f)
                         .testTag("np_prev")) {
-                        Icon(KubaiIcons.SkipBack, "Previous", tint = Color.White,
+                        Icon(KubaiIcons.SkipBackFilled, "Previous", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
                     Box(Modifier.size(66.dp).pressFeedback(0.92f)
@@ -12031,15 +12159,15 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             if (player.playing) player.controller?.pause()
                             else player.controller?.play()
                         }.testTag("np_play"), Alignment.Center) {
-                        Icon(if (player.playing) KubaiIcons.Pause
-                            else KubaiIcons.Play,
-                            "Play/Pause", tint = Color.Black,
-                            modifier = Modifier.size(34.dp))
+                        MorphGlyph(active = player.playing, swell = 1.14f,
+                            iconFor = { if (it) KubaiIcons.PauseFilled
+                                else KubaiIcons.PlayFilled },
+                            desc = "Play/Pause", tint = Color.Black, sizeDp = 34)
                     }
                     IconButton(onClick = { player.controller?.seekToNextMediaItem() },
                         Modifier.size(52.dp).pressFeedback(0.90f)
                             .testTag("np_next")) {
-                        Icon(KubaiIcons.SkipForward, "Next", tint = Color.White,
+                        Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
                     Box(Modifier.size(46.dp).pressFeedback(0.90f)

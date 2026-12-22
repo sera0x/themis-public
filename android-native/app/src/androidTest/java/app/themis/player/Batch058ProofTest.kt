@@ -165,11 +165,15 @@ class Batch058ProofTest {
         // here; share_themes is asserted in the preview below.
         for (tag in listOf("track_add_queue", "track_play_next",
             "track_like", "track_add_playlist", "track_dont_recommend",
-            "track_song_page", "track_go_artist", "track_cosign",
+            "track_go_artist", "track_cosign",
             "share_send_friend", "share_artwork", "share_story",
             "share_copy_link", "track_sheet_close")) {
             assertTrue("$tag present", waitTag(tag, 5_000))
         }
+        // 0.5.13: disabled Song page row removed from sheet.
+        assertTrue("song page row gone",
+            compose.onAllNodesWithTag("track_song_page")
+                .fetchSemanticsNodes().isEmpty())
         assertTrue("no theme circles in sheet",
             compose.onAllNodesWithTag("share_themes")
                 .fetchSemanticsNodes().isEmpty())

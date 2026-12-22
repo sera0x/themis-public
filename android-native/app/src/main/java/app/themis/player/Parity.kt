@@ -119,7 +119,7 @@ import org.json.JSONObject
 private val PCard = Color(0xFF101012)
 private val PCardRaised = Color(0xFF1A1A1C)
 private val PHighlight = Color(0xFF222224)
-private val PToggleOn = Color(0xFF5C5C66)
+private val PToggleOn = Color(0xFF9A9AA3)
 private val PDim = Color(0xFF9A9AA3)
 private val PHairline = Color(0xFF232327)
 
@@ -429,7 +429,7 @@ fun ParitySwitchRow(title: String, sub: String, checked: Boolean,
         Switch(checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = PToggleOn,
-                checkedThumbColor = Color.White,
+                checkedThumbColor = Color.Black,
                 uncheckedTrackColor = PHighlight,
                 uncheckedThumbColor = PDim,
                 uncheckedBorderColor = Color.Transparent),
@@ -1349,13 +1349,10 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         actions.toast("Won't recommend this song")
                         onDismiss()
                     }
-                    // GAP: no Android Song page destination exists
-                    // (iPhone SongPageView: friends, sounds like).
-                    // Row shown for parity, disabled, never faked;
-                    // wire it when a Dest.SongPage lands.
-                    TrackRow(KubaiIcons.Music, "Song page",
-                        "friends, sounds like", "track_song_page",
-                        disabled = true) {}
+                    // Song page row removed 0.5.13: no Android
+                    // destination exists, and a disabled row in
+                    // the sheet read as broken. Re-add wired
+                    // when a Dest.SongPage lands.
                     TrackRow(KubaiIcons.UserRound, "Go to artist",
                         null, "track_go_artist") {
                         actions.openArtist(track.displayArtist)
@@ -1560,7 +1557,11 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                         .clickable { themeIdx = i }
                                         .testTag("share_theme_$i"),
                                         Alignment.Center) {
-                                        Text("♪", color = Color(t.fg),
+                                        Text(track.title.trim()
+                                                .firstOrNull {
+                                                    it.isLetterOrDigit()
+                                                }?.uppercase() ?: "T",
+                                            color = Color(t.fg),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold)
                                     }
@@ -1661,7 +1662,8 @@ private fun fetchArt(track: Track, size: Int = 1080): Bitmap? {
 }
 
 private fun drawArtBlock(canvas: AndroidCanvas, art: Bitmap?,
-                         rect: RectF, paint: Paint) {
+                         rect: RectF, paint: Paint,
+                         title: String = "") {
     if (art != null) {
         val side = min(art.width, art.height)
         val src = android.graphics.Rect(
@@ -1674,7 +1676,9 @@ private fun drawArtBlock(canvas: AndroidCanvas, art: Bitmap?,
         paint.color = android.graphics.Color.WHITE
         paint.textSize = 220f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("♪", rect.centerX(), rect.centerY() + 76f, paint)
+        canvas.drawText(title.trim().firstOrNull { it.isLetterOrDigit() }
+                ?.uppercase() ?: "T",
+            rect.centerX(), rect.centerY() + 76f, paint)
         paint.textAlign = Paint.Align.LEFT
     }
 }
@@ -1706,7 +1710,7 @@ private fun renderShareArtwork(track: Track): Bitmap {
     canvas.drawColor(android.graphics.Color.BLACK)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     drawArtBlock(canvas, fetchArt(track),
-        RectF(0f, 0f, w.toFloat(), 780f), paint)
+        RectF(0f, 0f, w.toFloat(), 780f), paint, track.title)
     drawTitleBlock(canvas, track, 72f, 880f, w - 144f,
         android.graphics.Color.WHITE,
         android.graphics.Color.rgb(154, 154, 163))
@@ -1721,7 +1725,7 @@ private fun renderShareStory(track: Track): Bitmap {
     canvas.drawColor(android.graphics.Color.BLACK)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     drawArtBlock(canvas, fetchArt(track),
-        RectF(90f, 360f, w - 90f, 360f + (w - 180f)), paint)
+        RectF(90f, 360f, w - 90f, 360f + (w - 180f)), paint, track.title)
     drawTitleBlock(canvas, track, 90f, 360f + (w - 180f) + 130f,
         w - 180f, android.graphics.Color.WHITE,
         android.graphics.Color.rgb(154, 154, 163))
@@ -1750,7 +1754,7 @@ private suspend fun renderShareLyrics(track: Track,
         paint.style = Paint.Style.FILL
     }
     drawArtBlock(canvas, fetchArt(track, 480),
-        RectF(90f, 90f, 330f, 330f), paint)
+        RectF(90f, 90f, 330f, 330f), paint, track.title)
     drawTitleBlock(canvas, track, 370f, 190f, w - 460f,
         theme.fg, theme.dim)
     paint.color = theme.fg

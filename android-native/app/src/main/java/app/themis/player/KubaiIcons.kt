@@ -67,8 +67,58 @@ object KubaiIcons {
             },
         )
     }
+    val PlayFilled: ImageVector by lazy {
+        kubai("kubai-play", 2f, true,
+            false to {
+                moveTo(6f, 10.453f)
+                curveTo(6f, 7.129f, 6f, 5.407f, 7.28f, 4.692f)
+                curveTo(8.561f, 3.976f, 10.027f, 4.878f, 12.858f, 6.621f)
+                lineTo(15.372f, 8.168f)
+                curveTo(17.943f, 9.749f, 19.33f, 10.603f, 19.33f, 12f)
+                curveTo(19.33f, 13.397f, 17.943f, 14.251f, 15.372f, 15.832f)
+                lineTo(12.858f, 17.379f)
+                curveTo(10.027f, 19.122f, 8.561f, 20.024f, 7.28f, 19.308f)
+                curveTo(6f, 18.593f, 6f, 16.871f, 6f, 13.547f)
+                close()
+            },
+        )
+    }
     val Pause: ImageVector by lazy {
         kubai("kubai-pause", 2f, false,
+            false to {
+                moveTo(5f, 6f)
+                curveTo(5f, 5.585f, 5f, 4.879f, 5.439f, 4.439f)
+                curveTo(5.879f, 4f, 6.585f, 4f, 7f, 4f)
+                lineTo(7f, 4f)
+                curveTo(7.415f, 4f, 8.121f, 4f, 8.561f, 4.439f)
+                curveTo(9f, 4.879f, 9f, 5.585f, 9f, 6f)
+                lineTo(9f, 18f)
+                curveTo(9f, 18.415f, 9f, 19.121f, 8.561f, 19.561f)
+                curveTo(8.121f, 20f, 7.415f, 20f, 7f, 20f)
+                lineTo(7f, 20f)
+                curveTo(6.585f, 20f, 5.879f, 20f, 5.439f, 19.561f)
+                curveTo(5f, 19.121f, 5f, 18.415f, 5f, 18f)
+                close()
+            },
+            false to {
+                moveTo(15f, 6f)
+                curveTo(15f, 5.585f, 15f, 4.879f, 15.439f, 4.439f)
+                curveTo(15.879f, 4f, 16.585f, 4f, 17f, 4f)
+                lineTo(17f, 4f)
+                curveTo(17.415f, 4f, 18.121f, 4f, 18.561f, 4.439f)
+                curveTo(19f, 4.879f, 19f, 5.585f, 19f, 6f)
+                lineTo(19f, 18f)
+                curveTo(19f, 18.415f, 19f, 19.121f, 18.561f, 19.561f)
+                curveTo(18.121f, 20f, 17.415f, 20f, 17f, 20f)
+                lineTo(17f, 20f)
+                curveTo(16.585f, 20f, 15.879f, 20f, 15.439f, 19.561f)
+                curveTo(15f, 19.121f, 15f, 18.415f, 15f, 18f)
+                close()
+            },
+        )
+    }
+    val PauseFilled: ImageVector by lazy {
+        kubai("kubai-pause", 2f, true,
             false to {
                 moveTo(5f, 6f)
                 curveTo(5f, 5.585f, 5f, 4.879f, 5.439f, 4.439f)
@@ -121,8 +171,48 @@ object KubaiIcons {
             },
         )
     }
+    val SkipBackFilled: ImageVector by lazy {
+        kubai("kubai-skip-back", 2f, true,
+            false to {
+                moveTo(20f, 12.728f)
+                curveTo(20f, 16.052f, 20f, 17.773f, 18.72f, 18.489f)
+                curveTo(17.439f, 19.204f, 15.973f, 18.302f, 13.142f, 16.56f)
+                lineTo(11.959f, 15.833f)
+                curveTo(9.388f, 14.251f, 8.001f, 13.397f, 8.001f, 12f)
+                curveTo(8.001f, 10.603f, 9.388f, 9.749f, 11.959f, 8.167f)
+                lineTo(13.142f, 7.44f)
+                curveTo(15.973f, 5.698f, 17.439f, 4.796f, 18.72f, 5.511f)
+                curveTo(20f, 6.227f, 20f, 7.948f, 20f, 11.272f)
+                close()
+            },
+            false to {
+                moveTo(4f, 5f)
+                lineTo(4f, 19f)
+            },
+        )
+    }
     val SkipForward: ImageVector by lazy {
         kubai("kubai-skip-forward", 2f, false,
+            false to {
+                moveTo(4f, 11.272f)
+                curveTo(4f, 7.948f, 4f, 6.227f, 5.28f, 5.511f)
+                curveTo(6.561f, 4.796f, 8.027f, 5.698f, 10.858f, 7.44f)
+                lineTo(12.041f, 8.167f)
+                curveTo(14.612f, 9.749f, 15.999f, 10.603f, 15.999f, 12f)
+                curveTo(15.999f, 13.397f, 14.612f, 14.251f, 12.041f, 15.833f)
+                lineTo(10.858f, 16.56f)
+                curveTo(8.027f, 18.302f, 6.561f, 19.204f, 5.28f, 18.489f)
+                curveTo(4f, 17.773f, 4f, 16.052f, 4f, 12.728f)
+                close()
+            },
+            false to {
+                moveTo(20f, 5f)
+                lineTo(20f, 19f)
+            },
+        )
+    }
+    val SkipForwardFilled: ImageVector by lazy {
+        kubai("kubai-skip-forward", 2f, true,
             false to {
                 moveTo(4f, 11.272f)
                 curveTo(4f, 7.948f, 4f, 6.227f, 5.28f, 5.511f)

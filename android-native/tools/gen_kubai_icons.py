@@ -117,6 +117,11 @@ def main():
         body += icon_kotlin(src, name, prop, "2")
         if name == "heart":
             body += icon_kotlin(src, name, "HeartFilled", "2", filled=True)
+        if name in ("play", "pause", "skip-back", "skip-forward"):
+            # Filled transport glyphs (0.5.13): same Kubai paths,
+            # fill-variant treatment like HeartFilled.
+            body += icon_kotlin(src, name, prop + "Filled", "2",
+                                filled=True)
         if name in BOLD:
             body += icon_kotlin(src, name, prop + "Bold", "2.5")
     header = '''package app.themis.player
