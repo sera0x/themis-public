@@ -5123,23 +5123,23 @@ fun rememberDjSwitch(
     val djVoice = remember { DJVoice(ctx.applicationContext) }
     DisposableEffect(Unit) { onDispose { djVoice.stop() } }
     // Latest values at tap time, not first composition.
-    val latest by rememberUpdatedState(
-        Triple(hasTrack, playing, nextArtist))
-    val latestToggle by rememberUpdatedState(toggle)
-    val latestNext by rememberUpdatedState(next)
+    val hasNow: Boolean by rememberUpdatedState(hasTrack)
+    val playingNow: Boolean by rememberUpdatedState(playing)
+    val artistNow: String? by rememberUpdatedState(nextArtist)
+    val toggleNow: () -> Unit by rememberUpdatedState(toggle)
+    val nextNow: () -> Unit by rememberUpdatedState(next)
     return {
-        val (has, isPlaying, artist) = latest
-        if (!DjSession.switching && has) {
+        if (!DjSession.switching && hasNow) {
             DjSession.switching = true
             DjSession.switchCount++
-            if (isPlaying) latestToggle()
+            if (playingNow) toggleNow()
             scope.launch {
                 try {
                     djVoice.speak(DJLines.pivot(
-                        artist,
+                        artistNow,
                         DjSession.lineSeed + DjSession.switchCount))
-                    latestNext()
-                    latestToggle()
+                    nextNow()
+                    toggleNow()
                 } finally {
                     DjSession.switching = false
                 }
