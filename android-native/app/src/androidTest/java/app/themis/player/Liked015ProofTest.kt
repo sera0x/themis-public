@@ -118,14 +118,36 @@ class Liked015ProofTest {
     fun likedNewestFirstAndShorterSearch() {
         ensureHome()
 
-        // Raw server order = ground truth (oldest first).
+        // Seed 3 likes in a known order (test account had <2 likes,
+        // run 51153746400): like A, then B, then C -- C is newest
+        // and must sit on top. Seeded likes are removed at the end.
+        val seeded = runBlocking {
+            val already = Api.get("likes").optJSONArray("items").tracks()
+                .mapNotNull { it.videoId }.toSet()
+            val found = Api.search("Asake").optJSONArray("results").tracks()
+                .filter { it.playable && it.videoId !in already }
+                .distinctBy { it.videoId }.take(3)
+            assertTrue("could not find 3 tracks to seed likes",
+                found.size == 3)
+            for (t in found) {
+                Api.toggleLike(t)
+                Thread.sleep(600)
+            }
+            found
+        }
+        Api.logProof("PROOF_015 seeded=" +
+            seeded.joinToString(" > ") { it.title })
+
+        // Raw server order = ground truth (oldest first, newest last).
         val raw = runBlocking {
             Api.get("likes").optJSONArray("items").tracks()
         }
-        println("PROOF_015 raw_likes=${raw.size} raw_first='${raw.firstOrNull()?.title}' " +
+        Api.logProof("PROOF_015 raw_likes=${raw.size} " +
+            "raw_first='${raw.firstOrNull()?.title}' " +
             "raw_last='${raw.lastOrNull()?.title}'")
-        assertTrue("test account has <2 liked songs, order unprovable",
-            raw.size >= 2)
+        assertTrue("seeded newest is not raw last: raw_last=" +
+            "'${raw.lastOrNull()?.title}' seeded_last='${seeded.last().title}'",
+            raw.lastOrNull()?.videoId == seeded.last().videoId)
 
         // Library -> Liked Songs.
         assertTrue("tab_library missing", waitTag("tab_library", 30_000))
@@ -145,7 +167,7 @@ class Liked015ProofTest {
         val bar = compose.onNodeWithTag("liked_search")
             .fetchSemanticsNode().boundsInRoot
         val screenW = device.displayWidth.toFloat()
-        println("PROOF_015 search_bounds left=${bar.left} right=${bar.right} " +
+        Api.logProof("PROOF_015 search_bounds left=${bar.left} right=${bar.right} " +
             "width=${bar.width} screen=$screenW ratio=${bar.width / screenW}")
         assertTrue("liked search bar too long: ${bar.width}/$screenW",
             bar.width <= screenW * 0.70f)
@@ -158,7 +180,7 @@ class Liked015ProofTest {
         val topTag = topRow.config.getOrNull(SemanticsProperties.TestTag) ?: ""
         val newest = raw.last()
         val expectedTag = "track_${newest.videoId ?: newest.id}"
-        println("PROOF_015 top_row=$topTag expected_newest=$expectedTag " +
+        Api.logProof("PROOF_015 top_row=$topTag expected_newest=$expectedTag " +
             "title='${newest.title}' rows=${rows.size}")
         assertTrue("newest liked not on top: top=$topTag expected=$expectedTag",
             topTag == expectedTag)
@@ -173,9 +195,18 @@ class Liked015ProofTest {
         shot("015-02-liked-search-filtered")
         assertTrue("newest row gone after search '$needle'",
             has(expectedTag))
-        println("PROOF_015 search_filter ok needle='$needle'")
+        Api.logProof("PROOF_015 search_filter ok needle='$needle'")
         compose.onNodeWithTag("liked_search_clear").performClick()
         Thread.sleep(1000)
+        // Un-seed: leave the test account as found.
+        runBlocking {
+            for (t in seeded) {
+                runCatching { Api.toggleLike(t) }
+                Thread.sleep(400)
+            }
+        }
+        Api.logProof("PROOF_015 unseeded ok")
+        Api.logProof("PROOF_015_DONE")
         println("PROOF_015_DONE")
     }
 }

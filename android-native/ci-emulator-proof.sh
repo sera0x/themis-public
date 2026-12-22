@@ -385,8 +385,12 @@ if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" &&
    grep -q "PROOF_CACHE lru ok" "$OUT/instrument-cache.log" && \
    grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_014_DONE" "$OUT/instrument-014.log" && \
+<<<<<<< HEAD
    grep -q "PROOF_015_DONE" "$OUT/instrument-015.log" && \
    grep -q "PROOF_015_RESOLVER_DONE" "$OUT/instrument-015-resolver.log" && \
+=======
+   grep -q "OK (1 test)" "$OUT/instrument-015.log" && \
+>>>>>>> 5697f68 (Android 0.5.15 proof fix: Liked015 seeds 3 likes in known order (test account had <2, run 51153746400), asserts seeded-newest on top, un-seeds after; CI gate checks instrument OK)
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \
