@@ -198,6 +198,16 @@ timeout 600 adb shell am instrument -w -r \
 log "instrument_015_exit=$?"
 grep -E "PROOF_015|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-015.log" | tee -a "$SUMMARY"
 
+# --- 0.5.15 resolver tiers (VISIONOS first, TV, VR demoted,
+# near-end probe). Deterministic asserts; live resolve report-only.
+log "running 0.5.15 resolver proof"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.Resolver015ProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-015-resolver.log" 2>&1
+log "instrument_015_resolver_exit=$?"
+grep -E "PROOF_015_RESOLVER|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-015-resolver.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
@@ -376,6 +386,7 @@ if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" &&
    grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_014_DONE" "$OUT/instrument-014.log" && \
    grep -q "PROOF_015_DONE" "$OUT/instrument-015.log" && \
+   grep -q "PROOF_015_RESOLVER_DONE" "$OUT/instrument-015-resolver.log" && \
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \

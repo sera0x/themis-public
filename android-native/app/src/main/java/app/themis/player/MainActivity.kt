@@ -6793,7 +6793,10 @@ fun LibraryScreen(actions: Actions) {
         playingKey = "smart:${smart.key}"
         scope.launch {
             runCatching { Api.get("smart/${smart.key}").optJSONArray("items").tracks() }
-                .onSuccess {
+                .onSuccess { raw ->
+                    // Liked card play starts at the newest like,
+                    // matching the Liked Songs page (0.5.15).
+                    val it = if (smart.key == "liked") raw.reversed() else raw
                     if (it.isEmpty()) actions.toast("${smart.name} has no songs yet")
                     else actions.playQueue(it, 0)
                 }

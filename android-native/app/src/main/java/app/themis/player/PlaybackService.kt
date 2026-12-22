@@ -466,6 +466,34 @@ private class ResolvingDataSource(
                 return opened
             }
             Api.logProof("resolve fallback to server proxy id=$videoId")
+            // Server is last resort (0.5.15): if the proxy itself
+            // refuses (bot-check 503 class -- the stuck spinner),
+            // one honest on-device retry with the negative cache
+            // cleared, instead of ExoPlayer retrying the dead
+            // proxy. Only then surface the proxy error.
+            try {
+                val proxy = activate(upstreamFactory.createDataSource())
+                return proxy.open(dataSpec)
+            } catch (e: Exception) {
+                PlaybackDiag.lastError =
+                    "server proxy refused: ${e.message}".take(160)
+                PlaybackDiag.save(ctx)
+                Api.logProof("server proxy refused id=$videoId " +
+                    "err=${e.message}; on-device retry")
+                OnDeviceResolver.clearNegative(videoId, Api.quality)
+                val retry = runCatching {
+                    OnDeviceResolver.resolveBlocking(
+                        ctx, videoId, Api.quality)
+                }.getOrNull() ?: throw e
+                val rewritten = dataSpec.buildUpon()
+                    .setUri(Uri.parse(retry.url))
+                    .setHttpRequestHeaders(retry.headers)
+                    .setLength(PlayerCache.chunkLength(dataSpec))
+                    .build()
+                val direct = activate(
+                    streamUpstreamFactory.createDataSource())
+                return direct.open(rewritten)
+            }
         }
         val proxy = activate(upstreamFactory.createDataSource())
         return proxy.open(dataSpec)

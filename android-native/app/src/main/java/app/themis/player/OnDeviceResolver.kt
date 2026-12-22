@@ -10,8 +10,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Playback diagnostics, persisted so Settings can show the last
@@ -102,6 +100,27 @@ object PlaybackDiag {
  * visitorData, UA-only stream headers. TVHTML5_SIMPLY_EMBEDDED_
  * PLAYER is the third plain-URL client. Server /audio proxy stays
  * the last fallback.
+ *
+ * 0.5.15 tier order (Excel 2026-12-22, SimpMusic pattern, GPL
+ * patterns only -- no code copied): clients no longer race.
+ * VISIONOS anonymous first (persistent guest visitorData, no
+ * cookie), then TVHTML5_SIMPLY_EMBEDDED_PLAYER, ANDROID_VR
+ * demoted last on-device (its URLs are the most PoToken-refused
+ * class). Each tier must pass a NEAR-END probe (last 8 KB of the
+ * stream, was middle) before ExoPlayer sees it: enforcement
+ * refuses some URLs only deep into the file, and a middle probe
+ * let those through to die mid-song / fall to the bot-checked
+ * server proxy and stick on 503.
+ * WEB_REMIX + BotGuard PoToken is NOT in this build, honestly:
+ * WEB_REMIX adaptive formats are signatureCipher (no plain url)
+ * and the app has no player-JS decipherer; minting a PoToken
+ * needs YouTube's BotGuard JS VM run in a WebView plus an
+ * integrity-token exchange bound to visitor/video. That is a
+ * large unproven surface that cannot be validated from a
+ * datacenter emulator (LOGIN_REQUIRED there regardless), so no
+ * dead tier was added to burn resolve latency. Server /audio
+ * stays last resort, with one honest on-device retry if the
+ * proxy itself refuses (PlaybackService).
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -123,7 +142,6 @@ object OnDeviceResolver {
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
-    private val pool = Executors.newFixedThreadPool(3)
     // Sentinel wantItag for the video-low pick (see attempt).
     private const val WANT_VIDEO_LOW = -133
     private val cache = mutableMapOf<String, Pair<Resolved, Long>>()
@@ -160,6 +178,13 @@ object OnDeviceResolver {
         synchronized(cache) {
             cache.clear(); failCache.clear(); bannedClient.clear()
         }
+    }
+
+    /** Drop only the negative entry for a track (0.5.15 honest
+     *  retry): the server proxy refused, so one fresh on-device
+     *  tier pass is allowed instead of the 30 s fail-fast. */
+    fun clearNegative(videoId: String, quality: String) {
+        synchronized(cache) { failCache.remove("$videoId|$quality") }
     }
 
     @Volatile private var visitorData: String? = null
@@ -239,15 +264,12 @@ object OnDeviceResolver {
         // Signed-in state is diagnostics/label truth only: plain
         // clients never carry the web session (see class doc).
         PlaybackDiag.signedIn = hasAuthCookies()
-        var result = race(ctx, videoId, wantItag, exclude,
+        // Persistent guest visitor ID first (0.5.15): a stable
+        // anonymous identity across resolves, fetched once and
+        // kept in prefs -- never the signed-in session's.
+        if (visitorData == null) fetchVisitorData(ctx)
+        val result = tiered(ctx, videoId, wantItag, exclude,
             errors = errors)
-        if (result == null && visitorData == null) {
-            fetchVisitorData(ctx)
-            if (visitorData != null) {
-                result = race(ctx, videoId, wantItag, exclude,
-                    errors = errors)
-            }
-        }
         PlaybackDiag.lastAttempts = errors.distinct()
             .joinToString("; ").take(240)
         PlaybackDiag.lastVideoId = videoId
@@ -297,15 +319,9 @@ object OnDeviceResolver {
             }
         }
         val errors = mutableListOf<String>()
-        var result = race(ctx, videoId, WANT_VIDEO_LOW, null,
+        if (visitorData == null) fetchVisitorData(ctx)
+        val result = tiered(ctx, videoId, WANT_VIDEO_LOW, null,
             errors = errors)
-        if (result == null && visitorData == null) {
-            fetchVisitorData(ctx)
-            if (visitorData != null) {
-                result = race(ctx, videoId, WANT_VIDEO_LOW, null,
-                    errors = errors)
-            }
-        }
         if (result != null) {
             synchronized(cache) {
                 cache[key] = result to expiryMs(result.url)
@@ -328,67 +344,52 @@ object OnDeviceResolver {
         else System.currentTimeMillis() + 3_600_000
     }
 
-    private enum class Client(val tag: String) {
+    enum class Client(val tag: String) {
         VR("ANDROID_VR"), VISION("VISIONOS"),
         TV_EMBED("TVHTML5_SIMPLY_EMBEDDED_PLAYER"),
     }
 
-    private fun race(ctx: Context, videoId: String,
-                     wantItag: Int,
-                     excludeClient: String? = null,
-                     errors: MutableList<String> = mutableListOf(),
-                     ): Resolved? {
-        val clients = Client.values().filter { it.tag != excludeClient }
-        val futures = clients.map { client ->
-            pool.submit(Callable {
-                attempt(ctx, videoId, wantItag, client, errors)
-            })
+    /** Tier order (0.5.15): VISIONOS first, TV embedded second,
+     *  ANDROID_VR demoted last. Internal so the proof test can
+     *  assert the order without network. */
+    val tierOrder = listOf(
+        Client.VISION, Client.TV_EMBED, Client.VR)
+
+    /** Sequential tiers, each probe-gated: first tier whose URL
+     *  passes the near-end probe wins; a refused tier falls to
+     *  the next instead of racing a worse client into ExoPlayer.
+     *  Per-attempt call timeout (attempt) bounds worst case. */
+    private fun tiered(ctx: Context, videoId: String,
+                       wantItag: Int,
+                       excludeClient: String? = null,
+                       errors: MutableList<String> = mutableListOf(),
+                       ): Resolved? {
+        for (client in tierOrder) {
+            if (client.tag == excludeClient) continue
+            val r = attempt(ctx, videoId, wantItag, client, errors)
+                ?: continue
+            if (probe(r, errors)) return r
         }
-        // iPhone races both; first answer that passes the probe wins.
-        // (build 64, ShadeTube probe-before-play) A resolved URL is
-        // not proven until a 1 KB range from its middle answers.
-        // Refused URLs never reach ExoPlayer, where they used to be
-        // retried from cache unchanged.
-        val checked = mutableSetOf<Int>()
-        val deadline = System.currentTimeMillis() + 12_000
-        while (true) {
-            for ((i, f) in futures.withIndex()) {
-                if (i in checked || !f.isDone) continue
-                checked.add(i)
-                val r = runCatching { f.get() }.getOrNull()
-                if (r != null && probe(r, errors)) {
-                    futures.forEach { it.cancel(true) }
-                    return r
-                }
-            }
-            if (futures.all { it.isDone } &&
-                checked.size == futures.size) return null
-            // A probe can eat most of the deadline; a candidate that
-            // already answered still gets its probe after it.
-            val pendingAnswer = futures.withIndex().any { (i, f) ->
-                i !in checked && f.isDone
-            }
-            if (System.currentTimeMillis() >= deadline &&
-                !pendingAnswer) break
-            Thread.sleep(60)
-        }
-        futures.forEach { it.cancel(true) }
         return null
     }
 
-    /** ShadeTube's probe, exact iPhone port
-     *  (native/THEMIS/OnDeviceResolver.swift probe()): 1 KB from the
-     *  middle of the stream (range=<clen/2>-<clen/2+1023> when
-     *  clen > 8192, else 0-1023), winning client's headers, 6 s
-     *  timeout. YouTube enforcement refuses some URLs only past the
-     *  first MB, so a head request proves nothing. Network trouble
-     *  (no answer) hands the URL on anyway; a refusal
-     *  (403/404/410) rejects it here. */
+    /** Probe offset (0.5.15): 1 KB starting 8 KB before the end
+     *  of the stream. Was the middle (ShadeTube/iPhone port);
+     *  enforcement can refuse only deep into the file, so the
+     *  near-end range is the strongest cheap proof the whole
+     *  URL is playable. Internal for the proof test. */
+    fun probeOffset(clen: Long): Long =
+        if (clen > 16_384) clen - 8_192 else 0L
+
+    /** Near-end probe: winning client's headers, 6 s timeout.
+     *  Network trouble (no answer) hands the URL on anyway; a
+     *  refusal (403/404/410) rejects the tier here, before
+     *  ExoPlayer can stick on it. */
     private fun probe(r: Resolved,
                       errors: MutableList<String>): Boolean {
         val httpUrl = r.url.toHttpUrlOrNull() ?: return true
         val length = httpUrl.queryParameter("clen")?.toLongOrNull() ?: 0L
-        val at = if (length > 8192) length / 2 else 0L
+        val at = probeOffset(length)
         val url = httpUrl.newBuilder()
             .addQueryParameter("range", "$at-${at + 1023}")
             .build()
@@ -517,7 +518,11 @@ object OnDeviceResolver {
 
         val payload: String
         try {
-            http.newCall(builder.build()).execute().use { resp ->
+            val call = http.newCall(builder.build())
+            // Bound each tier so sequential fallthrough stays fast
+            // even when a client hangs (0.5.15).
+            call.timeout().timeout(7, TimeUnit.SECONDS)
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return fail("HTTP ${resp.code}")
                 }
@@ -528,6 +533,15 @@ object OnDeviceResolver {
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
             ?: return fail("unreadable answer")
+        // Keep the persistent guest identity fresh from anonymous
+        // responses themselves (0.5.15): YouTube rotates/assigns
+        // visitorData in responseContext; persisting it means the
+        // next resolve reuses the same guest instead of starting
+        // cold or depending on the watch-page scrape.
+        json.optJSONObject("responseContext")
+            ?.optString("visitorData")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { rememberVisitor(ctx, it) }
         val playability = json.optJSONObject("playabilityStatus")
         val status = playability?.optString("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
