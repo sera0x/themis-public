@@ -209,6 +209,13 @@ class DjPill014ProofTest {
         assertTrue("mini_progress moved off bottom after wave: prog=$prog2 mini=$mini2",
             prog2.bottom >= mini2.bottom - 6f &&
                 prog2.top > (mini2.top + mini2.bottom) / 2f)
+        // Wave sits on the pill EDGE: right of Next, at the
+        // miniplayer's right end -- not between buttons.
+        val wave = compose.onNodeWithTag("mini_dj_btn").fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithTag("mini_next").fetchSemanticsNode().boundsInRoot
+        println("PROOF_014 mini_wave_edge wave=$wave next=$next mini=$mini2")
+        assertTrue("mini wave not on right edge: wave=$wave next=$next mini=$mini2",
+            wave.left >= next.right - 2f && wave.right >= mini2.right - 40f)
         println("PROOF_014 after_dj_mini_wave ok")
         shot("014-04-miniplayer-dj-wave")
 

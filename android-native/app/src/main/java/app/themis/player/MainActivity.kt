@@ -3702,21 +3702,6 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
-            // DJ wave (Excel 2026-12-22): after a DJ session the
-            // miniplayer also carries DJ -- wave icon only, NO
-            // "DJ" text/label. Tap = DJ Switch (song switches,
-            // Brian talks again, stay on this screen). Hidden
-            // until DjSession unlocks, same gate as player pill.
-            if (DjSession.pillUnlocked && onDjSwitch != null) {
-                Box(Modifier.size(36.dp).pressFeedback(0.88f)
-                    .clip(CircleShape)
-                    .clickable { onDjSwitch() }.testTag("mini_dj_btn"),
-                    Alignment.Center) {
-                    Image(painterResource(R.drawable.themis_wave_logo),
-                        contentDescription = "DJ switch",
-                        modifier = Modifier.size(width = 26.dp, height = 17.dp))
-                }
-            }
             Box(Modifier.size(36.dp).pressFeedback(0.88f)
                 .clip(CircleShape)
                 .clickable { onPrev() }.testTag("mini_prev"),
@@ -3739,6 +3724,22 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                 Alignment.Center) {
                 Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
                     modifier = Modifier.size(21.dp))
+            }
+            // DJ wave on the pill EDGE (Excel 2026-12-22: edge,
+            // not between buttons): far right end of the
+            // miniplayer pill, after Next. Wave icon only, NO
+            // "DJ" text/label. Tap = DJ Switch (song switches,
+            // Brian talks again, stay on this screen). Hidden
+            // until DjSession unlocks, same gate as player pill.
+            if (DjSession.pillUnlocked && onDjSwitch != null) {
+                Box(Modifier.size(36.dp).pressFeedback(0.88f)
+                    .clip(CircleShape)
+                    .clickable { onDjSwitch() }.testTag("mini_dj_btn"),
+                    Alignment.Center) {
+                    Image(painterResource(R.drawable.themis_wave_logo),
+                        contentDescription = "DJ switch",
+                        modifier = Modifier.size(width = 26.dp, height = 17.dp))
+                }
             }
         }
         // Progress restored to the bottom edge (Excel 2026-12-22:
