@@ -2026,7 +2026,8 @@ Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
 sealed interface Dest {
     data class Artist(val name: String) : Dest
     data class Playlist(val id: String, val name: String) : Dest
-    data class TrackList(val title: String, val tracks: List<Track>) : Dest
+    data class TrackList(val title: String, val tracks: List<Track>,
+                         val searchable: Boolean = false) : Dest
     data class Genre(val genre: String) : Dest
     data class Smart(val key: String, val name: String) : Dest
     /** Followers/Following list. handle null = own profile (social/me),
@@ -3252,7 +3253,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             when {
                 d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
                 d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { popDest() }
-                d is Dest.TrackList -> TrackListScreen(d.title, d.tracks, actions) { popDest() }
+                d is Dest.TrackList -> TrackListScreen(d.title, d.tracks, actions,
+                    searchable = d.searchable) { popDest() }
                 d is Dest.Genre -> GenreScreen(d.genre, actions) { popDest() }
                 d is Dest.Smart -> SmartScreen(d.key, d.name, actions) { popDest() }
                 d is Dest.People -> PeopleListScreen(d, actions) { popDest() }
@@ -6837,10 +6839,12 @@ fun LibraryScreen(actions: Actions) {
                 Modifier.fillMaxWidth().clickable {
                     scope.launch {
                         runCatching { Api.likedTracks() }
-                            .onSuccess { actions.openDest(Dest.TrackList("Liked Songs", it)) }
+                            .onSuccess { actions.openDest(Dest.TrackList(
+                                "Liked Songs", it, searchable = true)) }
                             .onFailure { actions.toast("Could not load liked songs") }
                     }
-                }.padding(horizontal = 20.dp, vertical = 10.dp),
+                }.padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("library_liked"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
@@ -7524,10 +7528,67 @@ fun DownloadRow(
 
 // ---------------------------------------------------------------- detail screens
 
+/** In-list search for Liked Songs (Excel 2026-12-22): deliberately
+ *  SHORTER than full width -- 62% of the row, left aligned -- the
+ *  full-width bar read too long on the iPhone Liked screen. Same
+ *  Card/12dp/search-field look as the Search tab field. */
 @Composable
-fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions, onBack: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
+fun LikedSearchBar(query: String, onQuery: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(0.62f).clip(RoundedCornerShape(12.dp))
+                .background(Card)
+                .padding(start = 14.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                .testTag("liked_search"),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(KubaiIcons.Search, null, tint = Dim,
+                modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Search liked…", color = Dim,
+                    fontSize = 15.sp, maxLines = 1)
+                BasicTextField(
+                    query, onQuery,
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("liked_search_field"),
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp,
+                        fontFamily = Inter),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQuery("") },
+                    Modifier.size(36.dp).testTag("liked_search_clear")) {
+                    Icon(KubaiIcons.X, "Clear", tint = Color.White,
+                        modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun List<Track>.filterLiked(query: String): List<Track> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return this
+    return filter {
+        it.title.lowercase().contains(q) ||
+            it.displayArtist.lowercase().contains(q)
+    }
+}
+
+@Composable
+fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions,
+                    searchable: Boolean = false, onBack: () -> Unit) {
+    var query by remember(title) { mutableStateOf("") }
+    val shown = if (searchable) tracks.filterLiked(query) else tracks
+    LazyColumn(Modifier.fillMaxSize().imePadding()) {
         item { ScreenTitle(title, "${tracks.size} songs", onBack) }
+        if (searchable) item { LikedSearchBar(query) { query = it } }
         item { PlayAllRow(tracks, actions) }
         item {
             val unliked = tracks.filter {
@@ -7542,8 +7603,16 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions, onBack
                 }
             }
         }
-        itemsIndexed(tracks) { i, t ->
-            TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })
+        if (searchable && shown.isEmpty() && query.isNotBlank()) {
+            item {
+                Text("No liked songs match \"${query.trim()}\"",
+                    color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                        .testTag("liked_search_empty"))
+            }
+        }
+        itemsIndexed(shown) { i, t ->
+            TrackRow(t, actions, onClick = { actions.playQueue(shown, i) })
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -7883,14 +7952,20 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
         loading = true; error = ""
         scope.launch {
             runCatching { Api.get("smart/$key").optJSONArray("items").tracks() }
-                .onSuccess { tracks = it }
+                // Liked Songs newest first (Excel 2026-12-22): server
+                // appends new likes at the end, same as /likes. Other
+                // smart mixes keep their server order.
+                .onSuccess { tracks = if (key == "liked") it.reversed() else it }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load this mix." }
             loading = false
         }
     }
+    var query by remember(key) { mutableStateOf("") }
+    val shown = if (key == "liked") tracks.filterLiked(query) else tracks
     LaunchedEffect(key) { load() }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize().imePadding()) {
         item { ScreenTitle(name, "${tracks.size} songs", onBack) }
+        if (key == "liked") item { LikedSearchBar(query) { query = it } }
         item { LoadingOrError(loading, error) { load() } }
         item {
             Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -7911,8 +7986,16 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
             Spacer(Modifier.height(16.dp))
         }
         item { PlayAllRow(tracks, actions) }
-        itemsIndexed(tracks) { i, t ->
-            TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })
+        if (key == "liked" && shown.isEmpty() && query.isNotBlank()) {
+            item {
+                Text("No liked songs match \"${query.trim()}\"",
+                    color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                        .testTag("liked_search_empty"))
+            }
+        }
+        itemsIndexed(shown) { i, t ->
+            TrackRow(t, actions, onClick = { actions.playQueue(shown, i) })
         }
         item { Spacer(Modifier.height(24.dp)) }
     }

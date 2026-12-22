@@ -1386,7 +1386,12 @@ object Api {
         return out
     }
 
-    suspend fun likedTracks(): List<Track> = get("likes").optJSONArray("items").tracks()
+    /** Liked Songs, newest first (Excel 2026-12-22): the server
+     *  returns likes oldest-first (new likes appended at the end),
+     *  so every client surface reversed here once -- Library Liked
+     *  Songs, share picker, liked-id set -- instead of per screen. */
+    suspend fun likedTracks(): List<Track> =
+        get("likes").optJSONArray("items").tracks().reversed()
 
     suspend fun toggleLike(track: Track): Boolean {
         val body = JSONObject().apply {

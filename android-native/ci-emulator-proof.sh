@@ -185,6 +185,19 @@ timeout 600 adb shell am instrument -w -r \
 log "instrument_014_exit=$?"
 grep -E "PROOF_014|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-014.log" | tee -a "$SUMMARY"
 
+# --- 0.5.15 Liked Songs newest-first + shorter search bar.
+# Runs right after 014 (session already logged in); asserts raw
+# /likes last == top row, search width <=70% screen, screenshots
+# 015-01/015-02 taken before asserts so failure still captures.
+log "running 0.5.15 liked-order proof"
+timeout 600 adb shell am instrument -w -r \
+  -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
+  -e class 'app.themis.player.Liked015ProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-015.log" 2>&1
+log "instrument_015_exit=$?"
+grep -E "PROOF_015|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-015.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
@@ -362,6 +375,7 @@ if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" &&
    grep -q "PROOF_CACHE lru ok" "$OUT/instrument-cache.log" && \
    grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
    grep -q "PROOF_014_DONE" "$OUT/instrument-014.log" && \
+   grep -q "PROOF_015_DONE" "$OUT/instrument-015.log" && \
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \
