@@ -126,7 +126,7 @@ struct HomeView: View {
                     .font(.system(size: 20, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
-                Text("Model queues songs for each mood")
+                Text("Songs for each mood")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.dim)
             }
@@ -599,9 +599,10 @@ struct ShelfDetailView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     Artwork(url: shelf.items.first?.artURL(size: 640),
-                            fallbacks: shelf.items.first?.artFallbacks ?? [])
+                            fallbacks: shelf.items.first?.artFallbacks ?? [],
+                            placeholderInitial: shelf.title, placeholderSize: 64)
                         .frame(width: 220, height: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
                     Text(shelf.title)
                         .font(.system(size: 28, weight: .bold))
@@ -678,9 +679,9 @@ private struct MixCard: View {
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
-                    Artwork(url: shelf.items.first?.artURL(size: 640), fallbacks: shelf.items.first?.artFallbacks ?? [])
+                    Artwork(url: shelf.items.first?.artURL(size: 640), fallbacks: shelf.items.first?.artFallbacks ?? [], placeholderInitial: shelf.title, placeholderSize: 44)
                         .frame(width: width, height: width)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                     if let badge {
                         Text(badge)
                             .font(.system(size: 10, weight: .bold))

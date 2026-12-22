@@ -382,10 +382,8 @@ struct SettingsView: View {
     private var motionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Animated artwork")
-            Text(AnimatedArtDiag.summary)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 14)
+            // Build 162: raw diagnostics summary hidden from users
+            // (AI-look audit); counters still record internally.
             Button {
                 animatedArt.enabled.toggle()
             } label: {
@@ -410,35 +408,8 @@ struct SettingsView: View {
             }
             .buttonStyle(PlainHit())
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            // (du/151) Diagnostic: play the tiny known-good video bundled
-            // in the app instead of the server's motion cover. If this
-            // animates on the lock screen, the server pipeline was the
-            // problem; if it doesn't, the setup is. Tap the lock-screen
-            // artwork to open the full-screen presentation.
-            Button {
-                animatedArt.diagnostic.toggle()
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Test with bundled video")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.text)
-                        Text("Use a tiny known-good clip instead of the server cover")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    Spacer(minLength: 8)
-                    if animatedArt.diagnostic {
-                        WebIcon(name: .checkmark, size: 14)
-                            .foregroundStyle(Theme.text)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 58)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainHit())
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            // Build 162: "Test with bundled video" diagnostic row
+            // hidden from users (AI-look audit).
             // Animated-art diagnostics (1.17de): what the system actually
             // did with the animated artwork objects -- set / preview
             // asked / video asked, per shape. A set count with a zero
@@ -472,7 +443,7 @@ struct SettingsView: View {
                           isOn: Binding(get: { animatedArt.enabled }, set: { animatedArt.enabled = $0 }))
                 divider
                 toggleRow(icon: .musical_notes, title: "Discover video previews",
-                          subtitle: "Muted low-res video over the cover; off in Low Data / Data saver",
+                          subtitle: "Muted video over the cover",
                           isOn: Binding(get: { animatedArt.discoverVideo }, set: { animatedArt.discoverVideo = $0 }))
                 divider
                 toggleRow(icon: .image_outline, title: "Follow artwork colours",
@@ -480,7 +451,7 @@ struct SettingsView: View {
                           isOn: Binding(get: { player.followArtworkColors }, set: { player.followArtworkColors = $0 }))
                 divider
                 toggleRow(icon: .musical_notes, title: "FlowMix",
-                          subtitle: "When a queue runs out, the next songs keep the same feel as what's playing",
+                          subtitle: "Keep the same feel when a queue ends",
                           isOn: Binding(get: { player.flowMixOn }, set: { player.flowMixOn = $0 }))
                 divider
                 // Crossfeed here; Sing + AutoMix live in Settings
@@ -491,7 +462,7 @@ struct SettingsView: View {
                 divider
                 VStack(alignment: .leading, spacing: 6) {
                 toggleRow(icon: .musical_notes, title: "AutoMix",
-                          subtitle: "DJ blend into the next song: beat-matched tempo, key-aware length, filter sweep",
+                          subtitle: "Blend into the next song",
                           isOn: Binding(get: { player.autoMixOn },
                                         set: { player.autoMixOn = $0; if $0 { player.refreshAutoMixMeta() } }))
                 }
@@ -646,7 +617,7 @@ struct SettingsView: View {
             // white block with no visible knob. A mid-grey track
             // reads as on (knob right, track filled) without the
             // glare, and stays distinct from the dark off track.
-            Toggle("", isOn: isOn).labelsHidden().tint(Theme.toggleOn)
+            Toggle("", isOn: isOn).labelsHidden().toggleStyle(BWToggleStyle())
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 58)

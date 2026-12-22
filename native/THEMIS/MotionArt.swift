@@ -36,7 +36,10 @@ final class AnimatedArt {
 
     private init() {
         enabled = (UserDefaults.standard.object(forKey: Self.key) as? Bool) ?? true
-        diagnostic = (UserDefaults.standard.object(forKey: Self.diagKey) as? Bool) ?? false
+        // Build 162: diagnostics hidden from Settings (AI-look
+        // audit); never restore a stored on-state a user can no
+        // longer turn off.
+        diagnostic = false
         discoverVideo = (UserDefaults.standard.object(
             forKey: Self.discoverVideoKey) as? Bool) ?? true
     }
@@ -149,7 +152,7 @@ struct MotionVideo: UIViewRepresentable {
             player.actionAtItemEnd = .none
             player.preventsDisplaySleepDuringVideoPlayback = false
             (layer as? AVPlayerLayer)?.player = player
-            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspect
+            (layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill // build 162: crop-fill square, no letterbox bars
             self.player = player
             endObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
@@ -271,7 +274,7 @@ struct NowPlayingArtwork: View {
         // on animated tracks (RKS) its square corners stuck out past
         // the still beneath and the art read as bigger than the
         // square. Same corner radius as the still.
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
     }
 }

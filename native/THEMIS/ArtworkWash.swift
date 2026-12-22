@@ -87,11 +87,15 @@ struct HeroArtwork: View {
                 // ("Art still like this"); barTrimmed already removed
                 // the baked-in bars, so the fill crop only trims the
                 // thumbnail's side edges.
+                // Explicit square frame + clipped: crop-fill the
+                // square, never letterbox with grey/black bars.
                 Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
         .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {
             // Clear first: a track change must never keep the

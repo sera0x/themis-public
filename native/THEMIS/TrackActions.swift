@@ -186,9 +186,9 @@ struct TrackActionSheet: View {
                 .padding(.top, 10)
 
             HStack(spacing: 12) {
-                Artwork(url: track.artURL(size: 240))
+                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
                     .frame(width: 46, height: 46)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
                         .font(.system(size: 16, weight: .semibold))
@@ -208,11 +208,11 @@ struct TrackActionSheet: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    row(.add, "Add to queue", "end of queue") {
+                    row(.add, "Add to queue", nil) {
                         player.addToQueue(track)
                         ActionCenter.shared.track = nil
                     }
-                    row(.play_forward, "Play next", "up next") {
+                    row(.play_forward, "Play next", nil) {
                         player.playNext(track)
                         ActionCenter.shared.track = nil
                     }
@@ -234,7 +234,7 @@ struct TrackActionSheet: View {
                         }
                     } else {
                     row(.download_outline, downloads.menuLabel(for: track),
-                            connectivity.isOffline ? "needs internet" : "keep offline",
+                            connectivity.isOffline ? "needs internet" : nil,
                             disabled: connectivity.isOffline) {
                             // This sheet is a custom overlay, not a system
                             // sheet, so @Environment dismiss does nothing
@@ -251,14 +251,14 @@ struct TrackActionSheet: View {
                         ToastCenter.shared.show("Won't recommend this song")
                         ActionCenter.shared.track = nil
                     }
-                    row(.musical_notes, "Song page", "friends, sounds like") {
+                    row(.musical_notes, "Song page", nil) // iOS Song page is a real screen, not the disabled Android row {
                         showSongPage = true
                     }
                     row(.person, "Go to artist", nil) {
                         ActionCenter.shared.openArtist(track.artist)
                         ActionCenter.shared.track = nil
                     }
-                    row(.sparkles_outline, "Co-sign", "put it on your people\'s radar") {
+                    row(.sparkles_outline, "Co-sign", nil) {
                         Task {
                             do { try await API.shared.cosign(track); ToastCenter.shared.show("Co-signed") }
                             catch { ToastCenter.shared.show(error.localizedDescription) }
@@ -266,10 +266,10 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.track = nil
                     }
                     row(.chatbubble_outline, "Send to a friend", nil) { showSendRec = true }
-                    row(.image_outline, "Share artwork", "save or send the card") {
+                    row(.image_outline, "Share artwork", nil) {
                         share.shareArtwork(track: track)
                     }
-                    row(.image_outline, "Share story card", "9:16 for WhatsApp / IG") {
+                    row(.image_outline, "Share story card", nil) {
                         share.shareStory(track: track)
                     }
                     row(.link, "Copy link", "themis.dkit.name.ng/s/track") {

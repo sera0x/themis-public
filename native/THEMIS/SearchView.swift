@@ -227,9 +227,9 @@ struct SearchView: View {
                                 ForEach(recentTracks, id: \.id) { track in
                                     Button { player.play([track], startAt: 0) } label: {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Artwork(url: track.artURL(size: 240))
+                                            Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle, placeholderSize: 36)
                                                 .frame(width: 120, height: 120)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                                             Text(track.title)
                                                 .font(.system(size: 12.5, weight: .medium))
                                                 .foregroundStyle(Theme.text)

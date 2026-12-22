@@ -232,7 +232,7 @@ struct MainTabs: View {
                 VStack {
                     Spacer()
                     TrackActionSheet(track: track)
-                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous))
                         // The sheet's ScrollView takes all the height it is
                         // offered; 72% of the screen was still too big.
                         .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
@@ -564,7 +564,7 @@ struct MiniPlayer: View {
             HStack(alignment: .center, spacing: 12) {
                 Artwork(url: player.current?.artURL(size: 240), fallbacks: player.current?.artFallbacks ?? [], placeholderInitial: player.current?.displayTitle)
                     .frame(width: 40, height: 40)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                     .matchedGeometryEffect(id: "playerArt", in: namespace)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.current?.title ?? "")
@@ -611,6 +611,10 @@ struct MiniPlayer: View {
                         WebIcon(name: .play24, size: 22).foregroundStyle(.white)
                     }
                 }
+                .id(player.isPlaying ? "pause" : player.isLoading ? "loading" : "play")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .animation(.easeInOut(duration: 0.18), value: player.isPlaying)
+                .playPauseMorph(player.isPlaying)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             }
@@ -648,15 +652,22 @@ struct MiniPlayer: View {
                     }
                 }
         )
-        .overlay(alignment: .bottom) {
+        // Build 162: progress on the TOP edge, bright enough to
+        // read (was a faint 0.46 line under the bar). Display
+        // only -- still no seek on tap.
+        .overlay(alignment: .top) {
             GeometryReader { geo in
-                Rectangle()
-                    .fill(Color.white.opacity(0.46))
-                    .frame(width: geo.size.width * miniProgress, height: 2)
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.white.opacity(0.14))
+                    Rectangle()
+                        .fill(Color.white.opacity(0.9))
+                        .frame(width: geo.size.width * miniProgress)
+                }
             }
-            .frame(height: 2)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 1)
+            .frame(height: 2.5)
+            .padding(.horizontal, 14)
+            .padding(.top, 1)
+            .allowsHitTesting(false)
         }
         // No seek strip here any more: the 2pt bar above is display
         // only. The old 18pt clear strip over the bottom edge sought

@@ -880,6 +880,7 @@ struct ReportSheet: View {
                                 .foregroundStyle(Theme.dim)
                         }
                     }
+                    .toggleStyle(BWToggleStyle())
                     .accessibilityIdentifier("report_also_block")
                 }
                 Section {

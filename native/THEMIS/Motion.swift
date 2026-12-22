@@ -1,13 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// The web's small motions, ported by their CSS values (app.css):
-///   .np-like:active   transform: scale(.86)
-///   heartPop          .34s  scale .7 -> 1.22 (55%) -> 1
-///   viewIn            .34s  opacity 0 + translateY(12px) -> rest
-///   rowIn             .3s   opacity 0 + translateY(7px) -> rest, 18ms stagger
-/// All of them stand still when Reduce Motion is on, like the web's
-/// prefers-reduced-motion rules.
+/// Small motions. Build 162 morph spec (themis-morph-mock/SPEC.md,
+/// Apple Music pattern, THEMIS heart not star): 420ms total --
+/// dip 0.82x by 90ms, morph/fill by 180ms, swell by 280ms
+/// (heart ~1.5x, play button slight overshoot), spring settle
+/// 1.0 by 420ms. Reduced motion: instant swap. Fast repeat taps:
+/// keyframeAnimator retriggers on the latest state, cancelling
+/// the in-flight morph -- taps never queue.
+///   viewIn .34s opacity 0 + translateY(12px) -> rest
+///   rowIn  .3s  opacity 0 + translateY(7px) -> rest, 18ms stagger
 
 /// Haptics, one place: a light tap when a control is pressed, so the
 /// app answers the finger even before the screen changes.
@@ -45,8 +47,12 @@ struct PressScale: ButtonStyle {
     }
 }
 
-/// The heart pops each time `trigger` flips to liked.
-struct HeartPop: ViewModifier {
+/// Favourite morph (build 162 spec): dip 0.82x (90ms), fill swap,
+/// swell ~1.5x (280ms), settle 1.0 (420ms). Unliking dips and
+/// settles without the swell. One modifier for the full player,
+/// mini player and rows -- the old full-player spin+splash and
+/// the row pop are gone, so the heart behaves the same everywhere.
+struct HeartMorph: ViewModifier {
     var trigger: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,67 +62,37 @@ struct HeartPop: ViewModifier {
         } else {
             content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
                 view.scaleEffect(scale)
-            } keyframes: { _ in
+            } keyframes: { liked in
                 KeyframeTrack {
-                    LinearKeyframe(0.7, duration: 0.001)
-                    CubicKeyframe(1.22, duration: 0.19)
-                    CubicKeyframe(1.0, duration: 0.15)
+                    CubicKeyframe(0.82, duration: 0.09)
+                    CubicKeyframe(liked ? 1.5 : 1.0, duration: 0.19)
+                    CubicKeyframe(1.0, duration: 0.14)
                 }
             }
         }
     }
 }
 
-/// The full-player like: the heart SPINS once (a full turn) as it
-/// fills, with a small SPLASH -- a thin ring that bursts outwards
-/// from the heart and fades as it fills. Full player only (the mini
-/// player and track rows keep heartPop). Stands still when Reduce
-/// Motion is on, like every other motion here.
-struct HeartSpinSplash: ViewModifier {
-    var trigger: Bool
+/// Play/pause morph (build 162 spec): the whole button dips
+/// 0.82x (90ms) while the glyph crossfades/scales through the
+/// swap (180ms), overshoots slightly (280ms), settles 1.0
+/// (420ms). Trigger is the playing state, so a fast second tap
+/// cancels to the latest state instead of queueing.
+struct PlayPauseMorph: ViewModifier {
+    var playing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    struct Values {
-        var rotation: Double
-        var scale: CGFloat
-        var splashScale: CGFloat
-        var splashOpacity: Double
-    }
 
     func body(content: Content) -> some View {
         if reduceMotion {
             content
         } else {
-            content.keyframeAnimator(
-                initialValue: Values(rotation: 0, scale: 1, splashScale: 0.6, splashOpacity: 0),
-                trigger: trigger
-            ) { view, v in
-                view
-                    .rotationEffect(.degrees(v.rotation))
-                    .scaleEffect(v.scale)
-                    .overlay {
-                        Circle()
-                            .stroke(Color.white.opacity(0.9), lineWidth: 1.5)
-                            .scaleEffect(v.splashScale)
-                            .opacity(v.splashOpacity)
-                    }
+            content.keyframeAnimator(initialValue: 1.0, trigger: playing) { view, scale in
+                view.scaleEffect(scale)
             } keyframes: { _ in
-                KeyframeTrack(\.rotation) {
-                    CubicKeyframe(360, duration: 0.45)
-                }
-                KeyframeTrack(\.scale) {
-                    LinearKeyframe(0.7, duration: 0.001)
-                    CubicKeyframe(1.25, duration: 0.2)
-                    CubicKeyframe(1.0, duration: 0.25)
-                }
-                KeyframeTrack(\.splashScale) {
-                    LinearKeyframe(0.6, duration: 0.001)
-                    CubicKeyframe(1.7, duration: 0.4)
-                }
-                KeyframeTrack(\.splashOpacity) {
-                    LinearKeyframe(0.9, duration: 0.001)
-                    CubicKeyframe(0.9, duration: 0.12)
-                    CubicKeyframe(0, duration: 0.28)
+                KeyframeTrack {
+                    CubicKeyframe(0.82, duration: 0.09)
+                    CubicKeyframe(1.1, duration: 0.19)
+                    CubicKeyframe(1.0, duration: 0.14)
                 }
             }
         }
@@ -170,9 +146,9 @@ struct RowIn: ViewModifier {
 }
 
 extension View {
-    func heartPop(_ liked: Bool) -> some View { modifier(HeartPop(trigger: liked)) }
-    /// Full-player like only: spin + splash as the heart fills.
-    func heartSpinSplash(_ liked: Bool) -> some View { modifier(HeartSpinSplash(trigger: liked)) }
+    func heartPop(_ liked: Bool) -> some View { modifier(HeartMorph(trigger: liked)) }
+    func heartSpinSplash(_ liked: Bool) -> some View { modifier(HeartMorph(trigger: liked)) }
+    func playPauseMorph(_ playing: Bool) -> some View { modifier(PlayPauseMorph(playing: playing)) }
     func viewEnter<T: Equatable>(on trigger: T) -> some View { modifier(ViewEnter(trigger: trigger)) }
     func rowIn(_ index: Int) -> some View { modifier(RowIn(index: index)) }
 }

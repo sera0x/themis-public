@@ -77,6 +77,19 @@ final class ImageStore: @unchecked Sendable {
         // on Topic uploads, e.g. brown/green) -- not just black/white.
         func flat(_ offsets: [Int]) -> Bool {
             let o0 = offsets[0]
+            // Build 162: grey side bars baked into square covers
+            // (Excel flagged) are near-grey with JPEG noise/gradient,
+            // so the old <=14 flat test let them through and the
+            // player showed grey bars. A band whose samples are all
+            // near-grey (r~g~b) within a wider spread is a bar, not
+            // art. Coloured flat bands keep the tight test.
+            let greyBar = offsets.allSatisfy { o in
+                let r = Int(bytes[o]), g = Int(bytes[o + 1]), b = Int(bytes[o + 2])
+                return abs(r - g) <= 12 && abs(g - b) <= 12 && abs(r - b) <= 12
+            } && offsets.allSatisfy { o in
+                abs(Int(bytes[o]) - Int(bytes[o0])) <= 36
+            }
+            if greyBar { return true }
             return offsets.allSatisfy { o in
                 abs(Int(bytes[o]) - Int(bytes[o0])) <= 14 &&
                 abs(Int(bytes[o + 1]) - Int(bytes[o0 + 1])) <= 14 &&
@@ -277,7 +290,7 @@ final class ImageStore: @unchecked Sendable {
         // (du/155) v2: pre-v2 entries were saved square-cropped by
         // squareTrimmed, and the cropped edges are unrecoverable from the
         // file. Bump the version so they re-download full-frame once.
-        let raw = "v4:" + url.absoluteString
+        let raw = "v5:" + url.absoluteString // v5 (build 162): grey-bar trim widened; re-trim cached covers once
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in raw.utf8 {
             hash ^= UInt64(byte)
@@ -296,6 +309,8 @@ struct Artwork: View {
     var fallbacks: [URL?] = []
     /// Shown when every candidate fails: a letter, never a blank disc.
     var placeholderInitial: String? = nil
+    /// Letter-tile glyph size; rows keep 22, big cards pass more.
+    var placeholderSize: CGFloat = 22
     @State private var image: UIImage?
 
     var body: some View {
@@ -304,7 +319,7 @@ struct Artwork: View {
             if image == nil, let placeholderInitial,
                let letter = placeholderInitial.trimmingCharacters(in: .whitespaces).first {
                 Text(String(letter).uppercased())
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: placeholderSize, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.55))
             }
             if let image {

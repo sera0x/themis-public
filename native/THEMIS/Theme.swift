@@ -66,8 +66,14 @@ enum Theme {
     static var glassTint: Color { Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.62) }
     static var glassLine: Color { Color.white.opacity(0.08) }
 
-    static var radius: CGFloat { glass ? 16 : 10 }
-    static var cardRadius: CGFloat { glass ? 18 : 12 }
+    /// Build 162 de-uniformed radii (AI-look audit): one radius
+    /// family for everything read as a template. Art 8, cards 12,
+    /// fields 12 (not full pill), sheets 24 top.
+    static var radius: CGFloat { 12 }
+    static var cardRadius: CGFloat { 12 }
+    static let artRadius: CGFloat = 8
+    static let fieldRadius: CGFloat = 12
+    static let sheetRadius: CGFloat = 24
 }
 
 /// Drop the keyboard from anywhere, including non-View code
@@ -212,9 +218,9 @@ struct TrackCard: View {
     var body: some View {
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
-                Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks)
+                Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle, placeholderSize: 44)
                     .frame(width: width, height: width)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                 Text(track.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)
@@ -366,9 +372,9 @@ struct TrackRow: View {
             onPlay()
         } label: {
             HStack(spacing: 12) {
-                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
                     .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
                         if downloads.isDownloaded(track.videoId) {
                             WebIcon(name: .download_outline, size: 12)
@@ -561,5 +567,45 @@ struct TrackRow: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Readable B/W toggle (build 162, AI-look audit): white track +
+/// black knob when on, dark track + white knob when off. The
+/// native Toggle cannot do this -- tint colours the track only
+/// and the knob stays white, so a white track was one solid
+/// white block (Excel, 2026-12-16). Same 51x31 size as the
+/// system switch; accessibilityRepresentation keeps the real
+/// switch trait/value for VoiceOver and UI tests.
+struct BWToggleStyle: ToggleStyle {
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Spacer(minLength: 8)
+            Capsule()
+                .fill(configuration.isOn ? Color.white : Color.white.opacity(0.16))
+                .frame(width: 51, height: 31)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(configuration.isOn ? Color.black : Color.white)
+                        .frame(width: 27, height: 27)
+                        .padding(2)
+                }
+                .contentShape(Capsule())
+                .onTapGesture {
+                    if reduceMotion {
+                        configuration.isOn.toggle()
+                    } else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            configuration.isOn.toggle()
+                        }
+                    }
+                }
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
     }
 }

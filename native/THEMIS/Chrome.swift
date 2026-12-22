@@ -208,9 +208,12 @@ struct GlassTopBar: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .barGlass(Capsule())
-        .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
-        .contentShape(Capsule())
+        // Build 162: field radius 12, not a full pill (audit).
+        // One magnifier only -- iOS never had the duplicate
+        // white-circle search button Android had.
+        .barGlass(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
+        .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous), wash: false))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
         .onTapGesture {
             nav.tab = .search
             searchFocused = true

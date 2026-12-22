@@ -191,9 +191,8 @@ struct NowPlayingView: View {
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
                                 .frame(width: 44, height: 44)
-                                // Full player only: spin + splash as the
-                                // heart fills. Mini player and rows keep
-                                // heartPop.
+                                // Build 162 heart morph: dip, fill,
+                                // swell ~1.5x, settle (420ms).
                                 .heartSpinSplash(library.isLiked(track))
                         }
                         .buttonStyle(PressScale())
@@ -240,7 +239,7 @@ struct NowPlayingView: View {
                         .ignoresSafeArea()
                         .onTapGesture { actions.track = nil }
                     TrackActionSheet(track: track)
-                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous))
                         .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
@@ -500,11 +499,12 @@ struct NowPlayingView: View {
                     Capsule().fill(Color.white.opacity(0.16)).frame(height: 6)
                     Capsule().fill(Color.white)
                         .frame(width: max(0, min(1, value / total)) * width, height: 6)
+                    // Build 162: knob always visible (was scrub-only,
+                    // so the bar read as a bare grey line).
                     Circle()
                         .fill(Color.white)
                         .frame(width: 12, height: 12)
-                        .opacity(scrubbing == nil ? 0 : 1)
-                        .scaleEffect(scrubbing == nil ? 0.5 : 1.15)
+                        .scaleEffect(scrubbing == nil ? 0.85 : 1.15)
                         .offset(x: max(0, min(1, value / total)) * width - 6)
                 }
                 // 44pt hit target (was 22pt): the visible bar is 6pt,
@@ -578,27 +578,33 @@ struct NowPlayingView: View {
             .buttonStyle(PressScale(scale: 0.9))
             .accessibilityLabel("Previous")
             Spacer()
-            Button { player.toggle() } label: {
+            Button { Haptics.light(); player.toggle() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
                         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
                     // Build 156 honest icon: pause only while audio
                     // plays, wavy loader while loading, play when
                     // nothing is playing (never pause over 0:00 silence).
-                    if player.isPlaying {
-                        WebIcon(name: .pause24, size: 34)
-                            .foregroundStyle(Color.black)
-                    } else if player.isLoading {
-                        WavyLoader(color: .black)
-                    } else {
-                        WebIcon(name: .play24, size: 34)
-                            .foregroundStyle(Color.black)
+                    // Build 162 morph: glyph crossfades/scales through
+                    // the swap while the button dips/swells (420ms).
+                    Group {
+                        if player.isPlaying {
+                            WebIcon(name: .pause24, size: 34)
+                                .foregroundStyle(Color.black)
+                        } else if player.isLoading {
+                            WavyLoader(color: .black)
+                        } else {
+                            WebIcon(name: .play24, size: 34)
+                                .foregroundStyle(Color.black)
+                        }
                     }
+                    .id(player.isPlaying ? "pause" : player.isLoading ? "loading" : "play")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .animation(.easeInOut(duration: 0.18), value: player.isPlaying)
                 }
-                .scaleEffect(player.isPlaying ? 1.0 : 0.96)
-                .animation(.spring(response: 0.35, dampingFraction: 0.7), value: player.isPlaying)
+                .playPauseMorph(player.isPlaying)
             }
-            .buttonStyle(PressScale(scale: 0.9))
+            .buttonStyle(PlainHit())
             // The label follows the state, so the UI test can prove
             // playback started: tapping flips it Play -> Pause.
             .accessibilityLabel(player.isPlaying ? "Pause" : player.isLoading ? "Loading" : "Play")
@@ -702,9 +708,9 @@ struct QueueSheet: View {
                 if let now = player.current {
                     Section {
                         HStack(spacing: 12) {
-                            Artwork(url: now.artURL(size: 240), fallbacks: now.artFallbacks)
+                            Artwork(url: now.artURL(size: 240), fallbacks: now.artFallbacks, placeholderInitial: now.displayTitle)
                                 .frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(now.title)
                                     .font(.system(size: 15, weight: .semibold))
@@ -742,9 +748,9 @@ struct QueueSheet: View {
                             player.skip(to: track)
                         } label: {
                             HStack(spacing: 12) {
-                                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
+                                Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
                                     .frame(width: 40, height: 40)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(track.title)
                                         .font(.system(size: 15, weight: .medium))

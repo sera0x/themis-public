@@ -14,20 +14,20 @@ struct PrivacySettingsView: View {
     var body: some View {
         List {
             Section("Account") {
-                Toggle("Private account", isOn: $privateAccount).tint(Theme.toggleOn)
-                Toggle("Ghost listening", isOn: $ghost).tint(Theme.toggleOn)
+                Toggle("Private account", isOn: $privateAccount).toggleStyle(BWToggleStyle())
+                Toggle("Ghost listening", isOn: $ghost).toggleStyle(BWToggleStyle())
                 Text("Ghost stays on until you turn it off. Friends see no activity.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
             }
             Section("Profile visibility") {
-                Toggle("Show recent songs", isOn: $showRecent).tint(Theme.toggleOn)
-                Toggle("Show artists & people I follow", isOn: $showFollows).tint(Theme.toggleOn)
-                Toggle("Show my activity to friends", isOn: $showActivity).tint(Theme.toggleOn)
-                Toggle("Hide follower lists", isOn: $hideLists).tint(Theme.toggleOn)
+                Toggle("Show recent songs", isOn: $showRecent).toggleStyle(BWToggleStyle())
+                Toggle("Show artists & people I follow", isOn: $showFollows).toggleStyle(BWToggleStyle())
+                Toggle("Show my activity to friends", isOn: $showActivity).toggleStyle(BWToggleStyle())
+                Toggle("Hide follower lists", isOn: $hideLists).toggleStyle(BWToggleStyle())
             }
             Section("Messages") {
                 Toggle("Accept messages from everyone", isOn: $messagesEveryone)
-                    .tint(Theme.toggleOn)
+                    .toggleStyle(BWToggleStyle())
                     .accessibilityIdentifier("privacy_messages_everyone")
                 Text(messagesEveryone
                      ? "Anyone on THEMIS can message you."
