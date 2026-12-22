@@ -62,10 +62,12 @@ struct HeartMorph: ViewModifier {
         } else {
             content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
                 view.scaleEffect(scale)
-            } keyframes: { liked in
+            } keyframes: { _ in
                 KeyframeTrack {
                     CubicKeyframe(0.82, duration: 0.09)
-                    CubicKeyframe(liked ? 1.5 : 1.0, duration: 0.19)
+                    // Keyframes closure arg is the animated value,
+                    // not the trigger; branch on the captured state.
+                    CubicKeyframe(trigger ? 1.5 : 1.0, duration: 0.19)
                     CubicKeyframe(1.0, duration: 0.14)
                 }
             }
