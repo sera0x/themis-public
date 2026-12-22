@@ -170,6 +170,21 @@ timeout 600 adb shell am instrument -w -r \
 log "instrument_chat_exit=$?"
 grep -E "PROOF_CHAT|PROOF_SHOT|OK \(|FAILURES|INSTRUMENTATION" "$OUT/instrument-chat.log" | tee -a "$SUMMARY"
 
+# --- 0.5.14 DJ pill session gate + miniplayer bottom progress.
+# Force-stop first: fresh process must show NO player DJ pill
+# before DJ is opened/talked/closed. Runs before test01, which
+# opens DJ early and would unlock the pill for later shots.
+log "running 0.5.14 dj-pill proof (fresh process, force-stop first)"
+adb shell am force-stop app.themis.player
+sleep 3
+timeout 600 adb shell am instrument -w -r \
+  -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
+  -e class 'app.themis.player.DjPill014ProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-014.log" 2>&1
+log "instrument_014_exit=$?"
+grep -E "PROOF_014|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-014.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
@@ -346,6 +361,7 @@ kill $EMU_PID 2>/dev/null
 if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" && \
    grep -q "PROOF_CACHE lru ok" "$OUT/instrument-cache.log" && \
    grep -q "PROOF_CHAT_DONE" "$OUT/instrument-chat.log" && \
+   grep -q "PROOF_014_DONE" "$OUT/instrument-014.log" && \
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \

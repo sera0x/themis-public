@@ -3083,6 +3083,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
     )
 
+    // Miniplayer DJ wave tap (0.5.14): DJ Switch in place.
+    val rootDjSwitch = rememberDjSwitch(
+        hasTrack = player.current != null,
+        playing = player.playing,
+        nextArtist = player.queue
+            .getOrNull(player.index + 1)?.displayArtist,
+        toggle = { if (player.playing) player.controller?.pause()
+            else player.controller?.play() },
+        next = { player.controller?.seekToNextMediaItem() },
+    )
+
     // ---- Parity12 audio: sleep timer, normalise, quick actions ----
     LaunchedEffect(Unit) { ParityAudio.init(ctx) }
     // Sleep timer tick: fade the last 10s, pause at zero, restore
@@ -3365,7 +3376,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         if (c != null && c.currentPosition > 3000) c.seekTo(0)
                         else c?.seekToPreviousMediaItem()
                     },
-                    onNext = { player.controller?.seekToNextMediaItem() })
+                    onNext = { player.controller?.seekToNextMediaItem() },
+                    onDjSwitch = rootDjSwitch)
                 Spacer(Modifier.height(8.dp))
             }
             // Floating dock, tab-pill highlight, outlined/filled icons.
@@ -3623,7 +3635,8 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
 @Composable
 fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onOpen: () -> Unit, onToggle: () -> Unit,
-               onPrev: () -> Unit, onNext: () -> Unit) {
+               onPrev: () -> Unit, onNext: () -> Unit,
+               onDjSwitch: (() -> Unit)? = null) {
     val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
     Column(
@@ -3672,14 +3685,6 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
             .testTag("mini_player"),
     ) {
-        // Visible progress on the top edge (0.5.13: 3dp, was a
-        // 2dp line the rounded clip ate at small fractions).
-        Box(Modifier.fillMaxWidth().height(3.dp)
-            .background(Color.White.copy(alpha = 0.22f))
-            .testTag("mini_progress")) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
-                .background(Color.White))
-        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
@@ -3697,6 +3702,21 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     overflow = TextOverflow.Ellipsis)
             }
             if (playing) WavyLoader(Modifier.padding(end = 2.dp))
+            // DJ wave (Excel 2026-12-22): after a DJ session the
+            // miniplayer also carries DJ -- wave icon only, NO
+            // "DJ" text/label. Tap = DJ Switch (song switches,
+            // Brian talks again, stay on this screen). Hidden
+            // until DjSession unlocks, same gate as player pill.
+            if (DjSession.pillUnlocked && onDjSwitch != null) {
+                Box(Modifier.size(36.dp).pressFeedback(0.88f)
+                    .clip(CircleShape)
+                    .clickable { onDjSwitch() }.testTag("mini_dj_btn"),
+                    Alignment.Center) {
+                    Image(painterResource(R.drawable.themis_wave_logo),
+                        contentDescription = "DJ switch",
+                        modifier = Modifier.size(width = 26.dp, height = 17.dp))
+                }
+            }
             Box(Modifier.size(36.dp).pressFeedback(0.88f)
                 .clip(CircleShape)
                 .clickable { onPrev() }.testTag("mini_prev"),
@@ -3720,6 +3740,16 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                 Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
                     modifier = Modifier.size(21.dp))
             }
+        }
+        // Progress restored to the bottom edge (Excel 2026-12-22:
+        // 0.5.13 polish moved it up; down/bottom is the place).
+        // 3dp kept so the rounded clip does not eat it at small
+        // fractions.
+        Box(Modifier.fillMaxWidth().height(3.dp)
+            .background(Color.White.copy(alpha = 0.22f))
+            .testTag("mini_progress")) {
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
+                .background(Color.White))
         }
     }
 }
@@ -4190,13 +4220,22 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 }
             }
             // Modal sheet covers root mini-player: carry own footer.
+            val sheetDjSwitch = rememberDjSwitch(
+                hasTrack = actions.currentTrack != null,
+                playing = actions.playerPlaying,
+                nextArtist = actions.queue
+                    .getOrNull(actions.queueIndex + 1)?.displayArtist,
+                toggle = actions.togglePlayer,
+                next = actions.nextPlayer,
+            )
             actions.currentTrack?.let { cur ->
                 Spacer(Modifier.height(12.dp))
                 MiniPlayer(cur, actions.playerPlaying,
                     progress = actions.playerProgress,
                     onOpen = onDismiss, onToggle = actions.togglePlayer,
                     onPrev = actions.prevPlayer,
-                    onNext = actions.nextPlayer)
+                    onNext = actions.nextPlayer,
+                    onDjSwitch = sheetDjSwitch)
             }
 
         }
@@ -5048,6 +5087,66 @@ private fun playDjOpeningSound(ctx: Context) {
     }
 }
 
+/** DJ pill session gate (Excel 2026-12-22): the fullscreen
+ *  player's DJ pill must NOT show always. It appears only after
+ *  the user taps DJ, the DJ talks, and the user closes DJ -- then
+ *  it stays in the player for that session. In-memory only:
+ *  an app restart hides it again until DJ is used again. */
+object DjSession {
+    var pillUnlocked by mutableStateOf(false)
+    // Pill tap after a DJ session = DJ Switch in-player (switch
+    // DJ song + Brian talks again), NOT reopening the DJ screen
+    // (Excel clarification 2026-12-22). Switch state lives here
+    // so the guard survives player close/reopen in the session.
+    var switching by mutableStateOf(false)
+    var switchCount = 0
+    val lineSeed = kotlin.random.Random.nextInt(1000)
+}
+
+/** DJ Switch from outside the DJ screen (0.5.14): fullscreen
+ *  player pill + miniplayer wave button. Copied from DjScreen's
+ *  DJ Switch pill: pause under the line, Brian pivot line talks
+ *  again, next DJ song, play. Caller stays where they are --
+ *  player stays open, miniplayer stays on its screen, DJ screen
+ *  never opens. */
+@Composable
+fun rememberDjSwitch(
+    hasTrack: Boolean,
+    playing: Boolean,
+    nextArtist: String?,
+    toggle: () -> Unit,
+    next: () -> Unit,
+): () -> Unit {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val djVoice = remember { DJVoice(ctx.applicationContext) }
+    DisposableEffect(Unit) { onDispose { djVoice.stop() } }
+    // Latest values at tap time, not first composition.
+    val latest by rememberUpdatedState(
+        Triple(hasTrack, playing, nextArtist))
+    val latestToggle by rememberUpdatedState(toggle)
+    val latestNext by rememberUpdatedState(next)
+    return {
+        val (has, isPlaying, artist) = latest
+        if (!DjSession.switching && has) {
+            DjSession.switching = true
+            DjSession.switchCount++
+            if (isPlaying) latestToggle()
+            scope.launch {
+                try {
+                    djVoice.speak(DJLines.pivot(
+                        artist,
+                        DjSession.lineSeed + DjSession.switchCount))
+                    latestNext()
+                    latestToggle()
+                } finally {
+                    DjSession.switching = false
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DjScreen(actions: Actions, onClose: () -> Unit) {
     var phase by remember { mutableIntStateOf(0) }
@@ -5055,6 +5154,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
+    var talked by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val djCtx = LocalContext.current
     val djVoice = remember { DJVoice(djCtx.applicationContext) }
@@ -5075,7 +5175,13 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
             .filter { it.id != curId }
         latestActions.restoreUpcomingAfterDj(restored)
     }
-    DisposableEffect(Unit) { onDispose { djVoice.stop(); restoreQueueAfterDj() } }
+    DisposableEffect(Unit) { onDispose {
+        djVoice.stop(); restoreQueueAfterDj()
+        // Any close path (DJ pill tap, system back) disposes
+        // this screen; unlock the player pill only if DJ
+        // actually talked this visit.
+        if (talked) DjSession.pillUnlocked = true
+    } }
     val upcoming = if (actions.queueIndex + 1 < actions.queue.size)
         actions.queue.drop(actions.queueIndex + 1) else emptyList()
     val comingArtists = run {
@@ -5125,6 +5231,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
                     DJLines.opening(artists, upcoming.size + 1, lineSeed)
                 }
             }
+            talked = true
             djVoice.speak(line)
             phaseJob.cancel()
             phase = 2
@@ -11774,6 +11881,15 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     // Next-up card -- queue lives behind the top-right list button.
     val ctx = LocalContext.current
     val track = player.current
+    // DJ Switch in-player (0.5.14): shared with miniplayer wave.
+    val djSwitch = rememberDjSwitch(
+        hasTrack = actions.currentTrack != null,
+        playing = actions.playerPlaying,
+        nextArtist = actions.queue
+            .getOrNull(actions.queueIndex + 1)?.displayArtist,
+        toggle = actions.togglePlayer,
+        next = actions.nextPlayer,
+    )
     var panel by remember { mutableStateOf("none") } // none | lyrics
     var showQueue by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf<Float?>(null) }
@@ -12211,21 +12327,33 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                     // Bottom DJ pill (Excel pick, 0.5.11): centre
                     // of lyrics/share row, same outline pill
-                    // language as DJ screen. Song keeps playing;
-                    // player closes so DJ dest is not under it.
+                    // language as DJ screen.
+                    // Session gate (Excel 2026-12-22): hidden on
+                    // fresh launch; appears only after DJ was
+                    // opened, talked and closed once this
+                    // session (DjSession), then stays in the
+                    // fullscreen player. Lyrics/share do not
+                    // move: a 40dp spacer holds the centre.
+                    // Tap = DJ Switch from inside the player
+                    // (Excel clarification): it does NOT reopen
+                    // the DJ screen and does NOT close the
+                    // player. Copied from DjScreen's DJ Switch:
+                    // pause under the line, Brian pivot line
+                    // talks again, next DJ song, play.
+                    if (DjSession.pillUnlocked) {
                     Box(Modifier.height(40.dp).pressFeedback(0.92f)
                     .clip(RoundedCornerShape(99.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.35f),
                         RoundedCornerShape(99.dp))
-                    .clickable {
-                        onClose()
-                        actions.openDest(Dest.DJ)
-                    }
+                    .clickable { djSwitch() }
                     .padding(horizontal = 22.dp)
                     .testTag("np_dj_btn"),
                     Alignment.Center) {
                     Text("DJ", color = Color.White, fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
+                    }
+                    } else {
+                        Spacer(Modifier.width(40.dp))
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
                         size = 40, iconSize = 24,
