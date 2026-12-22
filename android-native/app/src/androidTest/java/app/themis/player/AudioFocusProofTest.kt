@@ -53,6 +53,17 @@ class AudioFocusProofTest {
         assertTrue("timed out: $desc", cond())
     }
 
+    // ExoPlayer must be touched on its application (main) thread;
+    // instrumentation thread reads throw wrong-thread.
+    private fun mainBool(
+        instrumentation: android.app.Instrumentation,
+        block: () -> Boolean,
+    ): Boolean {
+        var result = false
+        instrumentation.runOnMainSync { result = block() }
+        return result
+    }
+
     @Test
     fun permanentFocusLossAutoResumes_userPauseDoesNot() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -79,7 +90,7 @@ class AudioFocusProofTest {
             player.play()
         }
         try {
-            await("playing", 15_000) { player.isPlaying }
+            await("playing", 15_000) { mainBool(instrumentation) { player.isPlaying } }
 
             // "WhatsApp" takes permanent focus.
             val am = ctx.getSystemService(AudioManager::class.java)!!
@@ -94,18 +105,18 @@ class AudioFocusProofTest {
             val granted = am.requestAudioFocus(thief)
             assertTrue("thief focus granted=$granted",
                 granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            await("paused by focus loss", 10_000) { !player.playWhenReady }
+            await("paused by focus loss", 10_000) { mainBool(instrumentation) { !player.playWhenReady } }
 
             // Call ends / other app stops: focus abandoned, watchdog
             // must reclaim playback without a tap.
             am.abandonAudioFocusRequest(thief)
-            await("auto-resumed after focus loss", 20_000) { player.isPlaying }
+            await("auto-resumed after focus loss", 20_000) { mainBool(instrumentation) { player.isPlaying } }
             Api.logProof("PROOF_FOCUS ok resumed-after-permanent-loss")
 
             // User pause wins: no auto-resume.
             instrumentation.runOnMainSync { player.pause() }
             Thread.sleep(6_000)
-            assertFalse("user pause must stay paused", player.isPlaying)
+            assertFalse("user pause must stay paused", mainBool(instrumentation) { player.isPlaying })
             Api.logProof("PROOF_FOCUS ok user-pause-stays")
         } finally {
             instrumentation.runOnMainSync {
