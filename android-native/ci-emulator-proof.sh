@@ -208,6 +208,16 @@ timeout 300 adb shell am instrument -w -r \
 log "instrument_015_resolver_exit=$?"
 grep -E "PROOF_015_RESOLVER|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-015-resolver.log" | tee -a "$SUMMARY"
 
+# --- 0.5.15 DJ pools: /dj/feed parse (exact server shape,
+# speak flag) + Settings DJ talk chips persist.
+log "running 0.5.15 dj-pools proof"
+timeout 300 adb shell am instrument -w -r \
+  -e class 'app.themis.player.DjPools015ProofTest' \
+  app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
+  > "$OUT/instrument-015-djpools.log" 2>&1
+log "instrument_015_djpools_exit=$?"
+grep -E "PROOF_015_DJPOOLS|OK \\(|FAILURES|INSTRUMENTATION" "$OUT/instrument-015-djpools.log" | tee -a "$SUMMARY"
+
 log "running test01 login/play/seek/queue/background"
 timeout 600 adb shell am instrument -w -r \
   -e user "$THEMIS_TEST_USER" -e pass "$THEMIS_TEST_PASSWORD" \
@@ -307,7 +317,7 @@ sleep 1
 # --- Audio-focus proof: permanent focus loss (WhatsApp call shape)
 # pauses, watchdog auto-resumes after abandon, user pause stays.
 log "running audio-focus proof (permanent loss auto-resume)"
-timeout 240 adb shell am instrument -w -r \
+timeout 360 adb shell am instrument -w -r \
   -e class 'app.themis.player.AudioFocusProofTest' \
   app.themis.player.test/androidx.test.runner.AndroidJUnitRunner \
   > "$OUT/instrument-focus.log" 2>&1
@@ -387,6 +397,7 @@ if grep -q "PROOF_CACHE hit_replay_seek_final ok" "$OUT/instrument-cache.log" &&
    grep -q "PROOF_014_DONE" "$OUT/instrument-014.log" && \
    grep -q "OK (1 test)" "$OUT/instrument-015.log" && \
    grep -q "PROOF_015_RESOLVER_DONE" "$OUT/instrument-015-resolver.log" && \
+   grep -q "PROOF_015_DJPOOLS_DONE" "$OUT/instrument-015-djpools.log" && \
    grep -q "PROOF_TEST01_DONE" "$OUT/instrument1.log" && \
    grep -q "PROOF_TEST02_DONE" "$OUT/instrument2.log" && \
    grep -q "PROOF_DEEPLINK_DONE" "$OUT/instrument3.log" && \

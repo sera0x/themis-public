@@ -931,6 +931,13 @@ object Api {
         get() = prefs.getBoolean("autoMixOn", false)
         set(v) { prefs.edit().putBoolean("autoMixOn", v).apply() }
 
+    /** DJ talk amount (Settings): "normal" = commentary before
+     *  every mini-set, "less" = every second set (1, 3, 5...),
+     *  "off" = DJ never talks. Default normal. */
+    var djTalkMode: String
+        get() = prefs.getString("djTalkMode", "normal") ?: "normal"
+        set(v) { prefs.edit().putString("djTalkMode", v).apply() }
+
     fun init(context: Context) {
         if (::client.isInitialized) return
         prefs = context.getSharedPreferences("themis", Context.MODE_PRIVATE)

@@ -205,23 +205,69 @@ class DjPill014ProofTest {
         shot("014-02-miniplayer-progress-bottom-no-wave")
 
         // (b) Home DJ -> talks -> close -> pill unlocked.
-        assertTrue("home_dj_button missing", waitTag("home_dj_button", 30_000))
+        // home_dj_button is the mood-row first card: it can sit
+        // uncomposed below the fold in the Home LazyColumn
+        // (0.5.14 run: "home_dj_button missing", exit masked).
+        // Scroll to top, then hunt down the list for 120s.
+        if (!has("home_dj_button")) {
+            val w = device.displayWidth; val h = device.displayHeight
+            repeat(3) {
+                device.swipe(w / 2, (h * 0.30).toInt(),
+                    w / 2, (h * 0.82).toInt(), 24)
+                Thread.sleep(900); dismissYtPrompt()
+            }
+            val huntEnd = System.currentTimeMillis() + 120_000
+            while (System.currentTimeMillis() < huntEnd &&
+                !has("home_dj_button")) {
+                device.swipe(w / 2, (h * 0.78).toInt(),
+                    w / 2, (h * 0.35).toInt(), 24)
+                Thread.sleep(1500); dismissYtPrompt()
+            }
+        }
+        if (!has("home_dj_button")) shot("014-00-no-home-dj-button")
+        assertTrue("home_dj_button missing", has("home_dj_button"))
         runCatching { compose.onNodeWithTag("home_dj_button").performScrollTo() }
         Thread.sleep(1200)
         compose.onNodeWithTag("home_dj_button").performClick()
         assertTrue("dj_screen missing", waitTag("dj_screen", 30_000))
-        // Phase 2 headline = opening line spoken (speak returned).
-        val talkEnd = System.currentTimeMillis() + 90_000
-        var talked = false
-        while (System.currentTimeMillis() < talkEnd && !talked) {
-            val h = textOf("dj_headline")
-            talked = h in setOf("Playing now.", "Locked in.",
-                "Keeping it rolling.", "This one's yours.")
-            if (!talked) Thread.sleep(1000)
+        // 0.5.15 mid-song entry: current song finishes first,
+        // headline "After this song:", DJ has NOT talked yet.
+        // Cold entry talks set 1 then phase 2. Either way wait
+        // for entry to settle, then Switch (next mini-set +
+        // commentary) so the DJ actually talks this visit --
+        // that is what unlocks the pill/wave on close.
+        val entryEnd = System.currentTimeMillis() + 120_000
+        var headline = ""
+        while (System.currentTimeMillis() < entryEnd) {
+            headline = textOf("dj_headline")
+            if (headline in setOf("After this song:", "Coming up:",
+                    "Playing now.", "Locked in.",
+                    "Keeping it rolling.", "This one's yours.")) break
+            Thread.sleep(1000)
         }
-        println("PROOF_014 dj_talked=$talked headline='${textOf("dj_headline")}'")
-        assertTrue("DJ never reached talked phase", talked)
-        shot("014-03-dj-talked")
+        println("PROOF_014 dj_entry headline='$headline' " +
+            "diagnostic_present=${has("dj_diagnostic")}")
+        assertTrue("DJ entry never settled, headline='$headline'",
+            headline.isNotBlank() && headline != "Hi, I'm your DJ.")
+        shot("014-03-dj-entry")
+        if (headline in setOf("After this song:", "Coming up:")) {
+            compose.onNodeWithTag("dj_switch").performClick()
+            val talkEnd = System.currentTimeMillis() + 90_000
+            var talked = false
+            while (System.currentTimeMillis() < talkEnd && !talked) {
+                talked = textOf("dj_headline") in setOf(
+                    "Playing now.", "Locked in.",
+                    "Keeping it rolling.", "This one's yours.")
+                if (!talked) Thread.sleep(1000)
+            }
+            println("PROOF_014 dj_switch_talked=$talked " +
+                "headline='${textOf("dj_headline")}'")
+            assertTrue("DJ Switch never reached talked phase", talked)
+            // Let the set commentary actually start speaking
+            // (server voice or TTS fallback) before closing.
+            Thread.sleep(6000)
+        }
+        shot("014-03b-dj-talked")
         compose.onNodeWithTag("dj_close").performClick()
         Thread.sleep(2500); dismissYtPrompt()
         assertTrue("dj_screen still open after close", !has("dj_screen"))

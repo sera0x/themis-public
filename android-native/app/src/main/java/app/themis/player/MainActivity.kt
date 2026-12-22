@@ -3083,6 +3083,26 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 Api.logProof("dj restore upcoming n=${upcoming.size}")
             }
         },
+        seekToQueueIndex = { idx ->
+            val c = player.controller
+            if (c != null && idx in player.queue.indices) {
+                player.index = idx
+                c.seekTo(idx, 0L)
+                c.prepare()
+                c.play()
+                Api.logProof("dj switch seek idx=$idx")
+            }
+        },
+    )
+
+    // DJ mini-set boundary commentary (root-level so it lands
+    // even if the DJ screen was closed after a mid-song entry;
+    // disarmed when the pre-DJ queue is restored).
+    DjSetWatcher(
+        currentVideoId = player.current?.videoId,
+        playing = player.playing,
+        pause = { player.controller?.pause() },
+        play = { player.controller?.play() },
     )
 
     // Miniplayer DJ wave tap (0.5.14): DJ Switch in place.
@@ -3094,6 +3114,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         toggle = { if (player.playing) player.controller?.pause()
             else player.controller?.play() },
         next = { player.controller?.seekToNextMediaItem() },
+        queue = player.queue,
+        queueIndex = player.index,
+        seekToIndex = actions.seekToQueueIndex,
     )
 
     // ---- Parity12 audio: sleep timer, normalise, quick actions ----
@@ -3478,6 +3501,9 @@ class Actions(
     // DJ stop: put the pre-DJ upcoming back behind the playing
     // song without cutting it (Excel 2026-12-21 queue restore).
     val restoreUpcomingAfterDj: (List<Track>) -> Unit = {},
+    // DJ Switch to next mini-set: jump the timeline to a queue
+    // index and play (no-op default for preview/test Actions).
+    val seekToQueueIndex: (Int) -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -4235,6 +4261,9 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     .getOrNull(actions.queueIndex + 1)?.displayArtist,
                 toggle = actions.togglePlayer,
                 next = actions.nextPlayer,
+                queue = actions.queue,
+                queueIndex = actions.queueIndex,
+                seekToIndex = actions.seekToQueueIndex,
             )
             actions.currentTrack?.let { cur ->
                 Spacer(Modifier.height(12.dp))
@@ -5124,6 +5153,9 @@ fun rememberDjSwitch(
     nextArtist: String?,
     toggle: () -> Unit,
     next: () -> Unit,
+    queue: List<Track> = emptyList(),
+    queueIndex: Int = -1,
+    seekToIndex: (Int) -> Unit = {},
 ): () -> Unit {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -5135,18 +5167,40 @@ fun rememberDjSwitch(
     val artistNow: String? by rememberUpdatedState(nextArtist)
     val toggleNow: () -> Unit by rememberUpdatedState(toggle)
     val nextNow: () -> Unit by rememberUpdatedState(next)
+    val queueNow: List<Track> by rememberUpdatedState(queue)
+    val indexNow: Int by rememberUpdatedState(queueIndex)
+    val seekNow: (Int) -> Unit by rememberUpdatedState(seekToIndex)
     return {
-        if (!DjSession.switching && hasNow) {
+        if (!DjSession.switching && !DjPools.announcing && hasNow) {
             DjSession.switching = true
             DjSession.switchCount++
             if (playingNow) toggleNow()
             scope.launch {
                 try {
-                    djVoice.speak(DJLines.pivot(
-                        artistNow,
-                        DjSession.lineSeed + DjSession.switchCount))
-                    nextNow()
-                    toggleNow()
+                    // Switch = jump to the next mini-set when a
+                    // DJ set plan is armed (Android parity with
+                    // the iPhone mood queue); plain-next + pivot
+                    // only when no set plan exists.
+                    val target = DjPools.nextSet(queueNow, indexNow)
+                    if (target != null) {
+                        val (idx, set) = target
+                        DjPools.markAnnounced(set)
+                        set.diagnostic?.let { Api.logProof("dj $it") }
+                        if (set.speak && DjPools.shouldTalk(set.number)) {
+                            set.commentary?.let { djVoice.speak(it) }
+                            DjSession.pillUnlocked = true
+                        }
+                        seekNow(idx)
+                    } else {
+                        if (DjPools.talkMode() != DjTalkMode.OFF) {
+                            djVoice.speak(DJLines.pivot(
+                                artistNow,
+                                DjSession.lineSeed +
+                                    DjSession.switchCount))
+                        }
+                        nextNow()
+                        toggleNow()
+                    }
                 } finally {
                     DjSession.switching = false
                 }
@@ -5168,8 +5222,8 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
     val djVoice = remember { DJVoice(djCtx.applicationContext) }
     val lineSeed = remember { kotlin.random.Random.nextInt(1000) }
     // Pre-DJ queue snapshot (first composition = DJ entry).
-    // Only a DJ replace (cold feed start) arms the restore;
-    // Switch here is a plain next, queue never leaves normal.
+    // A DJ replace (cold start, or mid-song set installed behind
+    // the playing song) arms the restore on close.
     val latestActions by rememberUpdatedState(actions)
     val preDjQueue = remember { actions.queue }
     val preDjIndex = remember { actions.queueIndex }
@@ -5184,7 +5238,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         latestActions.restoreUpcomingAfterDj(restored)
     }
     DisposableEffect(Unit) { onDispose {
-        djVoice.stop(); restoreQueueAfterDj()
+        djVoice.stop(); DjPools.disarm(); restoreQueueAfterDj()
         // Any close path (DJ pill tap, system back) disposes
         // this screen; unlock the player pill only if DJ
         // actually talked this visit.
@@ -5201,67 +5255,122 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         }
         out
     }
-    // Opening heartbeat first, then Andrew speaks the dynamic
-    // line (server Edge Andrew only, NO system fallback -- see
-    // DJVoice). Cached lines play before music; cold lines join
-    // ducked after a 2.2s grace so music never blocks.
+    // Fresh entry mid-song (Claude DJ spec): the current song
+    // finishes first -- no pause, no talk-over. The DJ set is
+    // fetched and installed as the upcoming queue behind it;
+    // set 1 commentary plays at the boundary (DjSetWatcher)
+    // when the first DJ track starts. Cold entry keeps the old
+    // shape: opening sound, set 1 commentary, then play.
+    // Server metadata (per-set commentary/diagnostic) is
+    // consumed when present; a plain feed is chunked into
+    // mini-sets with generated commentary (DjPools).
     fun start() {
         if (loading) return
         scope.launch {
-            delay(350)  // let the opening hit land
-            var pending: List<Track> = emptyList()
-            if (actions.currentTrack == null) {
-                loading = true; failed = false
+            var plan: DjFeedPlan? = null
+            loading = true; failed = false
+            // Real server contract (2026-12-22):
+            // GET /dj/feed?sets=4&talk=normal|less|off ->
+            // sets[] {n, items, counts, diagnostic, commentary,
+            // speak} + flat items (dj_pool/dj_set) + diagnostics.
+            // Fall back to the plain home feed if /dj/feed is
+            // unavailable (e.g. server restart not landed yet) so
+            // DJ never breaks; DjPools chunks it into mini-sets.
+            runCatching {
+                Api.get("dj/feed", mapOf("sets" to "4",
+                    "talk" to Api.djTalkMode))
+            }.onSuccess { o ->
+                val parsed = DjPools.parseFeed(o)
+                if (parsed.tracks.isNotEmpty()) plan = parsed
+            }
+            if (plan == null) {
                 runCatching {
-                    Api.get("feed", mapOf("user_id" to actions.userId, "section" to "home", "k" to "30"))
+                    Api.get("feed", mapOf("user_id" to actions.userId,
+                        "section" to "home", "k" to "30"))
                 }.onSuccess { o ->
-                    val tracks = o.optJSONArray("items").tracks()
-                        .filter { !it.videoId.isNullOrBlank() }
-                    if (tracks.isEmpty()) failed = true else pending = tracks
+                    val parsed = DjPools.parseFeed(o)
+                    if (parsed.tracks.isEmpty()) failed = true
+                    else plan = parsed
                 }.onFailure { failed = true }
-                loading = false
-            } else if (actions.playerPlaying) {
-                actions.togglePlayer()  // pause under the DJ line
             }
-            val phaseJob = launch { delay(2200); if (phase == 0) phase = 1 }
-            val line = when {
-                failed -> "Hi, I'm your DJ. I could not line up songs. " +
-                    "Hit Switch to try again."
-                pending.isNotEmpty() -> {
-                    val artists = pending.map { it.displayArtist }
-                        .distinctBy { it.lowercase() }.take(2)
-                    DJLines.opening(artists, pending.size, lineSeed)
+            loading = false
+            val djPlan = plan
+            if (actions.currentTrack != null) {
+                // Mid-song: current finishes, then the DJ set.
+                if (djPlan != null) {
+                    djReplacedQueue = true
+                    // Replace upcoming behind the playing song
+                    // (same timeline edit as queue restore).
+                    actions.restoreUpcomingAfterDj(djPlan.tracks)
+                    DjPools.arm(djPlan, firstSetAnnounced = false,
+                        seed = lineSeed)
+                        .forEach { djVoice.prefetch(it) }
+                    phase = 1
+                } else if (upcoming.isNotEmpty()) {
+                    // Feed failed: mini-sets over the existing
+                    // upcoming queue, nothing replaced.
+                    failed = false
+                    DjPools.arm(DjPools.planFromTracks(upcoming),
+                        firstSetAnnounced = false, seed = lineSeed)
+                        .forEach { djVoice.prefetch(it) }
+                    phase = 1
+                } else {
+                    // Nothing lined up: say so (ducked, song keeps
+                    // playing), Switch retries the fetch.
+                    if (DjPools.talkMode() != DjTalkMode.OFF) {
+                        talked = true
+                        djVoice.speak("Hi, I'm your DJ. I could not " +
+                            "line up songs. Hit Switch to try again.")
+                    }
+                    phase = 2
                 }
-                else -> {
-                    val artists = listOfNotNull(
-                        actions.currentTrack?.displayArtist,
-                        comingArtists.firstOrNull())
-                    DJLines.opening(artists, upcoming.size + 1, lineSeed)
-                }
+                return@launch
             }
-            talked = true
-            djVoice.speak(line)
-            phaseJob.cancel()
+            // Cold entry: commentary before set 1, then play.
+            delay(350)  // let the opening hit land
+            if (djPlan == null) {
+                if (DjPools.talkMode() != DjTalkMode.OFF) {
+                    talked = true
+                    djVoice.speak("Hi, I'm your DJ. I could not " +
+                        "line up songs. Hit Switch to try again.")
+                }
+                phase = 2
+                return@launch
+            }
+            val commentaries = DjPools.arm(djPlan,
+                firstSetAnnounced = true, seed = lineSeed)
+            commentaries.drop(1).forEach { djVoice.prefetch(it) }
+            val artists = djPlan.tracks.map { it.displayArtist }
+                .distinctBy { it.lowercase() }.take(2)
+            val line = djPlan.sets.firstOrNull()?.commentary
+                ?: DJLines.opening(artists, djPlan.tracks.size, lineSeed)
+            if (DjPools.shouldTalk(1) &&
+                djPlan.sets.firstOrNull()?.speak != false) {
+                talked = true
+                djVoice.speak(line)
+            }
             phase = 2
-            when {
-                pending.isNotEmpty() -> { djReplacedQueue = true; actions.playQueue(pending, 0) }
-                actions.currentTrack != null && !failed -> actions.togglePlayer()
-            }
+            djReplacedQueue = true
+            actions.playQueue(djPlan.tracks, 0)
         }
     }
     LaunchedEffect(Unit) {
-        // Warm Andrew cache: pivot + failed lines are pregen
+        // Warm voice cache: pivot + failed lines are pregen
         // server-side; prefetch makes Switch instant.
         val nextArtist = upcoming.firstOrNull()?.displayArtist
         for (i in 1..3) djVoice.prefetch(
             DJLines.pivot(nextArtist, lineSeed + i))
         djVoice.prefetch("Hi, I'm your DJ. I could not line up " +
             "songs. Hit Switch to try again.")
-        playDjOpeningSound(djCtx); start()
+        // Opening heartbeat only on cold entry; mid-song the
+        // current song finishes untouched.
+        if (actions.currentTrack == null) playDjOpeningSound(djCtx)
+        start()
     }
     val headline = when (phase) {
         0 -> "Hi, I'm your DJ."
-        1 -> "Coming up:"
+        1 -> if (actions.currentTrack != null) "After this song:"
+            else "Coming up:"
         else -> listOf("Playing now.", "Locked in.", "Keeping it rolling.", "This one's yours.")[(switchCount) % 4]
     }
     val subline = when (phase) {
@@ -5304,6 +5413,13 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(subline, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp,
             modifier = Modifier.testTag("dj_subline"))
+        // Pool diagnostic from the server feed, when provided
+        // (also logged via Api.logProof on arm/boundary).
+        DjPools.diagnostic?.let { diag ->
+            Spacer(Modifier.height(6.dp))
+            Text(diag, color = Color.White.copy(alpha = 0.45f),
+                fontSize = 12.sp, modifier = Modifier.testTag("dj_diagnostic"))
+        }
         val cur = actions.currentTrack
         if (cur != null) {
             Spacer(Modifier.height(30.dp))
@@ -5348,10 +5464,34 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
                         val nextArtist = upcoming.firstOrNull()?.displayArtist
                         if (actions.playerPlaying) actions.togglePlayer()
                         scope.launch {
-                            djVoice.speak(DJLines.pivot(
-                                nextArtist, lineSeed + switchCount))
-                            actions.nextPlayer()
-                            actions.togglePlayer()  // play the pivot
+                            // Switch = next mini-set when armed;
+                            // plain-next + pivot otherwise.
+                            val target = DjPools.nextSet(
+                                actions.queue, actions.queueIndex)
+                            if (target != null) {
+                                val (idx, set) = target
+                                DjPools.markAnnounced(set)
+                                set.diagnostic?.let {
+                                    Api.logProof("dj $it")
+                                }
+                                if (set.speak && DjPools.shouldTalk(set.number)) {
+                                    set.commentary?.let {
+                                        talked = true
+                                        djVoice.speak(it)
+                                    }
+                                }
+                                actions.seekToQueueIndex(idx)
+                            } else {
+                                if (DjPools.talkMode() !=
+                                    DjTalkMode.OFF) {
+                                    talked = true
+                                    djVoice.speak(DJLines.pivot(
+                                        nextArtist,
+                                        lineSeed + switchCount))
+                                }
+                                actions.nextPlayer()
+                                actions.togglePlayer()  // play pivot
+                            }
                             switching = false
                         }
                     }
@@ -10398,6 +10538,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var lockArt by remember { mutableStateOf(Api.lockArtWallpaper) }
     var singVocal by remember { mutableStateOf(Api.singVocalLevel) }
     var autoMix by remember { mutableStateOf(Api.autoMixOn) }
+    var djTalk by remember { mutableStateOf(Api.djTalkMode) }
     // Chart country: server override if set on the account, else the
     // auto-detected country from /charts/home.
     var countryLabel by remember {
@@ -10872,6 +11013,35 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent),
                         modifier = Modifier.testTag("settings_automix_switch"))
+                }
+                Spacer(Modifier.height(20.dp))
+                // DJ talk amount: commentary before every mini-set
+                // (Normal), every second set (Less), or never (Off).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("DJ talk", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("How often the DJ talks between sets",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for ((mode, label) in listOf(
+                        "off" to "Off", "less" to "Less",
+                        "normal" to "Normal")) {
+                        FilterChip(
+                            selected = djTalk == mode,
+                            onClick = { djTalk = mode; Api.djTalkMode = mode },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ToggleOn,
+                                selectedLabelColor = Color.White,
+                                containerColor = Highlight,
+                                labelColor = Color.White),
+                            border = null,
+                            modifier = Modifier.testTag("settings_dj_talk_$mode"),
+                        )
+                    }
                 }
                 ParityAudioSettings()
                 Spacer(Modifier.height(20.dp))
@@ -11981,6 +12151,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             .getOrNull(actions.queueIndex + 1)?.displayArtist,
         toggle = actions.togglePlayer,
         next = actions.nextPlayer,
+        queue = actions.queue,
+        queueIndex = actions.queueIndex,
+        seekToIndex = actions.seekToQueueIndex,
     )
     var panel by remember { mutableStateOf("none") } // none | lyrics
     var showQueue by remember { mutableStateOf(false) }

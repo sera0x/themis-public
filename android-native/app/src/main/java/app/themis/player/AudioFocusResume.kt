@@ -7,87 +7,187 @@ import android.os.Looper
 import androidx.media3.common.Player
 
 /**
- * WhatsApp/other-app interruption resume (Android parity with the
- * iPhone build160 fix).
+ * Balanced audio-focus policy (Excel 2026-12-22: "THEMIS fight
+ * other audios for play. Cant it be good and balanced?").
  *
- * Media3 handleAudioFocus=true already covers transient loss
- * (voice note, nav prompt): pause, then auto-resume on focus GAIN.
- * It does NOT cover permanent AUDIOFOCUS_LOSS -- a WhatsApp call or
- * another player taking AUDIOFOCUS_GAIN sets playWhenReady=false
- * with reason AUDIO_FOCUS_LOSS and no GAIN ever comes back, so the
- * music stayed dead until a manual tap (the Android twin of the
- * iPhone "open WhatsApp, music stops" bug).
+ * Media3 handleAudioFocus=true already covers the polite cases
+ * and this class must not fight them:
+ *  - transient loss (voice note, nav prompt): Media3 suppresses
+ *    playback (playWhenReady stays true) and resumes on GAIN.
+ *  - duckable loss: Media3 ducks its own volume and restores it
+ *    on GAIN. No app volume hook is touched here -- player.volume
+ *    belongs to the user/DJ, and a second duck layer would fight
+ *    both.
  *
- * This watchdog arms only on that reason. A user/remote pause
- * disarms it, so manual pause always wins. While armed it
- * rechecks every 4s for up to 10 minutes and resumes only when
- * nothing else is sounding: audio mode back to MODE_NORMAL (no
- * call/VoIP) and no other music active. player.play() re-requests
- * focus through Media3, so a still-playing other app keeps it.
- * Auto-resumes are capped (3 per 5 min) so two apps can never
- * fight over focus in a loop.
+ * This watchdog only sees permanent AUDIOFOCUS_LOSS (Media3 sets
+ * playWhenReady=false, reason AUDIO_FOCUS_LOSS, and no GAIN ever
+ * comes back). The old watchdog reclaimed playback up to 3 times
+ * per 5 min whenever the other app went quiet -- including when
+ * another music/video app had intentionally taken over and then
+ * paused briefly. That is the fight Excel heard. Now the loss
+ * episode is classified by what is actually observed, and each
+ * kind gets exactly one polite outcome:
+ *
+ *  - Call/VoIP observed (audio mode != MODE_NORMAL): wait the
+ *    call out, then resume ONCE after mode is normal again and
+ *    a short quiet confirmation passes.
+ *  - Another music/video app observed sounding (isMusicActive
+ *    sustained while mode is normal): intentional takeover.
+ *    YIELD. Never auto-reclaim, not even when it pauses briefly
+ *    or abandons focus. Only an explicit THEMIS play restarts.
+ *  - Nothing observed sounding (idle app opening grabbed focus,
+ *    or the interrupter already stopped): recover ONCE after
+ *    the same quiet confirmation.
+ *  - Contested: a fresh permanent loss within 30s of our one
+ *    auto-resume, with no user play in between, means someone
+ *    else wants the stage. Yield instead of ping-ponging.
+ *
+ * A user/remote/noisy pause always wins: it disarms the episode
+ * and bumps the generation so any stale timer no-ops. (While
+ * focus-paused the UI shows Play, so a tap then is an explicit
+ * play, which also resets the contested guard.)
+ *
+ * Providers are seams for AudioFocusProofTest: a real call mode
+ * and a real second music app cannot be faked on the emulator,
+ * so tests inject the observed signals while focus itself is
+ * really taken by a second request.
  */
 class AudioFocusResume(
     context: Context,
     private val player: Player,
+    private val modeProvider: () -> Int = {
+        context.getSystemService(AudioManager::class.java)?.mode
+            ?: AudioManager.MODE_NORMAL
+    },
+    private val musicActiveProvider: () -> Boolean = {
+        context.getSystemService(AudioManager::class.java)
+            ?.isMusicActive == true
+    },
 ) : Player.Listener {
 
-    private val audioManager =
-        context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private var armedUntilMs = 0L
-    private var autoResumes = 0
-    private var autoResumeWindowStartMs = 0L
 
-    private val recheck = object : Runnable {
-        override fun run() {
-            if (player.playWhenReady) {
-                disarm()
-                return
-            }
-            if (System.currentTimeMillis() > armedUntilMs) {
-                disarm()
-                return
-            }
-            val callActive = audioManager?.mode != null &&
-                audioManager.mode != AudioManager.MODE_NORMAL
-            val otherMusic = audioManager?.isMusicActive == true
-            if (!callActive && !otherMusic) {
-                val now = System.currentTimeMillis()
-                if (now - autoResumeWindowStartMs > WINDOW_MS) {
-                    autoResumeWindowStartMs = now
-                    autoResumes = 0
+    // Episode state; generation guards every posted timer.
+    private var generation = 0
+    private var armed = false
+    private var deadlineMs = 0L
+    private var callObserved = false
+    private var musicStreak = 0
+    private var quietSinceMs = 0L
+
+    // Contested guard: when our last auto-resume happened, and
+    // whether the user has pressed play since.
+    private var lastAutoResumeMs = 0L
+    private var userPlayedSinceAutoResume = true
+    // player.play() reports reason USER_REQUEST even when we call
+    // it, so our own resume must be told apart from a real tap.
+    private var expectingAutoResume = false
+    // Only arm when focus loss actually interrupted wanted
+    // playback. If the user already paused, a later focus-loss
+    // event (reason change with playWhenReady already false)
+    // must not resurrect the music.
+    private var wasPlayWhenReady = false
+
+    private fun sample(gen: Int) {
+        if (!armed || gen != generation) return
+        if (player.playWhenReady) {
+            disarm()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val mode = modeProvider()
+        val music = musicActiveProvider()
+        when {
+            mode != AudioManager.MODE_NORMAL -> {
+                // Call/VoIP: wait it out. The deadline keeps
+                // extending while the call lasts, so a long call
+                // still gets its one resume afterwards.
+                if (!callObserved) {
+                    callObserved = true
+                    Api.logProof("focus-resume: call observed, waiting")
                 }
-                if (autoResumes >= MAX_AUTO_RESUMES) {
+                deadlineMs = now + ARM_MS
+                musicStreak = 0
+                quietSinceMs = 0L
+            }
+            music -> {
+                // Something else is sounding in normal mode.
+                // Require a sustained streak so our own draining
+                // stream or a short blip cannot fake a takeover.
+                quietSinceMs = 0L
+                musicStreak++
+                if (musicStreak >= TAKEOVER_SAMPLES) {
+                    Api.logProof(
+                        "focus-resume: other music takeover, yielding")
                     disarm()
                     return
                 }
-                autoResumes++
-                Api.logProof("focus-resume: reclaiming playback " +
-                    "attempt=$autoResumes")
-                player.play()
-                // If focus is taken again, onPlayWhenReadyChanged
-                // re-arms; if play sticks, it disarms there.
-                return
             }
-            handler.postDelayed(this, RECHECK_MS)
+            else -> {
+                musicStreak = 0
+                if (quietSinceMs == 0L) quietSinceMs = now
+                if (now - quietSinceMs >= QUIET_CONFIRM_MS) {
+                    // One recovery, then hands off. If focus is
+                    // refused/taken again, the contested guard
+                    // yields instead of retrying.
+                    lastAutoResumeMs = now
+                    userPlayedSinceAutoResume = false
+                    Api.logProof(
+                        "focus-resume: resume once kind=" +
+                            if (callObserved) "call" else "idle")
+                    disarm()
+                    expectingAutoResume = true
+                    player.play()
+                    return
+                }
+            }
         }
+        if (now > deadlineMs) {
+            Api.logProof("focus-resume: episode expired, yielding")
+            disarm()
+            return
+        }
+        handler.postDelayed({ sample(gen) }, SAMPLE_MS)
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        val prevPlayWhenReady = wasPlayWhenReady
+        wasPlayWhenReady = playWhenReady
         when {
             playWhenReady -> {
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                    // Fresh user intent resets the fight cap.
-                    autoResumes = 0
-                    autoResumeWindowStartMs = 0L
+                if (expectingAutoResume) {
+                    expectingAutoResume = false
+                } else if (reason ==
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    // Explicit user intent resets every guard.
+                    userPlayedSinceAutoResume = true
+                    lastAutoResumeMs = 0L
                 }
                 disarm()
             }
-            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> {
-                armedUntilMs = System.currentTimeMillis() + ARM_MS
-                handler.removeCallbacks(recheck)
-                handler.postDelayed(recheck, FIRST_RECHECK_MS)
+            reason ==
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
+                prevPlayWhenReady -> {
+                expectingAutoResume = false
+                val now = System.currentTimeMillis()
+                if (!userPlayedSinceAutoResume &&
+                    now - lastAutoResumeMs < CONTESTED_MS) {
+                    Api.logProof(
+                        "focus-resume: contested, yielding")
+                    disarm()
+                    return
+                }
+                generation++
+                val gen = generation
+                armed = true
+                callObserved = false
+                musicStreak = 0
+                quietSinceMs = 0L
+                deadlineMs = now + ARM_MS
+                // First sample is delayed so THEMIS's own stream
+                // can drain (isMusicActive) and the interrupter
+                // can actually start sounding before we classify.
+                handler.postDelayed({ sample(gen) }, FIRST_SAMPLE_MS)
             }
             // User pause, remote pause, noisy, end of item: the
             // listener's intent wins, never auto-resume.
@@ -103,15 +203,19 @@ class AudioFocusResume(
     }
 
     private fun disarm() {
-        armedUntilMs = 0L
-        handler.removeCallbacks(recheck)
+        armed = false
+        generation++
     }
 
     companion object {
-        private const val FIRST_RECHECK_MS = 3_000L
-        private const val RECHECK_MS = 4_000L
+        private const val FIRST_SAMPLE_MS = 1_500L
+        private const val SAMPLE_MS = 500L
+        // 4 samples x 500ms: other music sounding for ~2s of
+        // observed time (starting 1.5s after the loss) is an
+        // intentional takeover, not a blip.
+        private const val TAKEOVER_SAMPLES = 4
+        private const val QUIET_CONFIRM_MS = 2_500L
         private const val ARM_MS = 10 * 60_000L
-        private const val WINDOW_MS = 5 * 60_000L
-        private const val MAX_AUTO_RESUMES = 3
+        private const val CONTESTED_MS = 30_000L
     }
 }
