@@ -238,13 +238,15 @@ class DjPill014ProofTest {
         assertTrue("mini_progress moved off bottom after wave: prog=$prog2 mini=$mini2",
             prog2.bottom >= mini2.bottom - 6f &&
                 prog2.top > (mini2.top + mini2.bottom) / 2f)
-        // Wave sits on the pill EDGE: right of Next, at the
-        // miniplayer's right end -- not between buttons.
+        // Wave badge B sits CENTER (Excel final 2026-12-22:
+        // white circle/black wave, center = before-edge-move
+        // spot ahead of prev/play/next, not the right edge).
         val wave = compose.onNodeWithTag("mini_dj_btn").fetchSemanticsNode().boundsInRoot
+        val prev = compose.onNodeWithTag("mini_prev").fetchSemanticsNode().boundsInRoot
         val next = compose.onNodeWithTag("mini_next").fetchSemanticsNode().boundsInRoot
-        println("PROOF_014 mini_wave_edge wave=$wave next=$next mini=$mini2")
-        assertTrue("mini wave not on right edge: wave=$wave next=$next mini=$mini2",
-            wave.left >= next.right - 2f && wave.right >= mini2.right - 40f)
+        println("PROOF_014 mini_wave_center wave=$wave prev=$prev next=$next mini=$mini2")
+        assertTrue("mini wave not center: wave=$wave prev=$prev next=$next mini=$mini2",
+            wave.right <= prev.left + 2f && wave.left > mini2.left + 80f)
         println("PROOF_014 after_dj_mini_wave ok")
         shot("014-04-miniplayer-dj-wave")
 
