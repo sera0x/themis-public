@@ -6,6 +6,7 @@ import android.media.AudioManager
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,6 +70,11 @@ class AudioFocusProofTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val ctx = instrumentation.targetContext
         Api.init(ctx)
+        // Android 15 audio-focus hardening denies focus to a
+        // background process (procState 4, seen in CI logcat);
+        // a foreground activity makes this a real player shape.
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        Thread.sleep(3000)
         val wav = File(ctx.cacheDir, "focus-proof.wav")
         silentWav(wav)
 
@@ -123,6 +129,7 @@ class AudioFocusProofTest {
                 watchdog.detach()
                 player.release()
             }
+            scenario.close()
         }
     }
 }
