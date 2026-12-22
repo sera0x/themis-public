@@ -269,10 +269,10 @@ object DjPools {
             for (i in rows.indices) {
                 val k = setKeys[i]
                 if (out.isEmpty() || (k != null && k != lastKey)) {
-                    out += mutableListOf()
+                    out.add(mutableListOf<Int>())
                     if (k != null) lastKey = k
                 }
-                out.last() += i
+                out.last().add(i)
             }
             out
         } else rows.indices.chunked(SET_SIZE)
