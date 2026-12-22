@@ -382,8 +382,6 @@ struct SettingsView: View {
     private var motionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Animated artwork")
-            // Build 162: raw diagnostics summary hidden from users
-            // (AI-look audit); counters still record internally.
             Button {
                 animatedArt.enabled.toggle()
             } label: {
@@ -408,17 +406,6 @@ struct SettingsView: View {
             }
             .buttonStyle(PlainHit())
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            // Build 162: "Test with bundled video" diagnostic row
-            // hidden from users (AI-look audit).
-            // Animated-art diagnostics (1.17de): what the system actually
-            // did with the animated artwork objects -- set / preview
-            // asked / video asked, per shape. A set count with a zero
-            // video count means the system took the object but never
-            // asked for the video; a zero set count means no animated
-            // artwork was ever offered for the tracks played.
-            // (build 64) Animated-art diagnostics hidden from users:
-            // "Square set 2... Gates: iOS Low Data..." is debug text,
-            // not a setting. Diag still records internally.
         }
     }
 

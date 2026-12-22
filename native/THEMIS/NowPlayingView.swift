@@ -55,20 +55,6 @@ struct NowPlayingView: View {
             && !UIAccessibility.isReduceMotionEnabled
     }
 
-
-    /// Why motion is off when a real cover exists (1.17dj): the
-    /// videocam badge proves the cover was fetched, so a static
-    /// square means one of these gates is closed. Named here so the
-    /// player itself says which switch to flip, instead of leaving
-    /// the user to dig into Settings -> Animated artwork.
-    private var motionBlocker: String? {
-        guard motionCover != nil else { return nil }
-        if let reason = player.motionGate.reason {
-            return reason + " — motion stays off while it is on." + (player.motionGate.dataSaver ? " Turn it off to see the animation." : "")
-        }
-        if UIAccessibility.isReduceMotionEnabled { return "Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on." }
-        return nil
-    }
     @StateObject private var share = ShareCenter.shared
 
     @ObservedObject private var visualizer = AudioVisualizer.shared
@@ -78,35 +64,12 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            // (1.17do) Restored 1.17dh: the background is the wash
-            // only. No full-screen Fluid still behind the stage (dm),
-            // no blurred-cover backdrop (di) -- both were added after
-            // dh without a user complaint behind them. The Fluid
-            // branch was also the Follow-colours leak: it showed the
-            // cover-tinted still full-screen even with the setting off.
+            // Background is the colour wash only.
             ArtworkWash(color: player.followArtworkColors ? wash : nil)
             VStack(spacing: 0) {
                 topBar
                 stage
 
-                // (1.17dj) Only when a real cover was fetched but a
-                // gate keeps it still: say which switch, in the
-                // player, so the user is not left guessing.
-                if let blocker = motionBlocker {
-                    Text(blocker)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.dim)
-                        .multilineTextAlignment(.center)
-                        // (1.17dk) fixedSize(horizontal: false): this
-                        // Text's ideal width is its full single line
-                        // (~490pt), and an uncapped Text reports that
-                        // ideal width to the VStack, widening the whole
-                        // column past the screen. Take the proposed
-                        // width and wrap instead; the caption stays.
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
-                }
 
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {

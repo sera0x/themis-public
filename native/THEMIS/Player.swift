@@ -242,10 +242,10 @@ final class Player {
     /// The three switches that can block animated art, as one
     /// combined state (1.17dr). Before this, the gates were checked
     /// in three separate places (loadAnimatedArtwork, bigAnimated,
-    /// motionBlocker) and re-run from two separate observers -- and
+    /// the player) and re-run from two separate observers -- and
     /// the app's own lowDataOn toggle had no observer at all, so
     /// flipping it mid-track did nothing until the next song. One
-    /// object, one reason, one refresh.
+    /// object, one refresh.
     struct MotionGate {
         let systemLowData: Bool
         let appLowData: Bool
@@ -253,22 +253,6 @@ final class Player {
 
         var blocked: Bool { systemLowData || appLowData || dataSaver }
 
-        /// Short clause naming the blocking switch, e.g. "Data saver
-        /// is on (Settings → Audio quality)". Checked in the same
-        /// order the old guards ran (app Low Data, system Low Data,
-        /// Data saver).
-        var reason: String? {
-            if appLowData { return "Low Data Mode is on (THEMIS Settings → Playback)" }
-            if systemLowData { return "iOS Low Data Mode is on (Settings → Mobile Data)" }
-            if dataSaver { return "Data saver is on (Settings → Audio quality)" }
-            return nil
-        }
-
-        /// One line for the diag, so Settings shows the live state
-        /// of every gate instead of a bare zero count.
-        var summary: String {
-            "Gates: iOS Low Data \(systemLowData ? "on" : "off") · THEMIS Low Data \(appLowData ? "on" : "off") · Data saver \(dataSaver ? "on" : "off")"
-        }
     }
 
     /// The three motion gates as one object (1.17dr).
@@ -279,9 +263,8 @@ final class Player {
     /// One refresh for every gate change (1.17dr MotionGate): any of
     /// the three switches flipping re-runs the motion load for the
     /// track playing now. loadAnimatedArtwork re-checks the gates
-    /// itself, so one call covers both directions (a gate turning on
-    /// diverts to the Fluid still, one turning off loads the real
-    /// motion).
+    /// itself, so one call covers both directions (a gate turning
+    /// on clears the animation, one turning off loads it).
     private func refreshMotionForGateChange() {
         motionToken += 1
         guard let current else { return }
@@ -843,8 +826,8 @@ final class Player {
         // MotionGate): one refresh re-runs the motion load for the
         // track playing now. loadAnimatedArtwork re-checks the gates
         // itself, so one call covers both directions (a gate turning
-        // on diverts to the Fluid still, one turning off loads the
-        // real motion). The system switch posts
+        // on clears the animation, one turning off loads it). The
+        // system switch posts
         // .themisLowDataModeChanged, the app toggle posts
         // .themisLowDataChanged, Data saver posts
         // .themisDataSaverChanged.
@@ -2813,7 +2796,7 @@ final class Player {
         // Animated art is loaded once, in setCurrentItem, tied to the
         // item actually playing. Calling it here too bumped motionToken
         // twice per track, so the first Task always failed its token
-        // guard and the Fluid fallback never ran.
+        // guard and the animated art never loaded.
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
         warmPreviousTrack()
@@ -5176,6 +5159,16 @@ final class Player {
     /// info until it is replaced. A track with no motion cover, or one with
     /// only the square variant, used to inherit the previous song's animation
     /// under its own title — the "wrong song's art" on the lock screen.
+    /// Real animated cover object (square 1:1 or tall 3:4).
+    @available(iOS 26.0, *)
+    private func makeAnimatedArtwork(id: String, preview: UIImage, url: URL) -> MPMediaItemAnimatedArtwork {
+        MPMediaItemAnimatedArtwork(
+            artworkID: id,
+            previewImageRequestHandler: { _ in preview },
+            videoAssetFileURLRequestHandler: { _ in url }
+        )
+    }
+
     @available(iOS 26.0, *)
     private func clearStaleAnimatedArtwork() {
         lastAnimatedSquare = nil
@@ -5238,8 +5231,8 @@ final class Player {
     /// FRESH artworkID and re-publishes the FULL now-playing info
     /// through publishNowPlaying, so title/artist/scrubber state never
     /// flickers. Killed by the motion token the moment the track
-    /// changes. At most two attempts (~4 min); the Fluid still set by
-    /// the caller stays on screen until the swap.
+    /// changes. At most two attempts (~4 min); the poster stays
+    /// on screen until the swap.
     @available(iOS 26.0, *)
     private func retryAnimatedArtwork(for track: Track, key: String, payload: MotionPayload, preview: UIImage?, token: Int) {
         Task { [weak self] in
@@ -5264,15 +5257,14 @@ final class Player {
                     }
                     guard token == self.motionToken, self.current?.id == track.id else { return }
                     let squareArtwork = localSquare.map {
-                        AnimatedArtDiag.make(id: key + "|r\(gen)", tall: false, preview: preview, url: $0)
+                        makeAnimatedArtwork(id: key + "|r\(gen)", preview: preview, url: $0)
                     }
                     let tallArtwork = localTall.map {
-                        AnimatedArtDiag.make(id: key + "|tall|r\(gen)", tall: true, preview: finalTallPreview, url: $0)
+                        makeAnimatedArtwork(id: key + "|tall|r\(gen)", preview: finalTallPreview, url: $0)
                     }
                     self.lastAnimatedSquare = squareArtwork
                     self.lastAnimatedTall = tallArtwork
                     self.publishNowPlaying()
-                    AnimatedArtDiag.note("Animated art swapped in after the transcode finished.")
                     return
                 }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -5280,33 +5272,6 @@ final class Player {
         }
     }
 
-    /// (du/151) Diagnostic: build the animated artwork from the tiny
-    /// known-good mp4s bundled in the app (diag-anim-square/tall.mp4),
-    /// with a solid-blue preview matching the video's first frame. The
-    /// file is already on disk, so the video handler returns it instantly
-    /// — the 30s timeout and the 3-minute server convert are both out of
-    /// the picture. If this animates, the server pipeline was the problem.
-    @available(iOS 26.0, *)
-    private func setDiagnosticAnimatedArtwork(for track: Track, token: Int) async {
-        guard let squareURL = Bundle.main.url(forResource: "diag-anim-square", withExtension: "mp4"),
-              let tallURL = Bundle.main.url(forResource: "diag-anim-tall", withExtension: "mp4") else {
-            AnimatedArtDiag.note("Diagnostic videos missing from the app bundle.")
-            clearStaleAnimatedArtwork()
-            return
-        }
-        // Solid blue matching the video's first frame (0x3366cc).
-        let preview = UIImage.solid(color: UIColor(red: 0x33 / 255, green: 0x66 / 255, blue: 0xCC / 255, alpha: 1), size: CGSize(width: 1080, height: 1080))
-        let tallPreview = UIImage.solid(color: UIColor(red: 0x33 / 255, green: 0x66 / 255, blue: 0xCC / 255, alpha: 1), size: CGSize(width: 1080, height: 1440))
-        guard token == self.motionToken, self.current?.id == track.id else { return }
-        let key = "diag|\(track.id)"
-        lastAnimatedSquare = AnimatedArtDiag.make(id: key, tall: false, preview: preview, url: squareURL, source: "diag")
-        lastAnimatedTall = AnimatedArtDiag.make(id: key + "|tall", tall: true, preview: tallPreview, url: tallURL, source: "diag")
-        // Keep the static cover in place too (the system falls back to it).
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        applyAnimatedArtwork(to: &info)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        AnimatedArtDiag.note("Diagnostic video set — tap the lock-screen artwork to open the full-screen presentation.")
-    }
 
     /// Day 1 motion speed: fetch a track's motion payload only,
     /// to trigger the server's mp4 pre-warm for the NEXT track while
@@ -5463,78 +5428,19 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        // Off, or on Data Saver, or on iOS system Low Data Mode: no
-        // animated art at all, and the previous track's animation must
-        // not stay on the lockscreen. Returning early without clearing
-        // left the old keys in place, so the toggle looked like it did
-        // nothing. Data Saver means the normal static cover only (the
-        // system shows the still preview in Low Data Mode anyway).
+        // Real Apple animated covers only. Moving covers off, or any
+        // Low Data / Data saver gate on: no animated-art download at
+        // all, static cover only, and the previous track's animation
+        // keys are cleared so they never stay on the lock screen.
         // systemLowData is NWPath.isConstrained -- the SYSTEM switch,
-        // not the app's own lowDataOn toggle. Turning it on mid-session
-        // is caught live by the .themisLowDataModeChanged observer in
-        // init, which bumps motionToken and clears the keys; this guard
-        // stops any new load from starting.
-        // One check per blocker, so the diag can name the exact reason
-        // motion did not start: a zero set count with no reason left the
-        // user (and us) guessing which switch was on. Behaviour is
-        // unchanged: off, or either Low Data switch, still means the
-        // small static cover only, and the stale keys are still cleared.
-        guard #available(iOS 26.0, *) else {
-            AnimatedArtDiag.note("Animated art needs iOS 26.")
-            return
-        }
-        guard AnimatedArt.shared.enabled else {
-            AnimatedArtDiag.note("Moving covers is off (Settings → Animated artwork).")
+        // not the app's own lowDataOn toggle; flipping it mid-session
+        // is caught by the .themisLowDataModeChanged observer.
+        guard #available(iOS 26.0, *) else { return }
+        guard AnimatedArt.shared.enabled, !motionGate.blocked else {
             clearStaleAnimatedArtwork()
             return
         }
-        // (1.17dm, 1.17do) Low Data blocks MOTION (the video), not the
-        // static Fluid still: the still is rendered from the cover
-        // already on the phone, so it costs no data and no motion.
-        // (1.17do) Data saver blocks motion too: the in-app HLS
-        // re-streams ~1 MB (p90 ~13 MB) per animated track, and Data
-        // saver is the user's "save my data" switch.
-        // (1.17dr) One combined gate (MotionGate): any of the three
-        // switches blocks MOTION (the video), not the static Fluid
-        // still -- the still is rendered from the cover already on
-        // the phone, so it costs no data and no motion (the 1.17dm /
-        // 1.17do rule, unchanged). Divert to the still instead of
-        // returning with nothing; setFluidStill clears the stale
-        // animation keys on every path, so the previous track's
-        // animation never stays on the lockscreen. The diag records
-        // the live state of every gate, so Settings names the exact
-        // reason instead of showing zeros.
-        let gate = motionGate
-        AnimatedArtDiag.setGates(gate.summary)
-        if gate.blocked, let reason = gate.reason {
-            AnimatedArtDiag.note("\(reason) — motion stays off; showing the Fluid still instead.")
-            Task { [weak self] in
-                guard let self else { return }
-                await self.setFluidStill(for: track, token: token)
-            }
-            return
-        }
-        // (1.17dj) Reduce Motion was a gate the diag never named:
-        // the in-app player checks it (bigAnimated) but this path
-        // did not, so a phone with Reduce Motion on showed zeros in
-        // Settings with no explanation. Noted, not blocking: the
-        // system itself shows a still on the lock screen when Reduce
-        // Motion is on, so the keys are still set for it.
-        if UIAccessibility.isReduceMotionEnabled {
-            AnimatedArtDiag.note("Reduce Motion is on (Settings → Accessibility → Motion) — motion stays off while it is on.")
-        }
-        // (du/151) DIAGNOSTIC: use the tiny known-good mp4s bundled in
-        // the app instead of the server video. Skips the server fetch
-        // entirely, so a failure here is the setup, not the pipeline.
-        if AnimatedArt.shared.diagnostic {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.setDiagnosticAnimatedArtwork(for: track, token: token)
-            }
-            return
-        }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
-            AnimatedArtDiag.note("Could not build the animated-art request.")
             clearStaleAnimatedArtwork()
             return
         }
@@ -5560,26 +5466,18 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
             guard let payload else {
-                // Still unreachable after retries. (1.17do) Restored
-                // the 1.17dm rule: a failed fetch is NOT "no animated
-                // cover", so it must not fall back to the Fluid still.
-                // A real cover that loads later still wins.
+                // Still unreachable after retries: a failed fetch is
+                // NOT "no animated cover". Static cover stays.
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    AnimatedArtDiag.note("Could not reach the server for animated art.")
                     self.clearStaleAnimatedArtwork()
                 }
                 return
             }
             guard payload.available, let square = payload.square else {
-                // A definitive "no animated cover" for this release:
-                // the Fluid look comes back as ONE STILL image rendered
-                // from the static cover (1.17dm) -- no video, no motion.
-                // It is the lock-screen art (full-screen still) and the
-                // in-app background for this track. A failed fetch is NOT
-                // "no cover" and never lands here (see above).
+                // Definitive "no animated cover": static cover only,
+                // no generated or experimental art in its place.
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    AnimatedArtDiag.note("No animated cover for this release.")
-                    await self.setFluidStill(for: track, token: token)
+                    self.clearStaleAnimatedArtwork()
                 }
                 return
             }
@@ -5631,15 +5529,12 @@ final class Player {
             // where the system uses it.
             if localSquare == nil, localTall == nil {
                 // (1.17ds) The video is not ready yet (first-hit
-                // transcode), not absent: fall back to the Fluid
                 // full-screen still so the lock screen never shrinks
                 // to the small card, and keep retrying the real video
                 // in the background. When it lands, swap it in with a
                 // FRESH artworkID (the system caches a failure per ID
                 // for the rest of the track) and re-publish the full
                 // now-playing info so the scrubber never flickers.
-                AnimatedArtDiag.note("Animated cover found, but its video could not be downloaded yet — showing the Fluid still and retrying.")
-                await self.setFluidStill(for: track, token: token)
                 self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
                 return
             }
@@ -5661,19 +5556,15 @@ final class Player {
             // support, so both keys are set unconditionally. Gating on
             // supportedAnimatedArtworkKeys could only lose — if that
             // set is ever empty, no animation is set and nothing says so.
-            // AnimatedArtDiag.make counts each set + each preview/video
-            // handler call, so Settings can show what the system
-            // actually asked for.
             // Build once and keep: publishNowPlaying re-applies these
-            // same objects on every publish (see above), so make() is
-            // still called once per set and the diag "set" count stays
-            // accurate. Same artworkID across publishes, so the system
+            // same objects on every publish. Same artworkID across
+            // publishes, so the system
             // does not re-request the assets.
             let squareArtwork = localSquare.map {
-                AnimatedArtDiag.make(id: key, tall: false, preview: preview, url: $0)
+                makeAnimatedArtwork(id: key, preview: preview, url: $0)
             }
             let tallArtwork = localTall.map {
-                AnimatedArtDiag.make(id: key + "|tall", tall: true, preview: tallPreview, url: $0)
+                makeAnimatedArtwork(id: key + "|tall", preview: tallPreview, url: $0)
             }
             lastAnimatedSquare = squareArtwork
             lastAnimatedTall = tallArtwork
@@ -5682,73 +5573,10 @@ final class Player {
             applyAnimatedArtwork(to: &animatedInfo)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
             if localSquare != nil || localTall != nil {
-                AnimatedArtDiag.note("Animated art set for \(albumName.isEmpty ? track.title : albumName).")
             }
         }
     }
 
-    /// Fluid still for a track with no real animated cover (1.17dm,
-    /// 1.17do): one SQUARE still rendered from the static cover, used
-    /// as this track's art -- the lock-screen art and the in-app stage
-    /// art (via lastArtwork). STATIC ONLY: no animated keys are set
-    /// here, so the system shows the still and nothing moves. Called
-    /// only on a definitive "no animated cover", never on a failed
-    /// fetch (a failed fetch must not stand in for a real cover).
-    @available(iOS 26.0, *)
-    private func setFluidStill(for track: Track, token: Int) async {
-        guard token == motionToken, current?.id == track.id else { return }
-        var cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:)))
-        if cover == nil { cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280)) }
-        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
-        guard let cover, token == motionToken, current?.id == track.id else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        guard let still = FluidArtwork.still(for: cover) else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        // The Fluid still IS this track's art now: lock screen (via
-        // lastArtwork) and in-app stage art. (1.17do) Restored 1.17dm:
-        // no in-app full-screen background; the still is the track's
-        // art, not a backdrop. (1.17dp) The animated keys below now
-        // carry the still itself (one-frame video), so the lock screen
-        // shows it full-screen; nothing moves.
-        clearStaleAnimatedArtwork()
-        lastArtwork = still
-        // (1.17dp) Full-screen Fluid still: the lock screen goes
-        // full-screen only through the 3:4 animated-artwork key, so the
-        // still is ALSO offered there as a one-frame video -- the same
-        // still image, no motion. Stored in Application Support, never
-        // purged (Dec 2 broke because Caches/fluid-art/ was cleared).
-        // The in-app stage still shows the static still above; nothing
-        // moves anywhere. A real animated cover always replaces these
-        // keys when its load finishes (loadAnimatedArtwork clears them
-        // first), and the 2s tick re-applies them like the real ones.
-        if let tallStill = FluidArtwork.still(for: cover, aspect: 0.75) {
-            async let squareVideo = FluidStillVideo.url(for: still, key: "fluid-square-\(track.id)")
-            async let tallVideo = FluidStillVideo.url(for: tallStill, key: "fluid-tall-\(track.id)")
-            let squareURL = await squareVideo
-            let tallURL = await tallVideo
-            guard token == motionToken, current?.id == track.id else { return }
-            lastAnimatedSquare = squareURL.map {
-                AnimatedArtDiag.make(id: "fluid-\(track.id)", tall: false, preview: still, url: $0, source: "fluid")
-            }
-            lastAnimatedTall = tallURL.map {
-                AnimatedArtDiag.make(id: "fluid-\(track.id)|tall", tall: true, preview: tallStill, url: $0, source: "fluid")
-            }
-            if lastAnimatedTall != nil {
-                AnimatedArtDiag.note("Fluid still full-screen on the lock screen (no animated cover).")
-            }
-        }
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        if let item = lastArtworkItem {
-            info[MPMediaItemPropertyArtwork] = item
-        }
-        applyAnimatedArtwork(to: &info)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        NowPlayingStore.publishArtwork(still)
-    }
 
     // MARK: - Remote commands
 
@@ -5973,7 +5801,6 @@ final class AnimatedArtworkCache: @unchecked Sendable {
     /// words (1.17dr). The export used to fail silently: nil came
     /// back, the app showed the static cover, and nothing said which
     /// check failed -- the file was missing, empty, or not an H.264
-    /// mp4. The diag line is the only place this surfaces.
     private static func unplayableReason(_ url: URL) -> String {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return "file missing" }
@@ -6017,9 +5844,6 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         guard await playableVideo(destination) else {
             let reason = Self.unplayableReason(destination)
             print("[AnimatedArtworkCache] export rejected (\(reason)) -- deleted, will re-export next time.")
-            Task { @MainActor in
-                AnimatedArtDiag.note("HLS export rejected (\(reason)) -- deleted, will re-export next time.")
-            }
             try? FileManager.default.removeItem(at: destination)
             return nil
         }

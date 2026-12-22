@@ -16,15 +16,6 @@ final class AnimatedArt {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.key) }
     }
 
-    /// (du/151) Diagnostic: use the tiny known-good mp4s bundled in the
-    /// app instead of the server video. Takes the server pipeline out of
-    /// the equation — if the bundled video animates, the pipeline was
-    /// the problem; if it doesn't, the setup is.
-    private static let diagKey = "themis.animatedArtDiag"
-    var diagnostic: Bool {
-        didSet { UserDefaults.standard.set(diagnostic, forKey: Self.diagKey) }
-    }
-
     /// Muted low-res video over the Discover cover (build 144).
     private static let discoverVideoKey = "themis.discoverVideo"
     var discoverVideo: Bool {
@@ -35,11 +26,15 @@ final class AnimatedArt {
     }
 
     private init() {
+        // Experimental Fluid/diag animated art removed: purge its
+        // on-device still videos and stored diagnostic flag once.
+        UserDefaults.standard.removeObject(forKey: "themis.animatedArtDiag")
+        if let support = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(
+                at: support.appendingPathComponent("fluid-art", isDirectory: true))
+        }
         enabled = (UserDefaults.standard.object(forKey: Self.key) as? Bool) ?? true
-        // Build 162: diagnostics hidden from Settings (AI-look
-        // audit); never restore a stored on-state a user can no
-        // longer turn off.
-        diagnostic = false
         discoverVideo = (UserDefaults.standard.object(
             forKey: Self.discoverVideoKey) as? Bool) ?? true
     }

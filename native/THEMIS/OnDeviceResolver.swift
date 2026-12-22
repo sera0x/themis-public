@@ -22,9 +22,17 @@ import Foundation
 ///      the AVURLAsset (AVURLAssetHTTPHeaderFieldsKey); handing AVPlayer a
 ///      bare URL makes it send Apple's default UA and Google can 403 it.
 ///
-/// Falls back to VISIONOS (yt-dlp's current first-choice JS-less client,
-/// also no PO token) if ANDROID_VR fails, then nil and the caller uses the
-/// server proxy. Never returns a signatureCipher URL (no deciphering).
+/// Build 165 order (SimpMusic pattern, patterns only): VISIONOS
+/// anonymous first on the phone with the persistent guest visitor
+/// id, then WEB_REMIX with a BotGuard PO token, then
+/// TVHTML5_SIMPLY, and ANDROID_VR demoted to last -- sequential,
+/// never a race it can win (a VR URL that probes ok then dies
+/// mid-track was the stuck-at-0:00 class). Plain clients send no
+/// web cookie / SAPISIDHASH / AuthUser / Origin. Every candidate
+/// is probed near the END of the stream before it is handed to
+/// AVPlayer. All four failing returns nil and the caller uses
+/// the server proxy exactly once, then honest retry/skip -- not
+/// infinite loading. Never returns a signatureCipher URL.
 enum OnDeviceResolver {
     /// The headers the player must send when it fetches this URL.
     struct Resolved {
@@ -225,12 +233,18 @@ enum OnDeviceResolver {
         let wantItag = quality == "video-low" ? -133
             : (quality == "low" ? 139 : 140)
         let started = Date()
-        var result = await race(videoId: videoId, wantItag: wantItag)
+        var result = await chain(videoId: videoId, wantItag: wantItag)
         if result == nil, visitorData == nil {
-            // Both clients failed and we have no visitor id yet: only now
-            // pay for the heavy watch page, once, and try again.
+            // Every client failed and we have no guest visitor id
+            // yet: only now pay for the heavy watch page, once,
+            // persist the id, and retry the two anonymous plain
+            // clients that benefit from it (not the whole chain --
+            // bounded wait, no infinite loading).
             await fetchVisitorData()
-            if visitorData != nil { result = await race(videoId: videoId, wantItag: wantItag) }
+            if visitorData != nil {
+                result = await chain(videoId: videoId, wantItag: wantItag,
+                                     clients: [.vision, .tvSimply])
+            }
         }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         if result != nil {
@@ -243,20 +257,23 @@ enum OnDeviceResolver {
         return result
     }
 
-    /// Both clients at once; the first good answer wins.
-    private static func race(videoId: String, wantItag: Int) async -> Resolved? {
-        await withTaskGroup(of: Resolved?.self) { group in
-            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: true) }
-            group.addTask { await attempt(videoId: videoId, wantItag: wantItag, vr: false) }
-            for await r in group {
-                // (build 64, ShadeTube probe-before-play) A resolved URL
-                // is not proven until a 1 KB range from its middle
-                // answers. Refused URLs never reach AVPlayer, where
-                // they used to sit at 0:00 retrying for minutes.
-                if let r, await probe(r) { group.cancelAll(); return r }
+    /// The clients, in build-165 order. Sequential on purpose:
+    /// VISIONOS first, ANDROID_VR last and unable to win a race.
+    enum Client { case vision, webRemixPo, tvSimply, androidVR }
+
+    private static func chain(videoId: String, wantItag: Int,
+                              clients: [Client] = [.vision, .webRemixPo, .tvSimply, .androidVR]) async -> Resolved? {
+        for client in clients {
+            // A resolved URL is not proven until a 1 KB range near
+            // its END answers (enforcement often refuses only past
+            // the first MB / near the tail). Refused URLs never
+            // reach AVPlayer, where they sat at 0:00 retrying.
+            if let r = await attempt(videoId: videoId, wantItag: wantItag, client: client),
+               await probe(r) {
+                return r
             }
-            return nil
         }
+        return nil
     }
 
     // MARK: - visitor data (fallback only)
@@ -288,44 +305,43 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
-    private static func attempt(videoId: String, wantItag: Int, vr: Bool, webPo: Bool = false) async -> Resolved? {
-        let tag = webPo ? "WEBPO" : (vr ? "VR" : "VISION")
-        let client: [String: Any]
-        let userAgent: String
-        let clientName: String
-        let clientVersion: String
-        if vr {
-            client = [
-                "clientName": "ANDROID_VR", "clientVersion": vrVersion,
-                "deviceMake": "Oculus", "deviceModel": "Quest 3",
-                "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32,
-                "hl": "en", "gl": "US",
-            ]
-            userAgent = vrUA
-            clientName = "28"
-            clientVersion = vrVersion
-        } else {
-            client = [
+    private static func attempt(videoId: String, wantItag: Int, client kind: Client) async -> Resolved? {
+        let tag: String
+        let clientDict0: [String: Any]
+        let uaOverride: String
+        let nameOverride: String
+        let versionOverride: String
+        switch kind {
+        case .vision:
+            tag = "VISION"
+            clientDict0 = [
                 "clientName": "VISIONOS", "clientVersion": visionVersion,
                 "deviceMake": "Apple", "deviceModel": "Vision Pro",
                 "osName": "iOS", "osVersion": "26.0",
                 "hl": "en", "gl": "US",
             ]
-            userAgent = visionUA
-            clientName = "101"
-            clientVersion = visionVersion
-        }
-        var clientOverride = client
-        var nameOverride = clientName
-        var versionOverride = clientVersion
-        var uaOverride = userAgent
-        if webPo {
-            clientOverride = ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"]
-            nameOverride = "1"; versionOverride = "2.20250101.00.00"
-            uaOverride = safariUA
+            uaOverride = visionUA; nameOverride = "101"; versionOverride = visionVersion
+        case .webRemixPo:
+            tag = "REMIXPO"
+            clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"]
+            uaOverride = safariUA; nameOverride = "67"; versionOverride = "1.20250101.01.00"
+        case .tvSimply:
+            tag = "TVSIMPLY"
+            clientDict0 = ["clientName": "TVHTML5_SIMPLY", "clientVersion": "1.0", "hl": "en", "gl": "US"]
+            uaOverride = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            nameOverride = "75"; versionOverride = "1.0"
+        case .androidVR:
+            tag = "VR"
+            clientDict0 = [
+                "clientName": "ANDROID_VR", "clientVersion": vrVersion,
+                "deviceMake": "Oculus", "deviceModel": "Quest 3",
+                "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32,
+                "hl": "en", "gl": "US",
+            ]
+            uaOverride = vrUA; nameOverride = "28"; versionOverride = vrVersion
         }
         let vd = state.withLock { visitorData }
-        var clientDict = clientOverride
+        var clientDict = clientDict0
         if let vd { clientDict["visitorData"] = vd }
         var body: [String: Any] = [
             "videoId": videoId,
@@ -340,8 +356,16 @@ enum OnDeviceResolver {
             "racyCheckOk": true,
             "contentCheckOk": true,
         ]
-        if webPo {
-            guard let po = await MainActor.run(body: { PoTokenProvider.shared }).token(for: videoId) else { return nil }
+        if kind == .webRemixPo {
+            // BotGuard PO token minted for WEB_REMIX on this phone
+            // (hidden WKWebView). Mint failure is a clean miss --
+            // the chain moves on, it never blocks playback.
+            guard let po = await MainActor.run(body: { PoTokenProvider.shared })
+                .token(for: videoId, clientName: "WEB_REMIX",
+                       clientVersion: "1.20250101.01.00") else {
+                PlaybackDiag.noteResolve(tag, "poToken mint failed")
+                return nil
+            }
             body["serviceIntegrityDimensions"] = ["poToken": po]
         }
         guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
@@ -367,7 +391,9 @@ enum OnDeviceResolver {
         // The WEB search above keeps the user's login: web is the
         // client that cookie belongs to.
         request.httpBody = data
-        request.timeoutInterval = 20
+        // Bounded per client: four sequential clients must not
+        // add up to infinite loading on a slow connection.
+        request.timeoutInterval = 12
 
         let payload: Data
         let response: URLResponse
@@ -433,7 +459,7 @@ enum OnDeviceResolver {
                 tag, "ok video itag \(chosen["itag"] as? Int ?? 0) \(kbpsV(chosen))kbps anon")
             let details = json["videoDetails"] as? [String: Any] ?? [:]
             return Resolved(
-                url: streamURL, headers: ["User-Agent": userAgent],
+                url: streamURL, headers: ["User-Agent": uaOverride],
                 title: details["title"] as? String ?? "",
                 author: details["author"] as? String ?? "",
                 durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0,
@@ -469,7 +495,7 @@ enum OnDeviceResolver {
         PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps anon")
         // UA only (SimpMusic pattern): Origin/Referer on a plain
         // client's googlevideo URL invites refusal.
-        let headers = ["User-Agent": userAgent]
+        let headers = ["User-Agent": uaOverride]
         let details = json["videoDetails"] as? [String: Any] ?? [:]
         return Resolved(
             url: streamURL, headers: headers,
@@ -480,14 +506,16 @@ enum OnDeviceResolver {
             bitrateKbps: kbps(chosen))
     }
 
-    /// ShadeTube's probe: 1 KB from the middle of the stream. YouTube
-    /// enforcement refuses some URLs only past the first MB, so a head
-    /// request proves nothing. Network trouble (no answer) hands the
-    /// URL on anyway; a refusal (403/404/410) rejects it here.
+    /// Probe: 1 KB near the END of the stream (build 165; was the
+    /// middle). YouTube enforcement refuses some URLs only past
+    /// the first MB or near the tail, so a head/middle request
+    /// proves nothing. Network trouble (no answer) hands the URL
+    /// on anyway; a refusal (403/404/410) rejects it here and the
+    /// chain tries the next client.
     private static func probe(_ r: Resolved) async -> Bool {
         var comps = URLComponents(url: r.url, resolvingAgainstBaseURL: false)
         let length = comps?.queryItems?.first { $0.name == "clen" }?.value.flatMap { Int64($0) } ?? 0
-        let at = length > 8192 ? length / 2 : 0
+        let at = length > 16384 ? length - 8192 : 0
         var items = comps?.queryItems ?? []
         items.append(URLQueryItem(name: "range", value: "\(at)-\(at + 1023)"))
         comps?.queryItems = items

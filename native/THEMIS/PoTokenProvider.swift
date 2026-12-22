@@ -3,7 +3,9 @@ import WebKit
 
 /// PO token via BotGuard in a hidden WKWebView — the SimpMusic/NewPipe
 /// pattern: fetch BotGuard challenge, run its JS, snapshot, mint token
-/// at GenerateIT. Token is WEB-client bound; never reuse for VR/VISIONOS.
+/// at GenerateIT. Token is bound to the client it was minted for
+/// (build 165: WEB_REMIX in the resolve chain); never reuse a token
+/// across clients, and never for VR/VISIONOS/TV plain clients.
 @MainActor
 final class PoTokenProvider: NSObject, WKScriptMessageHandler {
     static let shared = PoTokenProvider()
@@ -11,18 +13,21 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler {
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<String?, Never>?
 
-    func token(for videoId: String) async -> String? {
-        if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) {
+    func token(for videoId: String, clientName: String = "WEB",
+               clientVersion: String = "2.20250101.00.00") async -> String? {
+        let key = clientName + "|" + videoId
+        if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) {
             return hit.token
         }
-        guard let minted = await mint(videoId: videoId) else { return nil }
-        cache[videoId] = (minted, Date().addingTimeInterval(6 * 3600))
+        guard let minted = await mint(videoId: videoId, clientName: clientName,
+                                      clientVersion: clientVersion) else { return nil }
+        cache[key] = (minted, Date().addingTimeInterval(6 * 3600))
         return minted
     }
 
     func clear() { cache.removeAll() }
 
-    private func mint(videoId: String) async -> String? {
+    private func mint(videoId: String, clientName: String, clientVersion: String) async -> String? {
         // 1. BotGuard challenge
         guard let attURL = URL(string: "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false") else { return nil }
         var req = URLRequest(url: attURL)
@@ -30,9 +35,10 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let attBody: [String: Any] = [
             "engagementType": "ENGAGEMENT_TYPE_UNBOUND",
-            "context": ["client": ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"]],
+            "context": ["client": ["clientName": clientName, "clientVersion": clientVersion, "hl": "en", "gl": "US"]],
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: attBody)
+        req.timeoutInterval = 10
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let challenge = json["bgChallenge"] as? [String: Any],
@@ -53,6 +59,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler {
         gen.setValue("application/json+protobuf", forHTTPHeaderField: "Content-Type")
         gen.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         gen.httpBody = try? JSONSerialization.data(withJSONObject: ["O43z0dpjhgX20SCx4KAo", snapshot])
+        gen.timeoutInterval = 10
         guard let (gdata, _) = try? await URLSession.shared.data(for: gen),
               let arr = try? JSONSerialization.jsonObject(with: gdata) as? [Any],
               let token = arr.first as? String, !token.isEmpty else { return nil }

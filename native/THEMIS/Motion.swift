@@ -190,15 +190,4 @@ extension UIImage {
         return UIImage(cgImage: out, scale: scale, orientation: imageOrientation)
     }
 
-    /// A solid-colour image of the given size. (du/151) The diagnostic
-    /// animated-art preview: a solid blue matching the bundled test
-    /// video's first frame.
-    static func solid(color: UIColor, size: CGSize) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            color.setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
-        }
-    }
 }
