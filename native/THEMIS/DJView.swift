@@ -8,6 +8,86 @@ import AVFoundation
 /// Switch pill switches what is playing. Lines are dynamic:
 /// built from the real queue (artists, count, time of day) and
 /// rotate, never one hardcoded script.
+/// Build 163 (Excel clarification): the DJ Switch behaviour,
+/// shared by the DJ screen's DJ Switch pill AND the fullscreen
+/// player's DJ pill (which appears after a DJ session). Tapping
+/// the player pill switches the DJ song and Brian talks again,
+/// staying in the player -- it does NOT reopen the DJ screen.
+/// Body copied exactly from DJView.switchSong (build162): pivot
+/// to the next vibe, Brian pivot line ducked over the music
+/// (never gates the switch), mood queue plays, fetch failure
+/// falls back to next() in the current queue. Session-wide
+/// count/switching so player taps and DJ-screen taps rotate
+/// vibes together and can never double-fire.
+@MainActor
+enum DJSwitch {
+    private static var switching = false
+    private static var count = 0
+
+    /// Returns false if a switch is already in flight (dead tap
+    /// guard, same as build162 switchSong). onPivot: DJ screen
+    /// label update. fallback: DJ screen start() when there is
+    /// no current track and no mood queue; the player pill
+    /// passes none (pill only exists after a DJ session, so a
+    /// track is playing).
+    @discardableResult
+    static func perform(
+        onPivot: @escaping @MainActor (String) -> Void = { _ in },
+        fallback: @escaping @MainActor () async -> Void = {}
+    ) -> Bool {
+        guard !switching else { return false }
+        count += 1
+        let switchCount = count
+        let lineSeed = DJVoice.shared.sessionSeed
+        let player = Player.shared
+        let vibes: [(key: String, label: String)] = [
+            ("night-drive", "Night Drive"), ("locked-in", "Locked In"),
+            ("slow-morning", "Slow Morning"), ("afrobeats-heat", "Afrobeats Heat"),
+            ("gym-mode", "Gym Mode"), ("heartbreak", "Heartbreak"),
+        ]
+        let vibe = vibes[(lineSeed + switchCount - 1) % vibes.count]
+        switching = true
+        // Build 156: music keeps playing; the pivot line (pregen,
+        // cached) joins ducked and never gates the switch.
+        Task {
+            defer { switching = false }
+            let moodTask = Task { () -> [Track] in
+                do {
+                    let payload = try await API.shared.mood(key: vibe.key)
+                    return payload.items.filter { $0.isPlayable }
+                } catch { return [] }
+            }
+            Task { await DJVoice.shared.speak(
+                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount),
+                grace: 0) }
+            // Voice done: give the queue a short grace, then play
+            // whatever we have -- never hold the music hostage.
+            let tracks = await withTaskGroup(of: [Track]?.self) { group in
+                group.addTask { await moodTask.value }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(6))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first ?? []
+            }
+            if !tracks.isEmpty {
+                onPivot(vibe.label)
+                player.markDJReplacedQueue()
+                player.play(tracks, startAt: 0)
+                player.ensureAudibleAfterDJ()
+            } else if player.current != nil {
+                player.next()
+                player.ensureAudibleAfterDJ()
+            } else {
+                await fallback()
+            }
+        }
+        return true
+    }
+}
+
 struct DJView: View {
     /// Build 157: when DJ is opened from the player, close
     /// dismisses that cover and returns to the player. Nil
@@ -28,7 +108,6 @@ struct DJView: View {
     @State private var lineSeed = DJVoice.shared.sessionSeed  // stable: Home prefetch line == tap line
     @State private var openingPlayer: AVAudioPlayer?
     @State private var pivotLabel: String?
-    @State private var switching = false
 
     private var upcoming: [Track] {
         guard player.index + 1 < player.queue.count else { return [] }
@@ -100,7 +179,12 @@ struct DJView: View {
                         .frame(width: 44, height: 28)
                         .accessibilityLabel("THEMIS")
                     Spacer()
-                    Button { player.restoreQueueAfterDJ(); if let onClose { onClose() } else { nav.showDJ = false } } label: {
+                    // Build 163: closing DJ is what earns the
+                    // fullscreen-player DJ pill for this session
+                    // (home card -> DJ talks -> close -> pill
+                    // stays). Set before dismissing so the player
+                    // underneath already shows it on return.
+                    Button { nav.djUsedThisSession = true; player.restoreQueueAfterDJ(); if let onClose { onClose() } else { nav.showDJ = false } } label: {
                         Text("DJ")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
@@ -290,54 +374,13 @@ struct DJView: View {
     /// it just skips within the current queue -- never a dead tap,
     /// and the voice watchdog means play is never blocked.
     private func switchSong() {
-        guard !switching else { return }
+        let started = DJSwitch.perform(
+            onPivot: { pivotLabel = $0 },
+            fallback: { await start() })
+        guard started else { return }
         switchCount += 1
         phase = 2
         failed = false
-        let vibes: [(key: String, label: String)] = [
-            ("night-drive", "Night Drive"), ("locked-in", "Locked In"),
-            ("slow-morning", "Slow Morning"), ("afrobeats-heat", "Afrobeats Heat"),
-            ("gym-mode", "Gym Mode"), ("heartbreak", "Heartbreak"),
-        ]
-        let vibe = vibes[(lineSeed + switchCount - 1) % vibes.count]
-        switching = true
-        // Build 156: music keeps playing; the pivot line (pregen,
-        // cached) joins ducked and never gates the switch.
-        Task {
-            defer { switching = false }
-            let moodTask = Task { () -> [Track] in
-                do {
-                    let payload = try await API.shared.mood(key: vibe.key)
-                    return payload.items.filter { $0.isPlayable }
-                } catch { return [] }
-            }
-            Task { await DJVoice.shared.speak(
-                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount),
-                grace: 0) }
-            // Voice done: give the queue a short grace, then play
-            // whatever we have -- never hold the music hostage.
-            let tracks = await withTaskGroup(of: [Track]?.self) { group in
-                group.addTask { await moodTask.value }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(6))
-                    return nil
-                }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first ?? []
-            }
-            if !tracks.isEmpty {
-                pivotLabel = vibe.label
-                player.markDJReplacedQueue()
-                player.play(tracks, startAt: 0)
-                player.ensureAudibleAfterDJ()
-            } else if player.current != nil {
-                player.next()
-                player.ensureAudibleAfterDJ()
-            } else {
-                await start()
-            }
-        }
     }
 
     /// Excel-picked opening sound v3 option-5 sub heartbeat, embedded (0.85s mp3) so it

@@ -1131,12 +1131,74 @@ final class THEMISUITests: XCTestCase {
         // the shot is clean.
         sleep(2); dismissAlerts(); sleep(1)
         shot("05-player-opened")
-        // Build 157 (Excel pick B): DJ pill bottom row centre,
-        // between Lyrics and Share. Prove position by frame, tap
-        // it, DJ screen opens over the player with the same track,
-        // close returns to the player with the same track.
+        // Build 163 (Excel): NO DJ pill before any DJ use this
+        // session. Prove absence, shot it, then earn the pill
+        // the real way: close player -> Home DJ card -> DJ
+        // talks -> close DJ -> reopen player -> pill is there
+        // and stays. Miniplayer shot on the way proves the
+        // progress line is back on the BOTTOM edge (build 162
+        // had moved it to the top).
+        XCTAssertFalse(app.buttons["player-dj-button"].exists,
+                       "DJ pill must not show before any DJ use this session")
+        shot("05f1-player-no-dj-pill-before-dj")
+        if app.buttons["player-close"].isHittable {
+            app.buttons["player-close"].tap(); sleep(2); dismissAlerts()
+            XCTAssertFalse(app.buttons["miniplayer-dj-wave"].exists,
+                           "miniplayer wave DJ button must not show before any DJ use")
+            shot("05f1b-miniplayer-progress-bottom")
+            tapTab("Home"); sleep(2)
+            let homeDJ = app.buttons["home-dj-button"]
+            if homeDJ.waitForExistence(timeout: 15), homeDJ.isHittable {
+                homeDJ.tap()
+                XCTAssertTrue(app.buttons["dj-close"].waitForExistence(timeout: 10),
+                              "home DJ card must open DJ")
+                sleep(4); shot("05f1c-dj-from-home-card")
+                if app.buttons["dj-close"].isHittable {
+                    app.buttons["dj-close"].tap(); sleep(2); dismissAlerts()
+                }
+            } else {
+                XCTFail("home DJ card not hittable -- cannot earn player DJ pill")
+            }
+            // Build 163 addition: miniplayer now carries the
+            // wave-icon-only DJ button (no DJ text). Shot it,
+            // tap it: DJ screen must NOT open, we stay here,
+            // and the song switches (miniplayer title changes).
+            let wave = app.buttons["miniplayer-dj-wave"]
+            XCTAssertTrue(wave.waitForExistence(timeout: 10),
+                          "miniplayer wave DJ button must show after DJ use + close")
+            shot("05f1d-miniplayer-dj-wave")
+            if wave.exists, wave.isHittable {
+                let miniTitleBefore = app.buttons["miniplayer-open"].label
+                wave.tap(); sleep(2); dismissAlerts(); sleep(1)
+                XCTAssertFalse(app.buttons["dj-close"].exists,
+                               "miniplayer wave tap must NOT open the DJ screen")
+                XCTAssertTrue(app.buttons["miniplayer-dj-wave"].exists,
+                              "must stay on the miniplayer after wave Switch tap")
+                var miniSwitched = false
+                for _ in 0..<15 {
+                    if app.buttons["miniplayer-open"].label != miniTitleBefore {
+                        miniSwitched = true; break
+                    }
+                    sleep(1)
+                }
+                XCTAssertTrue(miniSwitched,
+                              "miniplayer wave tap must switch to the next DJ song")
+                shot("05f1e-miniplayer-after-wave-switch")
+            }
+            // Reopen the fullscreen player from the miniplayer.
+            if app.buttons["miniplayer-open"].waitForExistence(timeout: 10) {
+                app.buttons["miniplayer-open"].tap(); sleep(2); dismissAlerts(); sleep(1)
+            }
+        }
+        // Build 157 position, build 163 gating: DJ pill bottom
+        // row centre, between Lyrics and Share, now present
+        // because DJ was used and closed this session. Prove
+        // position by frame, then tap it: AMENDED spec -- the
+        // DJ screen must NOT open; the player stays, Brian
+        // talks (not assertable in UI test), and the track
+        // switches to the next DJ song.
         let djPill = app.buttons["player-dj-button"]
-        XCTAssertTrue(djPill.waitForExistence(timeout: 5), "DJ pill must show in player bottom row")
+        XCTAssertTrue(djPill.waitForExistence(timeout: 5), "DJ pill must show in player bottom row after DJ use + close")
         if djPill.exists {
             let pillFrame = djPill.frame
             let lyricsFrame = app.buttons["Lyrics"].frame
@@ -1150,18 +1212,24 @@ final class THEMISUITests: XCTestCase {
             let titleAtDJ = app.staticTexts["player-title"].label
             if djPill.isHittable {
                 djPill.tap()
-                XCTAssertTrue(app.buttons["dj-close"].waitForExistence(timeout: 10), "tapping DJ pill must open DJ screen")
-                // The YouTube prompt can fire over DJ on a failed
-                // track; dismiss it -- DJ must be underneath.
                 sleep(2); dismissAlerts(); sleep(1)
-                shot("05f3-dj-from-player")
-                if app.buttons["dj-close"].isHittable {
-                    app.buttons["dj-close"].tap()
-                    XCTAssertTrue(app.buttons["player-dj-button"].waitForExistence(timeout: 10), "closing DJ must return to player")
-                    sleep(1); shot("05f4-player-after-dj-close")
-                    XCTAssertEqual(app.staticTexts["player-title"].label, titleAtDJ,
-                                   "track must be unchanged after DJ open/close")
+                XCTAssertFalse(app.buttons["dj-close"].exists,
+                               "DJ pill tap must NOT open the DJ screen (Switch in-player)")
+                XCTAssertTrue(app.buttons["player-dj-button"].exists,
+                              "player must stay open after DJ pill Switch tap")
+                shot("05f3-player-after-dj-switch-tap")
+                // Switch loads the vibe queue (<=6s grace) or
+                // falls back to next(); title must change.
+                var switched = false
+                for _ in 0..<15 {
+                    if app.staticTexts["player-title"].label != titleAtDJ {
+                        switched = true; break
+                    }
+                    sleep(1)
                 }
+                XCTAssertTrue(switched,
+                              "DJ pill tap must switch to the next DJ song")
+                shot("05f4-player-dj-switched-song")
             } else {
                 XCTFail("DJ pill exists but is not hittable")
             }

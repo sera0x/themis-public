@@ -25,7 +25,9 @@ struct NowPlayingView: View {
     @State private var scrubbing: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
-    @State private var showDJ = false
+    // Build 163 amended: no player->DJ overlay any more (pill
+    // tap = DJ Switch in-player, below), so showDJ is gone.
+    @State private var nav = Navigation.shared
     @State private var showSpeed = false
     @State private var library = LibraryState.shared
     @State private var downloads = DownloadStore.shared
@@ -294,22 +296,10 @@ struct NowPlayingView: View {
             motionCover = found
         }
         .sheet(isPresented: $showSpeed) { speedSheet }
-        // Build 159: DJ is an overlay in this hierarchy, not a
-        // fullScreenCover. The player also presents the YouTube
-        // sign-in alert + sheets; SwiftUI drops a cover presented
-        // while an alert is up, so a DJ tap that raced the prompt
-        // was a dead tap (CI proof 05f3: prompt over player, no
-        // DJ). Overlay pattern matches MainTabs DJ (build 146)
-        // and the action-sheet overlay above: no presentation
-        // conflict, close returns to this player, song keeps
-        // playing underneath.
-        .overlay {
-            if showDJ {
-                DJView(onClose: { showDJ = false })
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.22), value: showDJ)
+        // Build 163 amended (Excel): the player DJ pill is DJ
+        // Switch in-player; it never opens the DJ screen, so
+        // the build159 DJ overlay is removed entirely. DJ is
+        // entered from the Home card only.
         // Up next as a system sheet, like Playback speed (build
         // 104): the old hand-rolled overlay panel (dim scrim +
         // painted rounded rect + fixed 220pt list) never got the
@@ -330,7 +320,7 @@ struct NowPlayingView: View {
     /// raised it; "Not now" is the whole dismissal, no storage needed.
     private func maybeShowYouTubePrompt() {
         guard player.youTubePromptEpisode > promptedEpisode,
-              !youTubeAuth.isSignedIn, !showDJ else { return }
+              !youTubeAuth.isSignedIn else { return }
         promptedEpisode = player.youTubePromptEpisode
         showYouTubePrompt = true
     }
@@ -387,6 +377,8 @@ struct NowPlayingView: View {
                     .npCircle()
             }
             .buttonStyle(PlainHit())
+            .accessibilityIdentifier("player-close")
+            .accessibilityLabel("Close player")
 
             Spacer()
             // FlowMix is driving now: say so at the top, so after a
@@ -655,20 +647,30 @@ struct NowPlayingView: View {
             // Build 157 (Excel pick B): DJ pill bottom row centre,
             // between lyrics and share. Pill language copied exactly
             // from the DJ screen top-right pill (14 semibold, 22/9
-            // padding, white 0.8 capsule stroke). Tap opens DJ over
-            // the player; the song keeps playing (DJ start leaves a
-            // playing track playing), close returns to this player.
-            Button { showDJ = true } label: {
-                Text("DJ")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 9)
-                    .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
+            // padding, white 0.8 capsule stroke).
+            // Build 163 (Excel): NOT always-on. No pill before any
+            // DJ use this session; it appears after the home DJ
+            // card has been used and the DJ screen closed, then
+            // stays for the session. The two Spacers stay either
+            // way, so lyrics/share never move.
+            // Build 163 AMENDED (Excel clarification): tap does
+            // NOT reopen the DJ screen. It is DJ Switch from
+            // inside the player -- switch to the next DJ song
+            // and Brian talks again (DJSwitch.perform, the exact
+            // DJ-screen Switch behaviour), staying in the player.
+            if nav.djUsedThisSession {
+                Button { DJSwitch.perform() } label: {
+                    Text("DJ")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 9)
+                        .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("player-dj-button")
+                .accessibilityLabel("DJ Switch")
             }
-            .buttonStyle(PlainHit())
-            .accessibilityIdentifier("player-dj-button")
-            .accessibilityLabel("Open DJ")
             Spacer()
             Button {
                 if let track { ActionCenter.shared.present(track) }

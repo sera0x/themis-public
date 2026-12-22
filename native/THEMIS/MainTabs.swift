@@ -534,6 +534,7 @@ extension MainTabs {
 /// desktop bar, which is why the pills wrapped and the bar was crowded.)
 struct MiniPlayer: View {
     @State private var player = Player.shared
+    @State private var nav = Navigation.shared
     var namespace: Namespace.ID
     var onOpen: () -> Void
 
@@ -590,6 +591,24 @@ struct MiniPlayer: View {
             .contentShape(Rectangle())
             .accessibilityIdentifier("miniplayer-open")
             .accessibilityLabel("Open player, \(player.current?.title ?? "") by \(player.current?.artist ?? "")")
+            // Build 163 (Excel addition): after a DJ session this
+            // session, a wave-icon-only DJ button on the miniplayer
+            // (NO DJ text). Tap = DJ Switch from wherever you are:
+            // song switches, Brian talks again, no screen opens.
+            // Same 32pt slot as prev/next so title/controls only
+            // give up that one slot; absent before any DJ use.
+            if nav.djUsedThisSession {
+                Button { Haptics.light(); DJSwitch.perform() } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("miniplayer-dj-wave")
+                .accessibilityLabel("DJ Switch")
+            }
             // Prev / play / next. The swipe (left/right on the bar) still
             // changes the track too, but the buttons are back: the user
             // asked for them.
@@ -652,10 +671,11 @@ struct MiniPlayer: View {
                     }
                 }
         )
-        // Build 162: progress on the TOP edge, bright enough to
-        // read (was a faint 0.46 line under the bar). Display
-        // only -- still no seek on tap.
-        .overlay(alignment: .top) {
+        // Build 163 (Excel): progress back DOWN on the bottom
+        // edge, where it was before build 162 moved it to the
+        // top. The brighter 162 fill + faint track stay; only
+        // the position reverts. Display only -- no seek on tap.
+        .overlay(alignment: .bottom) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Rectangle().fill(Color.white.opacity(0.14))
@@ -666,7 +686,7 @@ struct MiniPlayer: View {
             }
             .frame(height: 2.5)
             .padding(.horizontal, 14)
-            .padding(.top, 1)
+            .padding(.bottom, 1)
             .allowsHitTesting(false)
         }
         // No seek strip here any more: the 2pt bar above is display

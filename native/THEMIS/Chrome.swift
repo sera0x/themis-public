@@ -22,6 +22,12 @@ final class Navigation {
     var homePath: [String] = []
     var showSettings = false
     var showDJ = false
+    /// Build 163 (Excel): the fullscreen-player DJ pill is NOT
+    /// always-on. It appears only after DJ has been used this
+    /// app session (home DJ card -> DJ talks -> DJ screen
+    /// closed) and then stays for the rest of the session.
+    /// In-memory only: a relaunch starts with no pill again.
+    var djUsedThisSession = false
     /// Set by a tapped share/follower banner: Profile pushes the
     /// Notifications screen on arrival.
     var showNotifications = false
