@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Observation
 
 /// DJ mode (Excel approved option C, 2026-12-20): dot-morph ring +
 /// light bars on black, THEMIS logo MARK top-left only (no text),
@@ -19,6 +20,190 @@ import AVFoundation
 /// falls back to next() in the current queue. Session-wide
 /// count/switching so player taps and DJ-screen taps rotate
 /// vibes together and can never double-fire.
+/// Mini-set commentary coordinator (Claude DJ spec): the DJ
+/// talks before EVERY mini-set, not just the opening / Switch.
+/// A mini-set is the server's set when its metadata says how
+/// big it is, else 5 tracks of the DJ queue. It lives outside
+/// DJView because a Switch from the player pill starts a DJ
+/// queue with no DJ screen open, and its sets still talk.
+/// Polls Player (1s) instead of touching the playback engine:
+/// crossing a set boundary speaks that set's commentary
+/// (server line first, generated line on an old server),
+/// ducked, subject to the talk-less setting. It stops itself
+/// when the queue is no longer the DJ queue it was handed
+/// (pre-DJ restore, an explicit play elsewhere).
+@MainActor
+@Observable
+final class DJSetCoordinator {
+    static let shared = DJSetCoordinator()
+
+    /// `set N: familiar a / forgotten b / new c, blocked-24h d`
+    /// when the server provides counts/diagnostic; nil otherwise
+    /// (logged every set, shown on the DJ screen only when real).
+    private(set) var diagnosticLine: String?
+    /// Session set counter: opening set is 1, each boundary and
+    /// each Switch queue is the next set. Talk-less parity and
+    /// constructed diagnostics count from here.
+    private(set) var setNumber = 0
+
+    private var metas: [DJSetMeta] = []
+    private var queueSet = 0
+    private var setSize = 5
+    private var boundaryIndex = 5
+    private var queueTrackIds: [String] = []
+    private var startIndex = 0
+    private var generation = 0
+    private var pollTask: Task<Void, Never>?
+    private var pendingFreshToken = 0
+
+    var nextSetNumber: Int { setNumber + 1 }
+
+    // Fresh entry: DJ tapped mid-song, the set waits for the
+    // current song to finish. A token so closing DJ or hitting
+    // Switch cancels the wait instead of installing late.
+    func beginPendingFresh() -> Int {
+        pendingFreshToken += 1
+        return pendingFreshToken
+    }
+
+    func cancelPendingFresh() { pendingFreshToken += 1 }
+
+    func isPendingFresh(_ token: Int) -> Bool {
+        token == pendingFreshToken
+    }
+
+    /// A DJ queue just started playing (fresh entry install or
+    /// Switch mood queue). The first set's line is the caller's
+    /// (opening / pivot, already spoken or about to be); this
+    /// arms the boundary watcher for every set after it and
+    /// prefetches the next set's Brian line.
+    func beginQueue(metas: [DJSetMeta]) {
+        generation += 1
+        let gen = generation
+        self.metas = metas
+        queueSet = 1
+        setNumber += 1
+        setSize = size(forQueueSet: 1)
+        // Snapshot the queue Player actually installed (play()
+        // filters blocked/unplayable rows, so the handed-over
+        // list can differ from the playing queue).
+        startIndex = Player.shared.index
+        boundaryIndex = startIndex + setSize
+        queueTrackIds = Player.shared.queue.map(\.id)
+        updateDiagnostic()
+        print("[THEMIS-DJ] set \(setNumber) started, size \(setSize), "
+            + "diagnostic: \(diagnosticLine ?? "none from server")")
+        prefetchNextCommentary()
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, gen == self.generation,
+                      !Task.isCancelled else { return }
+                self.tick()
+            }
+        }
+    }
+
+    func stop() {
+        generation += 1
+        pollTask?.cancel(); pollTask = nil
+        diagnosticLine = nil
+        queueTrackIds = []
+    }
+
+    private func tick() {
+        let player = Player.shared
+        // Queue replaced under us (pre-DJ restore on DJ close,
+        // explicit play elsewhere): the DJ sets are over. Only
+        // the handed-over prefix is checked; refill appends past
+        // it are the DJ queue continuing.
+        if player.index >= startIndex,
+           player.index < queueTrackIds.count,
+           player.queue.indices.contains(player.index),
+           player.queue[player.index].id != queueTrackIds[player.index] {
+            stop()
+            return
+        }
+        guard player.index >= boundaryIndex else { return }
+        queueSet += 1
+        setNumber += 1
+        setSize = size(forQueueSet: queueSet)
+        boundaryIndex += setSize
+        updateDiagnostic()
+        print("[THEMIS-DJ] set \(setNumber) started, "
+            + "diagnostic: \(diagnosticLine ?? "none from server")")
+        let line = commentaryLine(forQueueSet: queueSet)
+        prefetchNextCommentary()
+        // Server commentary arrives talk-filtered (/dj/feed
+        // talk=less sends sets 1,3,5 only); generated lines use
+        // the local parity gate. Off silences both.
+        let serverLine = meta(forQueueSet: queueSet)?.commentary
+        guard DJTalkMode.current != .off,
+              (serverLine?.isEmpty == false)
+                || DJTalkMode.current.allows(set: setNumber)
+        else { return }
+        Navigation.shared.djUsedThisSession = true
+        DJVoice.shared.onDuck = { Player.shared.duckForDJVoice() }
+        DJVoice.shared.onUnduck = { Player.shared.unduckAfterDJVoice() }
+        Task { await DJVoice.shared.speak(line, grace: 1.5) }
+    }
+
+    /// Server mini-sets alternate 4/3: size per set from its
+    /// metadata (items count), else 5.
+    private func size(forQueueSet set: Int) -> Int {
+        let m = meta(forQueueSet: set)
+        let serverSize = m?.trackCount ?? m?.trackIds?.count
+        return min(10, max(2, serverSize ?? 5))
+    }
+
+    private func meta(forQueueSet set: Int) -> DJSetMeta? {
+        if let m = metas.first(where: { $0.setNumber == set }) { return m }
+        return metas.indices.contains(set - 1) ? metas[set - 1] : nil
+    }
+
+    private func updateDiagnostic() {
+        diagnosticLine = meta(forQueueSet: queueSet)?
+            .diagnosticLine(set: setNumber)
+    }
+
+    /// Server commentary for the set, else a generated line
+    /// from the set's real artists (old server, no metadata).
+    func commentaryLine(forQueueSet set: Int) -> String {
+        if let line = meta(forQueueSet: set)?.commentary, !line.isEmpty {
+            return line
+        }
+        let player = Player.shared
+        var start = startIndex
+        if set > 1 {
+            for earlier in 1..<set { start += size(forQueueSet: earlier) }
+        }
+        var artists: [String] = []
+        var seen: Set<String> = []
+        if player.queue.indices.contains(start) {
+            for t in player.queue[start...]
+            where seen.insert(t.displayArtist.lowercased()).inserted {
+                artists.append(t.displayArtist)
+                if artists.count == 2 { break }
+            }
+        }
+        return DJLines.setCommentary(
+            artists: artists, set: setNumber,
+            seed: DJVoice.shared.sessionSeed)
+    }
+
+    private func prefetchNextCommentary() {
+        guard DJTalkMode.current != .off else { return }
+        // Only server lines are known before the boundary queue
+        // exists; generated lines prefetch at the boundary via
+        // speak's join/fallback instead.
+        if let line = meta(forQueueSet: queueSet + 1)?.commentary,
+           !line.isEmpty {
+            DJVoice.shared.prefetch(line)
+        }
+    }
+}
+
 @MainActor
 enum DJSwitch {
     private static var switching = false
@@ -51,18 +236,29 @@ enum DJSwitch {
         // cached) joins ducked and never gates the switch.
         Task {
             defer { switching = false }
-            let moodTask = Task { () -> [Track] in
+            DJSetCoordinator.shared.cancelPendingFresh()
+            let moodTask = Task { () -> (tracks: [Track], metas: [DJSetMeta]) in
                 do {
                     let payload = try await API.shared.mood(key: vibe.key)
-                    return payload.items.filter { $0.isPlayable }
-                } catch { return [] }
+                    return (payload.items.filter { $0.isPlayable },
+                            payload.djSets)
+                } catch { return ([], []) }
             }
-            Task { await DJVoice.shared.speak(
-                DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount),
-                grace: 0) }
+            // Pivot line is this set's commentary. Talk-less
+            // applies by set parity (Less = every 2nd set); the
+            // switch itself always happens either way.
+            if DJTalkMode.current.allows(
+                set: DJSetCoordinator.shared.nextSetNumber) {
+                Navigation.shared.djUsedThisSession = true
+                Task { await DJVoice.shared.speak(
+                    DJLines.pivot(label: vibe.label, seed: lineSeed + switchCount),
+                    grace: 0) }
+            }
             // Voice done: give the queue a short grace, then play
             // whatever we have -- never hold the music hostage.
-            let tracks = await withTaskGroup(of: [Track]?.self) { group in
+            let fetched = await withTaskGroup(
+                of: (tracks: [Track], metas: [DJSetMeta])?.self
+            ) { group in
                 group.addTask { await moodTask.value }
                 group.addTask {
                     try? await Task.sleep(for: .seconds(6))
@@ -70,13 +266,15 @@ enum DJSwitch {
                 }
                 let first = await group.next() ?? nil
                 group.cancelAll()
-                return first ?? []
+                return first ?? ([], [])
             }
+            let tracks = fetched.tracks
             if !tracks.isEmpty {
                 onPivot(vibe.label)
                 player.markDJReplacedQueue()
                 player.play(tracks, startAt: 0)
                 player.ensureAudibleAfterDJ()
+                DJSetCoordinator.shared.beginQueue(metas: fetched.metas)
             } else if player.current != nil {
                 player.next()
                 player.ensureAudibleAfterDJ()
@@ -108,6 +306,11 @@ struct DJView: View {
     @State private var lineSeed = DJVoice.shared.sessionSeed  // stable: Home prefetch line == tap line
     @State private var openingPlayer: AVAudioPlayer?
     @State private var pivotLabel: String?
+    @State private var djSets = DJSetCoordinator.shared
+    /// Fresh entry: current song still finishing, DJ set queued
+    /// behind it (not started, queue not inherited).
+    @State private var pendingFresh = false
+    @AppStorage(DJTalkMode.defaultsKey) private var djTalk = "normal"
 
     private var upcoming: [Track] {
         guard player.index + 1 < player.queue.count else { return [] }
@@ -139,6 +342,9 @@ struct DJView: View {
     }
 
     private var subline: String {
+        if pendingFresh {
+            return "This one finishes, then your DJ set starts."
+        }
         let count = upcoming.count
         switch phase {
         case 0:
@@ -219,6 +425,14 @@ struct DJView: View {
                 .padding(.horizontal, 24)
                 .animation(.easeInOut(duration: 0.35), value: phase)
                 .animation(.easeInOut(duration: 0.35), value: switchCount)
+                if let diagnostic = djSets.diagnosticLine {
+                    Text(diagnostic)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("dj-diagnostic")
+                }
 
                 if let cur = player.current {
                     VStack(alignment: .leading, spacing: 3) {
@@ -272,7 +486,34 @@ struct DJView: View {
 
                 Spacer(minLength: 12)
 
-                HStack {
+                HStack(alignment: .center, spacing: 10) {
+                    // Talk-less setting, grey pills like the
+                    // Settings toggles (selected = mid-grey,
+                    // never white). Same persisted key as
+                    // Settings -> Playback -> DJ talk.
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("DJ talk")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                        HStack(spacing: 6) {
+                            ForEach(DJTalkMode.allCases, id: \.rawValue) { mode in
+                                Button { djTalk = mode.rawValue } label: {
+                                    Text(mode.label)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 13)
+                                        .frame(height: 34)
+                                        .background(
+                                            djTalk == mode.rawValue
+                                                ? Theme.toggleOn
+                                                : Color.white.opacity(0.12),
+                                            in: Capsule())
+                                }
+                                .buttonStyle(PlainHit())
+                                .accessibilityIdentifier("dj-talk-\(mode.rawValue)")
+                            }
+                        }
+                    }
                     Spacer()
                     Button { switchSong() } label: {
                         Text("DJ Switch")
@@ -299,24 +540,28 @@ struct DJView: View {
         // Same overlay class as the player: a field focused
         // underneath keeps its keyboard over DJ. Drop it on open.
         .onAppear { hideKeyboard() }
-        .onDisappear { DJVoice.shared.stop(); player.restoreQueueAfterDJ() }
+        .onDisappear {
+            // Closing DJ cancels a pending fresh entry and ends
+            // set commentary with the queue restore. A Switch
+            // from the player pill re-arms the coordinator.
+            DJSetCoordinator.shared.cancelPendingFresh()
+            DJSetCoordinator.shared.stop()
+            DJVoice.shared.stop()
+            player.restoreQueueAfterDJ()
+        }
     }
 
-    /// Talk, tell what's coming, start playing. Opening sound
-    /// first, then the DJ voice speaks the dynamic hi / coming-up
-    /// line (server Kokoro am_echo ONLY, prefetched from Home --
-    /// see DJVoice) with the music paused, then playback starts.
-    /// If synth is late the voice joins over ducked music. The
-    /// voice route always returns (watchdog), so play never blocks.
+    /// Fresh entry (Claude DJ spec): DJ tapped mid-song lets the
+    /// current song finish, then the DJ set starts. The current
+    /// song is never restarted and its queue is never inherited;
+    /// the pre-DJ snapshot still restores on close. Paused or
+    /// nothing playing: the set starts at once. Commentary for
+    /// set 1 is the server's per-set line when provided, else
+    /// the generated opening; later sets talk at their boundary
+    /// via DJSetCoordinator. Music never waits for voice: the
+    /// set plays first, Brian joins ducked (on-device fallback
+    /// if his line fails), subject to the talk-less setting.
     private func start() async {
-        // Build 156: heartbeat -> MUSIC -> voice. Music never
-        // waits for voice or prepare: the current track resumes
-        // (or the feed queue plays the moment it lands) while
-        // the cached generic opening speaks instantly and the
-        // dynamic artist line joins ducked when synth lands.
-        // The old order paused music, awaited speak() grace, and
-        // only then played -- a cold/rate-limited synth meant
-        // silence at 0:00 with a pause icon.
         player.snapshotQueueForDJ()
         playOpeningSound()
         phase = 0
@@ -327,45 +572,98 @@ struct DJView: View {
             if !Task.isCancelled { phase = 2 }
         }
         _ = phaseTask
-        // Cold or warm: one device-first autoplay call. Warm and
-        // already playing: leave it playing. Cold/paused/no item:
-        // startDJPlayback activates the session and loads direct.
-        let started = player.isPlaying || player.startDJPlayback()
-        if started {
-            var artists: [String] = []
-            if let cur = player.current { artists.append(cur.displayArtist) }
-            if let next = comingArtists.first { artists.append(next) }
-            DJVoice.shared.speakOpening(dynamic: DJLines.opening(
-                artists: artists, count: upcoming.count + 1, seed: lineSeed))
+        let entryTrack = player.current
+        let deferFresh = entryTrack != nil && player.isPlaying
+        pendingFresh = deferFresh
+        if !deferFresh { loading = true }
+        var tracks: [Track] = []
+        var metas: [DJSetMeta] = []
+        do {
+            // DJ pools first: /dj/feed mini-sets with commentary.
+            let payload = try await API.shared.djFeed(
+                talk: DJTalkMode.current.rawValue)
+            tracks = payload.items.filter { $0.isPlayable }
+            metas = payload.djSets
+            if tracks.isEmpty { throw APIError.transport("dj feed empty") }
+        } catch {
+            // Old server / endpoint down / empty pools: home feed
+            // queue + generated commentary, never a dead DJ tap.
+            if let payload = try? await API.shared.feedPayload(
+                userId: session.userId, section: "home", k: 30) {
+                tracks = payload.items.filter { $0.isPlayable }
+                metas = payload.djSets
+            }
+        }
+        loading = false
+        guard !Task.isCancelled else { pendingFresh = false; return }
+        if tracks.isEmpty {
+            // Feed failed/empty: never a dead DJ tap. Keep the
+            // current song (or cold-start it device-first) and
+            // talk over it, the pre-spec warm behaviour.
+            pendingFresh = false
+            failed = entryTrack == nil
+            if player.isPlaying || player.startDJPlayback() {
+                failed = false
+                var artists: [String] = []
+                if let cur = player.current { artists.append(cur.displayArtist) }
+                if let next = comingArtists.first { artists.append(next) }
+                speakOpeningIfAllowed(DJLines.opening(
+                    artists: artists, count: upcoming.count + 1,
+                    seed: lineSeed))
+            } else {
+                speakOpeningIfAllowed(
+                    "Hi, I'm your DJ. I could not line up songs. Hit Switch to try again.")
+            }
             return
         }
-        loading = true
-        do {
-            let tracks = try await API.shared.feed(userId: session.userId, section: "home", k: 30)
-            loading = false
-            guard !Task.isCancelled else { return }
-            if tracks.isEmpty {
-                failed = true
-                DJVoice.shared.speakOpening(dynamic:
-                    "Hi, I'm your DJ. I could not line up songs. Hit Switch to try again.")
-                return
-            }
-            // Music first, voice over it.
-            player.markDJReplacedQueue()
-            player.play(tracks, startAt: 0)
-            player.ensureAudibleAfterDJ()
-            var seen: Set<String> = []
-            var artists: [String] = []
-            for t in tracks where seen.insert(t.displayArtist.lowercased()).inserted {
-                artists.append(t.displayArtist)
-                if artists.count == 2 { break }
-            }
-            DJVoice.shared.speakOpening(dynamic: DJLines.opening(
-                artists: artists, count: tracks.count, seed: lineSeed))
-        } catch {
-            loading = false
-            failed = true
+        var seen: Set<String> = []
+        var artists: [String] = []
+        for t in tracks where seen.insert(t.displayArtist.lowercased()).inserted {
+            artists.append(t.displayArtist)
+            if artists.count == 2 { break }
         }
+        let firstLine = metas.first?.commentary ?? DJLines.opening(
+            artists: artists, count: tracks.count, seed: lineSeed)
+        if deferFresh, let entryTrack {
+            // Warm Brian's set-1 line while the song finishes.
+            if DJTalkMode.current.allows(
+                set: DJSetCoordinator.shared.nextSetNumber) {
+                DJVoice.shared.prefetch(firstLine)
+            }
+            let token = DJSetCoordinator.shared.beginPendingFresh()
+            var lastPosition = player.position
+            while DJSetCoordinator.shared.isPendingFresh(token),
+                  !Task.isCancelled {
+                let wrapped = player.position < lastPosition - 5
+                    && lastPosition > max(0, player.displayDuration - 12)
+                lastPosition = player.position
+                let ended = !player.isPlaying
+                    && player.displayDuration > 0
+                    && player.position >= player.displayDuration - 1
+                if player.current?.id != entryTrack.id || wrapped || ended {
+                    break
+                }
+                try? await Task.sleep(for: .seconds(0.5))
+            }
+            guard DJSetCoordinator.shared.isPendingFresh(token),
+                  !Task.isCancelled else { pendingFresh = false; return }
+            pendingFresh = false
+        }
+        // Music first, voice over it. This replace is what arms
+        // the pre-DJ queue restore on close.
+        player.markDJReplacedQueue()
+        player.play(tracks, startAt: 0)
+        player.ensureAudibleAfterDJ()
+        DJSetCoordinator.shared.beginQueue(metas: metas)
+        phase = 2
+        failed = false
+        speakOpeningIfAllowed(firstLine)
+    }
+
+    private func speakOpeningIfAllowed(_ line: String) {
+        guard DJTalkMode.current != .off else { return }
+        Navigation.shared.djUsedThisSession = true
+        DJVoice.shared.speakOpening(dynamic: line)
     }
 
     /// DJ Switch: pivot to a different vibe, labelled. The DJ

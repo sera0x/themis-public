@@ -426,6 +426,26 @@ final class Player {
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
+    /// Balanced audio ownership: every manual pause, explicit
+    /// play/DJ/skip tap and new interruption bumps this. Async
+    /// auto-resume / watchdog timers capture the generation they
+    /// were scheduled under and die silently when it moves, so a
+    /// stale timer can never resurrect playback after the
+    /// listener paused, tapped play themselves, or another app
+    /// took audio again.
+    private var audioGeneration = 0
+    /// When the listener last explicitly claimed audio (play /
+    /// DJ / skip / widget resume). A resolve landing shortly
+    /// after may take audio; a continuation landing long after,
+    /// while another app is sounding, yields instead.
+    private var lastExplicitAudioClaimAt: Date?
+    /// One quiet-confirmation chain per generation at a time:
+    /// foreground return fires both resumeIfInterrupted and
+    /// ensureAudibleAfterOpen, and they must not stack timers.
+    private var quietResumeGeneration: Int?
+    private var quietResumeChainActive = false
+    private var quietResumeChainToken = 0
+    private var ensureOpenScheduledGeneration: Int?
     /// True only when the listener pressed pause. A phone call, a video in
     /// another app or a route change must not count as "they wanted silence",
     /// or the music never comes back on its own.
@@ -794,7 +814,16 @@ final class Player {
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
         player.automaticallyWaitsToMinimizeStalling = true
-        activateSession()
+        // Opening THEMIS alone must not steal audio: activating a
+        // nonmixable .playback session interrupts whatever is
+        // sounding, even before anything here plays. Configure
+        // the category always; only activate when nothing else
+        // is sounding. An explicit play tap activates regardless.
+        if anyOtherAudioIsSounding {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        } else {
+            activateSession()
+        }
         registerRemoteCommands()
         observeSessionEvents()
         // NO checkWidgetCommands() here (1.17de): a command left in the
@@ -950,11 +979,24 @@ final class Player {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.activateSession()
-                if self.resumeAfterInterruption || (self.isPlaying && !self.userStopped) {
+                // A reset deactivates everyone. Only come back if
+                // playback was actually intended, and only after
+                // other audio is confirmed quiet -- another app
+                // may restart its audio first, and reactivating
+                // blindly here was one of the fights. A paused
+                // app claims nothing on a reset.
+                let generation = self.bumpAudioGeneration()
+                if (self.resumeAfterInterruption || self.isPlaying || self.playbackIntent),
+                   !self.userStopped, self.hasTrack {
                     self.resumeAfterInterruption = true
                     self.resumeRetries = 0
-                    self.attemptResume()
+                    self.cancelCrossfade()
+                    self.player.pause()
+                    self.idlePlayer.pause()
+                    self.isPlaying = false
+                    self.publishNowPlaying(reloadWidget: true)
+                    self.scheduleQuietResume(generation: generation,
+                                             delays: [0.6, 3.0, 8.0])
                 }
             }
         }
@@ -966,52 +1008,60 @@ final class Player {
                       let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 if type == .began {
-                    // Remember the intent before pausing; whether iOS offers
-                    // `.shouldResume` afterwards depends on which app took the
-                    // session, and it is usually absent when another player
-                    // grabbed it and has since gone away.
-                    // Buffering counts: build156 honest state keeps
-                    // isPlaying false until audio really plays, so an
+                    // New epoch: timers from any earlier epoch die.
+                    let generation = self.bumpAudioGeneration()
+                    self.resumeRetries = 0
+                    // Remember the intent before pausing. Buffering
+                    // counts: build156 honest state keeps isPlaying
+                    // false until audio really plays, so an
                     // interruption during launch-autoplay buffering
-                    // used to record no intent and never resume --
-                    // opening the app went silent for good.
+                    // used to record no intent and never resume.
                     self.resumeAfterInterruption = (self.isPlaying || self.playbackIntent) && !self.userStopped
+                    // A crossfade's incoming player is not `player`
+                    // yet: pausing only the outgoing left the
+                    // incoming sounding over the call/other app and
+                    // the fade then swapped it in as "playing".
+                    self.cancelCrossfade()
                     self.player.pause()
+                    self.idlePlayer.pause()
                     self.isPlaying = false
                     self.publishNowPlaying(reloadWidget: true)
-                    // WhatsApp (build155 report): merely opening it
-                    // activates its audio session and interrupts us,
-                    // but it often never sends `.ended` while it sits
-                    // in the foreground playing nothing -- music stayed
-                    // dead the whole time Excel was in WhatsApp. If
-                    // nothing else is actually sounding
-                    // (secondaryAudioShouldBeSilencedHint false: no
-                    // call, no voice note), take the session back and
-                    // resume. A real call/voice note sets the hint and
-                    // is left alone; its `.ended` resumes us as before.
+                    // WhatsApp merely opening activates its session
+                    // and interrupts us, then often never sends
+                    // `.ended` while it sits in the foreground
+                    // playing nothing. Recover after other audio is
+                    // confirmed quiet twice (see scheduleQuietResume)
+                    // -- reasonably quick for idle WhatsApp, but a
+                    // call / voice note / another player sounding
+                    // at every check is yielded to, with a small cap
+                    // instead of the old 3/8/20s + 24-retry fight.
                     if self.resumeAfterInterruption {
-                        for delay in [3.0, 8.0, 20.0] {
-                            Task { @MainActor [weak self] in
-                                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                                guard let self, self.resumeAfterInterruption,
-                                      !self.userStopped, !self.isPlaying,
-                                      !AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
-                                else { return }
-                                self.resumeRetries = 0
-                                self.attemptResume()
-                            }
-                        }
+                        self.scheduleQuietResume(generation: generation,
+                                                 delays: [2.0, 6.0, 14.0])
                     }
                 } else {
-                    // Only resume when the interruption began while music was
-                    // playing. An interruption that began while paused must
-                    // not start playback on its own.
-                    guard self.resumeAfterInterruption else { return }
-                    // The session is not always ready the instant the
-                    // interruption ends; retry activation instead of giving up
-                    // and leaving the app silent until the next tap.
+                    // Only resume when the interruption began while
+                    // music was playing/intended. One that began
+                    // while paused, or that the listener already
+                    // answered with pause/play, starts nothing.
+                    guard self.resumeAfterInterruption, !self.userStopped else { return }
+                    let generation = self.bumpAudioGeneration()
                     self.resumeRetries = 0
-                    self.attemptResume()
+                    let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                        .contains(.shouldResume)
+                    if shouldResume, !self.primaryOtherAudioIsSounding {
+                        // Short interruption/call over, system says
+                        // resume: come back at once.
+                        self.attemptResume(generation: generation)
+                    } else {
+                        // No shouldResume (another player or a voice
+                        // note took over), or primary audio is still
+                        // sounding: only return after it is truly
+                        // quiet, confirmed twice, bounded checks.
+                        self.scheduleQuietResume(generation: generation,
+                                                 delays: [0.8, 4.0, 10.0])
+                    }
                 }
             }
         }
@@ -1028,6 +1078,104 @@ final class Player {
     }
 
     // MARK: - Session
+
+    // MARK: Balanced audio ownership
+    // Excel: "THEMIS fight other audios for play. Cant it be good
+    // and balanced?" Policy: an explicit play/DJ/skip tap may take
+    // audio; a short interruption resumes on ended+shouldResume or
+    // after other audio is truly quiet; another app intentionally
+    // sounding is yielded to -- no repeated setActive/play against
+    // it; merely opening/foregrounding THEMIS never steals; a
+    // manual pause always wins. Every timer below is generation-
+    // guarded and capped.
+
+    /// Another app with a nonmixable session is sounding (call,
+    /// voice note, another player). Apple's recommended hint for
+    /// "primary audio from another app is playing".
+    private var primaryOtherAudioIsSounding: Bool {
+        AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+    }
+
+    /// Any other audio at all, mixable included. Broader, and it
+    /// can blip during Bluetooth route changes, so auto-resume
+    /// only trusts it through the double-quiet confirmation.
+    private var anyOtherAudioIsSounding: Bool {
+        let session = AVAudioSession.sharedInstance()
+        return session.isOtherAudioPlaying
+            || session.secondaryAudioShouldBeSilencedHint
+    }
+
+    /// The exact volume playback should sit at when not ducked:
+    /// the listener's manual volume, else the loudness gain.
+    private var exactVolume: Float { manualVolume ?? loudnessFactor }
+
+    /// Exact volume, or the approved DJ duck level under a voice.
+    private var targetVolume: Float {
+        djDucked ? exactVolume * 0.07 : exactVolume
+    }
+
+    private var explicitClaimIsFresh: Bool {
+        guard let at = lastExplicitAudioClaimAt else { return false }
+        return Date().timeIntervalSince(at) < 45
+    }
+
+    @discardableResult
+    private func bumpAudioGeneration() -> Int {
+        audioGeneration += 1
+        return audioGeneration
+    }
+
+    /// The listener explicitly chose THEMIS (play / DJ / skip /
+    /// widget resume): it may take audio now, and every pending
+    /// auto-resume/watchdog timer from before the tap is stale.
+    private func claimAudioForExplicitPlay() {
+        bumpAudioGeneration()
+        lastExplicitAudioClaimAt = Date()
+        resumeAfterInterruption = false
+        resumeRetries = 0
+    }
+
+    /// Bounded quiet-confirmation watch for an owed resume.
+    /// Checks at each delay (seconds from now); other audio
+    /// sounding at a check just moves to the next one. Quiet must
+    /// be confirmed twice, 1.2s apart, before one resume attempt
+    /// -- a gap between voice notes or a Bluetooth blip must not
+    /// resurrect us into a fight. Cap reached while other audio
+    /// keeps sounding: yield. resumeAfterInterruption stays set,
+    /// so returning to THEMIS or tapping play can still bring the
+    /// music back; no timer keeps fighting in the background.
+    private func scheduleQuietResume(generation: Int, delays: [Double]) {
+        guard !(quietResumeChainActive && quietResumeGeneration == generation)
+        else { return }
+        quietResumeGeneration = generation
+        quietResumeChainActive = true
+        quietResumeChainToken += 1
+        let token = quietResumeChainToken
+        Task { @MainActor [weak self] in
+            defer {
+                if let self, self.quietResumeChainToken == token {
+                    self.quietResumeChainActive = false
+                }
+            }
+            var previousDelay = 0.0
+            for delay in delays {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, delay - previousDelay) * 1_000_000_000))
+                previousDelay = delay
+                guard let self, generation == self.audioGeneration,
+                      self.resumeAfterInterruption, !self.userStopped,
+                      !self.isPlaying else { return }
+                guard !self.anyOtherAudioIsSounding else { continue }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                previousDelay += 1.2
+                guard generation == self.audioGeneration,
+                      self.resumeAfterInterruption, !self.userStopped,
+                      !self.isPlaying,
+                      !self.anyOtherAudioIsSounding else { continue }
+                self.attemptResume(generation: generation)
+                return
+            }
+        }
+    }
 
     @discardableResult
     private func activateSession() -> Bool {
@@ -1048,24 +1196,55 @@ final class Player {
 
     /// Audible watchdog for launch/foreground playback (Excel
     /// 2026-12-21: opening the app, sound goes silent, build155/159).
-    /// DJ got ensureAudibleAfterDJ in build156; launch resume
-    /// autoplay and foreground return never did. If playback is
-    /// intended, re-activate the session and re-play at 0.8/2.5/6s
-    /// until rate proves output. Never starts a user-paused song
-    /// (playbackIntent false), never steals over a sounding call /
-    /// voice note (secondaryAudioShouldBeSilencedHint).
+    /// Balanced version: if a resume is owed from an interruption,
+    /// this is the same bounded quiet-confirmation watch as
+    /// everywhere else -- foregrounding over a sounding call /
+    /// player never steals. With no interruption owed, it keeps
+    /// the open-silent fix (re-activate + re-play at 0.8/2.5/6s
+    /// until output is proven) only while no other audio is
+    /// sounding; primary other audio aborts the whole watchdog,
+    /// mixable other audio skips activation at that check. Never
+    /// starts a user-paused song (playbackIntent false).
     func ensureAudibleAfterOpen() {
         guard playbackIntent, !userStopped else { return }
-        for delay in [0.8, 2.5, 6.0] {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard let self, self.playbackIntent, !self.userStopped,
-                      self.player.currentItem != nil,
-                      !AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
-                else { return }
+        if resumeAfterInterruption {
+            scheduleQuietResume(generation: audioGeneration,
+                                delays: [0.6, 3.5, 9.0])
+            return
+        }
+        let generation = audioGeneration
+        guard ensureOpenScheduledGeneration != generation else { return }
+        ensureOpenScheduledGeneration = generation
+        Task { @MainActor [weak self] in
+            let delays = [0.8, 2.5, 6.0]
+            var previousDelay = 0.0
+            for (index, delay) in delays.enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, delay - previousDelay) * 1_000_000_000))
+                previousDelay = delay
+                guard let self, generation == self.audioGeneration,
+                      self.playbackIntent, !self.userStopped,
+                      self.player.currentItem != nil else { return }
+                if self.primaryOtherAudioIsSounding {
+                    // A call / voice note / another player is
+                    // sounding: opening THEMIS alone must not
+                    // steal. Abort the watchdog; an explicit play
+                    // tap is how the listener takes audio back.
+                    self.bumpAudioGeneration()
+                    return
+                }
+                if self.anyOtherAudioIsSounding {
+                    // Mixable other audio (or a Bluetooth blip):
+                    // never activate over it. Recheck at the next
+                    // slot; still sounding at the last one, yield.
+                    if index == delays.count - 1 {
+                        self.bumpAudioGeneration()
+                        return
+                    }
+                    continue
+                }
                 let active = self.activateSession()
-                if !self.djDucked {
-                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                if !self.djDucked, self.fadeTask == nil {
+                    self.player.volume = self.exactVolume
                 }
                 if active, self.player.rate == 0 {
                     self.resetStallClock()
@@ -1074,6 +1253,9 @@ final class Player {
                     self.isLoading = !self.isPlaying
                 }
             }
+            if self?.ensureOpenScheduledGeneration == generation {
+                self?.ensureOpenScheduledGeneration = nil
+            }
         }
     }
 
@@ -1081,6 +1263,7 @@ final class Player {
 
     func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil, startSeconds: Double = 0) {
         userPlayedThisLaunch = true
+        claimAudioForExplicitPlay()
         // Explicit play owns playback: a note/recap preview must not
         // keep sounding (or resume the old song) under the new pick.
         stopRecapPreview(resumePrevious: false)
@@ -1395,6 +1578,7 @@ final class Player {
             let age = loadStartedAt.map { Date().timeIntervalSince($0) } ?? 99
             if age > 8, position <= 0.5, let track = current,
                let vid = track.videoId {
+                claimAudioForExplicitPlay()
                 playbackIntent = true
                 userStopped = false
                 userPlayedThisLaunch = true
@@ -1487,6 +1671,11 @@ final class Player {
     }
 
     func pause(fromPreview: Bool = false) {
+        // Manual pause (or route unplug, which lands here) always
+        // wins: bump the generation so every pending auto-resume /
+        // watchdog timer is stale and can never restart playback.
+        bumpAudioGeneration()
+        resumeRetries = 0
         cancelCrossfade()
         awaitingConnectivity = false
         playbackIntent = false
@@ -1516,6 +1705,7 @@ final class Player {
     func resume(fromPreview: Bool = false) {
         consecutiveFailures = 0
         userPlayedThisLaunch = true
+        claimAudioForExplicitPlay()
         if !fromPreview { stopRecapPreview(resumePrevious: false) }
         playbackIntent = true
         // No item yet (fresh launch, or the launch restore bailed): the
@@ -1571,7 +1761,10 @@ final class Player {
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
         activateSession()
-        player.volume = loudnessFactor
+        // Exact manual/loudness volume (the old loudnessFactor
+        // here silently dropped a manual volume), still ducked
+        // if a DJ line is talking over the resume.
+        player.volume = targetVolume
         player.play()
         isPlaying = player.timeControlStatus == .playing
         isLoading = !isPlaying
@@ -1591,42 +1784,86 @@ final class Player {
     // voice-joins-late path and prove output after DJ starts music.
 
     private var djDucked = false
+    private var djDuckFadeTask: Task<Void, Never>?
+    private var djDuckFadeGeneration = 0
 
-    /// Lower music under a late-joining DJ line; unduck restores
-    /// the exact manual/loudness volume.
+    /// Smooth DJ volume fade (smoothstep, exact landing). Duck
+    /// quicker (voice clear at once), unduck slower (music swells
+    /// back). A newer fade / manual volume / loudness supersedes.
+    private func fadeVolumeForDJ(to target: Float, duration: Double) {
+        djDuckFadeTask?.cancel()
+        djDuckFadeGeneration += 1
+        let generation = djDuckFadeGeneration
+        let start = player.volume
+        guard abs(target - start) > 0.001 else {
+            player.volume = target
+            djDuckFadeTask = nil
+            return
+        }
+        djDuckFadeTask = Task { @MainActor [weak self] in
+            let steps = 14
+            for step in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(duration / Double(steps) * 1_000_000_000))
+                guard let self, generation == self.djDuckFadeGeneration,
+                      !Task.isCancelled else { return }
+                if step == steps {
+                    self.player.volume = target
+                } else {
+                    let t = Double(step) / Double(steps)
+                    let eased = t * t * (3 - 2 * t)
+                    self.player.volume = start + (target - start) * Float(eased)
+                }
+            }
+            if self?.djDuckFadeGeneration == generation {
+                self?.djDuckFadeTask = nil
+            }
+        }
+    }
+
+    /// Lower music under a DJ line; unduck fades back to the
+    /// exact manual/loudness volume. Re-duck mid-unduck reverses.
     func duckForDJVoice() {
-        guard !djDucked else { return }
         djDucked = true
-        // Build 156 approved duck: 0.22 -> 0.07 under DJ voice.
-        player.volume = Float(manualVolume ?? loudnessFactor) * 0.07
+        // Build 156 approved duck level: 0.22 -> 0.07 under voice.
+        fadeVolumeForDJ(to: exactVolume * 0.07, duration: 0.30)
     }
 
     func unduckAfterDJVoice() {
         guard djDucked else { return }
         djDucked = false
-        activateSession()
-        player.volume = Float(manualVolume ?? loudnessFactor)
+        if !primaryOtherAudioIsSounding {
+            activateSession()
+        }
+        fadeVolumeForDJ(to: exactVolume, duration: 0.70)
     }
 
     /// After DJ starts/resumes music: session back to music
-    /// config, volume restored, and if the player claims intent
-    /// but rate is 0 shortly after, play again. Position ticking
-    /// with silent output must never be the resting state.
+    /// config, volume restored (faded if ducked), rate-0 replay
+    /// generation-guarded and yielded to primary other audio.
     func ensureAudibleAfterDJ() {
-        djDucked = false
-        activateSession()
-        player.volume = Float(manualVolume ?? loudnessFactor)
-        Task { [weak self] in
+        if djDucked {
+            unduckAfterDJVoice()
+        } else if fadeTask == nil {
+            player.volume = exactVolume
+        }
+        if !primaryOtherAudioIsSounding {
+            activateSession()
+        }
+        let generation = audioGeneration
+        Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.8))
-            guard let self, self.playbackIntent, !self.userStopped,
-                  self.player.currentItem != nil else { return }
+            guard let self, generation == self.audioGeneration,
+                  self.playbackIntent, !self.userStopped,
+                  self.player.currentItem != nil,
+                  !self.primaryOtherAudioIsSounding else { return }
             self.activateSession()
-            if !self.djDucked {
-                self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+            if !self.djDucked, self.fadeTask == nil {
+                self.player.volume = self.exactVolume
             }
             if self.player.rate == 0 {
                 self.player.play()
-                self.isPlaying = true
+                self.isPlaying = self.player.timeControlStatus == .playing
+                self.isLoading = !self.isPlaying
             }
         }
     }
@@ -1644,11 +1881,13 @@ final class Player {
     ///    failed to activate at launch (another app owned audio)
     ///    stayed silent. Activate here, with retries.
     /// Returns false only when there is no track at all (caller
-    /// fetches the feed queue).
+    /// fetches the feed queue). A DJ tap is an explicit claim:
+    /// it may take audio from another app.
     @discardableResult
     func startDJPlayback() -> Bool {
         consecutiveFailures = 0
         userPlayedThisLaunch = true
+        claimAudioForExplicitPlay()
         playbackIntent = true
         userStopped = false
         activateSession()
@@ -1663,7 +1902,7 @@ final class Player {
             loadCurrent(autoplay: true)  // device-first, never preferProxy
         } else {
             resetStallClock()
-            player.volume = loudnessFactor
+            player.volume = targetVolume
             player.play()
             isPlaying = player.timeControlStatus == .playing
             isLoading = !isPlaying
@@ -1672,52 +1911,66 @@ final class Player {
         return true
     }
 
+    /// Foreground return with a resume still owed (interruption
+    /// ended without shouldResume, quiet watch capped out, media
+    /// reset): re-arm one bounded quiet-confirmation watch under
+    /// a fresh generation. If another app is sounding, every
+    /// check yields -- returning to THEMIS never steals.
     func resumeIfInterrupted() {
-        guard userPlayedThisLaunch, hasTrack, resumeAfterInterruption, !userStopped, !isPlaying else { return }
+        guard userPlayedThisLaunch, hasTrack, resumeAfterInterruption,
+              !userStopped, !isPlaying else { return }
+        let generation = bumpAudioGeneration()
         resumeRetries = 0
-        attemptResume()
+        scheduleQuietResume(generation: generation,
+                            delays: [0.6, 3.5, 9.0])
     }
 
-    /// Reactivate and retry: session activation can fail for a second or two
-    /// after another app lets go, and one failed attempt used to leave the app
-    /// paused until it was tapped.
-    private func attemptResume() {
-        guard userPlayedThisLaunch, hasTrack, !userStopped else { return }
-        // WhatsApp build155: the old cap was 6 tries over ~3s, then
-        // the flag was cleared and music never came back until a tap.
-        // Another app can hold the session far longer than that.
-        // Keep retrying with backoff for about a minute, and only
-        // clear resumeAfterInterruption once playback is confirmed
-        // (rate > 0 below) or the user pauses/plays explicitly.
-        guard resumeRetries < 24 else { return }
+    /// One bounded resume attempt for an owed interruption.
+    /// At most 3 attempts per epoch (activation failure, player
+    /// not starting, other audio racing back in) -- the old code
+    /// retried setActive/play 24 times over ~1 minute, which is
+    /// exactly the fight Excel reported. Other audio sounding at
+    /// attempt time is never activated over; it yields to one
+    /// more bounded quiet watch inside the same attempt cap.
+    private func attemptResume(generation: Int) {
+        guard generation == audioGeneration, resumeAfterInterruption,
+              userPlayedThisLaunch, hasTrack, !userStopped else { return }
+        guard resumeRetries < 3 else { return }
         resumeRetries += 1
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setActive(true)
-        } catch {
-            retryResumeLater()
+        if anyOtherAudioIsSounding {
+            quietResumeChainActive = false
+            scheduleQuietResume(generation: generation,
+                                delays: [4.0, 10.0])
             return
         }
-        // As in resume(): the stall clock froze while the session was
-        // away, and a stale lastAdvanceAt would fire a false mid-song
-        // retry on the first tick back.
+        guard activateSession() else {
+            retryResumeLater(generation: generation)
+            return
+        }
+        // As in resume(): the stall clock froze while the session
+        // was away, and a stale lastAdvanceAt would fire a false
+        // mid-song retry on the first tick back.
         resetStallClock()
-        player.volume = loudnessFactor
+        player.volume = targetVolume
         player.play()
-        isPlaying = true
-        isLoading = player.timeControlStatus != .playing
+        isPlaying = player.timeControlStatus == .playing
+        isLoading = !isPlaying
         publishNowPlaying(reloadWidget: true)
-        // If the player did not actually start (the route is still owned by
-        // the other app), try again shortly instead of pretending to play.
-        // The flag stays set until rate > 0 proves we are audible, so
-        // the foreground-return resume (resumeIfInterrupted) also still
-        // works if every retry here misses.
-        Task { [weak self] in
+        // Prove the player actually started. Waiting-to-play
+        // (buffering) counts as started -- the stall detector owns
+        // a stream that never lands; still paused after 0.7s is a
+        // failed attempt and retries inside the cap. The owed flag
+        // only clears once playback is confirmed, so foreground
+        // return can still re-arm if every attempt misses.
+        Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self else { return }
-            if self.player.rate == 0, !self.userStopped {
+            guard let self, generation == self.audioGeneration,
+                  !self.userStopped else { return }
+            if self.player.rate == 0,
+               self.player.timeControlStatus == .paused {
                 self.isPlaying = false
-                self.retryResumeLater()
+                self.isLoading = false
+                self.retryResumeLater(generation: generation)
             } else {
                 self.resumeAfterInterruption = false
                 self.resumeRetries = 0
@@ -1725,14 +1978,17 @@ final class Player {
         }
     }
 
-    private func retryResumeLater() {
-        guard resumeRetries < 24 else { return }
-        // Backoff: 0.5s doubling to an 8s ceiling (~1 minute total).
-        let delay = min(0.5 * pow(2.0, Double(resumeRetries)), 8.0)
-        Task { [weak self] in
+    private func retryResumeLater(generation: Int) {
+        guard resumeRetries < 3 else { return }
+        // Small cap, short backoff: 0.7s, then 1.8s. Then yield;
+        // foreground return or an explicit tap is the way back.
+        let delay = resumeRetries <= 1 ? 0.7 : 1.8
+        Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard let self, !self.userStopped, self.resumeAfterInterruption else { return }
-            self.attemptResume()
+            guard let self, generation == self.audioGeneration,
+                  !self.userStopped, self.resumeAfterInterruption
+            else { return }
+            self.attemptResume(generation: generation)
         }
     }
 
@@ -1930,7 +2186,8 @@ final class Player {
                                    toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600),
                                    toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600))
             }
-            guard self.previewToken == token, self.previewPlayer === preview else { return }
+            guard self.previewToken == token, self.previewPlayer === preview,
+                  !self.primaryOtherAudioIsSounding else { return }
             self.activateSession()
             if !self.previewHeld { preview.play() }
         }
@@ -2035,7 +2292,14 @@ final class Player {
         cancelCrossfade()
         publishNowPlaying(reloadWidget: true)
     }
-    func next() {
+    func next(explicit: Bool = true) {
+        // A listener/DJ/remote Next is an explicit claim and may
+        // take audio. The failure-skip advance passes
+        // explicit: false -- it is a continuation, and while an
+        // interruption resume is owed it must yield (setCurrentItem
+        // loads it paused for the quiet watch) instead of stealing
+        // back from the app that interrupted us.
+        if explicit { claimAudioForExplicitPlay() }
         stopRecapPreview(resumePrevious: false)
         playbackIntent = true
         userStopped = false
@@ -2113,6 +2377,7 @@ final class Player {
     }
 
     func previous() {
+        claimAudioForExplicitPlay()
         stopRecapPreview(resumePrevious: false)
         playbackIntent = true
         userStopped = false
@@ -2594,7 +2859,7 @@ final class Player {
         LiveAudio.shared.djActive = false
         player.rate = isPlaying ? Float(playbackRate) : player.rate
         idlePlayer.pause()
-        player.volume = Float(manualVolume ?? loudnessFactor)
+        player.volume = targetVolume
     }
 
     private func outgoingDurationForFade() -> Double {
@@ -3137,7 +3402,11 @@ final class Player {
             // userStopped here is load-bearing: it stops the 350ms
             // re-arm below from resurrecting isLoading, and stops the
             // interruption handler from auto-playing a restored-but-
-            // paused song.
+            // paused song. A paused load also cancels any owed
+            // interruption resume and its timers.
+            bumpAudioGeneration()
+            resumeAfterInterruption = false
+            resumeRetries = 0
             userStopped = true
             isPlaying = false
             isLoading = false
@@ -3523,7 +3792,25 @@ final class Player {
             pendingSeek = nil
             seek(held)
         }
-        if autoplay && playbackIntent {
+        if autoplay && playbackIntent
+            && (resumeAfterInterruption
+                || (anyOtherAudioIsSounding && !explicitClaimIsFresh)) {
+            // Yielding load: a resume is owed from an interruption,
+            // or this continuation (track advance / refill /
+            // connectivity return) landed long after any explicit
+            // tap while another app is sounding. Load paused and
+            // let the bounded quiet watch bring it back once other
+            // audio is truly quiet -- activating here stole audio
+            // back mid-call / mid-voice-note / from another player.
+            // A fresh explicit claim (play/DJ/skip tap, resolve
+            // landing within 45s) still takes audio at once below.
+            resumeAfterInterruption = true
+            isPlaying = false
+            isLoading = false
+            scheduleQuietResume(generation: audioGeneration,
+                                delays: [0.8, 4.0, 10.0])
+            publishNowPlaying(reloadWidget: true)
+        } else if autoplay && playbackIntent {
             userStopped = false
             resumeAfterInterruption = false
             activateSession()
@@ -3675,7 +3962,13 @@ final class Player {
         // prepare is next-2 only, and loadCurrent hits the route
         // it needs directly.
         let wasPlaying = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
-        if autoplay || wasPlaying {
+        // Cold open alone never steals: a song that was playing at
+        // force-close only resumes on reopen when no other audio
+        // is sounding; otherwise it restores paused and an
+        // explicit play tap takes audio. autoplay: true is an
+        // explicit widget/deep-link/resume tap and may take it.
+        if autoplay { claimAudioForExplicitPlay() }
+        if autoplay || (wasPlaying && !anyOtherAudioIsSounding) {
             // Explicit widget/deep-link resume, or the song was
             // playing when the app was force-closed: actually play.
             // A user-paused song (wasPlaying false) restores paused.
@@ -3702,7 +3995,13 @@ final class Player {
     func setVolume(_ value: Double) {
         manualVolume = Float(max(0, min(1, value)))
         loudnessFactor = manualVolume ?? 1
-        player.volume = loudnessFactor
+        // A manual volume change supersedes any DJ fade in flight
+        // and lands at the ducked level while a DJ line talks;
+        // unduck then fades to this exact new volume.
+        djDuckFadeTask?.cancel()
+        djDuckFadeTask = nil
+        djDuckFadeGeneration += 1
+        player.volume = targetVolume
     }
 
     var volume: Double { Double(player.volume) }
@@ -3826,6 +4125,12 @@ final class Player {
                 self.player.volume = startVolume * Float(1 - Double(step) / 8)
             }
             guard let self else { return }
+            // Sleep-timer pause wins like a manual pause: no owed
+            // resume or watchdog timer may restart playback after.
+            self.bumpAudioGeneration()
+            self.resumeAfterInterruption = false
+            self.resumeRetries = 0
+            self.playbackIntent = false
             self.userStopped = true
             self.player.pause()
             self.isPlaying = false
@@ -3909,7 +4214,7 @@ final class Player {
             crossfadeTask?.cancel()
             isCrossfading = false
             idlePlayer.pause()
-            player.volume = Float(manualVolume ?? loudnessFactor)
+            player.volume = targetVolume
         }
         // The recommender only learns from events: a finished play is a
         // complete (+1), sent the moment the track ends.
@@ -3964,11 +4269,18 @@ final class Player {
             position = 0
             resetStallClock()
             lastAdvancePosition = 0
+            let generation = audioGeneration
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 Task { @MainActor in
-                    self?.player.play()
-                    self?.isPlaying = true
-                    self?.publishNowPlaying(reloadWidget: true)
+                    // A manual pause or a new interruption during
+                    // the seek bumps the generation: the repeat
+                    // must not play over either.
+                    guard let self, generation == self.audioGeneration,
+                          !self.userStopped, self.playbackIntent,
+                          !self.resumeAfterInterruption else { return }
+                    self.player.play()
+                    self.isPlaying = self.player.timeControlStatus == .playing
+                    self.publishNowPlaying(reloadWidget: true)
                 }
             }
             publishNowPlaying(reloadWidget: true); return
@@ -4035,7 +4347,18 @@ final class Player {
             // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
             // full range without adding clipping risk.
             self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
-            if self.manualVolume == nil { self.player.volume = self.loudnessFactor }
+            if self.manualVolume == nil {
+                // Duck-aware: a loudness landing under a DJ line
+                // must not slam music back to full volume. Retarget
+                // a fade in flight so unduck lands on the new exact
+                // volume; otherwise set the current target level.
+                if self.djDuckFadeTask != nil {
+                    self.fadeVolumeForDJ(to: self.targetVolume,
+                                         duration: self.djDucked ? 0.30 : 0.70)
+                } else {
+                    self.player.volume = self.targetVolume
+                }
+            }
         }
     }
 
@@ -4368,7 +4691,7 @@ final class Player {
         // user skip. (Runs BEFORE next(), which loads the new track
         // and clears the current one.)
         reportCompletion(source: "auto_after_failure")
-        next()
+        next(explicit: false)
         repeatMode = savedRepeat
         lastError = why
         // Build 156: the skip is announced, not silent -- toast
@@ -4571,8 +4894,9 @@ final class Player {
                 // sleep timer). If the user did not mute it and no fade is
                 // running, put the volume back instead of playing mute.
                 if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
+                   !self.djDucked, self.djDuckFadeTask == nil,
                    self.player.volume == 0 {
-                    self.player.volume = Float(self.manualVolume ?? self.loudnessFactor)
+                    self.player.volume = self.exactVolume
                 }
                 // Stall detector: a first-play stream that cannot keep
                 // up goes silent while the clock runs. If the player is

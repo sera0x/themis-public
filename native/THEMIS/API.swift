@@ -767,12 +767,29 @@ final class API: @unchecked Sendable {
     }
 
     func feed(userId: String, section: String, k: Int = 30) async throws -> [Track] {
-        let payload: FeedPayload = try await get("feed", query: [
+        let payload = try await feedPayload(userId: userId, section: section, k: k)
+        return payload.items.filter { $0.isPlayable }
+    }
+
+    /// GET /dj/feed?sets=4&talk=normal|less|off: three-pool
+    /// mini-sets (familiar/forgotten/new, 24h block). Response:
+    /// sets[].{n,items,counts,diagnostic,commentary,speak},
+    /// flat items with dj_pool/dj_set, diagnostics[].
+    func djFeed(talk: String) async throws -> FeedPayload {
+        try await get("dj/feed", query: [
+            URLQueryItem(name: "sets", value: "4"),
+            URLQueryItem(name: "talk", value: talk),
+        ], timeout: 30)
+    }
+
+    /// Same feed, whole payload: DJ entry fallback when
+    /// /dj/feed is unavailable (old server / empty pools).
+    func feedPayload(userId: String, section: String, k: Int = 30) async throws -> FeedPayload {
+        try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),
             URLQueryItem(name: "section", value: section),
             URLQueryItem(name: "k", value: String(k)),
         ])
-        return payload.items.filter { $0.isPlayable }
     }
 
     /// GET /trending?limit=20: the fallback THEMIS chart (Home row

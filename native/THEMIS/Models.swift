@@ -443,16 +443,185 @@ struct Shelf: Identifiable, Codable {
     }
 }
 
+/// Per-mini-set DJ metadata (Claude DJ spec, server pools/quotas
+/// lane): commentary to speak before the set plus the diagnostic
+/// counts. Every field optional and decoded under several alias
+/// keys, so an old server that sends none of this still decodes
+/// and the client generates its own set commentary instead.
+struct DJSetMeta: Codable {
+    let setNumber: Int?
+    let commentary: String?
+    let diagnostic: String?
+    let familiar: Int?
+    let forgotten: Int?
+    let newCount: Int?
+    let blocked24h: Int?
+    let trackCount: Int?
+    let trackIds: [String]?
+
+    init(setNumber: Int? = nil, commentary: String? = nil,
+         diagnostic: String? = nil, familiar: Int? = nil,
+         forgotten: Int? = nil, newCount: Int? = nil,
+         blocked24h: Int? = nil, trackCount: Int? = nil,
+         trackIds: [String]? = nil) {
+        self.setNumber = setNumber
+        self.commentary = commentary
+        self.diagnostic = diagnostic
+        self.familiar = familiar
+        self.forgotten = forgotten
+        self.newCount = newCount
+        self.blocked24h = blocked24h
+        self.trackCount = trackCount
+        self.trackIds = trackIds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case setNumber = "set", commentary, diagnostic, familiar
+        case forgotten, newCount = "new", blocked24h = "blocked_24h"
+        case trackCount = "count", trackIds = "track_ids"
+    }
+
+    private enum FlexKeys: String, CodingKey {
+        case set, setIndex = "set_index", index, n, commentary, line, text
+        case djCommentary = "dj_commentary", setCommentary = "set_commentary"
+        case diagnostic, diagnostics, familiar, forgotten, new
+        case newCount = "new_count", blocked24h = "blocked_24h"
+        case blocked24 = "blocked24h", blocked, count, size
+        case trackCount = "track_count", trackIds = "track_ids", ids
+        case counts, pools, quota, items, speak
+    }
+
+    private struct Counts: Decodable {
+        let familiar: Int?
+        let forgotten: Int?
+        let new: Int?
+        let newCount: Int?
+        let blocked24h: Int?
+        enum CodingKeys: String, CodingKey {
+            case familiar, forgotten, new
+            case newCount = "new_count"
+            case blocked24h = "blocked_24h"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func int(_ k: CodingKeys) -> Int? {
+                let outer = try? c.decodeIfPresent(Int.self, forKey: k)
+                return outer ?? nil
+            }
+            familiar = int(.familiar)
+            forgotten = int(.forgotten)
+            new = int(.new)
+            newCount = int(.newCount)
+            blocked24h = int(.blocked24h)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKeys.self)
+        func int(_ keys: [FlexKeys]) -> Int? {
+            for k in keys {
+                let outer = try? c.decodeIfPresent(Int.self, forKey: k)
+                if let v = outer ?? nil { return v }
+            }
+            return nil
+        }
+        func str(_ keys: [FlexKeys]) -> String? {
+            for k in keys {
+                let outer = try? c.decodeIfPresent(String.self, forKey: k)
+                if let v = outer ?? nil, !v.isEmpty { return v }
+            }
+            return nil
+        }
+        let nested = (try? c.decodeIfPresent(Counts.self, forKey: .counts)) ?? nil
+            ?? (try? c.decodeIfPresent(Counts.self, forKey: .pools)) ?? nil
+            ?? (try? c.decodeIfPresent(Counts.self, forKey: .quota)) ?? nil
+        setNumber = int([.set, .setIndex, .index, .n])
+        commentary = str([.commentary, .djCommentary, .setCommentary, .line, .text])
+        diagnostic = str([.diagnostic, .diagnostics])
+        familiar = int([.familiar]) ?? nested?.familiar
+        forgotten = int([.forgotten]) ?? nested?.forgotten
+        newCount = int([.new, .newCount]) ?? nested?.new ?? nested?.newCount
+        blocked24h = int([.blocked24h, .blocked24, .blocked]) ?? nested?.blocked24h
+        // /dj/feed sets carry items[] (full tracks, dj_pool/
+        // dj_set on each) + speak flag; size/ids from items so
+        // 4/3 mini-set boundaries land exactly. speak=false
+        // (talk less/off) means commentary is null server-side.
+        struct ItemRef: Decodable { let id: String }
+        let itemRefs = (try? c.decodeIfPresent(
+            [ItemRef].self, forKey: .items)) ?? nil
+        trackCount = int([.trackCount, .count, .size])
+            ?? itemRefs?.count
+        trackIds = (try? c.decodeIfPresent([String].self, forKey: .trackIds)) ?? nil
+            ?? (try? c.decodeIfPresent([String].self, forKey: .ids)) ?? nil
+            ?? itemRefs?.map(\.id)
+    }
+
+    /// `set N: familiar a / forgotten b / new c, blocked-24h d`.
+    /// A server diagnostic string wins verbatim; counts build the
+    /// same line; no counts and no string means no line (the UI
+    /// shows nothing rather than invented machinery copy).
+    func diagnosticLine(set fallbackSet: Int) -> String? {
+        if let diagnostic, !diagnostic.isEmpty { return diagnostic }
+        guard familiar != nil || forgotten != nil || newCount != nil
+                || blocked24h != nil else { return nil }
+        var line = "set \(setNumber ?? fallbackSet): familiar \(familiar ?? 0)"
+            + " / forgotten \(forgotten ?? 0) / new \(newCount ?? 0)"
+        if let blocked24h { line += ", blocked-24h \(blocked24h)" }
+        return line
+    }
+}
+
+/// Shared decode for the optional DJ fields a feed/mood payload
+/// may carry at top level (sets array, or a single commentary /
+/// diagnostic for the first set). Absent on an old server.
+enum DJMetaDecode {
+    private enum Keys: String, CodingKey {
+        case sets, miniSets = "mini_sets", minisets, djSets = "dj_sets"
+        case commentary, djCommentary = "dj_commentary"
+        case setCommentary = "set_commentary"
+        case diagnostic, diagnostics, djDiagnostic = "dj_diagnostic"
+    }
+
+    static func metas(from decoder: Decoder) -> [DJSetMeta] {
+        guard let c = try? decoder.container(keyedBy: Keys.self) else { return [] }
+        for k in [Keys.sets, .miniSets, .minisets, .djSets] {
+            let outer = try? c.decodeIfPresent([DJSetMeta].self, forKey: k)
+            if let v = outer ?? nil, !v.isEmpty { return v }
+        }
+        var commentary: String?
+        for k in [Keys.commentary, .djCommentary, .setCommentary] {
+            let outer = try? c.decodeIfPresent(String.self, forKey: k)
+            if let v = outer ?? nil, !v.isEmpty { commentary = v; break }
+        }
+        var diagnostic: String?
+        for k in [Keys.diagnostic, .diagnostics, .djDiagnostic] {
+            let outer = try? c.decodeIfPresent(String.self, forKey: k)
+            if let v = outer ?? nil, !v.isEmpty { diagnostic = v; break }
+        }
+        if commentary != nil || diagnostic != nil {
+            return [DJSetMeta(setNumber: 1, commentary: commentary,
+                              diagnostic: diagnostic)]
+        }
+        return []
+    }
+}
+
 struct FeedPayload: Codable {
     let items: [Track]
     let hasMore: Bool?
+    /// Per-set DJ commentary/diagnostic metadata, when the server
+    /// sends it. Empty on an old server; DJ then generates lines.
+    let djSets: [DJSetMeta]
 
-    enum CodingKeys: String, CodingKey { case items, hasMore = "has_more" }
+    enum CodingKeys: String, CodingKey {
+        case items, hasMore = "has_more", djSets = "sets"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
         hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore)
+        djSets = DJMetaDecode.metas(from: decoder)
     }
 }
 
@@ -1289,11 +1458,15 @@ struct SmartPayload: Codable {
 struct MoodPayload: Codable {
     let name: String
     let items: [Track]
-    enum CodingKeys: String, CodingKey { case name, items }
+    /// Per-set DJ metadata when the server sends it (DJ Switch
+    /// sets); empty on an old server.
+    let djSets: [DJSetMeta]
+    enum CodingKeys: String, CodingKey { case name, items, djSets = "sets" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? "Mood"
         items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
+        djSets = DJMetaDecode.metas(from: decoder)
     }
 }
 

@@ -71,6 +71,8 @@ final class ShareCenter: ObservableObject {
     @Published var lyricsPicker: LyricsPickerData?
     @Published var busy = false
     @Published var notice: String?
+    /// WhatsApp never-Status guard prompt (see shareToWhatsApp).
+    @Published var whatsAppGuardPrompt = false
     /// The colour theme each card is currently wearing. Lyrics default to
     /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
     @Published var lyricsTheme: CardTheme = .ink
@@ -376,24 +378,55 @@ final class ShareCenter: ObservableObject {
         vc.present(sheet, animated: true)
     }
 
-    /// The document controller must be held strongly while it is on
-    /// screen, or it is deallocated and the menu vanishes.
-    /// Hand the card image to WhatsApp through the system share sheet.
-    /// The UIDocumentInteractionController route (net.whatsapp.image UTI)
-    /// showed a sheet, but tapping WhatsApp in it did nothing -- the
-    /// handoff never reached WhatsApp. The system share sheet with the
-    /// image is how Photos hands an image to WhatsApp: tapping WhatsApp
-    /// opens WhatsApp to its contact picker with the image attached.
-    private var whatsAppController: UIDocumentInteractionController?
+    /// WhatsApp export, never-Status guard.
+    ///
+    /// Issue (Excel, 2026-12-14 and again 2026-12-19): the old
+    /// document handoff opened WhatsApp's Forward-to picker, but
+    /// that picker also offers My Status. Choosing My Status there
+    /// posted to ALL contacts, ignoring his "My contacts except..."
+    /// exclusions -- the exported status showed no excluded count
+    /// while manual statuses did. WhatsApp gives outside apps no
+    /// way to remove My Status from that picker and no parameter
+    /// to pass the Status audience, so retaining the picker cannot
+    /// guarantee "forward to a chat, never Status".
+    ///
+    /// Guard: never hand the card to WhatsApp directly. Explain,
+    /// save the card to Photos, open WhatsApp, and let the user
+    /// attach it inside a chat or post it from Updates > Add
+    /// status. Posting inside WhatsApp is the route that keeps
+    /// the excluded-contacts audience.
     func shareToWhatsApp() {
-        guard let image = preview?.image, let data = image.jpegData(compressionQuality: 0.92),
-              let vc = topViewController() else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("whatsAppTmp.wai")
-        try? data.write(to: url)
-        let controller = UIDocumentInteractionController(url: url)
-        controller.uti = "net.whatsapp.image"
-        whatsAppController = controller
-        controller.presentOpenInMenu(from: vc.view.bounds, in: vc.view, animated: true)
+        guard preview?.image != nil else { return }
+        whatsAppGuardPrompt = true
+    }
+
+    func confirmWhatsAppManualShare() {
+        guard let image = preview?.image else { return }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in
+                    self.notice = "Allow photo access in Settings to save the card for WhatsApp."
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { success, _ in
+                Task { @MainActor in
+                    guard success else {
+                        self.notice = "Could not save the card."
+                        return
+                    }
+                    if let url = URL(string: "whatsapp://app"),
+                       UIApplication.shared.canOpenURL(url) {
+                        self.notice = "Saved to Photos. In WhatsApp, attach it in a chat or tap Updates > Add status."
+                        UIApplication.shared.open(url)
+                    } else {
+                        self.notice = "Saved to Photos. Open WhatsApp and attach it in a chat, or tap Updates > Add status."
+                    }
+                }
+            }
+        }
     }
 
 
@@ -1184,6 +1217,12 @@ struct SharePreviewView: View {
                 MessageComposer(image: preview.image,
                                 body: preview.track.flatMap { ShareLinks.track($0)?.absoluteString })
             }
+        }
+        .alert("WhatsApp privacy guard", isPresented: $share.whatsAppGuardPrompt) {
+            Button("Cancel", role: .cancel) {}
+            Button("Save & open WhatsApp") { share.confirmWhatsAppManualShare() }
+        } message: {
+            Text("THEMIS won't send this card straight to WhatsApp. Its Forward-to picker also offers My Status, and that route ignores your excluded contacts. Save the card, then attach it in a chat or tap Updates > Add status and pick it. Posting inside WhatsApp keeps your Status audience.")
         }
     }
 

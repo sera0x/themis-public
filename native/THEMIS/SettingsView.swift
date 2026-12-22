@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var name = ""
     @State private var downloads = DownloadStore.shared
     @AppStorage("downloadQuality") private var downloadQuality = "high"
+    @AppStorage(DJTalkMode.defaultsKey) private var djTalk = "normal"
     @State private var player = Player.shared
     @State private var animatedArt = AnimatedArt.shared
     @State private var youTubeAuth = YouTubeAuth.shared
@@ -417,6 +418,8 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 crossfadeRow
                 divider
+                djTalkRow
+                divider
                 toggleRow(icon: .checkmark, title: "Normalise volume",
                           subtitle: "Match loudness across tracks",
                           isOn: Binding(get: { player.normaliseOn }, set: { player.normaliseOn = $0 }))
@@ -552,6 +555,29 @@ struct SettingsView: View {
                                 in: Capsule())
                 }
             }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    /// Talk-less setting (Claude DJ spec): how often the DJ
+    /// talks between mini-sets. Grey segmented control like
+    /// Audio quality; same persisted key as the DJ screen pills.
+    private var djTalkRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("DJ talk")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.text)
+            Text("Off never talks, Less every second set, Normal before every set")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.dim)
+            Picker("DJ talk", selection: $djTalk) {
+                Text("Off").tag("off")
+                Text("Less").tag("less")
+                Text("Normal").tag("normal")
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings-dj-talk")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
