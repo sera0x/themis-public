@@ -46,6 +46,12 @@ class DJVoice(private val context: Context) {
         fun stopAll() {
             synchronized(live) { live.toList() }.forEach { it.stop() }
         }
+
+        /** Server-voice wait before TTS fallback. Pregen lines
+         *  land in ~0.1s; 4s covers a warm synth without leaving
+         *  paused music silent for a cold ~10s synth. */
+        const val SERVER_WAIT_MS = 4_000L
+        const val TTS_CAP_MS = 25_000L
     }
 
     init { live += this }
@@ -230,14 +236,6 @@ class DJVoice(private val context: Context) {
                 audioManager?.abandonAudioFocusRequest(focusRequest)
             }
         }
-    }
-
-    companion object {
-        /** Server-voice wait before TTS fallback. Pregen lines
-         *  land in ~0.1s; 4s covers a warm synth without leaving
-         *  paused music silent for a cold ~10s synth. */
-        const val SERVER_WAIT_MS = 4_000L
-        const val TTS_CAP_MS = 25_000L
     }
 
     private fun fetchVoiceFile(line: String): File? = runCatching {
