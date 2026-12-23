@@ -537,32 +537,31 @@ struct NowPlayingView: View {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 66, height: 66)
                         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-                    // Build 156 honest icon: pause only while audio
-                    // plays, wavy loader while loading, play when
-                    // nothing is playing (never pause over 0:00 silence).
+                    // Build 166 (Excel): no wave-bars loading
+                    // animation in the transport -- always
+                    // play/pause (pause while loading/buffering
+                    // too; tap pauses). Same rule as miniplayer.
                     // Build 162 morph: glyph crossfades/scales through
                     // the swap while the button dips/swells (420ms).
                     Group {
-                        if player.isPlaying {
+                        if player.showsPauseIcon {
                             WebIcon(name: .pause24, size: 34)
                                 .foregroundStyle(Color.black)
-                        } else if player.isLoading {
-                            WavyLoader(color: .black)
                         } else {
                             WebIcon(name: .play24, size: 34)
                                 .foregroundStyle(Color.black)
                         }
                     }
-                    .id(player.isPlaying ? "pause" : player.isLoading ? "loading" : "play")
+                    .id(player.showsPauseIcon ? "pause" : "play")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    .animation(.easeInOut(duration: 0.18), value: player.isPlaying)
+                    .animation(.easeInOut(duration: 0.18), value: player.showsPauseIcon)
                 }
-                .playPauseMorph(player.isPlaying)
+                .playPauseMorph(player.showsPauseIcon)
             }
             .buttonStyle(PlainHit())
             // The label follows the state, so the UI test can prove
             // playback started: tapping flips it Play -> Pause.
-            .accessibilityLabel(player.isPlaying ? "Pause" : player.isLoading ? "Loading" : "Play")
+            .accessibilityLabel(player.showsPauseIcon ? "Pause" : "Play")
             Spacer()
             Button { player.next() } label: {
                 WebIcon(name: .play_forward, size: 30)

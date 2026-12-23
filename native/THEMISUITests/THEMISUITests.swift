@@ -190,6 +190,28 @@ final class THEMISUITests: XCTestCase {
         app.launchArguments = ["-THEMIS_SKIP_OPENING"]
     }
 
+    /// Build 166: miniplayer loading state shows pause, not
+    /// wave bars. Seed launch (-THEMIS_SEED_MINIPLAYER_LOADING)
+    /// puts a track in loading/buffering with playback
+    /// intended; the transport centre must be the pause icon
+    /// (visual proof in the shot) and the play/pause button
+    /// must exist between Previous and Next.
+    func testMiniplayerLoadingShowsPauseSeed() {
+        app.terminate()
+        app.launchArguments = ["-THEMIS_SKIP_OPENING",
+                               "-THEMIS_SEED_MINIPLAYER_LOADING"]
+        app.launch()
+        XCTAssertTrue(app.buttons["miniplayer-open"].waitForExistence(timeout: 20),
+                      "seed miniplayer must load")
+        sleep(2)
+        shot("10f-miniplayer-loading-pause-icon")
+        XCTAssertTrue(app.buttons["miniplayer-play-pause"].exists,
+                      "miniplayer transport must show play/pause while loading")
+        XCTAssertTrue(app.buttons["Previous"].exists, "Previous must flank the transport")
+        XCTAssertTrue(app.buttons["Next"].exists, "Next must flank the transport")
+        app.launchArguments = ["-THEMIS_SKIP_OPENING"]
+    }
+
     func testScreenshotsAndPlayback() {
         shot("01-launch")
         signInIfNeeded()

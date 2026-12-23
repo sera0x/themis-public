@@ -1,4 +1,5 @@
 import AVFoundation
+import CallKit
 import CoreMedia
 import MediaPlayer
 import Observation
@@ -446,6 +447,30 @@ final class Player {
     private var quietResumeChainActive = false
     private var quietResumeChainToken = 0
     private var ensureOpenScheduledGeneration: Int?
+    /// Video/other-app takeover watch (Excel 2026-12-23: "I can't
+    /// watch a video as long as a song is playing, I gotta press
+    /// pause manually"). SimpMusic/Spotify pattern: the other app
+    /// wins and STAYS winning -- no auto-reclaim. Two cases the
+    /// interruption path alone missed:
+    /// 1. Mixable video (TikTok/Instagram/Safari feed audio often
+    ///    uses .mixWithOthers): no interruption ever arrives, so
+    ///    THEMIS played straight over the video.
+    /// 2. Nonmixable video: interruption began, but the bounded
+    ///    quiet-resume watch reclaimed audio in a gap between
+    ///    clips (double-quiet 1.2s), fighting the video app.
+    /// Sustained other audio with no live call = intentional
+    /// takeover: duck at once (video audible), then yield for
+    /// good after the streak. Only an explicit THEMIS play tap
+    /// restarts. A live CallKit call is exempt -- calls keep
+    /// the resume-once-after behaviour.
+    private var otherAudioStreakStart: Date?
+    private var otherAudioDucked = false
+    private var otherAudioTimer: Timer?
+    private var silenceHintObserver: NSObjectProtocol?
+    private let callObserver = CXCallObserver()
+    private var hasLiveCall: Bool {
+        callObserver.calls.contains { !$0.hasEnded }
+    }
     /// True only when the listener pressed pause. A phone call, a video in
     /// another app or a route change must not count as "they wanted silence",
     /// or the music never comes back on its own.
@@ -603,6 +628,21 @@ final class Player {
         if preDJQueue != nil { djReplacedQueue = true }
     }
 
+    /// DJ session ended by an explicit play elsewhere (Excel
+    /// 2026-12-23): the user's pick replaces the queue, so the
+    /// pre-DJ snapshot must be dropped, NOT restored over their
+    /// pick later (DJ close / onDisappear restore is then a
+    /// no-op). Distinct from restoreQueueAfterDJ (DJ close keeps
+    /// the playing song + normal upcoming).
+    func clearDJQueueSnapshot() {
+        preDJQueue = nil
+        djReplacedQueue = false
+        preDJUserQueuedIds = []
+        preDJRadioArtist = nil
+        preDJIsRadioQueue = false
+        preDJRadioSeedId = nil
+    }
+
     /// Idempotent: close pill and onDisappear both call this.
     /// No DJ replace = queue never left normal, nothing to do.
     func restoreQueueAfterDJ() {
@@ -641,6 +681,36 @@ final class Player {
     private(set) var index = 0
     private(set) var isPlaying = false
     private(set) var isLoading = false
+    /// Build 166 (Excel): transport buttons always show play or
+    /// pause -- never the wave-bars loading animation. Pause
+    /// while audio plays OR playback is intended (resolving /
+    /// buffering counts: tapping then pauses, per toggle());
+    /// play when paused, yielded, or held on an error ("tap
+    /// play to try again" must show a play glyph).
+    var showsPauseIcon: Bool {
+        isPlaying || (playbackIntent && !userStopped && lastError == nil)
+    }
+
+    /// CI screenshot seed only (-THEMIS_SEED_MINIPLAYER_LOADING,
+    /// set by the UI test, never in normal use): a track stuck
+    /// in the loading/buffering state with playback intended,
+    /// so the shot proves the miniplayer transport shows the
+    /// pause icon there -- not the removed wave-bars loader.
+    /// No audio, no resolve, no timers.
+    func seedLoadingMiniplayerForScreenshot() {
+        queue = [Track(id: "seed-miniplayer-loading",
+                       videoId: "seed-miniplayer-loading",
+                       title: "Loading state (seed)",
+                       artist: "Seed proof", durationMs: 214_000)]
+        index = 0
+        position = 42
+        duration = 214
+        isPlaying = false
+        isLoading = true
+        playbackIntent = true
+        userStopped = false
+        lastError = nil
+    }
     private(set) var lastError: String?
 
     /// Day 0: one completion event per play session. The id of the
@@ -1000,6 +1070,23 @@ final class Player {
                 }
             }
         }
+        // Video takeover watch: hint notification for an instant
+        // first check, 0.5s timer for the sustained streak (the
+        // hint alone also fires for calls, so it never yields by
+        // itself -- checkOtherAudioTakeover classifies).
+        silenceHintObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.checkOtherAudioTakeover() }
+        }
+        if otherAudioTimer == nil {
+            otherAudioTimer = Timer.scheduledTimer(
+                withTimeInterval: 0.5, repeats: true
+            ) { [weak self] _ in
+                Task { @MainActor in self?.checkOtherAudioTakeover() }
+            }
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -1010,6 +1097,12 @@ final class Player {
                 if type == .began {
                     // New epoch: timers from any earlier epoch die.
                     let generation = self.bumpAudioGeneration()
+                    // Stamp the takeover streak now: if other
+                    // audio is still sounding 2.5s later with no
+                    // live call, it is a video/other player and
+                    // checkOtherAudioTakeover yields for good
+                    // instead of the quiet watch reclaiming gaps.
+                    self.otherAudioStreakStart = Date()
                     self.resumeRetries = 0
                     // Remember the intent before pausing. Buffering
                     // counts: build156 honest state keeps isPlaying
@@ -1045,6 +1138,7 @@ final class Player {
                     // while paused, or that the listener already
                     // answered with pause/play, starts nothing.
                     guard self.resumeAfterInterruption, !self.userStopped else { return }
+                    self.otherAudioStreakStart = nil
                     let generation = self.bumpAudioGeneration()
                     self.resumeRetries = 0
                     let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -1130,9 +1224,87 @@ final class Player {
     /// auto-resume/watchdog timer from before the tap is stale.
     private func claimAudioForExplicitPlay() {
         bumpAudioGeneration()
+        otherAudioStreakStart = nil
+        if otherAudioDucked {
+            otherAudioDucked = false
+            if !djDucked, fadeTask == nil { player.volume = exactVolume }
+        }
         lastExplicitAudioClaimAt = Date()
         resumeAfterInterruption = false
         resumeRetries = 0
+    }
+
+    /// Yield to another app for good (video/other player took
+    /// over): pause, cancel every auto-resume timer via the
+    /// generation bump, clear intent so nothing restarts the
+    /// song. Not userStopped -- an explicit play/resume tap is
+    /// the way back, exactly like Spotify after a TikTok.
+    private func yieldToOtherApp() {
+        bumpAudioGeneration()
+        otherAudioStreakStart = nil
+        otherAudioDucked = false
+        resumeAfterInterruption = false
+        resumeRetries = 0
+        playbackIntent = false
+        cancelCrossfade()
+        player.pause()
+        idlePlayer.pause()
+        isPlaying = false
+        isLoading = false
+        if !djDucked, fadeTask == nil { player.volume = exactVolume }
+        saveLastPlayed()
+        publishNowPlaying(reloadWidget: true)
+    }
+
+    /// 0.5s takeover watch. Runs while the app is alive
+    /// (background audio keeps it alive while playing; an
+    /// interruption gives it time to classify before suspend).
+    /// Explicit THEMIS claim in the last 15s is exempt: the
+    /// listener just chose THEMIS, give the video app time to
+    /// pause itself instead of yielding straight back.
+    private func checkOtherAudioTakeover() {
+        guard playbackIntent, !userStopped, hasTrack else {
+            otherAudioStreakStart = nil
+            return
+        }
+        if let at = lastExplicitAudioClaimAt,
+           Date().timeIntervalSince(at) < 15 {
+            otherAudioStreakStart = nil
+            return
+        }
+        guard anyOtherAudioIsSounding, !hasLiveCall else {
+            // Quiet again (or a call owns it): short sound over,
+            // restore the duck and forget the streak.
+            otherAudioStreakStart = nil
+            if otherAudioDucked {
+                otherAudioDucked = false
+                if !djDucked, fadeTask == nil {
+                    fadeVolumeForDJ(to: exactVolume, duration: 0.70)
+                }
+            }
+            return
+        }
+        let now = Date()
+        guard let start = otherAudioStreakStart else {
+            otherAudioStreakStart = now
+            // Mixable case: THEMIS is still sounding over the
+            // video. Duck at once so the video is audible while
+            // the streak proves it is sustained, not a blip.
+            if player.rate > 0, !djDucked, fadeTask == nil {
+                otherAudioDucked = true
+                fadeVolumeForDJ(to: exactVolume * 0.15, duration: 0.30)
+            }
+            return
+        }
+        // Interrupted (already paused by the system): 2.5s of
+        // sustained other audio is a takeover, not a voice-note
+        // blip or idle WhatsApp -- yield before the quiet-resume
+        // watch can reclaim a gap between clips. Still sounding
+        // over mixable video: 4s (nav prompts/short sounds pass).
+        let limit: TimeInterval = player.rate > 0 ? 4.0 : 2.5
+        if now.timeIntervalSince(start) >= limit {
+            yieldToOtherApp()
+        }
     }
 
     /// Bounded quiet-confirmation watch for an owed resume.
@@ -1261,7 +1433,20 @@ final class Player {
 
     // MARK: - Queue
 
-    func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil, startSeconds: Double = 0) {
+    /// fromDJ: the DJ's own queue installs (fresh entry / Switch
+    /// mood queue). Every other caller is an explicit user pick
+    /// (search, library, album, playlist, Discover, liked, chat,
+    /// profile...) and ENDS any DJ session first (Excel
+    /// 2026-12-23): pill/wave clear, commentary stops, pending
+    /// fresh entry cancels, pre-DJ snapshot drops. playSingle
+    /// routes through here, so single-tap plays end DJ too.
+    /// DJ next/previous/set-boundary advance never call play(),
+    /// so they never end the session.
+    func play(_ tracks: [Track], startAt start: Int = 0, artist: String? = nil, startSeconds: Double = 0, fromDJ: Bool = false) {
+        if !fromDJ {
+            DJSetCoordinator.shared.endSessionForExplicitPlay(
+                tracks: tracks, startAt: start)
+        }
         userPlayedThisLaunch = true
         claimAudioForExplicitPlay()
         // Explicit play owns playback: a note/recap preview must not

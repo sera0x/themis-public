@@ -112,6 +112,48 @@ final class DJSetCoordinator {
         queueTrackIds = []
     }
 
+    /// Excel 2026-12-23: tapping another track outside DJ ends
+    /// the DJ session. Called from Player.play for every
+    /// non-DJ explicit play. Clears the player DJ pill +
+    /// miniplayer wave (djUsedThisSession), stops set
+    /// commentary + any talking line, cancels a pending fresh
+    /// entry (it must not install behind the user's pick),
+    /// drops the pre-DJ queue snapshot (never restore over the
+    /// pick) and resets talk/set state so the next DJ entry
+    /// starts at set 1. A tap on the DJ queue itself (same
+    /// track list the coordinator was handed, e.g. Up Next)
+    /// is inside DJ and does not end it.
+    func endSessionForExplicitPlay(tracks: [Track], startAt: Int) {
+        if !queueTrackIds.isEmpty,
+           tracks.map(\.id) == queueTrackIds {
+            return
+        }
+        let wasActive = Navigation.shared.djUsedThisSession
+            || !queueTrackIds.isEmpty || pollTask != nil
+        cancelPendingFresh()
+        stop()
+        metas = []
+        queueSet = 0
+        setNumber = 0
+        boundaryIndex = 0
+        startIndex = 0
+        Navigation.shared.djUsedThisSession = false
+        if wasActive {
+            DJVoice.shared.stop()
+            Player.shared.unduckAfterDJVoice()
+        }
+        Player.shared.clearDJQueueSnapshot()
+        if wasActive {
+            print("[THEMIS-DJ] session ended by explicit play "
+                + "outside DJ")
+        }
+    }
+
+    /// Generation snapshot for async DJ work (Switch fetch):
+    /// an explicit play during the fetch bumps it via stop(),
+    /// and the late DJ queue must not override the user's pick.
+    var sessionGeneration: Int { generation }
+
     private func tick() {
         let player = Player.shared
         // Queue replaced under us (pre-DJ restore on DJ close,
@@ -232,6 +274,7 @@ enum DJSwitch {
         ]
         let vibe = vibes[(lineSeed + switchCount - 1) % vibes.count]
         switching = true
+        let gen = DJSetCoordinator.shared.sessionGeneration
         // Build 156: music keeps playing; the pivot line (pregen,
         // cached) joins ducked and never gates the switch.
         Task {
@@ -269,10 +312,14 @@ enum DJSwitch {
                 return first ?? ([], [])
             }
             let tracks = fetched.tracks
+            // Explicit play elsewhere during the fetch ended the
+            // session: the user's pick wins, no late DJ install.
+            guard gen == DJSetCoordinator.shared.sessionGeneration
+            else { return }
             if !tracks.isEmpty {
                 onPivot(vibe.label)
                 player.markDJReplacedQueue()
-                player.play(tracks, startAt: 0)
+                player.play(tracks, startAt: 0, fromDJ: true)
                 player.ensureAudibleAfterDJ()
                 DJSetCoordinator.shared.beginQueue(metas: fetched.metas)
             } else if player.current != nil {
@@ -652,7 +699,7 @@ struct DJView: View {
         // Music first, voice over it. This replace is what arms
         // the pre-DJ queue restore on close.
         player.markDJReplacedQueue()
-        player.play(tracks, startAt: 0)
+        player.play(tracks, startAt: 0, fromDJ: true)
         player.ensureAudibleAfterDJ()
         DJSetCoordinator.shared.beginQueue(metas: metas)
         phase = 2

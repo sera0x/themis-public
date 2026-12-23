@@ -173,7 +173,13 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if ProcessInfo.processInfo.arguments.contains("-THEMIS_SEED_LIKED_ORDER") {
+            if ProcessInfo.processInfo.arguments.contains("-THEMIS_SEED_MINIPLAYER_LOADING") {
+                // CI screenshot proof only (set by the UI test,
+                // never in normal use): miniplayer with a track
+                // loading/buffering -- transport must show the
+                // pause icon, not wave bars (build 166).
+                SeedMiniplayerLoadingView()
+            } else if ProcessInfo.processInfo.arguments.contains("-THEMIS_SEED_LIKED_ORDER") {
                 // CI screenshot proof only (set by the UI test, never
                 // in normal use): Liked Songs with canned tracks in
                 // server order (oldest liked first), proving the
@@ -360,5 +366,29 @@ struct RootView: View {
         guard let artURL = URL(string: big),
               let (imgData, _) = try? await URLSession.shared.data(from: artURL) else { return nil }
         return UIImage(data: imgData)
+    }
+}
+
+/// CI screenshot seed only (-THEMIS_SEED_MINIPLAYER_LOADING):
+/// the real MiniPlayer over a plain background with a seeded
+/// loading track. Re-seeds briefly so the launch restore
+/// cannot overwrite the seed before the shot (same hardening
+/// as the widget seed above).
+struct SeedMiniplayerLoadingView: View {
+    @Namespace private var namespace
+
+    var body: some View {
+        VStack {
+            Spacer()
+            MiniPlayer(namespace: namespace) {}
+                .padding(.horizontal, 12)
+                .padding(.bottom, 24)
+        }
+        .task {
+            for _ in 0..<8 {
+                Player.shared.seedLoadingMiniplayerForScreenshot()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
     }
 }

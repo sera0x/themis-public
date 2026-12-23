@@ -623,19 +623,20 @@ struct MiniPlayer: View {
             .buttonStyle(PlainHit())
             .accessibilityLabel("Previous")
             Button { Haptics.light(); player.toggle() } label: {
+                // Build 166 (Excel): no wave-bars loading animation
+                // in the miniplayer transport -- always play/pause
+                // (pause while loading/buffering too; tap pauses).
                 Group {
-                    if player.isPlaying {
+                    if player.showsPauseIcon {
                         WebIcon(name: .pause24, size: 22).foregroundStyle(.white)
-                    } else if player.isLoading {
-                        WavyLoader()
                     } else {
                         WebIcon(name: .play24, size: 22).foregroundStyle(.white)
                     }
                 }
-                .id(player.isPlaying ? "pause" : player.isLoading ? "loading" : "play")
+                .id(player.showsPauseIcon ? "pause" : "play")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
-                .animation(.easeInOut(duration: 0.18), value: player.isPlaying)
-                .playPauseMorph(player.isPlaying)
+                .animation(.easeInOut(duration: 0.18), value: player.showsPauseIcon)
+                .playPauseMorph(player.showsPauseIcon)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             }
