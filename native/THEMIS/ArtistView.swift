@@ -344,15 +344,38 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Share artist")
                 // Play: the big white circle, centre of the group.
+                // Build 167 (Excel): while this artist is the one
+                // playing, the circle switches to pause and a tap
+                // pauses/resumes in place -- it used to keep the
+                // play glyph forever and restart the list. Another
+                // artist playing keeps the play glyph: a tap then
+                // starts this artist and opens the player, as
+                // before.
                 Button {
                     guard !tracks.isEmpty else { return }
-                    player.play(tracks, startAt: 0, artist: name)
-                    showNowPlaying = true
+                    if player.contextIsActive(tracks: tracks, artist: name) {
+                        Haptics.light()
+                        player.toggle()
+                    } else {
+                        player.play(tracks, startAt: 0, artist: name)
+                        showNowPlaying = true
+                    }
                 } label: {
                     ZStack {
                         Circle().fill(Color.white)
-                        WebIcon(name: .play, size: 22)
-                            .foregroundStyle(Color.black)
+                        Group {
+                            if player.contextShowsPause(tracks: tracks, artist: name) {
+                                WebIcon(name: .pause, size: 22)
+                            } else {
+                                WebIcon(name: .play, size: 22)
+                            }
+                        }
+                        .foregroundStyle(Color.black)
+                        .id(player.contextShowsPause(tracks: tracks, artist: name) ? "pause" : "play")
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .animation(.easeInOut(duration: 0.18),
+                                   value: player.contextShowsPause(tracks: tracks, artist: name))
+                        .playPauseMorph(player.contextShowsPause(tracks: tracks, artist: name))
                     }
                     .frame(width: 56, height: 56)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
@@ -360,6 +383,8 @@ struct ArtistView: View {
                 .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty)
                 .opacity(tracks.isEmpty ? 0.4 : 1)
+                .accessibilityLabel(player.contextShowsPause(tracks: tracks, artist: name)
+                                    ? "Pause" : "Play")
                 // Follow: white capsule on the right.
                 Button {
                     Task {
@@ -717,9 +742,18 @@ struct ReleaseView: View {
                     HStack(spacing: 12) {
                         Button {
                             guard !songs.isEmpty else { return }
-                            player.play(songs, startAt: 0, artist: songs.first?.artist); showNowPlaying = true
+                            // Same switch as the artist hero
+                            // (build 167): this release playing =
+                            // Pause label, tap pauses in place.
+                            if player.contextIsActive(tracks: songs, artist: songs.first?.artist) {
+                                Haptics.light()
+                                player.toggle()
+                            } else {
+                                player.play(songs, startAt: 0, artist: songs.first?.artist); showNowPlaying = true
+                            }
                         } label: {
-                            Text("Play").font(.system(size: 15, weight: .semibold))
+                            Text(player.contextShowsPause(tracks: songs, artist: songs.first?.artist)
+                                 ? "Pause" : "Play").font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Color.white, in: Capsule())

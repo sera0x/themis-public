@@ -691,6 +691,39 @@ final class Player {
         isPlaying || (playbackIntent && !userStopped && lastError == nil)
     }
 
+    /// Track ids of the last list the user explicitly picked
+    /// (artist / playlist / album / shelf Play or Shuffle), in
+    /// picked order. Radio refill appends to `queue` but never
+    /// touches this, so a page can tell whether ITS list is the
+    /// one playing now (build 167, Excel: artist-page play button
+    /// never switched to pause).
+    private(set) var explicitQueueIds: [String] = []
+
+    /// True when the track playing now came from this page's
+    /// list: either the picked list is exactly this list (order
+    /// does not matter -- Shuffle picks the same set), or the
+    /// current track is by this page's artist. The second arm
+    /// covers artist-page rows / release pages, whose lists are
+    /// subsets of the artist's tracks.
+    func contextIsActive(tracks: [Track], artist: String? = nil) -> Bool {
+        guard let cur = current else { return false }
+        if let artist, !artist.isEmpty,
+           cur.displayArtist.lowercased() == artist.themisArtist.lowercased() {
+            return true
+        }
+        let ids = tracks.filter(\.isPlayable).map(\.id)
+        return ids.contains(cur.id) && Set(explicitQueueIds) == Set(ids)
+    }
+
+    /// A page Play button shows pause only while its own list is
+    /// the one playing (or buffering with intent, like the
+    /// transport buttons). Another list playing keeps the play
+    /// glyph: tapping it starts this list, it does not pause
+    /// someone else's song.
+    func contextShowsPause(tracks: [Track], artist: String? = nil) -> Bool {
+        contextIsActive(tracks: tracks, artist: artist) && showsPauseIcon
+    }
+
     /// CI screenshot seed only (-THEMIS_SEED_MINIPLAYER_LOADING,
     /// set by the UI test, never in normal use): a track stuck
     /// in the loading/buffering state with playback intended,
@@ -1476,6 +1509,7 @@ final class Player {
         // the old index, which made Shuffle resume the same audio.
         let wanted = current?.id
         queue = playable
+        explicitQueueIds = playable.map(\.id)
         // A list the user picked replaces the queue outright: any
         // picks queued into the old queue belonged to it, not this one.
         userQueuedIds = []
@@ -5339,7 +5373,10 @@ final class Player {
         }
         if queue.indices.contains(index + 1) {
             let next = queue[index + 1]
-            Task { await LyricsAvailability.shared.preload(track: next) }
+            // Next track: plain lyrics only — enriched preloads for a
+            // song that may never play burn the Groq budget the
+            // current song's meanings need.
+            Task { await LyricsAvailability.shared.preload(track: next, enrich: false) }
         }
     }
     func updateCurrentLyricLine() {
@@ -5771,8 +5808,13 @@ final class Player {
                     let tallArtwork = localTall.map {
                         makeAnimatedArtwork(id: key + "|tall|r\(gen)", preview: finalTallPreview, url: $0)
                     }
-                    self.lastAnimatedSquare = squareArtwork
-                    self.lastAnimatedTall = tallArtwork
+                    // Replace only the shapes that landed. A
+                    // shape still missing keeps this track's
+                    // cover still (build 167), so the lock
+                    // screen never shrinks back to the small
+                    // card while one shape is still converting.
+                    if let squareArtwork { self.lastAnimatedSquare = squareArtwork }
+                    if let tallArtwork { self.lastAnimatedTall = tallArtwork }
                     self.publishNowPlaying()
                     return
                 }
@@ -5937,20 +5979,23 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        // Real Apple animated covers only. Moving covers off, or any
-        // Low Data / Data saver gate on: no animated-art download at
-        // all, static cover only, and the previous track's animation
-        // keys are cleared so they never stay on the lock screen.
+        // Real Apple animated covers when they exist. Moving
+        // covers off, or any Low Data / Data saver gate on: no
+        // animated-art download at all. Either way the lock
+        // screen still goes full-screen with the track's own
+        // cover as a static still (setCoverStillArtwork, build
+        // 167) -- no generated art, no motion, no data cost, and
+        // the previous track's animation keys never stay behind.
         // systemLowData is NWPath.isConstrained -- the SYSTEM switch,
         // not the app's own lowDataOn toggle; flipping it mid-session
         // is caught by the .themisLowDataModeChanged observer.
         guard #available(iOS 26.0, *) else { return }
         guard AnimatedArt.shared.enabled, !motionGate.blocked else {
-            clearStaleAnimatedArtwork()
+            Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
             return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
-            clearStaleAnimatedArtwork()
+            Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
             return
         }
         // The motion art is per album, so the ID is per album too:
@@ -5976,17 +6021,20 @@ final class Player {
             }
             guard let payload else {
                 // Still unreachable after retries: a failed fetch is
-                // NOT "no animated cover". Static cover stays.
+                // NOT "no animated cover", so nothing animated is
+                // claimed -- but the real cover still fills the
+                // lock screen as a static still (build 167).
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    self.clearStaleAnimatedArtwork()
+                    await self.setCoverStillArtwork(for: track, token: token)
                 }
                 return
             }
             guard payload.available, let square = payload.square else {
-                // Definitive "no animated cover": static cover only,
-                // no generated or experimental art in its place.
+                // Definitive "no animated cover": the track's own
+                // cover fills the lock screen as a static still.
+                // No generated or experimental art in its place.
                 if let self, token == self.motionToken, self.current?.id == track.id {
-                    self.clearStaleAnimatedArtwork()
+                    await self.setCoverStillArtwork(for: track, token: token)
                 }
                 return
             }
@@ -6038,12 +6086,18 @@ final class Player {
             // where the system uses it.
             if localSquare == nil, localTall == nil {
                 // (1.17ds) The video is not ready yet (first-hit
-                // full-screen still so the lock screen never shrinks
-                // to the small card, and keep retrying the real video
-                // in the background. When it lands, swap it in with a
-                // FRESH artworkID (the system caches a failure per ID
-                // for the rest of the track) and re-publish the full
-                // now-playing info so the scrubber never flickers.
+                // transcode), not absent: the real cover fills the
+                // lock screen as a static still so it never shrinks
+                // to the small card, and the real video keeps
+                // retrying in the background. When it lands, swap
+                // it in with a FRESH artworkID (the system caches a
+                // failure per ID for the rest of the track) and
+                // re-publish the full now-playing info so the
+                // scrubber never flickers. Still first, retry
+                // after, so a fast retry can never be overwritten
+                // by the still landing late.
+                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
+                guard token == self.motionToken, self.current?.id == track.id else { return }
                 self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
                 return
             }
@@ -6069,12 +6123,23 @@ final class Player {
             // same objects on every publish. Same artworkID across
             // publishes, so the system
             // does not re-request the assets.
-            let squareArtwork = localSquare.map {
+            var squareArtwork = localSquare.map {
                 makeAnimatedArtwork(id: key, preview: preview, url: $0)
             }
-            let tallArtwork = localTall.map {
+            var tallArtwork = localTall.map {
                 makeAnimatedArtwork(id: key + "|tall", preview: tallPreview, url: $0)
             }
+            // One shape only (build 167): a square-only animated
+            // cover left the lock screen on the small card, and a
+            // tall-only one left the square key empty. Fill the
+            // missing shape with the real cover as a static
+            // still; the real animated shape is untouched.
+            if squareArtwork == nil || tallArtwork == nil,
+               let stills = await coverStillArtworks(for: track, cover: preview) {
+                if squareArtwork == nil { squareArtwork = stills.square }
+                if tallArtwork == nil { tallArtwork = stills.tall }
+            }
+            guard token == self.motionToken, self.current?.id == track.id else { return }
             lastAnimatedSquare = squareArtwork
             lastAnimatedTall = tallArtwork
             // (du/151) Set the keys through applyAnimatedArtwork so the
@@ -6086,6 +6151,71 @@ final class Player {
         }
     }
 
+
+    /// Square + tall cover-still artwork objects for a track
+    /// (build 167): the track's own cover crop-filled to each
+    /// shape and encoded on the phone as a still video. Nil
+    /// when either encode fails -- both keys or neither, the
+    /// proven pairing.
+    @available(iOS 26.0, *)
+    private func coverStillArtworks(for track: Track, cover: UIImage)
+        async -> (square: MPMediaItemAnimatedArtwork, tall: MPMediaItemAnimatedArtwork)? {
+        guard let squareStill = CoverStillVideo.still(for: cover, aspect: 1.0),
+              let tallStill = CoverStillVideo.still(for: cover, aspect: 0.75) else { return nil }
+        async let squareVideo = CoverStillVideo.url(for: squareStill, key: "cover-square-\(track.id)")
+        async let tallVideo = CoverStillVideo.url(for: tallStill, key: "cover-tall-\(track.id)")
+        let squareURL = await squareVideo
+        let tallURL = await tallVideo
+        guard let squareURL, let tallURL else { return nil }
+        return (makeAnimatedArtwork(id: "cover-still|\(track.id)", preview: squareStill, url: squareURL),
+                makeAnimatedArtwork(id: "cover-still|\(track.id)|tall", preview: tallStill, url: tallURL))
+    }
+
+    /// Full-screen lock-screen art for a track with no real
+    /// tall animated cover (build 167, Excel: "What happened to
+    /// full screen art?"). Build 165 removed the experimental
+    /// Fluid still layer on his order; that layer was also what
+    /// filled the lock screen for tracks without an Apple
+    /// animated cover, so those tracks shrank to the small
+    /// square card. This is the same full-screen delivery with
+    /// the generated art gone: the track's own cover, static,
+    /// through the 3:4 key. In-app art is untouched (lastArtwork
+    /// stays the real square cover), and a real animated cover
+    /// always replaces these keys when its load finishes.
+    @available(iOS 26.0, *)
+    private func setCoverStillArtwork(for track: Track, token: Int, cover knownCover: UIImage? = nil) async {
+        guard token == motionToken, current?.id == track.id else { return }
+        // Reuse the cover loadArtwork already chose for this
+        // track when it has landed: it carries the non-VEVO art
+        // choice, which a fresh thumbnail fetch would undo.
+        var cover = knownCover
+        if cover == nil, lastArtworkTrackId == track.id { cover = lastArtwork }
+        if cover == nil, let alt = nonVevoArtwork[track.id] {
+            cover = await ImageStore.shared.image(for: URL(string: alt))
+        }
+        if cover == nil { cover = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280)) }
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
+        if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
+        guard let cover, token == motionToken, current?.id == track.id else {
+            clearStaleAnimatedArtwork()
+            return
+        }
+        guard let stills = await coverStillArtworks(for: track, cover: cover),
+              token == motionToken, current?.id == track.id else {
+            if token == motionToken, current?.id == track.id {
+                clearStaleAnimatedArtwork()
+            }
+            return
+        }
+        lastAnimatedSquare = stills.square
+        lastAnimatedTall = stills.tall
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        if let item = lastArtworkItem {
+            info[MPMediaItemPropertyArtwork] = item
+        }
+        applyAnimatedArtwork(to: &info)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
 
     // MARK: - Remote commands
 

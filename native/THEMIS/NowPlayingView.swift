@@ -1150,6 +1150,16 @@ struct LyricsPanel: View {
                     continue
                 }
             }
+            // Enrichment must never hide the lyrics themselves
+            // (2026-12-23: Groq 429/SSL failures on meanings=1 left
+            // the panel empty with base lyrics cached server-side).
+            // One plain fetch: words now, meanings retry row after.
+            if payload == nil, translate != nil || meanings {
+                payload = try? await API.shared.lyrics(
+                    videoId: vid, title: track.title, artist: track.artist,
+                    durationMs: track.durationMs ?? 0,
+                    translate: nil, meanings: false)
+            }
         }
         // A newer load started while this one was in flight: its
         // result wins, this one is stale -- see loadToken above.

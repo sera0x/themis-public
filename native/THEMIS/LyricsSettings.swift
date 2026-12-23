@@ -112,11 +112,11 @@ final class LyricsAvailability {
     /// per variant; a cached variant is never re-fetched. A
     /// failed fetch stays unknown and may retry on a later
     /// preload -- it never records "no lyrics".
-    func preload(track: Track) async {
+    func preload(track: Track, enrich: Bool = true) async {
         guard let vid = track.videoId, !vid.isEmpty else { return }
         let settings = LyricsSettings.shared
-        let translate = settings.translateOn ? settings.translateLanguage : nil
-        let meanings = settings.meaningsOn
+        let translate = enrich && settings.translateOn ? settings.translateLanguage : nil
+        let meanings = enrich && settings.meaningsOn
         if let cached = payload(for: vid, translate: translate, meanings: meanings) {
             // Keep the plain key warm from the richer variant.
             if payload(for: vid, translate: nil, meanings: false) == nil {

@@ -618,11 +618,20 @@ struct ShelfDetailView: View {
                         .foregroundStyle(Theme.dim)
                     Button {
                         guard !shelf.items.isEmpty else { return }
-                        player.play(shelf.items, startAt: 0, artist: shelf.artist)
+                        // Build 167: this shelf playing = Pause,
+                        // tap pauses in place instead of restarting.
+                        if player.contextIsActive(tracks: shelf.items, artist: shelf.artist) {
+                            Haptics.light()
+                            player.toggle()
+                        } else {
+                            player.play(shelf.items, startAt: 0, artist: shelf.artist)
+                        }
                     } label: {
                         HStack(spacing: 8) {
-                            WebIcon(name: .play, size: 18)
-                            Text("Play")
+                            WebIcon(name: player.contextShowsPause(tracks: shelf.items, artist: shelf.artist)
+                                    ? .pause : .play, size: 18)
+                            Text(player.contextShowsPause(tracks: shelf.items, artist: shelf.artist)
+                                 ? "Pause" : "Play")
                                 .font(.system(size: 16, weight: .semibold))
                         }
                         .foregroundStyle(Color.black)

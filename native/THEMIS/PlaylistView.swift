@@ -257,12 +257,21 @@ struct PlaylistView: View {
             HStack(spacing: 12) {
                 Button {
                     guard !tracks.isEmpty else { return }
-                    player.play(tracks, startAt: 0)
-                    showNowPlaying = true
+                    // Build 167: this playlist playing = Pause,
+                    // tap pauses in place instead of restarting.
+                    if player.contextIsActive(tracks: tracks) {
+                        Haptics.light()
+                        player.toggle()
+                    } else {
+                        player.play(tracks, startAt: 0)
+                        showNowPlaying = true
+                    }
                 } label: {
                     HStack(spacing: 7) {
-                        WebIcon(name: .play, size: 16).font(.system(size: 14, weight: .bold))
-                        Text("Play").font(.system(size: 15, weight: .semibold))
+                        WebIcon(name: player.contextShowsPause(tracks: tracks) ? .pause : .play,
+                                size: 16).font(.system(size: 14, weight: .bold))
+                        Text(player.contextShowsPause(tracks: tracks) ? "Pause" : "Play")
+                            .font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
