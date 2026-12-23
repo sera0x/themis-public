@@ -1,0 +1,159 @@
+name: iOS native IPA intel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    name: Build unsigned native IPA
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: native
+        run: xcodegen generate
+
+      - name: Archive (no code signing)
+        working-directory: native
+        run: |
+          set -uo pipefail
+          xcodebuild \
+            -project THEMIS.xcodeproj \
+            -scheme THEMIS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -archivePath "$RUNNER_TEMP/THEMIS.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            archive 2>&1 | tee "$GITHUB_WORKSPACE/archive.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # Surface compiler errors as annotations (public API)
+            # + the log artifact below: unauthenticated log
+            # download is 403, so a bare exit 65 is undebuggable.
+            grep -E "error:|BUILD FAILED|The following build commands failed" \
+              "$GITHUB_WORKSPACE/archive.log" | head -n 40 | \
+              while IFS= read -r line; do echo "::error::$line"; done
+            tail -n 60 "$GITHUB_WORKSPACE/archive.log"
+          fi
+          exit "$code"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: themis-archive-log
+          path: archive.log
+          if-no-files-found: ignore
+
+      - name: Package .ipa
+        id: package
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/THEMIS.xcarchive/Products/Applications/THEMIS.app"
+          test -d "$app"
+          # The widget is a real extension, not a copy of the app: fail the
+          # build if it did not land in PlugIns.
+          appex="$app/PlugIns/THEMISWidgets.appex"
+          test -d "$appex"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$appex/Info.plist"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "THEMIS-native-$version-unsigned.ipa" Payload
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          mv "THEMIS-native-$version-unsigned.ipa" "$GITHUB_WORKSPACE/out/"
+          echo "path=out/THEMIS-native-$version-unsigned.ipa" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: themis-native-ipa
+          path: out/*.ipa
+          if-no-files-found: error
+
+      # 1.17ds: screenshot pass + playback test. Runs AFTER the IPA is
+      # packaged and uploaded, with continue-on-error, so a flaky
+      # simulator test can never block the build. Screenshots are
+      # pulled out of the .xcresult and uploaded as their own artifact.
+      - name: UI tests (screenshots + playback)
+        continue-on-error: true
+        env:
+          # Plain env vars do NOT reach the XCTest runner (Xcode 16.3+):
+          # only TEST_RUNNER_-prefixed vars are passed, prefix stripped.
+          TEST_RUNNER_THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
+          TEST_RUNNER_THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
+          TEST_RUNNER_THEMIS_TEST_GOOGLE_USER: ${{ secrets.THEMIS_TEST_GOOGLE_USER }}
+          TEST_RUNNER_THEMIS_TEST_GOOGLE_PASSWORD: ${{ secrets.THEMIS_TEST_GOOGLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd native
+          xcodebuild -list -project THEMIS.xcodeproj || true
+          xcrun simctl list devices available | head -30
+          SIMID=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)
+          xcrun simctl boot "$SIMID" || true
+          mkdir -p ../screenshots
+          (xcrun simctl io "$SIMID" recordVideo --codec=h264 ../screenshots/simulator-recording.mp4 & echo $! > /tmp/rec.pid) || true
+          xcodebuild test \
+            -project THEMIS.xcodeproj \
+            -scheme THEMIS \
+            -configuration Release \
+            -destination "platform=iOS Simulator,id=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)" \
+            -only-testing THEMISUITests \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
+          kill -INT $(cat /tmp/rec.pid) 2>/dev/null || true; sleep 3; ls -lh ../screenshots/ || true
+          # Trimmed, compressed, verified recording: keep last 240s (app action, not boot), 720p.
+          if command -v ffmpeg >/dev/null && [ -f ../screenshots/simulator-recording.mp4 ]; then
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ../screenshots/simulator-recording.mp4 || echo 0)
+            start=$(python3 -c "d=float('$dur' or 0); print(max(0,d-240))")
+            ffmpeg -y -ss "$start" -i ../screenshots/simulator-recording.mp4 -vf scale=720:-2 -c:v libx264 -crf 28 -preset veryfast -an ../screenshots/simulator-recording-trimmed.mp4 || true
+            ffmpeg -y -i ../screenshots/simulator-recording-trimmed.mp4 -vf "fps=1/30,scale=360:-1,tile=4x2" -frames:v 1 ../screenshots/recording-contact-sheet.jpg || true
+            rm -f ../screenshots/simulator-recording.mp4
+          fi
+          ls -lh ../screenshots/ || true
+          mkdir -p "$GITHUB_WORKSPACE/screenshots"
+          if [ -d "$RUNNER_TEMP/TestResults.xcresult" ]; then
+            python3 scripts/extract_screenshots.py "$RUNNER_TEMP/TestResults.xcresult" "$GITHUB_WORKSPACE/screenshots" || true
+          fi
+          ls -la "$GITHUB_WORKSPACE/screenshots" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: themis-screenshots
+          path: screenshots/*
+          if-no-files-found: warn
+
+      - name: Attach IPA to the tag's release
+        if: startsWith(github.ref, 'refs/tags/native-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${{ steps.package.outputs.path }}" --clobber
+          else
+            gh release create "$tag" "${{ steps.package.outputs.path }}" \
+              --title "THEMIS native ${{ steps.package.outputs.version }}" \
+              --notes "Unsigned iOS build. Widget included."
+          fi
