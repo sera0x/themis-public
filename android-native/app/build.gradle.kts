@@ -11,8 +11,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "0.5.16"
+        versionCode = 49
+        versionName = "0.5.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Stable release signing (0.5.8): ONE keystore for every build,

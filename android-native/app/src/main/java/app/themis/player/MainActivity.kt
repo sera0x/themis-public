@@ -8488,14 +8488,27 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Build 167 twin (Excel, iPhone artist page): while
+                // this artist is the one playing, the pill switches
+                // to pause and a tap pauses/resumes in place -- it
+                // used to keep the play glyph and restart the list.
+                // Another artist playing keeps the play glyph.
+                val artistActive = actions.currentTrack?.let { cur ->
+                    cleanArtistName(cur.displayArtist).equals(displayName, ignoreCase = true) ||
+                        (tracks.any { it.id == cur.id } &&
+                            actions.queue.map { it.id }.toSet() == tracks.map { it.id }.toSet())
+                } == true
+                val artistShowsPause = artistActive && actions.playerPlaying
                 Box(Modifier.width(64.dp).height(48.dp)
                     .clip(RoundedCornerShape(99.dp)).background(Color.White)
                     .clickable {
-                        if (tracks.isNotEmpty())
+                        if (artistActive) actions.togglePlayer()
+                        else if (tracks.isNotEmpty())
                             actions.playQueueContext(tracks, 0, displayName)
                     }.testTag("artist_play"),
                     Alignment.Center) {
-                    Icon(KubaiIcons.Play, "Play", tint = Color.Black,
+                    Icon(if (artistShowsPause) KubaiIcons.Pause else KubaiIcons.Play,
+                        if (artistShowsPause) "Pause" else "Play", tint = Color.Black,
                         modifier = Modifier.size(22.dp))
                 }
                 Box(Modifier.weight(1f).height(48.dp)
