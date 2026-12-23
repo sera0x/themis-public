@@ -321,6 +321,14 @@ final class DJVoice: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
         joinTask?.cancel(); joinTask = nil
         stopCurrent()
         restoreMusicSession()
+        // Hiccup-then-mute (Excel 2026-12-23, End Of Summer):
+        // closing DJ / ending the session while Brian was talking
+        // or joining bumped the generation, so the pending
+        // `if gen == generation { onUnduck?() }` in the join task
+        // never fired and the music stayed ducked at 7% while the
+        // position kept advancing. Stopping the voice must always
+        // hand the volume back, whatever the generation.
+        onUnduck?()
     }
 
     private func stopCurrent() {

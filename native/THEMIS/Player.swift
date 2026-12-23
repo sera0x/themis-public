@@ -2005,6 +2005,8 @@ final class Player {
     private var djDucked = false
     private var djDuckFadeTask: Task<Void, Never>?
     private var djDuckFadeGeneration = 0
+    private var djDuckWatchdog: Task<Void, Never>?
+    private var djDuckGeneration = 0
 
     /// Smooth DJ volume fade (smoothstep, exact landing). Duck
     /// quicker (voice clear at once), unduck slower (music swells
@@ -2045,11 +2047,29 @@ final class Player {
         djDucked = true
         // Build 156 approved duck level: 0.22 -> 0.07 under voice.
         fadeVolumeForDJ(to: exactVolume * 0.07, duration: 0.30)
+        // Safety net for the whole stuck-duck class: a DJ line is
+        // seconds long, so a duck still held after 25s means the
+        // unduck was lost (voice stopped, generation guard,
+        // talk-mode toggled mid-line). Hand the volume back
+        // instead of playing mute with the clock running. A
+        // re-duck (next line) bumps the generation and re-arms.
+        djDuckGeneration += 1
+        let gen = djDuckGeneration
+        djDuckWatchdog?.cancel()
+        djDuckWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            guard let self, !Task.isCancelled,
+                  gen == self.djDuckGeneration, self.djDucked
+            else { return }
+            self.unduckAfterDJVoice()
+        }
     }
 
     func unduckAfterDJVoice() {
         guard djDucked else { return }
         djDucked = false
+        djDuckWatchdog?.cancel()
+        djDuckWatchdog = nil
         if !primaryOtherAudioIsSounding {
             activateSession()
         }
@@ -5112,9 +5132,15 @@ final class Player {
                 // is a volume left at 0 by an interrupted fade (crossfade or
                 // sleep timer). If the user did not mute it and no fade is
                 // running, put the volume back instead of playing mute.
+                // Widened 2026-12-23 (hiccup-then-mute): a stuck duck
+                // sits at 7%/15% of exact, never exactly 0, so the
+                // old == 0 guard never fired. Anything under half
+                // the exact volume with no duck/fade legitimately
+                // holding it is a lost restore -- put it back.
                 if self.isPlaying, !self.muted, !self.isCrossfading, self.fadeTask == nil,
-                   !self.djDucked, self.djDuckFadeTask == nil,
-                   self.player.volume == 0 {
+                   !self.djDucked, !self.otherAudioDucked,
+                   self.djDuckFadeTask == nil,
+                   self.player.volume < self.exactVolume * 0.5 {
                     self.player.volume = self.exactVolume
                 }
                 // Stall detector: a first-play stream that cannot keep
