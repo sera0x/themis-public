@@ -58,6 +58,12 @@ object DjPools {
     var announcing by mutableStateOf(false)
         private set
 
+    /** Bumped on arm/disarm: async DJ work (Switch commentary,
+     *  DJ-screen fetch) captures it and must not install/seek
+     *  after an explicit play ended the session (2026-12-23). */
+    var sessionGeneration = 0
+        private set
+
     private var boundaries: Map<String, DjSetInfo> = emptyMap()
     private val announced = mutableSetOf<String>()
 
@@ -84,6 +90,7 @@ object DjPools {
      * caller can prefetch voice files before boundaries hit.
      */
     fun arm(plan: DjFeedPlan, firstSetAnnounced: Boolean, seed: Int): List<String> {
+        sessionGeneration++
         val byId = plan.tracks.associateBy { it.videoId }
         val filled = plan.sets.map { set ->
             val startIdx = plan.tracks.indexOfFirst {
@@ -115,6 +122,7 @@ object DjPools {
     }
 
     fun disarm() {
+        sessionGeneration++
         armed = false
         announcing = false
         boundaries = emptyMap()
@@ -344,13 +352,19 @@ fun DjSetWatcher(
         val line = set.commentary ?: return@LaunchedEffect
         DjPools.setAnnouncing(true)
         try {
+            val gen = DjPools.sessionGeneration
             val wasPlaying = playingNow
             if (wasPlaying) pauseNow()
             djVoice.speak(line)
-            // DJ actually talked this session: the player pill /
-            // miniplayer wave may show from here (0.5.14 rule).
-            DjSession.pillUnlocked = true
-            if (wasPlaying) playNow()
+            // Explicit play outside DJ during the line ended the
+            // session: do not re-unlock the pill or resume over
+            // the user's pick.
+            if (gen == DjPools.sessionGeneration) {
+                // DJ actually talked this session: the player
+                // pill / miniplayer wave may show (0.5.14 rule).
+                DjSession.pillUnlocked = true
+                if (wasPlaying) playNow()
+            }
         } finally {
             DjPools.setAnnouncing(false)
         }

@@ -35,6 +35,21 @@ import okhttp3.Request
  * GET /dj/voice?text=<line>&wait=25 via Api.client + ?t= token.
  */
 class DJVoice(private val context: Context) {
+    companion object {
+        // Every live voice instance (DJ screen, Switch, set
+        // watcher each remember their own). An explicit play
+        // outside DJ must silence whichever one is talking.
+        private val live = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(
+                java.util.WeakHashMap<DJVoice, Boolean>()))
+
+        fun stopAll() {
+            synchronized(live) { live.toList() }.forEach { it.stop() }
+        }
+    }
+
+    init { live += this }
+
     private var player: MediaPlayer? = null
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)

@@ -41,6 +41,15 @@ import androidx.media3.common.Player
  *  - Contested: a fresh permanent loss within 30s of our one
  *    auto-resume, with no user play in between, means someone
  *    else wants the stage. Yield instead of ping-ponging.
+ *  - Long transient loss (Excel 2026-12-23, video): a video
+ *    app holding AUDIOFOCUS_GAIN_TRANSIENT suppresses Media3
+ *    (playWhenReady stays true) and Media3 auto-resumes the
+ *    moment the clip ends -- straight into the next clip.
+ *    SimpMusic/Spotify stay paused after a video. Suppression
+ *    sustained 8s in normal mode with other music sounding =
+ *    video takeover: pause for good, explicit play only.
+ *    Short transient (voice note/nav) still resumes via
+ *    Media3; a call (mode != normal) is exempt.
  *
  * A user/remote/noisy pause always wins: it disarms the episode
  * and bumps the generation so any stale timer no-ops. (While
@@ -87,6 +96,8 @@ class AudioFocusResume(
     // event (reason change with playWhenReady already false)
     // must not resurrect the music.
     private var wasPlayWhenReady = false
+    // Long-transient (video) suppression watch generation.
+    private var suppressionGeneration = 0
 
     private fun sample(gen: Int) {
         if (!armed || gen != generation) return
@@ -148,6 +159,33 @@ class AudioFocusResume(
             return
         }
         handler.postDelayed({ sample(gen) }, SAMPLE_MS)
+    }
+
+    override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+        suppressionGeneration++
+        if (reason !=
+            Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+            return
+        }
+        val gen = suppressionGeneration
+        handler.postDelayed({
+            if (gen != suppressionGeneration) return@postDelayed
+            if (!player.playWhenReady) return@postDelayed
+            if (player.playbackSuppressionReason !=
+                Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+                return@postDelayed
+            }
+            // Call still owns audio: Media3 resume-after is right.
+            if (modeProvider() != AudioManager.MODE_NORMAL) {
+                return@postDelayed
+            }
+            if (!musicActiveProvider()) return@postDelayed
+            Api.logProof(
+                "focus-resume: long transient video takeover, yielding")
+            // pause() = playWhenReady false, reason user request:
+            // disarms this watchdog, no auto-resume on GAIN.
+            player.pause()
+        }, VIDEO_SUPPRESSION_MS)
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -217,5 +255,8 @@ class AudioFocusResume(
         private const val QUIET_CONFIRM_MS = 2_500L
         private const val ARM_MS = 10 * 60_000L
         private const val CONTESTED_MS = 30_000L
+        // Transient suppression this long is a video, not a
+        // voice note/nav prompt.
+        private const val VIDEO_SUPPRESSION_MS = 8_000L
     }
 }

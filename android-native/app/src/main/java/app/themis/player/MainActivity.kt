@@ -2851,13 +2851,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
 
     fun playQueue(tracks: List<Track>, start: Int, appendFlow: Boolean = true,
-                  startPositionMs: Long = 0L, contextArtist: String? = null) {
+                  startPositionMs: Long = 0L, contextArtist: String? = null,
+                  fromDj: Boolean = false) {
         // MediaController is main-thread only. Callers resume from
         // IO coroutines (Discover resolve, deeplink search, note
         // tap) -- marshal generally here, never crash playback.
         if (Looper.myLooper() != Looper.getMainLooper()) {
             scope.launch(Dispatchers.Main) {
-                playQueue(tracks, start, appendFlow, startPositionMs, contextArtist)
+                playQueue(tracks, start, appendFlow, startPositionMs,
+                    contextArtist, fromDj)
             }
             return
         }
@@ -2868,6 +2870,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             .takeIf { it >= 0 } ?: 0
         val c = player.controller
         if (c == null) { toast = "Player is still starting…"; return }
+        // Excel 2026-12-23: an explicit play outside DJ (search,
+        // library, album, playlist, Discover, liked -- every
+        // non-DJ playQueue caller) ENDS the DJ session: pill/
+        // wave clear, set commentary disarms, voice stops, talk
+        // state resets. DJ's own cold entry passes fromDj; DJ
+        // next/Switch/set advance seek within the queue and
+        // never call playQueue, so they never end it.
+        if (!fromDj) DjSession.endSession()
         player.queue = playable
         player.index = startIdx
         // Pin the refill context to THIS queue's artist/seed. An
@@ -3087,6 +3097,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 Api.logProof("dj restore upcoming n=${upcoming.size}")
             }
             }
+        },
+        playQueueFromDj = { tracks, i ->
+            playQueue(tracks, i, fromDj = true)
         },
         seekToQueueIndex = { idx ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -3511,6 +3524,9 @@ class Actions(
     // DJ Switch to next mini-set: jump the timeline to a queue
     // index and play (no-op default for preview/test Actions).
     val seekToQueueIndex: (Int) -> Unit = {},
+    // DJ cold entry only: playQueue without ending the DJ
+    // session it is starting (2026-12-23 explicit-play rule).
+    val playQueueFromDj: (List<Track>, Int) -> Unit = { _, _ -> },
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -3737,7 +3753,8 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     fontSize = 13.sp, lineHeight = 17.sp, softWrap = false,
                     overflow = TextOverflow.Ellipsis)
             }
-            if (playing) WavyLoader(Modifier.padding(end = 2.dp))
+            // Loading wave-bars removed (Excel 2026-12-23, iOS build166 twin):
+            // miniplayer always shows play/pause transport, no wave beside it.
             // DJ wave badge B, CENTER placement (Excel final
             // 2026-12-22: style B white circle + black wave,
             // placement center = the before-edge-move spot,
@@ -5145,6 +5162,26 @@ object DjSession {
     var switching by mutableStateOf(false)
     var switchCount = 0
     val lineSeed = kotlin.random.Random.nextInt(1000)
+
+    /** Excel 2026-12-23: tapping another track outside DJ ends
+     *  the session. Pill + miniplayer wave hide (pillUnlocked),
+     *  set-boundary commentary disarms (DjPools, incl. talk/set
+     *  state reset), any talking line stops, Switch state
+     *  resets. The pre-DJ snapshot lives in DjScreen and is
+     *  dropped with it; explicit play replaces the queue, so
+     *  nothing restores over the user's pick. Next DJ entry
+     *  starts fresh at set 1. */
+    fun endSession() {
+        val wasActive = pillUnlocked || DjPools.armed || switching
+        pillUnlocked = false
+        switching = false
+        switchCount = 0
+        DjPools.disarm()
+        if (wasActive) {
+            DJVoice.stopAll()
+            Api.logProof("dj session ended by explicit play")
+        }
+    }
 }
 
 /** DJ Switch from outside the DJ screen (0.5.14): fullscreen
@@ -5182,6 +5219,7 @@ fun rememberDjSwitch(
             DjSession.switching = true
             DjSession.switchCount++
             if (playingNow) toggleNow()
+            val gen = DjPools.sessionGeneration
             scope.launch {
                 try {
                     // Switch = jump to the next mini-set when a
@@ -5197,12 +5235,18 @@ fun rememberDjSwitch(
                             if (set.speak &&
                                 DjPools.shouldTalk(set.number)) {
                                 set.commentary?.let { djVoice.speak(it) }
-                                DjSession.pillUnlocked = true
+                                if (gen == DjPools.sessionGeneration) {
+                                    DjSession.pillUnlocked = true
+                                }
                             }
                         } finally {
                             // Seek even if the screen closed (scope
-                            // cancelled) during commentary.
-                            seekNow(idx)
+                            // cancelled) during commentary -- but
+                            // not after an explicit play ended the
+                            // session: the user's pick wins.
+                            if (gen == DjPools.sessionGeneration) {
+                                seekNow(idx)
+                            }
                         }
                     } else {
                         try {
@@ -5213,8 +5257,10 @@ fun rememberDjSwitch(
                                         DjSession.switchCount))
                             }
                         } finally {
-                            nextNow()
-                            toggleNow()
+                            if (gen == DjPools.sessionGeneration) {
+                                nextNow()
+                                toggleNow()
+                            }
                         }
                     }
                 } finally {
@@ -5282,6 +5328,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
     // mini-sets with generated commentary (DjPools).
     fun start() {
         if (loading) return
+        val gen = DjPools.sessionGeneration
         scope.launch {
             var plan: DjFeedPlan? = null
             loading = true; failed = false
@@ -5310,6 +5357,10 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
                 }.onFailure { failed = true }
             }
             loading = false
+            // Closed / explicit play during the fetch ended the
+            // session (disarm bumped the generation): never
+            // install the DJ queue behind the user's pick.
+            if (gen != DjPools.sessionGeneration) return@launch
             val djPlan = plan
             if (actions.currentTrack != null) {
                 // Mid-song: current finishes, then the DJ set.
@@ -5367,7 +5418,7 @@ fun DjScreen(actions: Actions, onClose: () -> Unit) {
             }
             phase = 2
             djReplacedQueue = true
-            actions.playQueue(djPlan.tracks, 0)
+            actions.playQueueFromDj(djPlan.tracks, 0)
         }
     }
     LaunchedEffect(Unit) {
