@@ -163,6 +163,7 @@ class NowPlayingWidget : AppWidgetProvider() {
         private const val KEY_INDEX = "queue_index"
         private const val KEY_POSITION = "position_ms"
         private const val KEY_VIDEO_ID = "video_id"
+        private const val KEY_SAVED_AT = "saved_at_ms"
         private const val COVER_FILE = "widget_cover.jpg"
 
         /** Snapshot the player into prefs + refresh every widget.
@@ -186,11 +187,26 @@ class NowPlayingWidget : AppWidgetProvider() {
                     .putString(KEY_ARTIST, artist ?: "")
                     .putString(KEY_ARTWORK_URL, artworkUrl)
                     .putString(KEY_VIDEO_ID, item.mediaId)
-                    .putLong(KEY_POSITION,
-                        player.currentPosition.coerceAtLeast(0))
+                // A pending resume seek protects the saved
+                // position: restore sits at 0 while loading and
+                // must not overwrite where the song actually was
+                // (force-close position loss, 0.5.21).
+                val pending = ResumeSeekState.pending
+                val pos = player.currentPosition.coerceAtLeast(0)
+                if (pending?.id != item.mediaId ||
+                    !ResumePolicy.protectsSavedPos(
+                        pending?.targetPosMs, pos)) {
+                    edit.putLong(KEY_POSITION, pos)
+                }
                 saveQueue(edit, player)
             }
-            edit.apply()
+            // commit(), not apply(): apply() is an async disk
+            // write and a force-close loses it, reverting the
+            // resume position to the last flushed snapshot --
+            // the track transition at ~0 (0.5.21). Publish runs
+            // on transitions / play-pause, never per second.
+            edit.putLong(KEY_SAVED_AT, System.currentTimeMillis())
+                .commit()
             if (title != null && artworkUrl.isNullOrBlank() && prevUrl != null) {
                 runCatching {
                     File(context.filesDir, COVER_FILE).delete()
@@ -236,11 +252,28 @@ class NowPlayingWidget : AppWidgetProvider() {
          *  resume honest without re-rendering the widget. */
         fun publishPosition(context: Context, player: Player) {
             if (player.mediaItemCount == 0) return
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putLong(KEY_POSITION, player.currentPosition.coerceAtLeast(0))
+            val pos = player.currentPosition.coerceAtLeast(0)
+            val pending = ResumeSeekState.pending
+            val id = player.currentMediaItem?.mediaId
+            val edit = context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_PLAYING, player.isPlaying)
-                .apply()
+                .putLong(KEY_SAVED_AT, System.currentTimeMillis())
+            // Never overwrite the saved resume position with the
+            // restore load's 0 while its seek is pending.
+            if (pending?.id != id ||
+                !ResumePolicy.protectsSavedPos(
+                    pending?.targetPosMs, pos)) {
+                edit.putLong(KEY_POSITION, pos)
+            }
+            // commit(): a force-close must not lose the position
+            // (apply() did -- 0.5.21). Called on the 5 s ticker,
+            // pause and seek, never per frame.
+            edit.commit()
+            PlaybackDiag.resumeSavedPosMs =
+                context.getSharedPreferences(PREFS,
+                    Context.MODE_PRIVATE)
+                    .getLong(KEY_POSITION, 0L)
         }
 
         /** Reload the saved last queue into [player]. [play] true =
@@ -290,20 +323,41 @@ class NowPlayingWidget : AppWidgetProvider() {
             // Stepping to a neighbour starts it from 0; resuming the
             // same track keeps the saved position (unless it had
             // effectively finished, then restart it).
-            var pos = if (indexDelta == 0)
-                prefs.getLong(KEY_POSITION, 0L).coerceAtLeast(0) else 0L
-            if (indexDelta == 0) {
-                val durMs = runCatching {
-                    JSONObject(arr.optJSONObject(savedIdx)
-                        ?.optString("track_json").orEmpty())
-                        .optLong("duration_ms", 0L)
-                }.getOrDefault(0L)
-                if (durMs > 0 && pos >= durMs - 2_000) pos = 0L
+            val durMs = runCatching {
+                JSONObject(arr.optJSONObject(savedIdx)
+                    ?.optString("track_json").orEmpty())
+                    .optLong("duration_ms", 0L)
+            }.getOrDefault(0L)
+            val pos = ResumePolicy.targetPos(
+                prefs.getLong(KEY_POSITION, 0L), durMs, indexDelta)
+            // Prepare at 0 and seek AFTER READY (0.5.21):
+            // setMediaItems(startPosition) seeked the progressive
+            // stream before prepare, the seek error hit the
+            // service's seek-to-0 fallback, and the song restarted
+            // from the beginning after a frozen load. The pending
+            // seek is applied + verified by PlaybackService; play
+            // intent is held until it lands so no start blip.
+            if (play) {
+                // Widget tap is an explicit claim like an in-app
+                // tap (0.5.21 cold-claim parity).
+                ExplicitClaimState.register(
+                    items[idx].mediaId, musicActiveAtTap = false,
+                    System.currentTimeMillis())
             }
-            player.setMediaItems(items, idx, pos)
+            val pending = ResumeSeekState.register(
+                items[idx].mediaId, pos, play,
+                System.currentTimeMillis())
+            player.setMediaItems(items, idx, 0L)
             player.prepare()
-            if (play) player.play() else player.pause()
-            Log.i(TAG, "restoreSaved n=${items.size} idx=$idx pos=$pos play=$play")
+            if (pending == null && play) player.play()
+            else player.pause()
+            PlaybackDiag.resumeRestored++
+            PlaybackDiag.resumeSavedPosMs = pos
+            PlaybackDiag.save(context)
+            Log.i(TAG, "restoreSaved n=${items.size} idx=$idx " +
+                "pos=$pos play=$play pendingSeek=${pending != null}")
+            Api.logProof("resume restore idx=$idx pos=$pos " +
+                "play=$play id=${items[idx].mediaId}")
             return true
         }
 

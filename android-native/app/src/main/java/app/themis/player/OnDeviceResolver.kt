@@ -46,6 +46,39 @@ object PlaybackDiag {
     @Volatile var cacheHits: Int = 0
     @Volatile var cacheMisses: Int = 0
     @Volatile var cacheMb: Long = 0
+    // 0.5.21 parity diag. Anim: ready / disk-cache hit / fetched
+    // / retry / still shown / downgrade prevented. Cold: last
+    // cold-start ms, watchdog recoveries, recovered after
+    // watchdog, deadline expiries, yields, cancelled losers,
+    // last claim age. End: watchdog advances, STATE_ENDED
+    // advances, repeat restarts, last queue count / item
+    // duration at an end verdict.
+    @Volatile var animReady: Int = 0
+    @Volatile var animCacheHit: Int = 0
+    @Volatile var animFetched: Int = 0
+    @Volatile var animRetry: Int = 0
+    @Volatile var animStill: Int = 0
+    @Volatile var animNoDowngrade: Int = 0
+    @Volatile var coldStartMs: Long = 0
+    @Volatile var coldWatchdog: Int = 0
+    @Volatile var coldRecovered: Int = 0
+    @Volatile var coldExpired: Int = 0
+    @Volatile var coldYielded: Int = 0
+    @Volatile var coldCancelled: Int = 0
+    @Volatile var claimAgeMs: Long = 0
+    @Volatile var endWatchdog: Int = 0
+    @Volatile var endEnded: Int = 0
+    @Volatile var endRepeat: Int = 0
+    @Volatile var endQueueCount: Int = 0
+    @Volatile var endItemDurMs: Long = 0
+    // Resume diag: saved position, restores, seek landed/failed,
+    // landing error, frozen restore ms (register to landed).
+    @Volatile var resumeSavedPosMs: Long = 0
+    @Volatile var resumeRestored: Int = 0
+    @Volatile var resumeSeekOk: Int = 0
+    @Volatile var resumeSeekFail: Int = 0
+    @Volatile var resumePosErrorMs: Long = 0
+    @Volatile var resumeFrozenMs: Long = 0
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
@@ -70,6 +103,30 @@ object PlaybackDiag {
         lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
+        animReady = p.getInt("animReady", 0)
+        animCacheHit = p.getInt("animCacheHit", 0)
+        animFetched = p.getInt("animFetched", 0)
+        animRetry = p.getInt("animRetry", 0)
+        animStill = p.getInt("animStill", 0)
+        animNoDowngrade = p.getInt("animNoDowngrade", 0)
+        coldStartMs = p.getLong("coldStartMs", 0)
+        coldWatchdog = p.getInt("coldWatchdog", 0)
+        coldRecovered = p.getInt("coldRecovered", 0)
+        coldExpired = p.getInt("coldExpired", 0)
+        coldYielded = p.getInt("coldYielded", 0)
+        coldCancelled = p.getInt("coldCancelled", 0)
+        claimAgeMs = p.getLong("claimAgeMs", 0)
+        endWatchdog = p.getInt("endWatchdog", 0)
+        endEnded = p.getInt("endEnded", 0)
+        endRepeat = p.getInt("endRepeat", 0)
+        endQueueCount = p.getInt("endQueueCount", 0)
+        endItemDurMs = p.getLong("endItemDurMs", 0)
+        resumeSavedPosMs = p.getLong("resumeSavedPosMs", 0)
+        resumeRestored = p.getInt("resumeRestored", 0)
+        resumeSeekOk = p.getInt("resumeSeekOk", 0)
+        resumeSeekFail = p.getInt("resumeSeekFail", 0)
+        resumePosErrorMs = p.getLong("resumePosErrorMs", 0)
+        resumeFrozenMs = p.getLong("resumeFrozenMs", 0)
         cacheMb = PlayerCache.diskBytes(ctx) / (1024 * 1024)
     }
 
@@ -92,7 +149,31 @@ object PlaybackDiag {
             .putInt("altCopyUsed", altCopyUsed)
             .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
-            .putInt("cacheMisses", cacheMisses).apply()
+            .putInt("cacheMisses", cacheMisses)
+            .putInt("animReady", animReady)
+            .putInt("animCacheHit", animCacheHit)
+            .putInt("animFetched", animFetched)
+            .putInt("animRetry", animRetry)
+            .putInt("animStill", animStill)
+            .putInt("animNoDowngrade", animNoDowngrade)
+            .putLong("coldStartMs", coldStartMs)
+            .putInt("coldWatchdog", coldWatchdog)
+            .putInt("coldRecovered", coldRecovered)
+            .putInt("coldExpired", coldExpired)
+            .putInt("coldYielded", coldYielded)
+            .putInt("coldCancelled", coldCancelled)
+            .putLong("claimAgeMs", claimAgeMs)
+            .putInt("endWatchdog", endWatchdog)
+            .putInt("endEnded", endEnded)
+            .putInt("endRepeat", endRepeat)
+            .putInt("endQueueCount", endQueueCount)
+            .putLong("endItemDurMs", endItemDurMs)
+            .putLong("resumeSavedPosMs", resumeSavedPosMs)
+            .putInt("resumeRestored", resumeRestored)
+            .putInt("resumeSeekOk", resumeSeekOk)
+            .putInt("resumeSeekFail", resumeSeekFail)
+            .putLong("resumePosErrorMs", resumePosErrorMs)
+            .putLong("resumeFrozenMs", resumeFrozenMs).apply()
     }
 
     fun line(): String {
@@ -112,7 +193,21 @@ object PlaybackDiag {
             " · cipher seen/solved/failed " +
             "$ciphered/$cipherSolved/$cipherFailed" +
             " · n-solved $nSolved · altcopy $altCopyUsed" +
-            " · song cache $cacheMb MB · hits $cacheHits"
+            " · song cache $cacheMb MB · hits $cacheHits" +
+            " · anim ready/cache/fetched/retry/still/nodown " +
+            "$animReady/$animCacheHit/$animFetched/$animRetry/" +
+            "$animStill/$animNoDowngrade" +
+            " · cold ${coldStartMs}ms watchdog/recovered/" +
+            "expired/yielded/cancelled $coldWatchdog/" +
+            "$coldRecovered/$coldExpired/$coldYielded/" +
+            "$coldCancelled claim-age ${claimAgeMs}ms" +
+            " · end watchdog/ended/repeat $endWatchdog/" +
+            "$endEnded/$endRepeat queue $endQueueCount " +
+            "item-dur ${endItemDurMs}ms" +
+            " · resume saved ${resumeSavedPosMs}ms restored/" +
+            "seek-ok/seek-fail $resumeRestored/$resumeSeekOk/" +
+            "$resumeSeekFail pos-err ${resumePosErrorMs}ms " +
+            "frozen ${resumeFrozenMs}ms"
     }
 }
 
@@ -252,6 +347,56 @@ object OnDeviceResolver {
         }
     }
 
+    // 0.5.21 generation cancel (cold-start losers): every
+    // resolve for a key claims a generation; cancelling (cold
+    // recovery / expiry / track change) bumps it, and a loser
+    // that finishes late discards its result instead of writing
+    // the URL cache or -- the poison case -- the negative cache
+    // over the winner. Checks run between tiers, so a loser
+    // also stops spending the deadline.
+    private val generations = mutableMapOf<String, Int>()
+    fun beginGeneration(videoId: String, quality: String): Int =
+        synchronized(cache) {
+            val key = "$videoId|$quality"
+            val gen = (generations[key] ?: 0) + 1
+            generations[key] = gen
+            gen
+        }
+    fun cancelResolve(videoId: String, quality: String) {
+        beginGeneration(videoId, quality)
+    }
+    fun isCurrentGeneration(videoId: String, quality: String,
+                            gen: Int): Boolean =
+        synchronized(cache) {
+            generations["$videoId|$quality"] == gen
+        }
+
+    // Single cold deadline (0.5.21): PlaybackService owns the
+    // 35 s tap-to-playing deadline and publishes it here so the
+    // resolve chain, alt-copy and the server-proxy fallback all
+    // share it instead of stacking past it. Only the cold
+    // track is bound; next-track prefetch resolves normally.
+    @Volatile var coldDeadlineId: String? = null
+        private set
+    @Volatile var coldDeadlineAtMs: Long = 0L
+        private set
+    fun setColdDeadline(videoId: String, deadlineAtMs: Long) {
+        coldDeadlineId = videoId
+        coldDeadlineAtMs = deadlineAtMs
+    }
+    fun clearColdDeadline(videoId: String? = null) {
+        if (videoId == null || coldDeadlineId == videoId) {
+            coldDeadlineId = null
+            coldDeadlineAtMs = 0L
+        }
+    }
+    /** Remaining cold budget for [videoId], or -1 when this
+     *  track has no cold deadline running. */
+    fun coldRemainingMs(videoId: String): Long =
+        if (coldDeadlineId == videoId && coldDeadlineAtMs > 0)
+            coldDeadlineAtMs - System.currentTimeMillis()
+        else -1L
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -390,7 +535,8 @@ object OnDeviceResolver {
     /** Blocking resolve (called from ExoPlayer's loader thread). */
     fun resolveBlocking(ctx: Context, videoId: String,
                         quality: String,
-                        budgetMs: Long = 0L): Resolved? {
+                        budgetMs: Long = 0L,
+                        deadlineAtMs: Long = 0L): Resolved? {
         val startedAt = System.currentTimeMillis()
         val key = "$videoId|$quality"
         synchronized(cache) {
@@ -423,7 +569,20 @@ object OnDeviceResolver {
                 pendingRecovery.remove(videoId)
             } ?: RESOLVE_BUDGET_MS
         }
-        val deadline = startedAt + budget
+        // The cold deadline caps the whole chain: alt-copy no
+        // longer runs +10 s past it, and a recovery re-resolve
+        // gets only what is left of the 35 s.
+        val coldCap = when {
+            deadlineAtMs > 0 -> deadlineAtMs
+            coldDeadlineId == videoId -> coldDeadlineAtMs
+            else -> 0L
+        }
+        val deadline = if (coldCap > 0)
+            minOf(startedAt + budget, coldCap)
+        else startedAt + budget
+        val generation = beginGeneration(videoId, quality)
+        fun cancelled(): Boolean =
+            !isCurrentGeneration(videoId, quality, generation)
         // Signed-in state gates ONLY the WEB_REMIX tier below:
         // plain clients never carry the web session (class doc).
         PlaybackDiag.signedIn = hasAuthCookies()
@@ -441,35 +600,47 @@ object OnDeviceResolver {
         // Reserve a slice for the WEB_REMIX tiers (0.5.19: anon
         // then signed), so slow plain tiers cannot eat their
         // whole chance -- cipher solving needs its slice too.
+        val effectiveBudget = (deadline - startedAt)
+            .coerceAtLeast(0L)
         val plainDeadline = deadline -
-            minOf(8_000L, budget * 2 / 5)
+            minOf(8_000L, effectiveBudget * 2 / 5)
         var result = tiered(ctx, videoId, wantItag, exclude,
             errors = errors, deadline = plainDeadline, state = state)
+        if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null && exclude != "WEB_REMIX" &&
             deadline - System.currentTimeMillis() >= 2_500) {
             // Anonymous WEB_REMIX first; when signed in, reserve
             // a slice for the signed tier behind it.
             val webDeadline = if (PlaybackDiag.signedIn)
                 deadline - minOf(4_000L,
-                    maxOf(2_500L, budget / 5)) else deadline
+                    maxOf(2_500L, effectiveBudget / 5)) else deadline
             if (webDeadline - System.currentTimeMillis() >= 1_500) {
                 result = attemptWebRemix(ctx, videoId, wantItag,
                     webDeadline, errors, state, signed = false)
             }
         }
+        if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null && state.refused &&
             PlaybackDiag.signedIn && exclude != "WEB_REMIX_SIGNED" &&
             deadline - System.currentTimeMillis() >= 2_500) {
             result = attemptWebRemix(ctx, videoId, wantItag,
                 deadline, errors, state, signed = true)
         }
+        if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null &&
             exclude?.startsWith("ALTCOPY") != true) {
             // Alternate copy (0.5.19, audio only): one bounded
-            // +10 s beyond the resolve deadline, strict gate.
-            result = attemptAltCopy(ctx, videoId, wantItag,
-                deadline + 10_000, errors, state)
+            // +10 s beyond the resolve deadline, strict gate --
+            // but never past the single cold deadline (0.5.21).
+            val altDeadline = if (coldCap > 0)
+                minOf(deadline + 10_000, coldCap)
+            else deadline + 10_000
+            if (altDeadline - System.currentTimeMillis() >= 2_500) {
+                result = attemptAltCopy(ctx, videoId, wantItag,
+                    altDeadline, errors, state)
+            }
         }
+        if (cancelled()) return cancelledResult(ctx, videoId)
         PlaybackDiag.lastResolveMs =
             System.currentTimeMillis() - startedAt
         PlaybackDiag.lastAttempts = errors.distinct()
@@ -482,17 +653,18 @@ object OnDeviceResolver {
             PlaybackDiag.lastItag = result.itag
             PlaybackDiag.lastError = ""
             PlaybackDiag.lastExoError = ""
-            synchronized(cache) {
+            if (!cancelled()) synchronized(cache) {
                 cache[key] = result to expiryMs(result.url)
             }
         } else {
             PlaybackDiag.resolveFail++
             PlaybackDiag.lastError =
                 errors.distinct().joinToString("; ").take(240)
-            synchronized(cache) {
+            if (!cancelled()) synchronized(cache) {
                 // Short negative cache only: auth state / IP bot
                 // flags change, and a 5-minute block sent every
                 // retry to the server proxy (the 403/2004 loop).
+                // A cancelled loser never writes it (0.5.21).
                 failCache[key] = System.currentTimeMillis() + 30_000
             }
         }
@@ -509,6 +681,16 @@ object OnDeviceResolver {
             "altcopy=${PlaybackDiag.altCopyUsed} " +
             "err=${PlaybackDiag.lastError}")
         return result
+    }
+
+    /** A cancelled loser: counted, discarded, no cache writes. */
+    private fun cancelledResult(ctx: Context,
+                                videoId: String): Resolved? {
+        PlaybackDiag.coldCancelled++
+        PlaybackDiag.save(ctx)
+        Api.logProof("resolve cancelled loser id=$videoId " +
+            "cancelled=${PlaybackDiag.coldCancelled}")
+        return null
     }
 
     /** Muted Discover video layer (0.5.3): same anonymous

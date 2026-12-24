@@ -33,6 +33,9 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import okhttp3.Request
+import android.media.AudioManager
+import android.widget.Toast
+import org.json.JSONObject
 
 /**
  * Background playback. ExoPlayer reads through the SAME OkHttp client
@@ -55,55 +58,251 @@ class PlaybackService : MediaSessionService() {
     // Permanent audio-focus loss (WhatsApp call / other player)
     // resume watchdog; transient loss is Media3's own handling.
     private var focusResume: AudioFocusResume? = null
-    // Cold stall watchdog (0.5.18, iPhone intent parity): intent
-    // is playWhenReady, NOT isPlaying (false while loading, which
-    // is exactly the stuck-at-0:00 state). Cold = position < 1 s
-    // still BUFFERING; patience 30 s, then one recovery
-    // re-resolve on the 12 s budget. Max 2 fires per track until
-    // it reaches READY / changes, so a dead track cannot loop.
-    private var stallSinceMs = 0L
-    private var stallId: String? = null
-    private var stallFires = 0
+    // 0.5.21 parity watchdogs (PlaybackGuards owns verdicts):
+    // ONE 35 s cold deadline from tap/advance (resolve +
+    // recovery + proxy share it, losers cancelled by
+    // generation, expiry = one honest skip/toast), an end
+    // watchdog independent of the UI poll (position + frozen +
+    // intent, Media3 STATE_ENDED included), and the pending
+    // resume seek (seek after READY, verified, never seek-0).
+    // The old 30 s stall watchdog started a second recovery
+    // while the first resolve still ran and stacked past 90 s.
+    private val coldGuard = ColdStartGuard()
+    private val endWatchdog = EndWatchdog()
+    private var tickCount = 0
+    private var lastIsPlaying = false
+    private var focusLostDuringClaim = false
+    private val catalogueDurCache = mutableMapOf<String, Long>()
+
+    private fun catalogueDurMs(p: Player): Long {
+        val item = p.currentMediaItem ?: return 0L
+        catalogueDurCache[item.mediaId]?.let { return it }
+        val dur = runCatching {
+            JSONObject(item.mediaMetadata.extras
+                ?.getString("track_json").orEmpty())
+                .optLong("duration_ms", 0L)
+        }.getOrDefault(0L)
+        if (dur > 0) catalogueDurCache[item.mediaId] = dur
+        return dur
+    }
+
+    private fun beginCold(p: Player) {
+        val id = p.currentMediaItem?.mediaId ?: return
+        if (coldGuard.beginCold(id, System.currentTimeMillis())) {
+            OnDeviceResolver.setColdDeadline(
+                id, coldGuard.deadlineAtMs())
+            Api.logProof("cold start id=$id " +
+                "deadline=${ColdPolicy.TOTAL_MS}ms")
+        }
+    }
+
+    private fun finishCold(reason: String) {
+        val id = coldGuard.coldId ?: return
+        val recovered = coldGuard.recoverWasFired
+        val ms = coldGuard.finishCold(System.currentTimeMillis())
+        OnDeviceResolver.clearColdDeadline(id)
+        if (ms >= 0) {
+            PlaybackDiag.coldStartMs = ms
+            PlaybackDiag.claimAgeMs =
+                coldGuard.claimAgeMs(System.currentTimeMillis())
+            if (recovered) PlaybackDiag.coldRecovered++
+            PlaybackDiag.save(this)
+            Api.logProof("cold finish id=$id ms=$ms " +
+                "recovered=$recovered reason=$reason")
+        }
+    }
+
+    /** Apply / verify the pending resume seek. Seeks only from
+     *  READY, verifies the landing, re-seeks on a miss, and
+     *  never falls back to 0 (that was the force-close restart
+     *  bug). Play intent is released only once landed. */
+    private fun serviceResumeSeek(p: Player) {
+        val pending = ResumeSeekState.pending ?: return
+        val id = p.currentMediaItem?.mediaId ?: return
+        if (pending.id != id) return
+        val pos = p.currentPosition.coerceAtLeast(0)
+        val now = System.currentTimeMillis()
+        if (ResumePolicy.seekLanded(pos, pending.targetPosMs) &&
+            pending.seekIssued) {
+            PlaybackDiag.resumeSeekOk++
+            PlaybackDiag.resumePosErrorMs =
+                kotlin.math.abs(pos - pending.targetPosMs)
+            PlaybackDiag.resumeFrozenMs = now - pending.registeredAtMs
+            PlaybackDiag.save(this)
+            Api.logProof("resume seek landed id=$id pos=$pos " +
+                "target=${pending.targetPosMs} " +
+                "frozen=${PlaybackDiag.resumeFrozenMs}ms")
+            ResumeSeekState.clear(id)
+            if (pending.playIntent) p.play()
+            NowPlayingWidget.publishPosition(this, p)
+            return
+        }
+        if (p.playbackState != Player.STATE_READY) return
+        if (!pending.seekIssued) {
+            pending.seekIssued = true
+            pending.attempts++
+            Api.logProof("resume seek issue id=$id " +
+                "target=${pending.targetPosMs} from=$pos")
+            p.seekTo(p.currentMediaItemIndex, pending.targetPosMs)
+            return
+        }
+        if (ResumePolicy.shouldReseek(
+                pos, pending.targetPosMs, pending.attempts)) {
+            pending.attempts++
+            Api.logProof("resume seek missed id=$id pos=$pos " +
+                "target=${pending.targetPosMs} " +
+                "attempt=${pending.attempts}")
+            p.seekTo(p.currentMediaItemIndex, pending.targetPosMs)
+            return
+        }
+        if (pos < pending.targetPosMs -
+                ResumePolicy.RESEEK_IF_BEHIND_MS) {
+            // Attempts exhausted: honest pause, saved position
+            // stays protected in prefs for the next tap.
+            PlaybackDiag.resumeSeekFail++
+            PlaybackDiag.resumePosErrorMs =
+                pending.targetPosMs - pos
+            PlaybackDiag.resumeFrozenMs = now - pending.registeredAtMs
+            PlaybackDiag.save(this)
+            Api.logProof("resume seek failed id=$id pos=$pos " +
+                "target=${pending.targetPosMs}")
+            ResumeSeekState.clear(id)
+            p.pause()
+        }
+    }
+
+    private fun executeEndAction(p: Player, action: EndAction,
+                                 wasEnded: Boolean) {
+        if (action == EndAction.NONE) return
+        val catDur = catalogueDurMs(p)
+        PlaybackDiag.endQueueCount = p.mediaItemCount
+        PlaybackDiag.endItemDurMs =
+            if (catDur >= 15_000) catDur
+            else p.duration.coerceAtLeast(0)
+        if (wasEnded) PlaybackDiag.endEnded++
+        else PlaybackDiag.endWatchdog++
+        if (action == EndAction.RESTART ||
+            action == EndAction.WRAP) PlaybackDiag.endRepeat++
+        PlaybackDiag.save(this)
+        Api.logProof("end watchdog action=$action ended=$wasEnded " +
+            "id=${p.currentMediaItem?.mediaId} " +
+            "pos=${p.currentPosition} cat=$catDur " +
+            "stream=${p.duration} queue=${p.mediaItemCount} " +
+            "repeat=${p.repeatMode}")
+        when (action) {
+            EndAction.NEXT -> {
+                p.seekToNextMediaItem(); p.prepare(); p.play()
+            }
+            EndAction.RESTART -> {
+                p.seekTo(p.currentMediaItemIndex, 0L); p.play()
+            }
+            EndAction.WRAP -> {
+                p.seekTo(0, 0L); p.prepare(); p.play()
+            }
+            EndAction.PAUSE -> p.pause()
+            EndAction.NONE -> Unit
+        }
+    }
+
+    private fun evaluateEnd(p: Player) {
+        val action = endWatchdog.evaluate(
+            now = System.currentTimeMillis(),
+            id = p.currentMediaItem?.mediaId,
+            index = p.currentMediaItemIndex,
+            count = p.mediaItemCount,
+            posMs = p.currentPosition.coerceAtLeast(0),
+            catDurMs = catalogueDurMs(p),
+            streamDurMs = p.duration,
+            isPlaying = p.isPlaying,
+            playWhenReady = p.playWhenReady,
+            state = p.playbackState,
+            repeatMode = p.repeatMode,
+            hasNext = p.hasNextMediaItem(),
+        )
+        executeEndAction(p, action,
+            wasEnded = p.playbackState == Player.STATE_ENDED)
+    }
 
     private val proofTicker = object : Runnable {
         override fun run() {
             session?.player?.let { p ->
-                // Keep the widget resume position honest (<=5s stale)
-                // without re-rendering the widget every tick.
-                NowPlayingWidget.publishPosition(this@PlaybackService, p)
-                // Cold stall watchdog (see stallSinceMs).
+                tickCount++
+                val now = System.currentTimeMillis()
+                // Widget resume position honest (<=5 s stale,
+                // committed so a force-close cannot lose it).
+                if (tickCount % 5 == 0) {
+                    NowPlayingWidget.publishPosition(
+                        this@PlaybackService, p)
+                }
+                // Cold deadline owner.
                 val coldStuck = p.playWhenReady && !p.isPlaying &&
                     p.playbackState == Player.STATE_BUFFERING &&
                     p.currentPosition < 1_000 &&
                     p.mediaItemCount > 0
                 if (coldStuck) {
-                    val id = p.currentMediaItem?.mediaId
-                    if (id != stallId) {
-                        stallId = id; stallFires = 0
-                        stallSinceMs = System.currentTimeMillis()
-                    } else if (stallSinceMs == 0L) {
-                        stallSinceMs = System.currentTimeMillis()
-                    } else if (System.currentTimeMillis() -
-                            stallSinceMs >= 30_000 &&
-                        stallFires < 2 && !id.isNullOrBlank()) {
-                        stallFires++
-                        stallSinceMs = System.currentTimeMillis()
-                        Api.logProof("cold stall watchdog fire " +
-                            "$stallFires id=$id")
-                        OnDeviceResolver.evict(id, Api.quality)
-                        OnDeviceResolver.clearNegative(id, Api.quality)
-                        OnDeviceResolver.markRecovery(id)
-                        p.seekTo(p.currentMediaItemIndex, 0L)
-                        p.prepare()
-                        p.play()
+                    if (!coldGuard.active) beginCold(p)
+                    val id = coldGuard.coldId
+                    when (coldGuard.action(now, stillCold = true)) {
+                        ColdAction.RECOVER -> if (id != null) {
+                            // Cancel the loser first: its late
+                            // result/failure is discarded by
+                            // generation, never cached over the
+                            // recovery.
+                            OnDeviceResolver.cancelResolve(
+                                id, Api.quality)
+                            OnDeviceResolver.evict(id, Api.quality)
+                            OnDeviceResolver.clearNegative(
+                                id, Api.quality)
+                            OnDeviceResolver.markRecovery(id)
+                            PlaybackDiag.coldWatchdog++
+                            PlaybackDiag.claimAgeMs =
+                                coldGuard.claimAgeMs(now)
+                            PlaybackDiag.save(this@PlaybackService)
+                            Api.logProof("cold watchdog recover " +
+                                "id=$id age=${coldGuard.ageMs(now)}")
+                            p.seekTo(p.currentMediaItemIndex, 0L)
+                            p.prepare()
+                            p.play()
+                        }
+                        ColdAction.EXPIRE -> if (id != null) {
+                            OnDeviceResolver.cancelResolve(
+                                id, Api.quality)
+                            PlaybackDiag.coldExpired++
+                            PlaybackDiag.claimAgeMs =
+                                coldGuard.claimAgeMs(now)
+                            PlaybackDiag.save(this@PlaybackService)
+                            Api.logProof("cold deadline expired " +
+                                "id=$id age=${coldGuard.ageMs(now)}")
+                            finishCold("expired")
+                            coldGuard.clearClaim()
+                            if (p.hasNextMediaItem()) {
+                                Toast.makeText(
+                                    this@PlaybackService,
+                                    "Couldn't start that song — skipped.",
+                                    Toast.LENGTH_SHORT).show()
+                                p.seekToNextMediaItem()
+                                p.prepare()
+                                p.play()
+                            } else {
+                                Toast.makeText(
+                                    this@PlaybackService,
+                                    "Couldn't start that song.",
+                                    Toast.LENGTH_SHORT).show()
+                                p.pause()
+                            }
+                        }
+                        ColdAction.NONE -> Unit
                     }
-                } else {
-                    stallSinceMs = 0L
-                    if (p.playbackState == Player.STATE_READY) {
-                        stallId = null; stallFires = 0
-                    }
+                } else if (coldGuard.active &&
+                    (p.isPlaying ||
+                        p.playbackState == Player.STATE_READY)) {
+                    finishCold("ready")
                 }
-                if (p.isPlaying) {
+                // Resume seek verification + end watchdog run
+                // every second, independent of the UI poll.
+                serviceResumeSeek(p)
+                evaluateEnd(p)
+                if (p.isPlaying && tickCount % 5 == 0) {
                     Api.logProof(
                         "pos=${p.currentPosition} dur=${p.duration} " +
                             "id=${p.currentMediaItem?.mediaId} idx=${p.currentMediaItemIndex} " +
@@ -111,7 +310,7 @@ class PlaybackService : MediaSessionService() {
                     )
                 }
             }
-            handler.postDelayed(this, 5000)
+            handler.postDelayed(this, 1000)
         }
     }
 
@@ -190,6 +389,26 @@ class PlaybackService : MediaSessionService() {
                 if (state == Player.STATE_READY) {
                     retries = 0
                     awaitingNetwork = false
+                    // Cold load landed inside its deadline; the
+                    // claim re-asserts if focus was lost mid-load
+                    // (item ready but paused was the pause+play
+                    // bug -- the claim stays fresh while loading).
+                    finishCold("ready")
+                    serviceResumeSeek(player)
+                    val id = player.currentMediaItem?.mediaId
+                    if (!player.playWhenReady &&
+                        focusLostDuringClaim &&
+                        coldGuard.claimExplicit &&
+                        !coldGuard.userPausedAfterClaim &&
+                        coldGuard.claimId == id &&
+                        coldGuard.claimAgeMs(
+                            System.currentTimeMillis()) <=
+                            ColdPolicy.TOTAL_MS) {
+                        Api.logProof("cold claim re-assert play " +
+                            "id=$id")
+                        player.play()
+                    }
+                    focusLostDuringClaim = false
                     // Diag must not keep showing a stale 2004 after
                     // playback recovered.
                     if (PlaybackDiag.lastExoError.isNotBlank()) {
@@ -210,7 +429,55 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                lastIsPlaying = isPlaying
+                if (isPlaying) finishCold("playing")
                 NowPlayingWidget.publish(this@PlaybackService, player)
+            }
+
+            override fun onPlayWhenReadyChanged(
+                playWhenReady: Boolean, reason: Int) {
+                val now = System.currentTimeMillis()
+                val id = player.currentMediaItem?.mediaId
+                if (playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    // Explicit tap: claim stays fresh while its
+                    // load is in flight. Other-audio-at-tap is
+                    // sampled only when we were not the ones
+                    // sounding.
+                    val musicActive = runCatching {
+                        getSystemService(AudioManager::class.java)
+                            ?.isMusicActive == true
+                    }.getOrDefault(false)
+                    coldGuard.claim(id, now, explicit = true,
+                        musicActive = musicActive && !lastIsPlaying)
+                    focusLostDuringClaim = false
+                    if (player.currentPosition < 1_000 &&
+                        player.playbackState != Player.STATE_READY) {
+                        beginCold(player)
+                    }
+                } else if (!playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    coldGuard.userPaused()
+                    // Pause position committed immediately.
+                    NowPlayingWidget.publishPosition(
+                        this@PlaybackService, player)
+                } else if (!playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
+                    coldGuard.claimFresh(now, id,
+                        loadInFlight = coldGuard.active)) {
+                    focusLostDuringClaim = true
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo, reason: Int) {
+                // Seek / transition position persisted (commit)
+                // so force-close resumes where the listener is.
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    NowPlayingWidget.publishPosition(
+                        this@PlaybackService, player)
+                }
             }
 
             override fun onMediaMetadataChanged(
@@ -223,6 +490,39 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 retries = 0
+                val now = System.currentTimeMillis()
+                // Track change cancels the previous track's
+                // in-flight resolve loser and its cold deadline.
+                val prevColdId = coldGuard.coldId
+                if (prevColdId != null &&
+                    prevColdId != item?.mediaId) {
+                    OnDeviceResolver.cancelResolve(
+                        prevColdId, Api.quality)
+                    finishCold("transition")
+                }
+                // A pending resume seek for another track is
+                // stale once the listener moves on.
+                if (ResumeSeekState.pending?.id != item?.mediaId) {
+                    ResumeSeekState.clear()
+                }
+                // Explicit tap (UI/widget registered it) vs
+                // auto-advance claim: only the tap blocks
+                // yielding, and only against audio that was
+                // already sounding at tap time.
+                if (ExplicitClaimState.consume(item?.mediaId, now)) {
+                    coldGuard.claim(item?.mediaId, now,
+                        explicit = true,
+                        musicActive =
+                            ExplicitClaimState.musicActiveAtTap)
+                    focusLostDuringClaim = false
+                } else if (player.playWhenReady) {
+                    coldGuard.claim(item?.mediaId, now,
+                        explicit = false, musicActive = false)
+                }
+                if (player.playWhenReady &&
+                    player.currentPosition < 1_000) {
+                    beginCold(player)
+                }
                 NowPlayingWidget.publish(this@PlaybackService, player)
                 // Opt-in full-screen lock art (default off): cover
                 // becomes the lock wallpaper. No-op when off.
@@ -302,6 +602,51 @@ class PlaybackService : MediaSessionService() {
                     }, 1000L * retries)
                     return
                 }
+                // Resume-seek failure: re-seek to the saved
+                // position, NEVER to 0 -- the seek-0 fallback
+                // below was the force-close restart-from-start
+                // bug. Attempts exhausted = honest pause with
+                // the saved position still protected in prefs.
+                val pendingResume = ResumeSeekState.pending
+                if (pendingResume != null &&
+                    pendingResume.id ==
+                        player.currentMediaItem?.mediaId) {
+                    if (pendingResume.attempts <
+                        ResumePolicy.MAX_SEEK_ATTEMPTS) {
+                        pendingResume.attempts++
+                        pendingResume.seekIssued = true
+                        Api.logProof("resume seek error retry " +
+                            "id=${pendingResume.id} " +
+                            "target=${pendingResume.targetPosMs} " +
+                            "attempt=${pendingResume.attempts}")
+                        handler.postDelayed({
+                            if (session != null) {
+                                player.seekTo(
+                                    player.currentMediaItemIndex,
+                                    pendingResume.targetPosMs)
+                                player.prepare()
+                                if (!pendingResume.playIntent)
+                                    player.pause()
+                            }
+                        }, 600L)
+                    } else {
+                        PlaybackDiag.resumeSeekFail++
+                        PlaybackDiag.save(this@PlaybackService)
+                        ResumeSeekState.clear(pendingResume.id)
+                        player.pause()
+                    }
+                    return
+                }
+                // Cold deadline bounds error retries: no retry
+                // chain may stack past the single 35 s deadline;
+                // expiry in the ticker owns the honest skip.
+                if (coldGuard.active &&
+                    coldGuard.ageMs(System.currentTimeMillis()) >=
+                        ColdPolicy.TOTAL_MS) {
+                    Api.logProof("cold error past deadline, " +
+                        "no retry id=${coldGuard.coldId}")
+                    return
+                }
                 // Seek-into-stream failure (hook seek): fall back to 0
                 // once so the song actually plays instead of dying at
                 // a fake position.
@@ -335,7 +680,29 @@ class PlaybackService : MediaSessionService() {
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        focusResume = AudioFocusResume(this, player).also { it.attach() }
+        focusResume = AudioFocusResume(
+            this, player,
+            yieldAllowed = {
+                coldGuard.yieldAllowed(
+                    System.currentTimeMillis(),
+                    player.currentMediaItem?.mediaId,
+                    loadInFlight = coldGuard.active,
+                    musicActiveNow = runCatching {
+                        getSystemService(AudioManager::class.java)
+                            ?.isMusicActive == true
+                    }.getOrDefault(false),
+                )
+            },
+            onYielded = {
+                if (coldGuard.active ||
+                    coldGuard.claimAgeMs(
+                        System.currentTimeMillis()) <=
+                        ColdPolicy.TOTAL_MS) {
+                    PlaybackDiag.coldYielded++
+                    PlaybackDiag.save(this)
+                }
+            },
+        ).also { it.attach() }
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             // Authenticated 1280 artwork for lockscreen/full art:
@@ -343,7 +710,7 @@ class PlaybackService : MediaSessionService() {
             // cookie, so /artwork 401'd and the lockscreen was blank.
             .setBitmapLoader(ThemisBitmapLoader(this))
             .build()
-        handler.postDelayed(proofTicker, 5000)
+        handler.postDelayed(proofTicker, 1000)
         val cm = getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) { networkDown = true }
@@ -512,8 +879,26 @@ private class ResolvingDataSource(
             // one honest on-device retry with the negative cache
             // cleared, instead of ExoPlayer retrying the dead
             // proxy. Only then surface the proxy error.
+            // 0.5.21: the proxy open is bounded by what is left
+            // of the single cold deadline (Api.client read
+            // timeout is 90 s -- the proxy alone could stack
+            // past the whole cold budget).
+            val coldRemaining =
+                OnDeviceResolver.coldRemainingMs(videoId)
+            if (coldRemaining in 0..500) {
+                throw java.io.IOException(
+                    "cold deadline before proxy id=$videoId")
+            }
+            val proxyFactory = if (coldRemaining > 500) {
+                OkHttpDataSource.Factory(
+                    Api.client.newBuilder()
+                        .callTimeout(coldRemaining,
+                            java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .build())
+                    .setUserAgent("THEMIS-Android/0.2")
+            } else upstreamFactory
             try {
-                val proxy = activate(upstreamFactory.createDataSource())
+                val proxy = activate(proxyFactory.createDataSource())
                 return proxy.open(dataSpec)
             } catch (e: Exception) {
                 PlaybackDiag.lastError =
@@ -523,11 +908,17 @@ private class ResolvingDataSource(
                     "err=${e.message}; on-device retry")
                 OnDeviceResolver.clearNegative(videoId, Api.quality)
                 // Recovery re-resolve: 12 s budget, never a second
-                // full chain (0.5.18 deadline parity).
+                // full chain (0.5.18 deadline parity), and never
+                // past the single cold deadline (0.5.21).
                 val retry = runCatching {
                     OnDeviceResolver.resolveBlocking(
                         ctx, videoId, Api.quality,
-                        OnDeviceResolver.RECOVERY_BUDGET_MS)
+                        OnDeviceResolver.RECOVERY_BUDGET_MS,
+                        deadlineAtMs =
+                            if (OnDeviceResolver.coldDeadlineId ==
+                                videoId)
+                                OnDeviceResolver.coldDeadlineAtMs
+                            else 0L)
                 }.getOrNull() ?: throw e
                 val rewritten = dataSpec.buildUpon()
                     .setUri(Uri.parse(retry.url))

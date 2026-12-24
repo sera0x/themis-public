@@ -72,6 +72,15 @@ class AudioFocusResume(
         context.getSystemService(AudioManager::class.java)
             ?.isMusicActive == true
     },
+    // 0.5.21 cold claim: false while an explicit tap's load is
+    // still in flight and the other audio was already sounding
+    // at tap time -- the tap was a deliberate takeover, so this
+    // watchdog must not yield it away mid-load (the claim used
+    // to expire during a long cold resolve and the item landed
+    // paused; pause+play was the only cure). Audio that STARTED
+    // after the tap still wins: the provider returns true then.
+    private val yieldAllowed: () -> Boolean = { true },
+    private val onYielded: () -> Unit = {},
 ) : Player.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -128,8 +137,20 @@ class AudioFocusResume(
                 quietSinceMs = 0L
                 musicStreak++
                 if (musicStreak >= TAKEOVER_SAMPLES) {
+                    if (!yieldAllowed()) {
+                        // Fresh explicit claim, other audio was
+                        // already sounding at tap: reclaim once
+                        // instead of yielding the tap away.
+                        Api.logProof("focus-resume: takeover " +
+                            "during fresh claim, reclaiming")
+                        disarm()
+                        expectingAutoResume = true
+                        player.play()
+                        return
+                    }
                     Api.logProof(
                         "focus-resume: other music takeover, yielding")
+                    onYielded()
                     disarm()
                     return
                 }
@@ -168,24 +189,34 @@ class AudioFocusResume(
             return
         }
         val gen = suppressionGeneration
-        handler.postDelayed({
-            if (gen != suppressionGeneration) return@postDelayed
-            if (!player.playWhenReady) return@postDelayed
+        fun check() {
+            if (gen != suppressionGeneration) return
+            if (!player.playWhenReady) return
             if (player.playbackSuppressionReason !=
                 Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
-                return@postDelayed
+                return
             }
             // Call still owns audio: Media3 resume-after is right.
-            if (modeProvider() != AudioManager.MODE_NORMAL) {
-                return@postDelayed
+            if (modeProvider() != AudioManager.MODE_NORMAL) return
+            if (!musicActiveProvider()) return
+            if (!yieldAllowed()) {
+                // Fresh explicit claim still loading: do not
+                // yield it away; recheck (the claim is bounded
+                // by the 35 s cold deadline, so this terminates).
+                Api.logProof("focus-resume: long transient " +
+                    "during fresh claim, holding")
+                handler.postDelayed({ check() },
+                    VIDEO_SUPPRESSION_MS)
+                return
             }
-            if (!musicActiveProvider()) return@postDelayed
             Api.logProof(
                 "focus-resume: long transient video takeover, yielding")
+            onYielded()
             // pause() = playWhenReady false, reason user request:
             // disarms this watchdog, no auto-resume on GAIN.
             player.pause()
-        }, VIDEO_SUPPRESSION_MS)
+        }
+        handler.postDelayed({ check() }, VIDEO_SUPPRESSION_MS)
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {

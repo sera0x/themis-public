@@ -178,3 +178,49 @@ class NoNetworkDataSource : DataSource {
 
     override fun close() = Unit
 }
+
+/**
+ * Animated-cover disk cache (0.5.21). The old MotionArtLayer
+ * streamed the mp4 through a plain HTTP source on every player
+ * open: no cache, a URL frozen with its ~15-min media token,
+ * one transient error = still cover for the whole song, and an
+ * error after ready removed the animated layer (downgrade).
+ * Now the mp4 bytes live in their own SimpleCache under the
+ * release key (artist|album|title, MotionArtPolicy.key) --
+ * never the token URL -- so a cover fetched once plays from
+ * disk on revisit / same-album next track / weak network, and
+ * token rotation cannot downgrade it to still. 64 MB LRU is
+ * ~30-60 square covers; explicit Downloads and the song cache
+ * are separate directories and never evicted by this.
+ */
+@OptIn(UnstableApi::class)
+object MotionArtCache {
+    const val MAX_BYTES: Long = 64L * 1024 * 1024
+
+    @Volatile
+    private var instance: SimpleCache? = null
+
+    @Synchronized
+    fun get(ctx: Context): SimpleCache =
+        instance ?: PlayerCache.create(
+            File(ctx.applicationContext.filesDir, "motion-art-cache"),
+            MAX_BYTES, ctx.applicationContext,
+        ).also { instance = it }
+
+    /** True when any span of this release's cover is on disk. */
+    fun isCached(ctx: Context, key: String): Boolean =
+        runCatching {
+            get(ctx).getCachedSpans(key).isNotEmpty()
+        }.getOrDefault(false)
+
+    fun dataSourceFactory(
+        ctx: Context,
+        upstream: DataSource.Factory,
+    ): CacheDataSource.Factory =
+        CacheDataSource.Factory()
+            .setCache(get(ctx))
+            .setUpstreamDataSourceFactory(upstream)
+            // A cache error must never kill a cover the network
+            // could still play (same rule as the song cache).
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+}

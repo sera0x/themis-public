@@ -12,6 +12,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.Handler
+import android.media.AudioManager
+import androidx.media3.datasource.HttpDataSource
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
@@ -2740,8 +2743,20 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             player.playing = c.isPlaying
             // No fake progress: until audio actually plays, position
             // reads 0:00 (Discover hook used to show 0:50 pre-play).
-            player.position = if (c.isPlaying || c.playbackState == Player.STATE_READY && c.currentPosition > 0 && lastPos > 0)
-                c.currentPosition.coerceAtLeast(0) else if (c.isPlaying) c.currentPosition else 0L
+            val pendingResume = ResumeSeekState.pending
+            player.position = when {
+                // Restore seek pending: show where the song
+                // actually resumes, not a frozen 0:00 (0.5.21).
+                pendingResume != null &&
+                    pendingResume.id == c.currentMediaItem?.mediaId &&
+                    c.currentPosition <
+                        pendingResume.targetPosMs - 5_000 ->
+                    pendingResume.targetPosMs
+                c.isPlaying || c.playbackState == Player.STATE_READY && c.currentPosition > 0 && lastPos > 0 ->
+                    c.currentPosition.coerceAtLeast(0)
+                c.isPlaying -> c.currentPosition
+                else -> 0L
+            }
             if (c.isPlaying && player.pendingHookMs > 0) {
                 val id = c.currentMediaItem?.mediaId ?: ""
                 if (id.isNotBlank() && player.hookAppliedFor != id &&
@@ -2919,9 +2934,21 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         playable.getOrNull(startIdx)?.videoId
             ?.takeUnless { Downloads.isDownloaded(it) }
             ?.let { Api.prepare(it) }
+        // Explicit-tap claim (0.5.21): registered before the item
+        // swap so the service tells this tap from an auto-advance;
+        // other-audio-at-tap sampled while we are not sounding.
+        // play() before prepare() requests audio focus BEFORE the
+        // resolve starts (activate-before-resolve parity), and the
+        // claim stays fresh while the cold load is in flight.
+        val musicActiveAtTap = runCatching {
+            ctx.getSystemService(AudioManager::class.java)
+                ?.isMusicActive == true
+        }.getOrDefault(false) && !player.playing
+        ExplicitClaimState.register(seedTrack.videoId,
+            musicActiveAtTap, System.currentTimeMillis())
         c.setMediaItems(playable.map { mediaItemOf(it) }, startIdx, 0L)
-        c.prepare()
         c.play()
+        c.prepare()
         playable.getOrNull(startIdx + 1)?.videoId
             ?.takeUnless { Downloads.isDownloaded(it) }
             ?.let { Api.prepare(it) }
@@ -3079,7 +3106,19 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         playerPlaying = player.playing,
         playerProgress = if (player.duration > 0)
             (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
-        togglePlayer = { if (player.playing) player.controller?.pause() else player.controller?.play() },
+        togglePlayer = {
+            if (player.playing) player.controller?.pause()
+            else {
+                ExplicitClaimState.register(
+                    player.current?.videoId,
+                    runCatching {
+                        ctx.getSystemService(AudioManager::class.java)
+                            ?.isMusicActive == true
+                    }.getOrDefault(false),
+                    System.currentTimeMillis())
+                player.controller?.play()
+            }
+        },
         nextPlayer = { player.controller?.seekToNextMediaItem() },
         prevPlayer = {
             val c = player.controller
@@ -12171,18 +12210,43 @@ Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), r
 
 // ---------------------------------------------------------------- now playing
 
-/** Animated cover layer for the square player stage. Same proven
- *  pattern as DiscoverVideoLayer: muted ExoPlayer (never requests
- *  audio focus, so it cannot pause playback) + PlayerView
- *  RESIZE_MODE_ZOOM centre-crop fill. Token rides in the URL query
- *  (Api.motionArtUrl), so a plain HTTP source is enough. Any error
- *  (404 no animated art, 202 still converting) -> still cover. */
+/** Animated cover layer for the square player stage (0.5.21
+ *  cache / no-downgrade parity). Muted ExoPlayer (never requests
+ *  audio focus) + PlayerView RESIZE_MODE_ZOOM centre-crop fill,
+ *  bytes through MotionArtCache under the release key
+ *  (artist|album|title) -- never the token URL, whose ~15-min
+ *  rotation used to miss every cache and downgrade to still.
+ *  Failure split (MotionArtPolicy): 404 = definitive no-art,
+ *  remembered 6 h, still cover; 202 converting / 401 stale
+ *  token / timeout = transient, retried 3x 5 s apart with a
+ *  FRESH token URL each attempt (iOS MotionCache parity: a
+ *  failed fetch is not "no animated cover"). Once a cover has
+ *  played, an error never removes the layer: it recovers in
+ *  place from cache/network and the still never replaces it
+ *  (no downgrade). Same-album tracks share the release entry,
+ *  so animated/still cannot disagree track to track. */
 @Composable
 private fun MotionArtLayer(track: Track, onReady: () -> Unit,
-                           onFailed: () -> Unit) {
+                           onStill: () -> Unit) {
     val ctx = LocalContext.current
-    val uri = remember(track.videoId, track.title) { Api.motionArtUrl(track) }
-    val exo = remember(uri) {
+    val key = remember(track.videoId, track.title) {
+        MotionArtPolicy.key(track.displayArtist, track.album,
+            track.title)
+    }
+    // Definitive no-art remembered: still immediately, no fetch.
+    val knownNoArt = remember(key) {
+        MotionArtState.memory.isNoArt(
+            key, System.currentTimeMillis())
+    }
+    LaunchedEffect(key) {
+        if (knownNoArt) {
+            PlaybackDiag.animStill++
+            PlaybackDiag.save(ctx)
+            onStill()
+        }
+    }
+    if (knownNoArt) return
+    val exo = remember(key) {
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
         ExoPlayer.Builder(ctx)
@@ -12195,28 +12259,104 @@ private fun MotionArtLayer(track: Track, onReady: () -> Unit,
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(2_000, 6_000, 1_000, 1_000)
                 .build())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-            .build().apply {
-                volume = 0f
-                repeatMode = Player.REPEAT_MODE_ONE
-                setMediaItem(MediaItem.fromUri(uri))
-                prepare()
-                playWhenReady = true
-            }
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                MotionArtCache.dataSourceFactory(ctx, http)))
+            .build().apply { volume = 0f; repeatMode = Player.REPEAT_MODE_ONE }
     }
-    DisposableEffect(exo) {
+    DisposableEffect(exo, key) {
+        val handler = Handler(Looper.getMainLooper())
+        var attempt = 0
+        var wasReady = false
+        var readyCounted = false
+        var disposed = false
+        fun load() {
+            if (disposed) return
+            // Fresh token URL per attempt; cache key is the
+            // release, so a cached cover plays with no network.
+            val uri = Api.motionArtUrl(track)
+            if (MotionArtCache.isCached(ctx, key)) {
+                PlaybackDiag.animCacheHit++
+            }
+            exo.setMediaItem(MediaItem.Builder()
+                .setUri(uri)
+                .setCustomCacheKey(key)
+                .build())
+            exo.prepare()
+            exo.playWhenReady = true
+        }
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) onReady()
+                if (state != Player.STATE_READY) return
+                val recovered = wasReady && attempt > 0
+                wasReady = true
+                MotionArtState.memory.markReady(key)
+                if (!readyCounted) {
+                    readyCounted = true
+                    PlaybackDiag.animReady++
+                    if (!MotionArtCache.isCached(ctx, key)) {
+                        PlaybackDiag.animFetched++
+                    }
+                    PlaybackDiag.save(ctx)
+                }
+                if (recovered) {
+                    Api.logProof("motion art recovered key=$key")
+                }
+                onReady()
             }
             override fun onPlayerError(
                 error: androidx.media3.common.PlaybackException) {
-                Api.logProof("motion art error code=${error.errorCode}")
-                onFailed()
+                var cause: Throwable? = error.cause
+                while (cause != null &&
+                    cause !is HttpDataSource
+                        .InvalidResponseCodeException) {
+                    cause = cause.cause
+                }
+                val httpCode = (cause as? HttpDataSource
+                    .InvalidResponseCodeException)?.responseCode
+                val failure = MotionArtPolicy.classify(httpCode)
+                attempt++
+                Api.logProof("motion art error code=" +
+                    "${error.errorCode} http=$httpCode " +
+                    "failure=$failure attempt=$attempt " +
+                    "wasReady=$wasReady")
+                if (MotionArtPolicy.shouldRetry(
+                        attempt, failure, wasReady)) {
+                    PlaybackDiag.animRetry++
+                    if (wasReady) PlaybackDiag.animNoDowngrade++
+                    PlaybackDiag.save(ctx)
+                    handler.postDelayed({ load() },
+                        if (wasReady)
+                            MotionArtPolicy.RECOVER_DELAY_MS
+                        else MotionArtPolicy.RETRY_DELAY_MS)
+                    return
+                }
+                if (wasReady ||
+                    MotionArtState.memory.isKnown(key)) {
+                    // No downgrade: a cover that has played is
+                    // never replaced by the still on an error;
+                    // keep the layer and try again slowly.
+                    PlaybackDiag.animNoDowngrade++
+                    PlaybackDiag.save(ctx)
+                    attempt = 0
+                    handler.postDelayed({ load() },
+                        MotionArtPolicy.RETRY_DELAY_MS)
+                    return
+                }
+                if (failure ==
+                    MotionArtPolicy.Failure.DEFINITIVE) {
+                    MotionArtState.memory.markNoArt(
+                        key, System.currentTimeMillis())
+                }
+                PlaybackDiag.animStill++
+                PlaybackDiag.save(ctx)
+                onStill()
             }
         }
         exo.addListener(listener)
+        load()
         onDispose {
+            disposed = true
+            handler.removeCallbacksAndMessages(null)
             exo.removeListener(listener)
             exo.stop(); exo.release()
         }
@@ -12462,7 +12602,16 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 // control) did with the tall asset.
                                 MotionArtLayer(track,
                                     onReady = { motionReady = true },
-                                    onFailed = { motionFailed = true })
+                                    onStill = {
+                                        // No downgrade: once the
+                                        // animated cover has
+                                        // played, a later still
+                                        // verdict never replaces
+                                        // it (0.5.21).
+                                        if (!motionReady) {
+                                            motionFailed = true
+                                        }
+                                    })
                                 if (!motionReady) Cover(track.art(720),
                                     Modifier.fillMaxSize(), radius = 8,
                                     desc = track.title, trimBars = true,
@@ -12762,9 +12911,20 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Column(Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
-                    Cover(track.art(720),
-                        Modifier.fillMaxWidth().aspectRatio(1f),
-                        radius = 0, desc = track.title)
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                        Cover(track.art(720),
+                            Modifier.fillMaxSize(),
+                            radius = 0, desc = track.title)
+                        // Full-screen shows the same animated
+                        // cover as the square stage (cache-hit
+                        // second layer), never a still downgrade
+                        // of a cover that is animating below.
+                        if (Api.animatedArt && !motionFailed) {
+                            MotionArtLayer(track,
+                                onReady = { motionReady = true },
+                                onStill = { })
+                        }
+                    }
                     Spacer(Modifier.height(20.dp))
                     Text(track.title, color = Color.White, fontSize = 20.sp,
                         fontWeight = FontWeight.Bold, maxLines = 2,
