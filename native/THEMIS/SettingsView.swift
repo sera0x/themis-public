@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var savingCountry = false
     @State private var countryNotice: String?
     @State private var showArtist = false
+    @State private var diagRefresh = 0
     @FocusState private var nameFocused: Bool
 
     var onLibraryChanged: () -> Void = {}
@@ -58,6 +59,7 @@ struct SettingsView: View {
                     playbackSection
                     musicSection
                     offlineSection
+                    diagnosticsSection
                     appSection
                 }
                 .padding(.horizontal, 20)
@@ -319,6 +321,37 @@ struct SettingsView: View {
             Text("Glass is the default on iPhone. Classic matches the web player.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.dim)
+        }
+    }
+
+    /// Build 172 diagnostics: anim/cold/end/resume counters,
+    /// visible on the phone so a bug report can be read exactly
+    /// (animated race, cold deadline, end watchdog, resume seek).
+    /// Counters only -- no playback-route switch returns.
+    private var diagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Diagnostics")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(PlaybackDiag.summary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Theme.dim)
+                    .textSelection(.enabled)
+                    .id(diagRefresh)
+                HStack(spacing: 16) {
+                    Button("Refresh") { diagRefresh += 1 }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Button("Reset counters") {
+                        PlaybackDiag.reset()
+                        diagRefresh += 1
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
     }
 

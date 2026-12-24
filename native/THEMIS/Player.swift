@@ -572,6 +572,86 @@ final class Player {
     /// the iOS 26-only type needs no availability on the property.
     private var lastAnimatedSquare: Any?
     private var lastAnimatedTall: Any?
+    // Build 172 animated determinism (Excel Dec 24: same Tems album
+    // card 20:31, fullscreen 20:44, card 20:44). Every track used to
+    // clear both keys, refetch the payload, re-download/re-validate
+    // the mp4s (concurrent same-key downloads deleted each other's
+    // file), and swap in under a FRESH artworkID -- so whether the
+    // lock screen animated was a race outcome per track. Now: the
+    // album's known animated objects are kept and re-installed at
+    // once for the next track on the album, swaps are upgrade-only
+    // per shape (still=1 < real=2, never a downgrade once a real
+    // cover is known for the album), and the artworkID is stable
+    // per animated asset (album key + shape + asset URL hash), not
+    // per track or per set.
+    private var animatedAlbumKey: String?
+    private var animatedSquareRank = 0
+    private var animatedTallRank = 0
+    private struct KnownAnimated {
+        var square: Any?
+        var tall: Any?
+        var squareRank = 0
+        var tallRank = 0
+        var preview: UIImage?
+    }
+    private var knownAnimated: [String: KnownAnimated] = [:]
+
+    /// Normalised album identity for animated art: primary artist +
+    /// album, case/diacritic/punctuation folded, so "Tems" and
+    /// "Tems, ..."-style per-track artist strings on one album map
+    /// to ONE animated asset instead of one race per spelling.
+    /// No album: the track itself (art is not shared then).
+    nonisolated static func animatedAlbumKey(for track: Track) -> String {
+        func fold(_ s: String) -> String {
+            let lowered = s.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                                    locale: nil).lowercased()
+            let cleaned = lowered.map { $0.isLetter || $0.isNumber ? $0 : " " }
+            return String(cleaned).split(separator: " ").joined(separator: " ")
+        }
+        let album = fold(track.album ?? "")
+        guard !album.isEmpty else { return "track|\(track.videoId ?? track.id)" }
+        var artist = track.artist
+        for sep in [" feat.", " feat ", " ft.", " ft ", " featuring ", ",", "&"] {
+            if let r = artist.range(of: sep, options: .caseInsensitive) {
+                artist = String(artist[..<r.lowerBound])
+            }
+        }
+        return "album|\(fold(artist))|\(album)"
+    }
+
+    /// Stable artworkID per animated asset (build 172). The build-169
+    /// fresh-ID-per-set escaped a legacy still/failure cached under
+    /// the plain album key, but a new ID on every track made the
+    /// system re-request (and sometimes fail) the same video over
+    /// and over. This namespace is new (no legacy poison under it)
+    /// and the ID only changes when the asset URL itself changes.
+    nonisolated static func stableArtworkID(key: String, shape: String, asset: URL) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in asset.absoluteString.utf8 {
+            hash ^= UInt64(byte); hash = hash &* 0x100000001b3
+        }
+        return "anim172|\(key)|\(shape)|\(String(hash, radix: 16))"
+    }
+
+    // Build 172 cold-start deadline owner + end watchdog state.
+    // One generation per loadCurrent: every async loser (resolve,
+    // watch, recover) captures it and dies when it moves, instead
+    // of racing the winner and installing paused/stale (the 90s
+    // pause+play-instant symptom, themis-cold-start REPORT).
+    private var loadGeneration = 0
+    private var coldOwnerTask: Task<Void, Never>?
+    private var coldResolveTask: Task<Void, Never>?
+    private var coldWatchTask: Task<Void, Never>?
+    private var coldRecoverTask: Task<Void, Never>?
+    private var coldDeadlineAt: Date?
+    private var coldTrackId: String?
+    private var coldRecoveredGeneration = -1
+    private var coldDiagGeneration = -1
+    private var otherAudioSoundingAtClaim = false
+    private var endWatchdogTimer: Timer?
+    private var endFrozenSince: Date?
+    private var endFrozenPosition = -1.0
+    private var endFrozenTrackId: String?
     /// Next-track prefetch, once per track (web prefetches at dur-30).
     private var prefetchedFor: String?
     /// Direct URLs resolved ahead of time, keyed by video id, so the next
@@ -945,7 +1025,21 @@ final class Player {
         backgroundSaveObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil,
             queue: .main
-        ) { [weak self] _ in self?.saveLastPlayed() }
+        ) { [weak self] _ in
+            self?.saveLastPlayed()
+            UserDefaults.standard.synchronize()
+        }
+        // Build 172: terminate save too (force-close from the app
+        // switcher while backgrounded posts willTerminate when the
+        // system gives notice; the 1s periodic save covers the
+        // no-notice kill).
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.saveLastPlayed()
+            UserDefaults.standard.synchronize()
+        }
         // Widget AppIntents write commands into the shared Keychain;
         // poll them so the widget toggles in place without opening
         // the app. Fires while the app is alive (foreground, or
@@ -1120,6 +1214,17 @@ final class Player {
                 Task { @MainActor in self?.checkOtherAudioTakeover() }
             }
         }
+        // Build 172 end watchdog: independent of the periodic time
+        // observer, which stops firing when the playhead freezes at
+        // the end (rate dropped / waiting item) -- exactly the
+        // intermittent stuck-at-end case. 1s poll, position-based.
+        if endWatchdogTimer == nil {
+            endWatchdogTimer = Timer.scheduledTimer(
+                withTimeInterval: 1.0, repeats: true
+            ) { [weak self] _ in
+                Task { @MainActor in self?.checkEndWatchdog() }
+            }
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -1243,7 +1348,51 @@ final class Player {
 
     private var explicitClaimIsFresh: Bool {
         guard let at = lastExplicitAudioClaimAt else { return false }
-        return Date().timeIntervalSince(at) < 45
+        return Date().timeIntervalSince(at) < 45 || claimFreshForCurrentLoad
+    }
+
+    /// Build 172: an explicit claim made for the load now in flight
+    /// stays fresh for that whole load (bounded by the 35s cold
+    /// deadline), instead of expiring at 45s while a slow resolve
+    /// was still running and landing the ready item PAUSED -- the
+    /// exact 90s-then-pause+play-instant symptom. The claim must
+    /// belong to this load (stamped just before/at loadCurrent).
+    private var claimFreshForCurrentLoad: Bool {
+        guard playbackIntent, !userStopped,
+              let claim = lastExplicitAudioClaimAt,
+              let load = loadStartedAt,
+              claim >= load.addingTimeInterval(-5) else { return false }
+        if let deadline = coldDeadlineAt { return Date() < deadline }
+        return Date().timeIntervalSince(load) < 45
+    }
+
+    /// Other audio that STARTED after the listener's tap for this
+    /// load is a newer choice and wins (yielding load); other audio
+    /// already sounding at the tap loses to the explicit tap.
+    private var otherAudioStartedAfterClaim: Bool {
+        guard anyOtherAudioIsSounding, !otherAudioSoundingAtClaim,
+              let claim = lastExplicitAudioClaimAt,
+              let load = loadStartedAt,
+              claim >= load.addingTimeInterval(-5) else { return false }
+        return true
+    }
+
+    /// Seconds left on this load's single cold deadline, if any.
+    private var coldRemaining: TimeInterval? {
+        coldDeadlineAt.map { $0.timeIntervalSinceNow }
+    }
+
+    private func cancelColdLosers(exceptOwner: Bool = false) {
+        if coldResolveTask != nil || coldWatchTask != nil || coldRecoverTask != nil {
+            PlaybackDiag.bump("cold-cancelled-loser")
+        }
+        coldResolveTask?.cancel(); coldResolveTask = nil
+        coldWatchTask?.cancel(); coldWatchTask = nil
+        coldRecoverTask?.cancel(); coldRecoverTask = nil
+        if !exceptOwner {
+            coldOwnerTask?.cancel(); coldOwnerTask = nil
+            coldDeadlineAt = nil; coldTrackId = nil
+        }
     }
 
     @discardableResult
@@ -1263,6 +1412,7 @@ final class Player {
             if !djDucked, fadeTask == nil { player.volume = exactVolume }
         }
         lastExplicitAudioClaimAt = Date()
+        otherAudioSoundingAtClaim = anyOtherAudioIsSounding
         resumeAfterInterruption = false
         resumeRetries = 0
     }
@@ -1302,6 +1452,15 @@ final class Player {
         }
         if let at = lastExplicitAudioClaimAt,
            Date().timeIntervalSince(at) < 15 {
+            otherAudioStreakStart = nil
+            return
+        }
+        // Build 172: a cold load in flight under an explicit claim
+        // is not a takeover target. Yielding here killed intent
+        // mid-resolve; setCurrentItem decides (yield only if the
+        // other audio started after the tap).
+        if claimFreshForCurrentLoad, position < 1,
+           player.timeControlStatus != .playing {
             otherAudioStreakStart = nil
             return
         }
@@ -1802,6 +1961,16 @@ final class Player {
                 userStopped = false
                 userPlayedThisLaunch = true
                 activateSession()
+                // Build 172: an explicit tap on a wedged load is a
+                // NEW load generation with its own 35s deadline --
+                // otherwise the one-recover guard could make the
+                // tap a no-op after an earlier recover was spent.
+                loadGeneration += 1
+                cancelColdLosers()
+                loadStartedAt = Date()
+                beginColdDeadline(track: track, videoId: vid,
+                                  quality: isDataSaver ? "low" : "high",
+                                  generation: loadGeneration)
                 recoverColdStart(track: track, videoId: vid,
                                  quality: isDataSaver ? "low" : "high",
                                  error: nil)
@@ -1911,6 +2080,9 @@ final class Player {
         // song back up on its own.
         midSongStallTask?.cancel()
         midSongStallTask = nil
+        // A manual pause owns the load: the cold deadline must not
+        // skip a track the listener just paused.
+        cancelColdLosers()
         midSongRetrying = false
         midSongBackoffPending = false
         isPlaying = false
@@ -1918,6 +2090,7 @@ final class Player {
         // button keeps showing pause on a song that is now paused.
         isLoading = false
         saveLastPlayed()
+        UserDefaults.standard.synchronize()
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -2701,6 +2874,14 @@ final class Player {
             return
         }
         pendingSeek = nil
+        // Persist the seek target itself (the live playhead has not
+        // moved yet, so savePositionOnly would save the old spot).
+        if let track = current {
+            let d = UserDefaults.standard
+            d.set(clamped, forKey: Self.savedPositionKey)
+            d.set(track.id, forKey: Self.savedPositionTrackIdKey)
+            d.set(Date().timeIntervalSince1970, forKey: Self.savedPositionAtKey)
+        }
         // Exact seeking over a stream means waiting on a fresh HTTP range for
         // every drag; a third of a second is inaudible and returns at once.
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
@@ -3297,10 +3478,17 @@ final class Player {
         isLoading = false
         applyLoudness(for: nextTrack)
         loadArtwork(for: nextTrack)
-        // Animated art is loaded once, in setCurrentItem, tied to the
-        // item actually playing. Calling it here too bumped motionToken
-        // twice per track, so the first Task always failed its token
-        // guard and the animated art never loaded.
+        // Build 172: a crossfade advance never called
+        // loadAnimatedArtwork (the old comment claimed
+        // setCurrentItem did; it does not), so crossfaded tracks
+        // kept/cleared the previous track's animated state by
+        // accident. Load it here; same-album known art installs
+        // synchronously inside.
+        loadGeneration += 1
+        cancelColdLosers()
+        loadStartedAt = Date()
+        endFrozenSince = nil; endFrozenTrackId = nil
+        loadAnimatedArtwork(for: nextTrack)
         publishNowPlaying(reloadWidget: true)
         saveLastPlayed()
         warmPreviousTrack()
@@ -3354,6 +3542,13 @@ final class Player {
         let autoplay = autoplay && userPlayedThisLaunch
         playbackIntent = autoplay
         loadStartedAt = Date()
+        // Build 172: one load generation owns every async path for
+        // this load; the previous load's resolve/watch/recover are
+        // cancelled losers, never late installers.
+        loadGeneration += 1
+        let generation = loadGeneration
+        cancelColdLosers()
+        endFrozenSince = nil; endFrozenTrackId = nil
         cancelCrossfade()
         // DESYNC FIX: stop the old audio the moment a new track is chosen.
         // The async resolve Task below guards on `timeControlStatus !=
@@ -3370,7 +3565,15 @@ final class Player {
         // cover replaces it when loadArtwork finishes.
         lastArtwork = nil
         lastArtworkTrackId = nil
-        if #available(iOS 26.0, *) { clearStaleAnimatedArtwork() }
+        // Build 172: same album = same animated asset. Keeping the
+        // known objects installed across the track change is what
+        // makes the lock screen deterministic per album instead of
+        // card/fullscreen/card by fetch race. A different album
+        // still clears at once (no wrong sleeve under a new title).
+        if #available(iOS 26.0, *),
+           current.map({ Self.animatedAlbumKey(for: $0) }) != animatedAlbumKey {
+            clearStaleAnimatedArtwork()
+        }
         guard let track = current else { return }
         // Day 1 build 2: prefer a remembered winning upload. When an
         // alternate copy won for this track before, go straight to it
@@ -3479,6 +3682,19 @@ final class Player {
         if !PlaybackRoute.phoneFirst, localFile == nil, let serverURL {
             Task { await StreamCache.shared.store(track: track, sourceURL: serverURL) }
         }
+        if autoplay {
+            // Build 172: activate BEFORE the resolve on an explicit
+            // tap (or when nothing else is sounding), not only when
+            // the item lands minutes later; setCurrentItem
+            // re-asserts on ready. A continuation over sounding
+            // other audio does not steal here.
+            if explicitClaimIsFresh || !anyOtherAudioIsSounding {
+                activateSession()
+            }
+            beginColdDeadline(track: track, videoId: videoId,
+                              quality: isDataSaver ? "low" : "high",
+                              generation: generation)
+        }
         if let localFile {
             setCurrentItem(url: localFile, track: track, autoplay: autoplay)
         } else {
@@ -3519,14 +3735,17 @@ final class Player {
                 // already playing (the guard below).
                 if PlaybackRoute.phoneFirst {
                     startPhoneFirst(videoId: videoId, track: track, quality: quality,
-                                    autoplay: autoplay, proxy: serverURL)
+                                    autoplay: autoplay, proxy: serverURL,
+                                    generation: generation)
                 } else {
                 if let proxy = serverURL {
                     setCurrentItem(url: proxy, track: track, autoplay: autoplay)
                 }
-                Task { @MainActor in
+                coldResolveTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
                     if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
-                        guard self.current?.id == trackId else { return }
+                        guard generation == self.loadGeneration,
+                              self.current?.id == trackId else { return }
                         self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                         // The proxy item failed outright (or there is no
                         // item at all) and the direct URL is now in hand:
@@ -3540,23 +3759,12 @@ final class Player {
                 }
                 }
             }
-            // Build 156 cold-start watchdog: 25s with nothing
-            // playing at 0:00 is a dead start, not a wait. Recover
-            // once via device-resolve; if that fails, skip with a
-            // toast. The old watchdog reinstalled the proxy URL,
-            // which in a bot wave was one more 502 in the loop
-            // (7x on 2026-12-21) with a pause icon lying over it.
-            if autoplay {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 25_000_000_000)
-                    guard let self, self.current?.id == trackId,
-                          self.player.timeControlStatus != .playing,
-                          !self.userStopped, self.playbackIntent,
-                          self.position <= 0.5 else { return }
-                    self.recoverColdStart(track: track, videoId: videoId,
-                                          quality: quality, error: nil)
-                }
-            }
+            // Build 172: no separate 25s watchdog task here. The
+            // single cold-deadline owner (beginColdDeadline, 35s
+            // total from load start) schedules the one recover
+            // attempt inside the same budget and cancels losers at
+            // expiry, instead of stacking 25s + recover + watch +
+            // stall patience past 90s.
         }
         applyLoudness(for: track)
         installTimeObserver()
@@ -3674,6 +3882,51 @@ final class Player {
         }
     }
 
+    /// Build 172 single cold deadline owner: 35s TOTAL from load
+    /// start for resolve + recover + watch. At 25s with nothing
+    /// playing it spends the one recover attempt inside the same
+    /// budget; at 35s it cancels every loser and skips once with
+    /// the honest toast (failFastSkip). No stacked deadlines, no
+    /// late loser installing paused/stale after the winner.
+    private func beginColdDeadline(track: Track, videoId: String,
+                                   quality: String, generation: Int) {
+        coldOwnerTask?.cancel()
+        let deadline = Date().addingTimeInterval(35)
+        coldDeadlineAt = deadline
+        coldTrackId = track.id
+        coldOwnerTask = Task { @MainActor [weak self] in
+            // Phase 1: the one in-budget recover (was the separate
+            // 25s watchdog racing the first resolve).
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            guard let self, !Task.isCancelled,
+                  generation == self.loadGeneration,
+                  self.current?.id == track.id,
+                  self.playbackIntent, !self.userStopped else { return }
+            if self.player.timeControlStatus != .playing,
+               self.position <= 0.5 {
+                PlaybackDiag.bump("cold-watchdog")
+                self.recoverColdStart(track: track, videoId: videoId,
+                                      quality: quality, error: nil)
+            }
+            // Phase 2: hard expiry.
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
+            guard !Task.isCancelled,
+                  generation == self.loadGeneration,
+                  self.current?.id == track.id,
+                  self.playbackIntent, !self.userStopped,
+                  self.player.timeControlStatus != .playing,
+                  self.position <= 0.5 else { return }
+            PlaybackDiag.bump("cold-deadline")
+            PlaybackDiag.note("cold deadline 35s: cancelling losers, skipping once")
+            self.cancelColdLosers(exceptOwner: true)
+            self.coldDeadlineAt = nil; self.coldTrackId = nil
+            self.failFastSkip(failedId: track.id, error: nil)
+        }
+    }
+
     /// PHONE FIRST (1.17dr, SimpMusic's method). Resolve the stream URL on
     /// this phone and play it; the server proxy is only the fallback.
     /// - the proxy is NOT started alongside (that is what had the VPS
@@ -3683,7 +3936,9 @@ final class Player {
     ///   proxy, and the reason (HTTP status) is written to Settings >
     ///   Playback route, so the next phone report can be read exactly.
     private func startPhoneFirst(videoId: String, track: Track, quality: String,
-                                 autoplay: Bool, proxy: URL?) {
+                                 autoplay: Bool, proxy: URL?,
+                                 generation: Int? = nil) {
+        let generation = generation ?? loadGeneration
         PlaybackDiag.bump("phone-first-start")
         // Build 156: NO 10s safety-net proxy. Starting /audio while
         // the phone resolve was still running put the VPS back in
@@ -3692,17 +3947,22 @@ final class Player {
         // the device resolve has actually failed; if that one
         // /audio attempt 502/503s, handleFailure device-resolves
         // again at once and otherwise skips with a toast.
-        Task { @MainActor [weak self] in
+        coldResolveTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
-            guard self.current?.id == track.id, !self.userStopped else { return }
+            // Resolve budget shares the 35s cold deadline: leave
+            // room for the item to start (or the owner to skip).
+            let budget = max(5, min(20, (self.coldRemaining ?? 22) - 2))
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
+            guard generation == self.loadGeneration,
+                  self.current?.id == track.id, !self.userStopped else { return }
             if let direct {
                 if self.player.timeControlStatus == .playing {
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                     return
                 }
                 self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
-                self.watchDirect(track: track, autoplay: autoplay, proxy: proxy)
+                self.watchDirect(track: track, autoplay: autoplay, proxy: proxy,
+                                 generation: generation)
             } else if let proxy {
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
@@ -3715,12 +3975,19 @@ final class Player {
 
     /// Watches a direct (phone-resolved) item. Playing within 14 s: counted
     /// as a success. Failed or silent: record why, then use the proxy.
-    private func watchDirect(track: Track, autoplay: Bool, proxy: URL?) {
+    private func watchDirect(track: Track, autoplay: Bool, proxy: URL?,
+                             generation: Int? = nil) {
         guard autoplay else { return }
-        Task { @MainActor [weak self] in
+        let generation = generation ?? loadGeneration
+        coldWatchTask?.cancel()
+        coldWatchTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let deadline = Date().addingTimeInterval(14)
+            // The watch shares the cold deadline: it must resolve
+            // to proxy/skip BEFORE the owner expires, never after.
+            let watchUntil = Date().addingTimeInterval(14)
+            let deadline = min(watchUntil, self.coldDeadlineAt ?? watchUntil)
             while Date() < deadline {
+                if Task.isCancelled || generation != self.loadGeneration { return }
                 if self.current?.id != track.id { return }
                 if self.player.timeControlStatus == .playing, self.position > 0.5 {
                     PlaybackDiag.bump("direct-ok")
@@ -3730,7 +3997,8 @@ final class Player {
                 if let item = self.player.currentItem, item.status == .failed { break }
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
-            guard self.current?.id == track.id, !self.userStopped,
+            guard generation == self.loadGeneration,
+                  self.current?.id == track.id, !self.userStopped,
                   self.player.timeControlStatus != .playing else { return }
             // A track that really played (position > 5) and then
             // buffered past this 14s watch deadline is a mid-song
@@ -4018,16 +4286,6 @@ final class Player {
         // old item is still current while the new one resolves, and a
         // stale end then would replay the old track.
         skippedTrackId = nil
-        // Resume where the last session left off, now that the item is
-        // in the player and its duration is known.
-        if let pending = pendingRestorePosition {
-            pendingRestorePosition = nil
-            let d = item.duration.seconds
-            if pending > 1, d.isFinite, pending < d - 2 {
-                player.seek(to: CMTime(seconds: pending, preferredTimescale: 600))
-                position = pending
-            }
-        }
         observe(item)
         // Local/cached items can already be ready before the status
         // observer fires; land a held hook seek now in that case.
@@ -4035,9 +4293,106 @@ final class Player {
             pendingSeek = nil
             seek(held)
         }
+        // Build 172 resume seek BEFORE play. The old code consumed
+        // pendingRestorePosition here and sought only when
+        // item.duration was already finite -- for a stream item
+        // just installed it is NaN, so the seek was discarded,
+        // play() started at 0:00, and the reopened track froze
+        // buffering then restarted from the start with 0:48 still
+        // showing (Excel Dec 24). Now the pending seek is held
+        // until the item is ready, lands, and only then does
+        // playback begin (yield/play decision made at that moment).
+        if autoplay, let pending = pendingRestorePosition, pending > 1,
+           pendingRestoreTrackId == nil || pendingRestoreTrackId == track.id {
+            isPlaying = false
+            isLoading = playbackIntent && !userStopped
+            position = pending
+            publishNowPlaying(reloadWidget: true)
+            scheduleRestoreSeek(item: item, track: track,
+                                target: pending, autoplay: autoplay)
+            return
+        }
+        beginPlaybackAfterInstall(autoplay: autoplay)
+    }
+
+    /// Build 172: wait for the item, seek to the restored
+    /// position, then begin playback. Frozen deadline 10s: if the
+    /// item/seek has not landed by then, begin anyway (the 35s
+    /// cold owner still bounds the whole start) instead of
+    /// sitting frozen -- and count it, so the failure class is
+    /// visible in Settings diag.
+    private func scheduleRestoreSeek(item: AVPlayerItem, track: Track,
+                                     target: Double, autoplay: Bool) {
+        restoreSeekTask?.cancel()
+        restoreSeekTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                guard self.player.currentItem === item,
+                      self.current?.id == track.id else { return }
+                if item.status == .failed { return }
+                if item.status == .readyToPlay { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard self.player.currentItem === item,
+                  self.current?.id == track.id else { return }
+            // Near/at the end: nothing to resume into.
+            let itemDur = item.duration.seconds
+            let limit = itemDur.isFinite && itemDur > 5 ? itemDur
+                : (self.catalogueDuration > 5 ? self.catalogueDuration : 0)
+            if limit > 0, target >= limit - 2 {
+                self.pendingRestorePosition = nil
+                self.pendingRestoreTrackId = nil
+                self.beginPlaybackAfterInstall(autoplay: autoplay)
+                return
+            }
+            if item.status != .readyToPlay {
+                PlaybackDiag.bump("resume-seek-timeout")
+                PlaybackDiag.note("resume seek deadline: item not ready in 10s, playing anyway")
+                self.pendingRestorePosition = nil
+                self.pendingRestoreTrackId = nil
+                self.beginPlaybackAfterInstall(autoplay: autoplay)
+                return
+            }
+            let landed: Bool = await withCheckedContinuation { cont in
+                self.player.seek(
+                    to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600)
+                ) { finished in cont.resume(returning: finished) }
+            }
+            guard self.player.currentItem === item,
+                  self.current?.id == track.id else { return }
+            self.pendingRestorePosition = nil
+            self.pendingRestoreTrackId = nil
+            self.position = target
+            self.resetStallClock()
+            self.lastAdvancePosition = target
+            PlaybackDiag.bump(landed ? "resume-seek-landed" : "resume-seek-timeout")
+            PlaybackDiag.set("resume-position-ms", Int(target * 1000))
+            if let started = self.restoreStartedAt {
+                PlaybackDiag.set("resume-ms",
+                                 Int(Date().timeIntervalSince(started) * 1000))
+            }
+            self.beginPlaybackAfterInstall(autoplay: autoplay)
+        }
+    }
+
+    /// The yield/play/paused decision for a freshly installed
+    /// item, extracted so the restore seek can hold it until the
+    /// seek lands (build 172).
+    private func beginPlaybackAfterInstall(autoplay: Bool) {
         if autoplay && playbackIntent
             && (resumeAfterInterruption
-                || (anyOtherAudioIsSounding && !explicitClaimIsFresh)) {
+                || (anyOtherAudioIsSounding
+                    && (otherAudioStartedAfterClaim || !explicitClaimIsFresh))) {
+            // Build 172 diag: a yielded cold load is countable, with
+            // the claim age that decided it.
+            PlaybackDiag.bump("cold-yielded")
+            if let claim = lastExplicitAudioClaimAt {
+                PlaybackDiag.set("claim-age-ms",
+                                 Int(Date().timeIntervalSince(claim) * 1000))
+            }
             // Yielding load: a resume is owed from an interruption,
             // or this continuation (track advance / refill /
             // connectivity return) landed long after any explicit
@@ -4086,6 +4441,8 @@ final class Player {
     private static let savedUserQueuedKey = "themis.savedUserQueued"
     private static let savedIndexKey = "themis.savedIndex"
     private static let savedPositionKey = "themis.savedPosition"
+    private static let savedPositionTrackIdKey = "themis.savedPositionTrackId"
+    private static let savedPositionAtKey = "themis.savedPositionAt"
     /// Was the song actually playing when last saved? A force-close
     /// while playing resumes on reopen; a song the user paused
     /// stays paused (no autoplay for an intentional pause).
@@ -4116,6 +4473,12 @@ final class Player {
     /// A position saved from the last session, waiting for the item to
     /// load before it can be sought to. Applied in setCurrentItem.
     private var pendingRestorePosition: Double?
+    /// Build 172: which track the pending restore seek belongs to,
+    /// and when the restore began (resume-ms diag + frozen
+    /// deadline). The seek is only consumed when it LANDS.
+    private var pendingRestoreTrackId: String?
+    private var restoreStartedAt: Date?
+    private var restoreSeekTask: Task<Void, Never>?
     /// Day 1: a seek issued while the item is still loading is lost
     /// (AVPlayer drops it; the UI jumps but the playhead stays at
     /// 0:00). Hold it here and apply it when the item becomes
@@ -4123,13 +4486,43 @@ final class Player {
     /// track change, so a stale seek never lands in the wrong song.
     private var pendingSeek: Double?
 
+    /// Build 172 lightweight position persist (1s tick): position +
+    /// track identity + timestamp only, no whole-queue encode.
+    /// Force-close loses at most ~1s, and the saved position can
+    /// never be replayed onto a different track.
+    private func savePositionOnly() {
+        guard let track = current, playbackIntent || isPlaying,
+              !userStopped else { return }
+        let live = player.currentTime().seconds
+        let savePosition = (live.isFinite && live > 0 && isConfirmedPlaying)
+            ? (catalogueDuration > 2 ? min(live, catalogueDuration) : live)
+            : position
+        guard savePosition > 0 else { return }
+        let d = UserDefaults.standard
+        d.set(savePosition, forKey: Self.savedPositionKey)
+        d.set(track.id, forKey: Self.savedPositionTrackIdKey)
+        d.set(Date().timeIntervalSince1970, forKey: Self.savedPositionAtKey)
+        d.set(true, forKey: Self.savedWasPlayingKey)
+        PlaybackDiag.bump("resume-position-saved")
+    }
+
     private func saveLastPlayed() {
         guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
         let d = UserDefaults.standard
         d.set(data, forKey: Self.savedQueueKey)
         d.set(Array(userQueuedIds), forKey: Self.savedUserQueuedKey)
         d.set(index, forKey: Self.savedIndexKey)
-        d.set(position, forKey: Self.savedPositionKey)
+        // Build 172: persist the LIVE playhead (the position var
+        // only moves on confirmed playing and can lag a seek/pause)
+        // together with the track it belongs to, so a stale
+        // position can never be applied to a different song.
+        let live = player.currentTime().seconds
+        let savePosition = (live.isFinite && live > 0 && isConfirmedPlaying)
+            ? (catalogueDuration > 2 ? min(live, catalogueDuration) : live)
+            : position
+        d.set(savePosition, forKey: Self.savedPositionKey)
+        d.set(current?.id ?? "", forKey: Self.savedPositionTrackIdKey)
+        d.set(Date().timeIntervalSince1970, forKey: Self.savedPositionAtKey)
         d.set((isPlaying || playbackIntent) && !userStopped, forKey: Self.savedWasPlayingKey)
         // The playable URL for this track, so a reopened app resumes
         // from it instead of re-resolving. The tick calls this every
@@ -4181,13 +4574,27 @@ final class Player {
             }
             refreshDurationFromServer(for: track)
         }
-        position = savedPosition
-        // Do not seek here: duration is still 0 (the item has not
-        // loaded), so the old guard never fired and playback always
-        // restarted from 0:00. Stash it; setCurrentItem seeks once the
-        // item is in the player and the duration is real.
-        if savedPosition > 1 {
-            pendingRestorePosition = savedPosition
+        // Build 172: the saved position only applies to the track
+        // it was saved for (legacy saves without an id are accepted
+        // once, then rewritten with identity by the periodic save).
+        let savedPositionTrackId = UserDefaults.standard.string(
+            forKey: Self.savedPositionTrackIdKey)
+        let positionMatches = savedPositionTrackId == nil
+            || savedPositionTrackId!.isEmpty
+            || savedPositionTrackId == queue[index].id
+        let resumePosition = positionMatches ? savedPosition : 0
+        position = resumePosition
+        // Do not seek here: no item exists yet. Stash it with its
+        // track identity; setCurrentItem holds playback until the
+        // seek lands on the ready item (build 172 -- the old
+        // consume-and-check-duration path discarded it on NaN
+        // stream durations and restarted from 0:00).
+        if resumePosition > 1 {
+            pendingRestorePosition = resumePosition
+            pendingRestoreTrackId = queue[index].id
+            restoreStartedAt = Date()
+            PlaybackDiag.bump("resume-restored")
+            PlaybackDiag.set("resume-position-ms", Int(resumePosition * 1000))
         }
         // Resume from the cached playable URL: the proxy URL saved to
         // disk when this track started, so the reopened app plays it at
@@ -4224,6 +4631,9 @@ final class Player {
             consecutiveFailures = 0
             userPlayedThisLaunch = true
             userStopped = false
+            // Honest frozen state: loading from the first frame,
+            // bounded by loadCurrent's 35s cold deadline owner.
+            isLoading = true
             loadCurrent(autoplay: true)
             ensureAudibleAfterOpen()
         } else {
@@ -4395,6 +4805,82 @@ final class Player {
         repeatMode = savedRepeat
     }
 
+    /// Build 172 end watchdog (Excel Dec 24: advance intermittent --
+    /// manual next after 20-30s once, auto <10s the next). The
+    /// catalogue-cap tick path needs itemDuration > catalogue+3 AND
+    /// confirmed playing; DidPlayToEndTime never fires for a longer
+    /// stream tail / waiting item; and the tick itself stops when
+    /// the playhead freezes. This poll is position-based and
+    /// independent: raw playhead within 1s of the effective end
+    /// (catalogue cap when the item is known longer, else the
+    /// item's own duration, else catalogue), frozen (or rate 0 /
+    /// waiting) for 3s, intent on, not user-stopped -> advance
+    /// ONCE. A stale advancingFor guard that already swallowed the
+    /// end is cleared after 6s frozen so a refill/manual state can
+    /// never wedge the queue at the end forever.
+    private func checkEndWatchdog() {
+        guard playbackIntent, !userStopped, let track = current,
+              player.currentItem != nil else {
+            endFrozenSince = nil; endFrozenTrackId = nil
+            return
+        }
+        let raw = player.currentTime().seconds
+        let itemDur = player.currentItem?.duration.seconds ?? 0
+        let effectiveEnd: Double
+        if catalogueDuration > 5, itemDur.isFinite, itemDur > catalogueDuration + 3 {
+            effectiveEnd = catalogueDuration
+        } else if itemDur.isFinite, itemDur > 5 {
+            effectiveEnd = itemDur
+        } else if catalogueDuration > 5 {
+            effectiveEnd = catalogueDuration
+        } else {
+            endFrozenSince = nil; endFrozenTrackId = nil
+            return
+        }
+        guard raw.isFinite, raw >= effectiveEnd - 1.0 else {
+            endFrozenSince = nil; endFrozenTrackId = nil
+            return
+        }
+        // A crossfade with a live incoming owns the advance; a
+        // crossfade whose incoming never went live is cancelled by
+        // advanceAfterEnd itself, so let it fall through.
+        if isCrossfading,
+           idlePlayer.rate > 0,
+           idlePlayer.currentItem?.status == .readyToPlay {
+            return
+        }
+        let stopped = player.rate == 0
+            || player.timeControlStatus != .playing
+        if endFrozenTrackId != track.id
+            || abs(raw - endFrozenPosition) > 0.05 {
+            // Still moving (a real tail playing out): re-arm.
+            endFrozenTrackId = track.id
+            endFrozenPosition = raw
+            endFrozenSince = stopped ? Date() : nil
+            return
+        }
+        if endFrozenSince == nil {
+            if stopped { endFrozenSince = Date() }
+            return
+        }
+        let frozenFor = Date().timeIntervalSince(endFrozenSince!)
+        guard frozenFor >= 3 else { return }
+        if advancingFor == track.id {
+            // The end was already claimed but nothing moved: after
+            // 6s frozen the guard is stale, clear and advance.
+            guard frozenFor >= 6 else { return }
+            advancingFor = nil
+            PlaybackDiag.bump("end-guard-cleared")
+        }
+        PlaybackDiag.bump("end-watchdog")
+        PlaybackDiag.set("end-item-duration-ms",
+                         itemDur.isFinite ? Int(itemDur * 1000) : 0)
+        PlaybackDiag.set("end-queue-count", queue.count)
+        PlaybackDiag.note("end watchdog advance repeat=\(repeatMode) queue=\(queue.count) itemDur=\(itemDur)")
+        endFrozenSince = nil; endFrozenTrackId = nil
+        advanceAfterEnd(endedTrackId: track.id)
+    }
+
     /// - Parameter endedTrackId: the track that actually ended, captured
     ///   by the end observer before its Task hop. Nil when the caller does
     ///   not know (a track with no audio id in loadCurrent).
@@ -4470,6 +4956,9 @@ final class Player {
         // skip two tracks at once and land on a cold resolve.
         if let id = current?.id, advancingFor == id { return }
         advancingFor = current?.id
+        PlaybackDiag.bump("end-advance")
+        PlaybackDiag.set("end-queue-count", queue.count)
+        endFrozenSince = nil; endFrozenTrackId = nil
         if sleepAtTrackEnd {
             pause()
             cancelSleep()
@@ -4681,15 +5170,26 @@ final class Player {
     private func recoverColdStart(track: Track, videoId: String,
                                   quality: String, error: Error?) {
         guard current?.id == track.id, playbackIntent, !userStopped else { return }
+        // One recover per load, inside the cold deadline. A second
+        // caller (watchdog vs failure vs toggle) is a loser: the
+        // owner expiry is the honest end, not another resolve.
+        guard coldRecoveredGeneration != loadGeneration else { return }
+        coldRecoveredGeneration = loadGeneration
+        let generation = loadGeneration
+        PlaybackDiag.bump("cold-recover")
         isPlaying = false
         isLoading = true
         PlaybackDiag.note("cold start failed: device-resolving direct")
         OnDeviceResolver.evict(videoId: videoId, quality: quality)
-        Task { @MainActor [weak self] in
-            guard let self, self.current?.id == track.id,
+        coldRecoverTask?.cancel()
+        coldRecoverTask = Task { @MainActor [weak self] in
+            guard let self, generation == self.loadGeneration,
+                  self.current?.id == track.id,
                   !self.userStopped, self.playbackIntent else { return }
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: 12, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
-                guard self.current?.id == track.id, !self.userStopped else { return }
+            let budget = max(3, min(12, (self.coldRemaining ?? 14) - 2))
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
+                guard generation == self.loadGeneration,
+                      self.current?.id == track.id, !self.userStopped else { return }
                 self.resetStallClock()
                 self.setCurrentItem(url: direct.url, track: track,
                                     autoplay: true, headers: direct.headers)
@@ -4697,9 +5197,11 @@ final class Player {
                 // proxy fallback would re-enter /audio in the wave,
                 // so pass no proxy -- it suggests sign-in and the
                 // watchdog/failure path skips with a toast.
-                self.watchDirect(track: track, autoplay: true, proxy: nil)
+                self.watchDirect(track: track, autoplay: true, proxy: nil,
+                                 generation: generation)
             } else {
-                guard self.current?.id == track.id else { return }
+                guard generation == self.loadGeneration,
+                      self.current?.id == track.id else { return }
                 self.failFastSkip(failedId: track.id, error: error)
             }
         }
@@ -5179,7 +5681,11 @@ final class Player {
                     // most of a minute before the first byte; retrying at
                     // 10s only restarts that wait. Be patient until the song
                     // has actually started, strict once it is playing.
-                    let patience: TimeInterval = self.position < 1 ? 30 : 12
+                    // Build 172: cold patience is the deadline
+                    // owner's, not a second 30s stall clock stacked
+                    // on top of it.
+                    let patience: TimeInterval = self.position < 1
+                        ? max(5, self.coldRemaining ?? 30) : 12
                     let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > patience } ?? false)
                         || Date().timeIntervalSince(self.lastAdvanceAt) > patience
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {
@@ -5346,11 +5852,24 @@ final class Player {
                 if self.isConfirmedPlaying {
                     self.isPlaying = true
                     self.isLoading = false
+                    // Build 172: first confirmed audio closes the
+                    // cold deadline with a measured start time.
+                    if self.coldDiagGeneration != self.loadGeneration,
+                       self.coldTrackId == self.current?.id,
+                       self.position > 0.5, let load = self.loadStartedAt {
+                        self.coldDiagGeneration = self.loadGeneration
+                        PlaybackDiag.bump("cold-started")
+                        PlaybackDiag.set("cold-start-ms",
+                                         Int(Date().timeIntervalSince(load) * 1000))
+                        self.coldOwnerTask?.cancel(); self.coldOwnerTask = nil
+                        self.coldDeadlineAt = nil; self.coldTrackId = nil
+                    }
                 } else if self.isPlaying, !self.userStopped {
                     self.isPlaying = false
                     self.isLoading = true
                 }
                 self.tickCounter += 1
+                if self.tickCounter % 4 == 0 { self.savePositionOnly() }
                 if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true); self.saveLastPlayed() }
                 // Horizon 10 refill at 3 (queue edits can drop
                 // upcoming mid-track): append seeded from current,
@@ -5473,9 +5992,12 @@ final class Player {
             // artwork object forces the refresh, and the real cover
             // replaces it when loadArtwork finishes.
             info[MPMediaItemPropertyArtwork] = Self.blankArtwork
+            // Build 172: a missing static cover must not strip a
+            // known animated cover (same-album track change nils
+            // lastArtwork briefly; removing the keys here was one
+            // leg of the card/fullscreen race).
             if #available(iOS 26.0, *) {
-                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                applyAnimatedArtwork(to: &info)
             }
         }
         if #available(iOS 26.0, *) {
@@ -5654,10 +6176,19 @@ final class Player {
                 var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                 info[MPMediaItemPropertyArtwork] = Self.blankArtwork
                 if #available(iOS 26.0, *) {
-                    info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-                    info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-                    self.lastAnimatedSquare = nil
-                    self.lastAnimatedTall = nil
+                    // A failed STATIC cover load never clears a real
+                    // animated cover already installed for this
+                    // album (build 172 upgrade-only rule).
+                    if self.animatedSquareRank < 2 && self.animatedTallRank < 2 {
+                        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+                        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                        self.lastAnimatedSquare = nil
+                        self.lastAnimatedTall = nil
+                        self.animatedSquareRank = 0
+                        self.animatedTallRank = 0
+                    } else {
+                        self.applyAnimatedArtwork(to: &info)
+                    }
                 }
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
                 return
@@ -5712,15 +6243,13 @@ final class Player {
         } else {
             supported = []
         }
-        if lastArtworkItem != nil,
-           let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork,
+        if let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork,
            supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
             info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = square
         } else {
             info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         }
-        if lastArtworkItem != nil,
-           let tall = lastAnimatedTall as? MPMediaItemAnimatedArtwork,
+        if let tall = lastAnimatedTall as? MPMediaItemAnimatedArtwork,
            supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = tall
         } else {
@@ -5746,10 +6275,92 @@ final class Player {
         )
     }
 
+    /// Build 172 upgrade-only animated swap. Ranks: none 0, cover
+    /// still 1, real animated 2. A still can fill an empty shape
+    /// but can NEVER replace a real cover already known for this
+    /// album -- that downgrade (still landing after/without the
+    /// real swap, per track) is the card/fullscreen/card race
+    /// introduced when the cover-still layer landed in build 167
+    /// (c5cb915) after the Fluid removal in build 165 (e82e2ba).
+    /// Returns true when something actually changed.
+    @available(iOS 26.0, *)
+    @discardableResult
+    private func installAnimatedArtwork(key: String,
+                                        square: Any?, squareRank: Int,
+                                        tall: Any?, tallRank: Int,
+                                        preview: UIImage? = nil,
+                                        force: Bool = false) -> Bool {
+        if animatedAlbumKey != key {
+            animatedAlbumKey = key
+            animatedSquareRank = 0; animatedTallRank = 0
+            lastAnimatedSquare = nil; lastAnimatedTall = nil
+        }
+        var changed = false
+        if let square, force || squareRank >= animatedSquareRank {
+            if !force && squareRank < animatedSquareRank {
+                PlaybackDiag.bump("anim-still-blocked-known")
+            } else {
+                lastAnimatedSquare = square
+                animatedSquareRank = squareRank
+                changed = true
+            }
+        } else if square != nil {
+            PlaybackDiag.bump("anim-still-blocked-known")
+        }
+        if let tall, force || tallRank >= animatedTallRank {
+            if !force && tallRank < animatedTallRank {
+                PlaybackDiag.bump("anim-still-blocked-known")
+            } else {
+                lastAnimatedTall = tall
+                animatedTallRank = tallRank
+                changed = true
+            }
+        } else if tall != nil {
+            PlaybackDiag.bump("anim-still-blocked-known")
+        }
+        if changed || preview != nil {
+            var known = knownAnimated[key] ?? KnownAnimated()
+            if animatedSquareRank >= known.squareRank {
+                known.square = lastAnimatedSquare
+                known.squareRank = animatedSquareRank
+            }
+            if animatedTallRank >= known.tallRank {
+                known.tall = lastAnimatedTall
+                known.tallRank = animatedTallRank
+            }
+            if let preview { known.preview = preview }
+            knownAnimated[key] = known
+        }
+        return changed
+    }
+
+    /// Persisted motion payload per album key, so a cold launch on
+    /// a known album installs the cached animated files at once
+    /// instead of starting from the still and racing the fetch.
+    private static let knownMotionPayloadsKey = "themis.knownMotionPayloads.v1"
+    private func rememberMotionPayload(_ payload: MotionPayload, key: String) {
+        guard payload.available,
+              let data = try? JSONEncoder().encode(payload) else { return }
+        var all = UserDefaults.standard.dictionary(
+            forKey: Self.knownMotionPayloadsKey) as? [String: Data] ?? [:]
+        all[key] = data
+        if all.count > 60 { all.removeValue(forKey: all.keys.first ?? key) }
+        UserDefaults.standard.set(all, forKey: Self.knownMotionPayloadsKey)
+    }
+    private func rememberedMotionPayload(key: String) -> MotionPayload? {
+        guard let all = UserDefaults.standard.dictionary(
+                forKey: Self.knownMotionPayloadsKey) as? [String: Data],
+              let data = all[key] else { return nil }
+        return try? JSONDecoder().decode(MotionPayload.self, from: data)
+    }
+
     @available(iOS 26.0, *)
     private func clearStaleAnimatedArtwork() {
         lastAnimatedSquare = nil
         lastAnimatedTall = nil
+        animatedSquareRank = 0
+        animatedTallRank = 0
+        animatedAlbumKey = nil
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
@@ -5797,74 +6408,84 @@ final class Player {
         return nil
     }
 
-    /// Generation suffix for the animated-art retry (1.17ds): each
-    /// retry gets a fresh artworkID so the system re-invokes the
-    /// handler instead of replaying a cached failure for the old ID.
-    private var animatedRetryGeneration = 0
-
-    /// (1.17ds) Background retry for a motion video that was not ready
-    /// when the track started (first-hit server transcode). Re-tries
-    /// the download; when it lands, swaps the real video in with a
-    /// FRESH artworkID and re-publishes the FULL now-playing info
-    /// through publishNowPlaying, so title/artist/scrubber state never
-    /// flickers. Killed by the motion token the moment the track
-    /// changes. At most two attempts (~4 min); the poster stays
-    /// on screen until the swap.
+    /// (1.17ds, build 172 stable IDs) Background retry for a motion
+    /// video that was not ready when the track started (first-hit
+    /// server transcode). Tall (3:4, the fullscreen shape) is
+    /// installed the moment it lands, without waiting for square;
+    /// swaps are upgrade-only and the artworkID is stable per
+    /// asset, so a retry can never downgrade or re-roll the ID.
     @available(iOS 26.0, *)
     private func retryAnimatedArtwork(for track: Track, key: String, payload: MotionPayload, preview: UIImage?, token: Int) {
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, let preview else { return }
             for _ in 0..<2 {
                 guard token == self.motionToken, self.current?.id == track.id else { return }
-                async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
                 async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
-                let localSquare = await squareLocal
-                let localTall = await tallLocal
-                // (du/151) No square -> tall fallback: the tall key is
-                // only set when a real tall video exists (see
-                // loadAnimatedArtwork).
-                guard token == self.motionToken, self.current?.id == track.id else { return }
-                if (localSquare != nil || localTall != nil), let preview {
-                    self.animatedRetryGeneration += 1
-                    let gen = self.animatedRetryGeneration
-                    var finalTallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
-                    if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
-                       let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
-                        finalTallPreview = tallPoster
-                    }
-                    guard token == self.motionToken, self.current?.id == track.id else { return }
-                    let squareArtwork = localSquare.map {
-                        makeAnimatedArtwork(id: key + "|r\(gen)", preview: preview, url: $0)
-                    }
-                    let tallArtwork = localTall.map {
-                        makeAnimatedArtwork(id: key + "|tall|r\(gen)", preview: finalTallPreview, url: $0)
-                    }
-                    // Replace only the shapes that landed. A
-                    // shape still missing keeps this track's
-                    // cover still (build 167), so the lock
-                    // screen never shrinks back to the small
-                    // card while one shape is still converting.
-                    if let squareArtwork { self.lastAnimatedSquare = squareArtwork }
-                    if let tallArtwork { self.lastAnimatedTall = tallArtwork }
-                    PlaybackDiag.bump("anim-swapped")
-                    PlaybackDiag.noteResolve("ANIM", "retry swapped square=\(localSquare != nil) tall=\(localTall != nil) gen=\(gen)")
-                    self.publishNowPlaying()
-                    return
+                async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
+                var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
+                if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
+                   let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
+                    tallPreview = tallPoster
                 }
+                if let localTall = await tallLocal,
+                   token == self.motionToken, self.current?.id == track.id {
+                    let asset = payload.mp4_tall ?? payload.tall?.hls ?? localTall
+                    let tall = self.makeAnimatedArtwork(
+                        id: Self.stableArtworkID(key: key, shape: "tall", asset: asset),
+                        preview: tallPreview, url: localTall)
+                    if self.installAnimatedArtwork(key: key, square: nil, squareRank: 0,
+                                                   tall: tall, tallRank: 2,
+                                                   preview: preview) {
+                        PlaybackDiag.bump("anim-swapped")
+                        PlaybackDiag.bump("anim-tall-first")
+                        PlaybackDiag.noteResolve("ANIM", "retry swapped tall key=\(key)")
+                        self.publishNowPlaying()
+                    }
+                }
+                if let localSquare = await squareLocal,
+                   token == self.motionToken, self.current?.id == track.id {
+                    let asset = payload.mp4 ?? payload.square?.hls ?? localSquare
+                    let square = self.makeAnimatedArtwork(
+                        id: Self.stableArtworkID(key: key, shape: "square", asset: asset),
+                        preview: preview, url: localSquare)
+                    if self.installAnimatedArtwork(key: key, square: square, squareRank: 2,
+                                                   tall: nil, tallRank: 0,
+                                                   preview: preview) {
+                        PlaybackDiag.bump("anim-swapped")
+                        PlaybackDiag.noteResolve("ANIM", "retry swapped square key=\(key)")
+                        self.publishNowPlaying()
+                    }
+                }
+                if self.animatedTallRank == 2 && self.animatedSquareRank == 2 { return }
+                guard token == self.motionToken, self.current?.id == track.id else { return }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
     }
 
 
-    /// Day 1 motion speed: fetch a track's motion payload only,
-    /// to trigger the server's mp4 pre-warm for the NEXT track while
-    /// the current one plays. No video is downloaded and nothing is
-    /// applied -- loadAnimatedArtwork does that when the track loads.
+    /// Day 1 motion speed, build 172: pre-warm the NEXT track's
+    /// motion through the same deduped payload cache and the same
+    /// gates as the real load (Moving Covers / Low Data / Data
+    /// saver all block it -- the old prewarm ignored Low Data),
+    /// remember the payload per album, and download the tall
+    /// (fullscreen) file into the cache so the track change
+    /// installs it at once instead of racing a download.
     private func prewarmMotion(for track: Track) {
-        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled else { return }
-        guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else { return }
-        Task { _ = await MotionPayload.fetch(apiURL) }
+        guard #available(iOS 26.0, *), AnimatedArt.shared.enabled,
+              !motionGate.blocked,
+              let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title)
+        else { return }
+        let key = Self.animatedAlbumKey(for: track)
+        Task { [weak self] in
+            guard let payload = await MotionPayloadCache.shared.fetch(apiURL),
+                  payload.available else { return }
+            guard let self else { return }
+            self.rememberMotionPayload(payload, key: key)
+            if let mp4 = payload.mp4_tall {
+                _ = await AnimatedArtworkCache.shared.download(for: key + "|tall", mp4: mp4)
+            }
+        }
     }
 
     // Day 1 build 2: alternate uploads. The server's alternate fallback
@@ -6012,203 +6633,227 @@ final class Player {
     private func loadAnimatedArtwork(for track: Track) {
         motionToken += 1
         let token = motionToken
-        // Real Apple animated covers when they exist. Moving
-        // covers off, or any Low Data / Data saver gate on: no
-        // animated-art download at all. Either way the lock
-        // screen still goes full-screen with the track's own
-        // cover as a static still (setCoverStillArtwork, build
-        // 167) -- no generated art, no motion, no data cost, and
-        // the previous track's animation keys never stay behind.
-        // systemLowData is NWPath.isConstrained -- the SYSTEM switch,
-        // not the app's own lowDataOn toggle; flipping it mid-session
-        // is caught by the .themisLowDataModeChanged observer.
         guard #available(iOS 26.0, *) else { return }
+        let key = Self.animatedAlbumKey(for: track)
+        // Gates, explicit (build 172): Moving Covers off, system
+        // Low Data, app Low Data, or Data saver each block the
+        // animated download; the cover still fills the lock screen
+        // and the diag names WHICH gate, not just "blocked".
         guard AnimatedArt.shared.enabled, !motionGate.blocked else {
             PlaybackDiag.bump("anim-still-gate")
-            PlaybackDiag.noteResolve("ANIM", "still: gate (enabled=\(AnimatedArt.shared.enabled) blocked=\(motionGate.blocked))")
-            Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
+            if !AnimatedArt.shared.enabled { PlaybackDiag.bump("anim-gate-moving") }
+            if motionGate.systemLowData { PlaybackDiag.bump("anim-gate-systemlow") }
+            if motionGate.appLowData { PlaybackDiag.bump("anim-gate-applow") }
+            if motionGate.dataSaver { PlaybackDiag.bump("anim-gate-datasaver") }
+            PlaybackDiag.noteResolve("ANIM",
+                "still: gate movingCovers=\(AnimatedArt.shared.enabled) systemLow=\(motionGate.systemLowData) appLow=\(motionGate.appLowData) dataSaver=\(motionGate.dataSaver)")
+            Task { [weak self] in
+                await self?.setCoverStillArtwork(for: track, token: token, force: true)
+            }
             return
+        }
+        // Known album, known real cover: install at once, before
+        // any fetch. This is the deterministic same-album path --
+        // track 2..n on an album never start from the card/still
+        // and race a refetch (build 172; the per-track clear +
+        // refetch + fresh-ID swap was the Dec 24 inconsistency).
+        if let known = knownAnimated[key],
+           known.squareRank == 2 || known.tallRank == 2 {
+            if installAnimatedArtwork(key: key,
+                                      square: known.square, squareRank: known.squareRank,
+                                      tall: known.tall, tallRank: known.tallRank,
+                                      preview: known.preview) {
+                PlaybackDiag.bump("anim-reused")
+                PlaybackDiag.noteResolve("ANIM",
+                    "reused known square=\(known.squareRank) tall=\(known.tallRank) key=\(key)")
+            }
+            if let preview = known.preview, lastArtworkTrackId != track.id {
+                lastArtwork = preview
+                lastArtworkTrackId = track.id
+            }
+            publishNowPlaying()
+            if known.squareRank == 2 && known.tallRank == 2 { return }
+            // One shape still missing: fall through to fetch only
+            // the missing shape; the known shape stays installed.
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             PlaybackDiag.bump("anim-still-nourl")
             Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
             return
         }
-        // The motion art is per album, so the ID is per album too:
-        // iOS caches the video per ID, and a track-specific ID made it
-        // re-process the same video for every song on one album. When
-        // the album is empty the art is not shared, so fall back to
-        // the track. The static sleeve is set per track separately,
-        // so it still updates between songs on one album.
-        let albumName = (track.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = albumName.isEmpty ? (track.videoId ?? track.id) : "\(track.artist)|\(albumName)"
         Task { [weak self] in
-            // Retry a failed fetch: a cold server scrape (Apple lookup)
-            // routinely takes longer than one fetch timeout, and a
-            // failed fetch is NOT "no animated cover" -- it must not
-            // fall back to generated motion. A definitive "no animated
-            // cover" (available == false) is not retried.
+            guard let self else { return }
+            // Cold launch on a remembered album: install the cached
+            // files from the persisted payload before any network
+            // fetch, so the first track is deterministic too.
+            if self.animatedTallRank < 2 && self.animatedSquareRank < 2,
+               let remembered = self.rememberedMotionPayload(key: key),
+               remembered.available {
+                await self.installFromCachedFiles(payload: remembered,
+                                                  key: key, track: track,
+                                                  token: token)
+                guard token == self.motionToken, self.current?.id == track.id else { return }
+                if self.animatedSquareRank == 2 && self.animatedTallRank == 2 { return }
+            }
+            // Deduped + cached payload fetch (MotionPayloadCache):
+            // same album / prewarm / in-app share one request.
+            // Retry a failed fetch: a cold server scrape routinely
+            // outlasts one timeout, and a failed fetch is NOT "no
+            // animated cover". A definitive available==false is
+            // cached by the payload cache and not retried here.
             var payload: MotionPayload?
             for _ in 0..<3 {
-                payload = await MotionPayload.fetch(apiURL)
+                payload = await MotionPayloadCache.shared.fetch(apiURL)
                 if payload != nil { break }
-                guard let self, token == self.motionToken, self.current?.id == track.id else { return }
+                guard token == self.motionToken, self.current?.id == track.id else { return }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
             guard let payload else {
                 PlaybackDiag.bump("anim-still-fetchfail")
-                // Still unreachable after retries: a failed fetch is
-                // NOT "no animated cover", so nothing animated is
-                // claimed -- but the real cover still fills the
-                // lock screen as a static still (build 167).
-                if let self, token == self.motionToken, self.current?.id == track.id {
+                if token == self.motionToken, self.current?.id == track.id {
                     await self.setCoverStillArtwork(for: track, token: token)
                 }
                 return
             }
-            // Build 169: tall-only covers are real animated
-            // covers. Requiring square here treated them as
-            // "no animated cover" and left the still up forever.
             guard payload.available, payload.square != nil || payload.tall != nil else {
-                // Definitive "no animated cover": the track's own
-                // cover fills the lock screen as a static still.
-                // No generated or experimental art in its place.
                 PlaybackDiag.bump("anim-still-nocover")
-                if let self, token == self.motionToken, self.current?.id == track.id {
+                if token == self.motionToken, self.current?.id == track.id {
                     await self.setCoverStillArtwork(for: track, token: token)
                 }
                 return
             }
-            // The motion poster is the still the app shows, so it is the still
-            // the lock screen must show too — set it first, before the video,
-            // so a video that cannot be made (HEVC, no motion cover) no longer
-            // leaves the previous track's sleeve under the new title.
+            self.rememberMotionPayload(payload, key: key)
             PlaybackDiag.bump("anim-found")
             let posterURL = (payload.square?.poster ?? payload.tall?.poster).flatMap {
                 API.artURL(src: $0.absoluteString, size: 1280)
             }
-            var preview = await ImageStore.shared.image(for: posterURL)
+            var preview = self.knownAnimated[key]?.preview
+            if preview == nil { preview = await ImageStore.shared.image(for: posterURL) }
             if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: lowDataOn ? 320 : 1280)) }
             if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
             if preview == nil { preview = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
-            guard let self, token == self.motionToken, self.current?.id == track.id else { return }
-            if let preview { self.lastArtwork = preview }
-            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            // The previous song's animation must not stay under this song's
-            // title while this song's video is being fetched.
-            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-            lastAnimatedSquare = nil
-            lastAnimatedTall = nil
-            // lastArtwork's didSet already built the item for this preview.
-            if let item = lastArtworkItem {
-                info[MPMediaItemPropertyArtwork] = item
+            guard token == self.motionToken, self.current?.id == track.id else { return }
+            if let preview {
+                self.lastArtwork = preview
+                self.lastArtworkTrackId = track.id
             }
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            // Poster publish WITHOUT clearing animated keys: the
+            // old code nilled both shapes here, downgrading a
+            // known animated album to the card while the video
+            // re-downloaded. Upgrade-only from here on.
+            self.publishNowPlaying()
             if let preview { NowPlayingStore.publishArtwork(preview) }
-            // The server's mp4 is the reliable path: the phone's own export of
-            // the HLS stream fails silently, so a ready-made file wins. The
-            // export stays as the fallback for servers that do not serve one.
-            // This runs after the poster, so a failed video only loses the
-            // animation, never the matching still.
-            // Square (1:1) via the server mp4, tall (3:4) via the server
-            // tall mp4. The lock screen's full-screen animation is the tall
-            // variant; the app used to set only the square key, so the system
-            // ignored it there and showed the still. Each key is only set
-            // when the system says it supports it.
-            async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
-            async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
-            let localSquare = await squareLocal
-            let localTall = await tallLocal
-            // (du/151) NEVER reuse the square video for the tall (3:4)
-            // key: Apple requires the asset's aspect ratio to match the
-            // key, and a square video on the 3:4 key is ignored by the
-            // system. A release with no tall variant simply has no tall
-            // key; the square key alone is correct and still animates
-            // where the system uses it.
-            if localSquare != nil || localTall != nil {
-                PlaybackDiag.bump("anim-fetched")
-            }
-            if localSquare == nil, localTall == nil {
-                PlaybackDiag.bump("anim-still-videopending")
-                // (1.17ds) The video is not ready yet (first-hit
-                // transcode), not absent: the real cover fills the
-                // lock screen as a static still so it never shrinks
-                // to the small card, and the real video keeps
-                // retrying in the background. When it lands, swap
-                // it in with a FRESH artworkID (the system caches a
-                // failure per ID for the rest of the track) and
-                // re-publish the full now-playing info so the
-                // scrubber never flickers. Still first, retry
-                // after, so a fast retry can never be overwritten
-                // by the still landing late.
-                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
-                guard token == self.motionToken, self.current?.id == track.id else { return }
-                self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
-                return
-            }
-            guard token == self.motionToken, self.current?.id == track.id,
-                  let preview else { return }
-            // Apple: the preview image's aspect ratio must match the key's.
-            // The tall (3:4) key was being given the square poster. Use the
-            // tall poster, or a centre crop of the square one.
+            guard let preview else { return }
             var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
             if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
                let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
                 tallPreview = tallPoster
             }
             guard token == self.motionToken, self.current?.id == track.id else { return }
-            var animatedInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-            animatedInfo.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-            // Apple: the system ignores an animated key it does not
-            // support, so both keys are set unconditionally. Gating on
-            // supportedAnimatedArtworkKeys could only lose — if that
-            // set is ever empty, no animation is set and nothing says so.
-            // Build once and keep: publishNowPlaying re-applies these
-            // same objects on every publish. Same artworkID across
-            // publishes, so the system
-            // does not re-request the assets.
-            // Build 169 regression fix: fresh artworkID on EVERY
-            // real animated set, not just the retry path. The
-            // system caches per artworkID; reusing the plain
-            // album key meant a still/failure cached under that
-            // ID (earlier play, gate-closed still era, diag era)
-            // replayed forever and the real video -- downloaded
-            // fine, server log 200s -- never swapped in. EYEBLEACH
-            // Dec 24: both mp4 variants 200 at 08:29 WAT, art
-            // still static. Same generation counter as retry.
-            self.animatedRetryGeneration += 1
-            let gen = self.animatedRetryGeneration
-            var squareArtwork = localSquare.map {
-                makeAnimatedArtwork(id: key + "|g\(gen)", preview: preview, url: $0)
+            // Tall first: the 3:4 shape is the fullscreen lock
+            // screen. Install it the moment it lands; square
+            // follows. Neither waits for the other, and a missing
+            // shape is filled with the cover still only where the
+            // real shape is absent (never over a known real one).
+            async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
+            async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
+            var gotReal = false
+            if let localTall = await tallLocal,
+               token == self.motionToken, self.current?.id == track.id {
+                gotReal = true
+                let asset = payload.mp4_tall ?? payload.tall?.hls ?? localTall
+                let tall = self.makeAnimatedArtwork(
+                    id: Self.stableArtworkID(key: key, shape: "tall", asset: asset),
+                    preview: tallPreview, url: localTall)
+                if self.installAnimatedArtwork(key: key, square: nil, squareRank: 0,
+                                               tall: tall, tallRank: 2,
+                                               preview: preview) {
+                    PlaybackDiag.bump("anim-fetched")
+                    PlaybackDiag.bump("anim-swapped")
+                    PlaybackDiag.bump("anim-tall-first")
+                    PlaybackDiag.noteResolve("ANIM", "swapped tall key=\(key)")
+                    self.publishNowPlaying()
+                }
             }
-            var tallArtwork = localTall.map {
-                makeAnimatedArtwork(id: key + "|tall|g\(gen)", preview: tallPreview, url: $0)
-            }
-            // One shape only (build 167): a square-only animated
-            // cover left the lock screen on the small card, and a
-            // tall-only one left the square key empty. Fill the
-            // missing shape with the real cover as a static
-            // still; the real animated shape is untouched.
-            if squareArtwork == nil || tallArtwork == nil {
-                PlaybackDiag.bump("anim-still-oneshape")
-            }
-            if squareArtwork == nil || tallArtwork == nil,
-               let stills = await coverStillArtworks(for: track, cover: preview) {
-                if squareArtwork == nil { squareArtwork = stills.square }
-                if tallArtwork == nil { tallArtwork = stills.tall }
+            if let localSquare = await squareLocal,
+               token == self.motionToken, self.current?.id == track.id {
+                gotReal = true
+                let asset = payload.mp4 ?? payload.square?.hls ?? localSquare
+                let square = self.makeAnimatedArtwork(
+                    id: Self.stableArtworkID(key: key, shape: "square", asset: asset),
+                    preview: preview, url: localSquare)
+                if self.installAnimatedArtwork(key: key, square: square, squareRank: 2,
+                                               tall: nil, tallRank: 0,
+                                               preview: preview) {
+                    PlaybackDiag.bump("anim-fetched")
+                    PlaybackDiag.bump("anim-swapped")
+                    PlaybackDiag.noteResolve("ANIM", "swapped square key=\(key)")
+                    self.publishNowPlaying()
+                }
             }
             guard token == self.motionToken, self.current?.id == track.id else { return }
-            lastAnimatedSquare = squareArtwork
-            lastAnimatedTall = tallArtwork
-            // (du/151) Set the keys through applyAnimatedArtwork so the
-            // supported-keys gate applies here too.
-            applyAnimatedArtwork(to: &animatedInfo)
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
-            if localSquare != nil || localTall != nil {
-                PlaybackDiag.bump("anim-swapped")
-                PlaybackDiag.noteResolve("ANIM", "swapped square=\(localSquare != nil) tall=\(localTall != nil) gen=\(gen)")
+            if !gotReal {
+                PlaybackDiag.bump("anim-still-videopending")
+                // Video not ready (first-hit transcode), not absent:
+                // still fills only empty shapes, retry keeps going
+                // and swaps upgrade-only when it lands.
+                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
+                guard token == self.motionToken, self.current?.id == track.id else { return }
+                self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
+                return
+            }
+            // One real shape only: fill the missing shape with the
+            // cover still so the lock screen keeps its fullscreen
+            // pairing; the real shape is untouched.
+            if self.animatedSquareRank < 2 || self.animatedTallRank < 2 {
+                PlaybackDiag.bump("anim-still-oneshape")
+                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
+            }
+        }
+    }
+
+    /// Install real animated shapes from already-cached local
+    /// files for a remembered payload (cold launch, known album).
+    /// No network: poster from ImageStore cache/fetch, files from
+    /// AnimatedArtworkCache validation only.
+    @available(iOS 26.0, *)
+    private func installFromCachedFiles(payload: MotionPayload, key: String,
+                                        track: Track, token: Int) async {
+        let posterURL = (payload.square?.poster ?? payload.tall?.poster).flatMap {
+            API.artURL(src: $0.absoluteString, size: 1280)
+        }
+        var preview = await ImageStore.shared.image(for: posterURL)
+        if preview == nil { preview = await ImageStore.shared.image(for: track.artURL(size: 1280)) }
+        guard let preview, token == motionToken, current?.id == track.id else { return }
+        var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
+        if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
+           let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
+            tallPreview = tallPoster
+        }
+        guard token == motionToken, current?.id == track.id else { return }
+        if let localTall = await AnimatedArtworkCache.shared.cachedFile(for: key + "|tall") {
+            let asset = payload.mp4_tall ?? payload.tall?.hls ?? localTall
+            let tall = makeAnimatedArtwork(
+                id: Self.stableArtworkID(key: key, shape: "tall", asset: asset),
+                preview: tallPreview, url: localTall)
+            if installAnimatedArtwork(key: key, square: nil, squareRank: 0,
+                                      tall: tall, tallRank: 2, preview: preview) {
+                PlaybackDiag.bump("anim-reused")
+                PlaybackDiag.bump("anim-tall-first")
+                lastArtwork = preview
+                lastArtworkTrackId = track.id
+                publishNowPlaying()
+            }
+        }
+        if let localSquare = await AnimatedArtworkCache.shared.cachedFile(for: key) {
+            let asset = payload.mp4 ?? payload.square?.hls ?? localSquare
+            let square = makeAnimatedArtwork(
+                id: Self.stableArtworkID(key: key, shape: "square", asset: asset),
+                preview: preview, url: localSquare)
+            if installAnimatedArtwork(key: key, square: square, squareRank: 2,
+                                      tall: nil, tallRank: 0, preview: preview) {
+                PlaybackDiag.bump("anim-reused")
+                publishNowPlaying()
             }
         }
     }
@@ -6229,8 +6874,11 @@ final class Player {
         let squareURL = await squareVideo
         let tallURL = await tallVideo
         guard let squareURL, let tallURL else { return nil }
-        return (makeAnimatedArtwork(id: "cover-still|\(track.id)", preview: squareStill, url: squareURL),
-                makeAnimatedArtwork(id: "cover-still|\(track.id)|tall", preview: tallStill, url: tallURL))
+        // Stable per album asset, not per track (build 172): the
+        // same album's still keeps one ID across its tracks.
+        let key = Self.animatedAlbumKey(for: track)
+        return (makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-square", asset: squareURL), preview: squareStill, url: squareURL),
+                makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-tall", asset: tallURL), preview: tallStill, url: tallURL))
     }
 
     /// Full-screen lock-screen art for a track with no real
@@ -6245,8 +6893,16 @@ final class Player {
     /// stays the real square cover), and a real animated cover
     /// always replaces these keys when its load finishes.
     @available(iOS 26.0, *)
-    private func setCoverStillArtwork(for track: Track, token: Int, cover knownCover: UIImage? = nil) async {
+    private func setCoverStillArtwork(for track: Track, token: Int, cover knownCover: UIImage? = nil, force: Bool = false) async {
         guard token == motionToken, current?.id == track.id else { return }
+        // Build 172: with both real shapes known for this album a
+        // still is a downgrade and never installs (force is only
+        // the gate-closed path, where still is the correct state).
+        if !force, animatedAlbumKey == Self.animatedAlbumKey(for: track),
+           animatedSquareRank == 2, animatedTallRank == 2 {
+            PlaybackDiag.bump("anim-still-blocked-known")
+            return
+        }
         // Reuse the cover loadArtwork already chose for this
         // track when it has landed: it carries the non-VEVO art
         // choice, which a fresh thumbnail fetch would undo.
@@ -6259,18 +6915,28 @@ final class Player {
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
         guard let cover, token == motionToken, current?.id == track.id else {
-            clearStaleAnimatedArtwork()
-            return
-        }
-        guard let stills = await coverStillArtworks(for: track, cover: cover),
-              token == motionToken, current?.id == track.id else {
-            if token == motionToken, current?.id == track.id {
+            // No cover to still from: clear only when no real
+            // animated cover is installed for this album.
+            if force || (animatedSquareRank < 2 && animatedTallRank < 2) {
                 clearStaleAnimatedArtwork()
             }
             return
         }
-        lastAnimatedSquare = stills.square
-        lastAnimatedTall = stills.tall
+        guard let stills = await coverStillArtworks(for: track, cover: cover),
+              token == motionToken, current?.id == track.id else {
+            if token == motionToken, current?.id == track.id,
+               force || (animatedSquareRank < 2 && animatedTallRank < 2) {
+                clearStaleAnimatedArtwork()
+            }
+            return
+        }
+        // Upgrade-only install: fills empty shapes, never replaces
+        // a real shape (force only from the gate-closed path).
+        let key = Self.animatedAlbumKey(for: track)
+        installAnimatedArtwork(key: key,
+                               square: stills.square, squareRank: 1,
+                               tall: stills.tall, tallRank: 1,
+                               force: force)
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         if let item = lastArtworkItem {
             info[MPMediaItemPropertyArtwork] = item
@@ -6371,6 +7037,45 @@ struct MotionPayload: Codable {
     }
 }
 
+/// Build 172 deduped + cached /motion-art payload fetch. Every
+/// track on an album, the next-track prewarm, and the in-app
+/// MotionCache used to issue their own fetch (3 retries each), so
+/// animated state depended on which fetch won. One in-flight
+/// request per URL; available payloads cached 6h, definitive
+/// no-cover 30min, failures never cached.
+final class MotionPayloadCache: @unchecked Sendable {
+    static let shared = MotionPayloadCache()
+    private let lock = NSLock()
+    private var cache: [String: (payload: MotionPayload, at: Date)] = [:]
+    private var inFlight: [String: Task<MotionPayload?, Never>] = [:]
+
+    func fetch(_ url: URL) async -> MotionPayload? {
+        let key = url.absoluteString
+        if let hit = lock.withLock({ cache[key] }) {
+            let ttl: TimeInterval = hit.payload.available ? 6 * 3600 : 1800
+            if Date().timeIntervalSince(hit.at) < ttl {
+                PlaybackDiag.bump("anim-cache-hit")
+                return hit.payload
+            }
+        }
+        let task: Task<MotionPayload?, Never> = lock.withLock {
+            if let running = inFlight[key] {
+                PlaybackDiag.bump("anim-fetch-dedupe")
+                return running
+            }
+            let t = Task<MotionPayload?, Never> { await MotionPayload.fetch(url) }
+            inFlight[key] = t
+            return t
+        }
+        let result = await task.value
+        lock.withLock {
+            inFlight[key] = nil
+            if let result { cache[key] = (result, Date()) }
+        }
+        return result
+    }
+}
+
 /// Exports Apple's animated-cover HLS into a local mp4 once per release, since
 /// the system only accepts a file URL for animated artwork.
 final class AnimatedArtworkCache: @unchecked Sendable {
@@ -6446,7 +7151,42 @@ final class AnimatedArtworkCache: @unchecked Sendable {
         return URLSession(configuration: config)
     }()
 
+    /// Validated cached file for a key, no network (build 172
+    /// cold-launch known-album install).
+    func cachedFile(for key: String) async -> URL? {
+        let destination = directory.appendingPathComponent(Self.filename(key))
+        guard FileManager.default.fileExists(atPath: destination.path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path),
+              let size = attrs[.size] as? NSNumber, size.intValue >= 1024,
+              await Self.playableVideo(destination) else { return nil }
+        return destination
+    }
+
     func download(for key: String, mp4: URL) async -> URL? {
+        // Build 172 dedupe: concurrent same-key downloads (main
+        // load + retry + next-track prewarm) each deleted/moved
+        // the shared destination, so one caller got nil for a file
+        // that was fine -- a direct leg of the animated race.
+        // One download per key; every caller shares its result.
+        let flightKey = "dl|" + key
+        if let running = lock.withLock({ inFlight[flightKey] }) {
+            PlaybackDiag.bump("anim-fetch-dedupe")
+            return await running.value
+        }
+        let task: Task<URL?, Never> = lock.withLock {
+            if let running = inFlight[flightKey] { return running }
+            let t = Task<URL?, Never> { [self] in
+                await self.downloadUncached(for: key, mp4: mp4)
+            }
+            inFlight[flightKey] = t
+            return t
+        }
+        let result = await task.value
+        lock.withLock { inFlight[flightKey] = nil }
+        return result
+    }
+
+    private func downloadUncached(for key: String, mp4: URL) async -> URL? {
         let name = Self.filename(key)
         let destination = directory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path),

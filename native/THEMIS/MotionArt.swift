@@ -56,14 +56,31 @@ actor MotionCache {
     static let shared = MotionCache()
 
     private var covers: [String: MotionCover] = [:]
+    private var inFlight: [String: Task<MotionCover?, Never>] = [:]
 
     func cover(for track: Track) async -> MotionCover? {
-        // Do not require an album: the server resolves it from the
-        // track title when the track has none (see /motion-art).
-        // Use a track-specific key so same-album tracks do not share art.
+        // Build 172: same normalised album key as the lock screen
+        // (Player.animatedAlbumKey). The old per-videoId key made
+        // every track on an album refetch/re-race its own cover,
+        // so in-app and lockscreen animated state disagreed by
+        // track. One album = one animated asset, shared.
         let album = track.album ?? ""
-        let key = track.videoId ?? "\(track.artist)|\(album)|\(track.title)"
+        let key = Player.animatedAlbumKey(for: track)
         if let hit = covers[key] { return hit }
+        if let running = inFlight[key] {
+            PlaybackDiag.bump("anim-fetch-dedupe")
+            return await running.value
+        }
+        let task = Task<MotionCover?, Never> { [self] in
+            await self.fetchCover(track: track, album: album, key: key)
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight[key] = nil
+        return result
+    }
+
+    private func fetchCover(track: Track, album: String, key: String) async -> MotionCover? {
         guard let apiURL = API.motionArtURL(artist: track.artist, album: album, title: track.title) else {
             return nil
         }
@@ -76,7 +93,7 @@ actor MotionCache {
         // never poisons the session either.
         for _ in 0..<3 {
             guard !Task.isCancelled else { return nil }
-            if let payload = await MotionPayload.fetch(apiURL) {
+            if let payload = await MotionPayloadCache.shared.fetch(apiURL) {
                 guard payload.available else { return nil }
                 let asset = payload.square ?? payload.tall
                 guard let hls = asset?.hls else { return nil }

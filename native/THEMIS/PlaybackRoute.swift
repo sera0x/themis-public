@@ -35,7 +35,23 @@ enum PlaybackDiag {
                                    "anim-still-gate", "anim-still-nocover",
                                    "anim-still-fetchfail", "anim-still-videopending",
                                    "anim-still-oneshape", "anim-still-nourl",
-                                   "anim-inapp-fallback"]
+                                   "anim-inapp-fallback",
+                                   // build 172 animated determinism
+                                   "anim-reused", "anim-cache-hit",
+                                   "anim-fetch-dedupe", "anim-still-blocked-known",
+                                   "anim-gate-moving", "anim-gate-systemlow",
+                                   "anim-gate-applow", "anim-gate-datasaver",
+                                   "anim-tall-first",
+                                   // build 172 cold deadline owner
+                                   "cold-started", "cold-watchdog",
+                                   "cold-recover", "cold-deadline",
+                                   "cold-yielded", "cold-cancelled-loser",
+                                   // build 172 end watchdog
+                                   "end-watchdog", "end-advance",
+                                   "end-guard-cleared",
+                                   // build 172 resume position
+                                   "resume-restored", "resume-seek-landed",
+                                   "resume-seek-timeout", "resume-position-saved"]
 
     static func bump(_ k: String) { d.set(d.integer(forKey: "pb.\(k)") + 1, forKey: "pb.\(k)") }
     static func set(_ k: String, _ v: Int) { d.set(v, forKey: "pb.\(k)") }
@@ -49,7 +65,10 @@ enum PlaybackDiag {
         for k in counters { d.removeObject(forKey: "pb.\(k)") }
         for k in ["pb.last", "pb.resolve.VR", "pb.resolve.VISION", "pb.resolve.REMIXPO",
                   "pb.resolve.TVSIMPLY", "pb.resolve.REMIXSIGNED", "pb.resolve-ms-last",
-                  "pb.resolve.CIPHER", "pb.resolve.ALT"] {
+                  "pb.resolve.CIPHER", "pb.resolve.ALT", "pb.resolve.ANIM",
+                  "pb.cold-start-ms", "pb.claim-age-ms",
+                  "pb.end-item-duration-ms", "pb.end-queue-count",
+                  "pb.resume-ms", "pb.resume-position-ms"] {
             d.removeObject(forKey: k)
         }
     }
@@ -69,6 +88,10 @@ enum PlaybackDiag {
         ALT: \(d.string(forKey: "pb.resolve.ALT") ?? "-")
         animated found \(n("anim-found")) fetched \(n("anim-fetched")) swapped \(n("anim-swapped")) inapp-fallback \(n("anim-inapp-fallback")) | still gate \(n("anim-still-gate")) nocover \(n("anim-still-nocover")) fetchfail \(n("anim-still-fetchfail")) videopending \(n("anim-still-videopending")) oneshape \(n("anim-still-oneshape"))
         ANIM: \(d.string(forKey: "pb.resolve.ANIM") ?? "-")
+        anim reused \(n("anim-reused")) cache-hit \(n("anim-cache-hit")) fetch-dedupe \(n("anim-fetch-dedupe")) still-blocked-known \(n("anim-still-blocked-known")) tall-first \(n("anim-tall-first")) | gate moving \(n("anim-gate-moving")) systemlow \(n("anim-gate-systemlow")) applow \(n("anim-gate-applow")) datasaver \(n("anim-gate-datasaver"))
+        cold started \(n("cold-started")) last \(n("cold-start-ms")) ms | watchdog \(n("cold-watchdog")) recover \(n("cold-recover")) deadline-skip \(n("cold-deadline")) yielded \(n("cold-yielded")) cancelled-loser \(n("cold-cancelled-loser")) claim-age \(n("claim-age-ms")) ms
+        end watchdog \(n("end-watchdog")) advance \(n("end-advance")) guard-cleared \(n("end-guard-cleared")) | item-duration \(n("end-item-duration-ms")) ms queue \(n("end-queue-count"))
+        resume restored \(n("resume-restored")) seek-landed \(n("resume-seek-landed")) seek-timeout \(n("resume-seek-timeout")) position-saved \(n("resume-position-saved")) | resume \(n("resume-ms")) ms at \(n("resume-position-ms")) ms
         last: \(d.string(forKey: "pb.last") ?? "-")
         """
     }
