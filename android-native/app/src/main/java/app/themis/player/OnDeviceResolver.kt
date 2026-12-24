@@ -33,6 +33,14 @@ object PlaybackDiag {
     @Volatile var signedWon: Int = 0
     @Volatile var signedRefused: Int = 0
     @Volatile var ciphered: Int = 0
+    // 0.5.19 cipher+n solver diag: ciphered seen (above) /
+    // solved / failed, n transforms solved, alternate-copy
+    // fallbacks that won. A clean extraction failure on the
+    // current player shows up here, never as a faked URL.
+    @Volatile var cipherSolved: Int = 0
+    @Volatile var cipherFailed: Int = 0
+    @Volatile var nSolved: Int = 0
+    @Volatile var altCopyUsed: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -55,6 +63,10 @@ object PlaybackDiag {
         signedWon = p.getInt("signedWon", 0)
         signedRefused = p.getInt("signedRefused", 0)
         ciphered = p.getInt("ciphered", 0)
+        cipherSolved = p.getInt("cipherSolved", 0)
+        cipherFailed = p.getInt("cipherFailed", 0)
+        nSolved = p.getInt("nSolved", 0)
+        altCopyUsed = p.getInt("altCopyUsed", 0)
         lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
@@ -74,6 +86,10 @@ object PlaybackDiag {
             .putInt("signedWon", signedWon)
             .putInt("signedRefused", signedRefused)
             .putInt("ciphered", ciphered)
+            .putInt("cipherSolved", cipherSolved)
+            .putInt("cipherFailed", cipherFailed)
+            .putInt("nSolved", nSolved)
+            .putInt("altCopyUsed", altCopyUsed)
             .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
             .putInt("cacheMisses", cacheMisses).apply()
@@ -93,7 +109,9 @@ object PlaybackDiag {
         return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err$attempts" +
             " · ${lastResolveMs}ms · signed a/w/r " +
             "$signedAttempted/$signedWon/$signedRefused" +
-            " · ciphered $ciphered" +
+            " · cipher seen/solved/failed " +
+            "$ciphered/$cipherSolved/$cipherFailed" +
+            " · n-solved $nSolved · altcopy $altCopyUsed" +
             " · song cache $cacheMb MB · hits $cacheHits"
     }
 }
@@ -155,6 +173,26 @@ object PlaybackDiag {
  * answer is probe-gated like every tier. Server /audio stays
  * last resort, with one honest on-device retry if the proxy
  * itself refuses (PlaybackService, 12 s recovery budget).
+ * 0.5.19 cipher+n parity (Excel 2026-12-24): WEB_REMIX now
+ * runs as TWO tiers after the plain tiers -- anonymous first,
+ * then the signed-in refused tier -- and a signatureCipher
+ * pick in either is deciphered by CipherSolver (player JS
+ * fetched from the embed page, decipher/helper/n functions
+ * extracted by regex generations incl. string-table
+ * normalization, evaluated in a hidden WebView, cached per
+ * player id, deadline-capped). A plain URL's n= is
+ * transform-attempted; failure keeps the original URL. After
+ * every tier fails, ONE alternate-copy fallback (audio only,
+ * +10 s bounded) searches another upload of the same track
+ * behind a strict duration/title/artist gate (live/remix/
+ * sped/slowed/cover rejected unless the original is that
+ * kind) and resolves that copy through the same tiers,
+ * diag-labelled ALTCOPY(<tier>). Honest gap, named:
+ * extraction against the current player (e03ac44d probed
+ * 2026-12-24, string-table obfuscated, classic regexes match
+ * 0) is UNPROVEN -- failure is a clean counted fallthrough
+ * to the next tier / alt-copy / proxy, never a faked URL.
+ * Still no BotGuard PoToken mint.
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -185,6 +223,24 @@ object OnDeviceResolver {
     class ChainState {
         var refused = false
         var rotated = false
+        // Track identity from any tier's videoDetails, for the
+        // alternate-copy gate (0.5.19). Captured even from a
+        // refused answer; alt-copy is skipped without it.
+        var title: String = ""
+        var author: String = ""
+        var lengthSec: Long = 0
+    }
+
+    /** Capture videoDetails identity into the chain state. */
+    private fun captureDetails(json: JSONObject, state: ChainState) {
+        val d = json.optJSONObject("videoDetails") ?: return
+        if (state.title.isBlank())
+            state.title = d.optString("title")
+        if (state.author.isBlank())
+            state.author = d.optString("author")
+        if (state.lengthSec <= 0)
+            state.lengthSec =
+                d.optString("lengthSeconds").toLongOrNull() ?: 0
     }
 
     // Watchdog recovery: next resolve for this videoId runs on
@@ -382,17 +438,37 @@ object OnDeviceResolver {
                 deadline - System.currentTimeMillis() - 10_000))
         }
         val state = ChainState()
-        // Reserve a slice for the signed tier when signed in, so
-        // slow anonymous tiers cannot eat its whole chance.
-        val anonDeadline = if (PlaybackDiag.signedIn)
-            deadline - minOf(6_000L, budget * 3 / 10) else deadline
+        // Reserve a slice for the WEB_REMIX tiers (0.5.19: anon
+        // then signed), so slow plain tiers cannot eat their
+        // whole chance -- cipher solving needs its slice too.
+        val plainDeadline = deadline -
+            minOf(8_000L, budget * 2 / 5)
         var result = tiered(ctx, videoId, wantItag, exclude,
-            errors = errors, deadline = anonDeadline, state = state)
-        if (result == null && state.refused &&
-            PlaybackDiag.signedIn &&
+            errors = errors, deadline = plainDeadline, state = state)
+        if (result == null && exclude != "WEB_REMIX" &&
             deadline - System.currentTimeMillis() >= 2_500) {
-            result = attemptSigned(ctx, videoId, wantItag,
-                deadline, errors, state)
+            // Anonymous WEB_REMIX first; when signed in, reserve
+            // a slice for the signed tier behind it.
+            val webDeadline = if (PlaybackDiag.signedIn)
+                deadline - minOf(4_000L,
+                    maxOf(2_500L, budget / 5)) else deadline
+            if (webDeadline - System.currentTimeMillis() >= 1_500) {
+                result = attemptWebRemix(ctx, videoId, wantItag,
+                    webDeadline, errors, state, signed = false)
+            }
+        }
+        if (result == null && state.refused &&
+            PlaybackDiag.signedIn && exclude != "WEB_REMIX_SIGNED" &&
+            deadline - System.currentTimeMillis() >= 2_500) {
+            result = attemptWebRemix(ctx, videoId, wantItag,
+                deadline, errors, state, signed = true)
+        }
+        if (result == null &&
+            exclude?.startsWith("ALTCOPY") != true) {
+            // Alternate copy (0.5.19, audio only): one bounded
+            // +10 s beyond the resolve deadline, strict gate.
+            result = attemptAltCopy(ctx, videoId, wantItag,
+                deadline + 10_000, errors, state)
         }
         PlaybackDiag.lastResolveMs =
             System.currentTimeMillis() - startedAt
@@ -426,7 +502,11 @@ object OnDeviceResolver {
             "ms=${PlaybackDiag.lastResolveMs} budget=$budget " +
             "signed a/w/r=${PlaybackDiag.signedAttempted}/" +
             "${PlaybackDiag.signedWon}/${PlaybackDiag.signedRefused} " +
-            "ciphered=${PlaybackDiag.ciphered} " +
+            "cipher=${PlaybackDiag.ciphered}/" +
+            "${PlaybackDiag.cipherSolved}/" +
+            "${PlaybackDiag.cipherFailed} " +
+            "n=${PlaybackDiag.nSolved} " +
+            "altcopy=${PlaybackDiag.altCopyUsed} " +
             "err=${PlaybackDiag.lastError}")
         return result
     }
@@ -695,6 +775,7 @@ object OnDeviceResolver {
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
             ?: return fail("unreadable answer")
+        captureDetails(json, state)
         val playability = json.optJSONObject("playabilityStatus")
         val status = playability?.optString("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
@@ -725,7 +806,7 @@ object OnDeviceResolver {
             if (pick.optString("signatureCipher").isNotBlank()) {
                 PlaybackDiag.ciphered++
             }
-            return fail("ciphered (no plain url)")
+            return fail("ciphered (plain tier, no solve)")
         }
         return Resolved(
             url = link,
@@ -807,42 +888,42 @@ object OnDeviceResolver {
         return pick
     }
 
-    /** Signed-in refused tier (0.5.18): ONE WEB_REMIX attempt,
-     *  only after the anonymous tiers were refused and only with
-     *  the user's own sign-in cookie -- Cookie + SAPISIDHASH
-     *  family + X-Goog-AuthUser + Origin music.youtube.com, the
-     *  web client that cookie belongs to. No anonymous
-     *  visitorData on the signed request (identity mismatch is a
-     *  refusal trigger), no cookie on plain clients or on the
-     *  googlevideo fetch, sign-in popup untouched. No PoToken
-     *  mint exists in this build, so no GVS pot= is sent, and
-     *  signatureCipher formats cannot be opened (no decipherer):
-     *  both gaps are counted in diag, never faked. */
-    private fun attemptSigned(ctx: Context, videoId: String,
-                              wantItag: Int, deadline: Long,
-                              errors: MutableList<String>,
-                              state: ChainState): Resolved? {
-        val tag = "WEB_REMIX_SIGNED"
+    /** WEB_REMIX tiers (0.5.18 signed, 0.5.19 anonymous twin):
+     *  the web client whose formats are signatureCipher'd.
+     *  Anonymous runs after the plain tiers fail (guest
+     *  visitorData, no cookie); signed runs only after a
+     *  refusal and only with the user's own sign-in cookie --
+     *  Cookie + SAPISIDHASH family + X-Goog-AuthUser + Origin
+     *  music.youtube.com. Plain clients never carry the cookie,
+     *  the signed request never carries the anonymous visitor
+     *  id, and the googlevideo fetch carries UA only either
+     *  way. A signatureCipher pick is deciphered by
+     *  CipherSolver (counted seen/solved/failed); a plain
+     *  pick's n= is transform-attempted, failure keeps the
+     *  original URL. Probe-gated like every tier. No PoToken
+     *  mint exists, so no GVS pot= is sent -- named gap. */
+    private fun attemptWebRemix(ctx: Context, videoId: String,
+                                wantItag: Int, deadline: Long,
+                                errors: MutableList<String>,
+                                state: ChainState,
+                                signed: Boolean): Resolved? {
+        val tag = if (signed) "WEB_REMIX_SIGNED" else "WEB_REMIX"
         fun fail(msg: String): Resolved? {
             synchronized(errors) { errors += "$tag $msg" }
             PlaybackDiag.lastError = "$tag $msg"
-            PlaybackDiag.signedRefused++
+            if (signed) PlaybackDiag.signedRefused++
             return null
         }
-        val cookies = authCookies()
-        val auth = sapisidAuth(cookies,
-            System.currentTimeMillis() / 1000)
-            ?: return null
-        PlaybackDiag.signedAttempted++
-        val cookieHeader = (cookies.map { "${it.key}=${it.value}" } +
-            listOfNotNull(
-                if ("PREF" in cookies) null else "PREF=hl=en&tz=UTC",
-                if ("SOCS" in cookies) null else "SOCS=CAI"))
-            .joinToString("; ")
+        val cookies = if (signed) authCookies() else emptyMap()
+        val auth = if (signed) sapisidAuth(cookies,
+            System.currentTimeMillis() / 1000) ?: return null
+            else null
+        if (signed) PlaybackDiag.signedAttempted++
         val client = JSONObject()
             .put("clientName", "WEB_REMIX")
             .put("clientVersion", WEB_REMIX_VERSION)
             .put("hl", "en").put("gl", "US")
+        if (!signed) visitorData?.let { client.put("visitorData", it) }
         val cpn = (1..16).map {
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
                 kotlin.random.Random.nextInt(64)]
@@ -866,9 +947,21 @@ object OnDeviceResolver {
             .header("User-Agent", SAFARI_UA)
             .header("Origin", MUSIC_ORIGIN)
             .header("Referer", "$MUSIC_ORIGIN/")
-            .header("Cookie", cookieHeader)
-            .header("Authorization", auth)
-            .header("X-Goog-AuthUser", "0")
+        if (signed) {
+            val cookieHeader = (cookies.map {
+                "${it.key}=${it.value}" } +
+                listOfNotNull(
+                    if ("PREF" in cookies) null
+                        else "PREF=hl=en&tz=UTC",
+                    if ("SOCS" in cookies) null else "SOCS=CAI"))
+                .joinToString("; ")
+            builder.header("Cookie", cookieHeader)
+                .header("Authorization", auth!!)
+                .header("X-Goog-AuthUser", "0")
+        } else {
+            visitorData?.let {
+                builder.header("X-Goog-Visitor-Id", it) }
+        }
         val payload: String
         try {
             val call = http.newCall(builder.build())
@@ -878,6 +971,9 @@ object OnDeviceResolver {
                 TimeUnit.MILLISECONDS)
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    if (resp.code == 403 || resp.code == 429) {
+                        state.refused = true
+                    }
                     return fail("HTTP ${resp.code}")
                 }
                 payload = resp.body?.string().orEmpty()
@@ -887,11 +983,22 @@ object OnDeviceResolver {
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
             ?: return fail("unreadable answer")
+        captureDetails(json, state)
         val playability = json.optJSONObject("playabilityStatus")
         val status = playability?.optString("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
+            state.refused = true
+            if (!signed && status == "LOGIN_REQUIRED") {
+                rotateVisitor(ctx, state)
+            }
             return fail("$status " +
                 playability?.optString("reason").orEmpty())
+        }
+        if (!signed) {
+            json.optJSONObject("responseContext")
+                ?.optString("visitorData")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rememberVisitor(ctx, it) }
         }
         val formats: JSONArray = json.optJSONObject("streamingData")
             ?.optJSONArray("adaptiveFormats")
@@ -900,12 +1007,24 @@ object OnDeviceResolver {
             .mapNotNull { formats.optJSONObject(it) }
         val pick = pickFormat(all, wantItag)
             ?: return fail("no format for itag $wantItag")
-        val link = pick.optString("url")
-        if (link.isBlank()) {
-            if (pick.optString("signatureCipher").isNotBlank()) {
+        val plain = pick.optString("url")
+        val cipher = pick.optString("signatureCipher")
+        val link: String = when {
+            plain.isNotBlank() ->
+                // n transform attempt; failure keeps original.
+                CipherSolver.transformN(ctx, videoId, plain, deadline)
+            cipher.isNotBlank() -> {
                 PlaybackDiag.ciphered++
+                val solved = CipherSolver.solveSignatureCipher(
+                    ctx, videoId, cipher, deadline)
+                if (solved == null) {
+                    PlaybackDiag.cipherFailed++
+                    return fail("ciphered (solve failed)")
+                }
+                PlaybackDiag.cipherSolved++
+                solved
             }
-            return fail("ciphered (no decipherer)")
+            else -> return fail("no url")
         }
         val resolved = Resolved(
             url = link,
@@ -918,9 +1037,189 @@ object OnDeviceResolver {
         if (!probe(resolved, errors, deadline, state)) {
             return fail("probe refused")
         }
-        PlaybackDiag.signedWon++
-        Api.logProof("signed tier won id=$videoId " +
-            "itag=${resolved.itag}")
+        if (signed) PlaybackDiag.signedWon++
+        Api.logProof("$tag tier won id=$videoId " +
+            "itag=${resolved.itag} ciphered=${cipher.isNotBlank()}")
         return resolved
     }
+
+    /** Alternate-copy fallback (0.5.19, audio only): every
+     *  tier for the original upload failed, so search another
+     *  upload of the same track and resolve THAT through the
+     *  same tiers. Strict gate (altCopyAccept): different
+     *  video id, duration within 2 s, normalized title and
+     *  artist match, and no live/remix/sped/slowed/cover-class
+     *  marker the original does not itself carry. Bounded by
+     *  [deadline] (resolve deadline + 10 s); at most 3 gated
+     *  candidates tried. Diag-labelled ALTCOPY(<tier>) and
+     *  counted in altCopyUsed. Without captured videoDetails
+     *  identity the gate cannot prove sameness, so it skips. */
+    private fun attemptAltCopy(ctx: Context, videoId: String,
+                               wantItag: Int, deadline: Long,
+                               errors: MutableList<String>,
+                               state: ChainState): Resolved? {
+        fun note(msg: String) {
+            synchronized(errors) { errors += msg }
+        }
+        if (state.title.isBlank() || state.author.isBlank() ||
+            state.lengthSec <= 0) {
+            note("altcopy skipped (no metadata)")
+            return null
+        }
+        if (deadline - System.currentTimeMillis() < 3_000) {
+            note("altcopy skipped (deadline)")
+            return null
+        }
+        val query = "${state.title} ${cleanArtistName(state.author)}"
+        val found = searchBounded(ctx, query, deadline)
+        if (found == null) {
+            note("altcopy search failed")
+            return null
+        }
+        val candidates = found.optJSONArray("results").tracks()
+            .filter { altCopyAccept(state.title, state.author,
+                state.lengthSec, it, videoId) }
+            .take(3)
+        if (candidates.isEmpty()) {
+            note("altcopy no gated candidate")
+            return null
+        }
+        for (cand in candidates) {
+            val candId = cand.videoId ?: continue
+            if (deadline - System.currentTimeMillis() < 2_500) break
+            val sub = ChainState()
+            var r = tiered(ctx, candId, wantItag, null,
+                errors = errors, deadline = deadline, state = sub)
+            if (r == null &&
+                deadline - System.currentTimeMillis() >= 2_000) {
+                r = attemptWebRemix(ctx, candId, wantItag,
+                    deadline, errors, sub, signed = false)
+            }
+            if (r == null && sub.refused && PlaybackDiag.signedIn &&
+                deadline - System.currentTimeMillis() >= 2_000) {
+                r = attemptWebRemix(ctx, candId, wantItag,
+                    deadline, errors, sub, signed = true)
+            }
+            if (r != null) {
+                PlaybackDiag.altCopyUsed++
+                note("altcopy $candId via ${r.client}")
+                Api.logProof("altcopy won orig=$videoId " +
+                    "copy=$candId via=${r.client} itag=${r.itag}")
+                return r.copy(client = "ALTCOPY(${r.client})")
+            }
+        }
+        note("altcopy candidates refused")
+        return null
+    }
+
+    /** Existing server search, deadline-bounded for the caller:
+     *  Api.search is a suspend call whose OkHttp timeouts are
+     *  far longer than the alt-copy budget, so it runs on a
+     *  daemon thread and the caller stops waiting at the
+     *  deadline (the abandoned call finishes or times out in
+     *  the background; it cannot hang the resolve). */
+    private fun searchBounded(ctx: Context, query: String,
+                              deadline: Long): JSONObject? {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val box = java.util.concurrent.atomic
+            .AtomicReference<JSONObject?>(null)
+        Thread {
+            runCatching {
+                Api.init(ctx)
+                box.set(kotlinx.coroutines.runBlocking {
+                    Api.search(query)
+                })
+            }
+            latch.countDown()
+        }.apply { isDaemon = true; name = "themis-altcopy" }.start()
+        val waitMs = minOf(4_000L,
+            deadline - System.currentTimeMillis() - 2_000)
+        if (waitMs <= 0) return null
+        val done = try {
+            latch.await(waitMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt(); false
+        }
+        return if (done) box.get() else null
+    }
+
+    /** Strict same-track gate for an alternate copy. Pure;
+     *  proof-tested. Rejecting is always safe: the resolve
+     *  falls through to the server proxy for the original. */
+    fun altCopyAccept(origTitle: String,
+                               origAuthor: String,
+                               origLengthSec: Long,
+                               cand: Track,
+                               origVideoId: String): Boolean {
+        val candId = cand.videoId ?: return false
+        if (candId.isBlank() || candId == origVideoId) return false
+        val candDurMs = cand.durationMs ?: return false
+        if (kotlin.math.abs(candDurMs - origLengthSec * 1000) >
+            2_000) return false
+        val origNorm = normalizeTitle(origTitle, origAuthor)
+        val candNorm = normalizeTitle(cand.title, cand.artist)
+        if (origNorm.isBlank() || candNorm.isBlank()) return false
+        val titleOk = candNorm == origNorm ||
+            candNorm.contains(" $origNorm ") ||
+            candNorm.startsWith("$origNorm ") ||
+            candNorm.endsWith(" $origNorm")
+        if (!titleOk) return false
+        val origArtist = normalizeName(origAuthor)
+        val candArtist = normalizeName(cand.displayArtist)
+        if (origArtist.isBlank() || candArtist.isBlank()) return false
+        val artistOk = candArtist == origArtist ||
+            candArtist.contains(origArtist) ||
+            origArtist.contains(candArtist)
+        if (!artistOk) return false
+        // Derivative markers: reject any the original title
+        // does not itself carry (a live original may match a
+        // live copy; a studio original never matches live).
+        val origLow = " ${origTitle.lowercase()} "
+        val candLow = " ${cand.title.lowercase()} "
+        for (marker in ALT_REJECT_MARKERS) {
+            val inCand = if (marker.contains(' '))
+                candLow.contains(marker)
+            else Regex("""\b${Regex.escape(marker)}\b""")
+                .containsMatchIn(candLow)
+            if (!inCand) continue
+            val inOrig = if (marker.contains(' '))
+                origLow.contains(marker)
+            else Regex("""\b${Regex.escape(marker)}\b""")
+                .containsMatchIn(origLow)
+            if (!inOrig) return false
+        }
+        return true
+    }
+
+    private val ALT_REJECT_MARKERS = listOf(
+        "live", "remix", "sped up", "sped", "slowed", "cover",
+        "nightcore", "daycore", "reverb", "karaoke",
+        "instrumental", "acoustic", "mashup", "8d audio",
+        "pitched", "chopped", "lo-fi", "lofi", "tribute",
+        "karaoke version", "live version", "cover version",
+    )
+
+    /** Title identity for the alt-copy gate: lowercase, drop
+     *  bracketed segments and official-video/audio suffixes,
+     *  drop a leading "Artist -", punctuation to spaces. */
+    fun normalizeTitle(title: String,
+                                author: String): String {
+        var t = title.lowercase()
+        t = t.replace(Regex("""\[[^\]]*\]|\([^)]*\)"""), " ")
+        val artist = cleanArtistName(author).lowercase()
+        if (artist.isNotBlank()) {
+            t = t.removePrefix("$artist -")
+                .removePrefix("$artist:")
+        }
+        t = t.replace(
+            Regex("""\b(official|lyric|lyrics|music|audio|""" +
+                """video|visualizer|mv|hd|4k)\b"""), " ")
+        t = t.replace(Regex("""[^a-z0-9]+"""), " ")
+        return t.trim().replace(Regex("""\s+"""), " ")
+    }
+
+    fun normalizeName(name: String): String =
+        cleanArtistName(name).lowercase()
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim().replace(Regex("""\s+"""), " ")
 }
