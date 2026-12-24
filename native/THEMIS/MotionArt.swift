@@ -127,6 +127,7 @@ struct MotionVideo: UIViewRepresentable {
         private var failedURL: URL?
         private var endObserver: NSObjectProtocol?
         private var failObserver: NSObjectProtocol?
+        private var statusObservation: NSKeyValueObservation?
 
         func play(_ url: URL, fallback: URL? = nil) {
             // A URL that already failed on this view goes straight to
@@ -167,10 +168,28 @@ struct MotionVideo: UIViewRepresentable {
                     self.play(fallback)
                 }
             }
+            // Build 169: a stream that fails to LOAD never posts
+            // FailedToPlayToEndTime -- it just sits on the poster
+            // forever ("animated art not working" with a real
+            // cover present). Watch item status and fall back to
+            // the server mp4 on .failed, same as end-failure.
+            statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                guard item.status == .failed else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.loadedURL == target else { return }
+                    PlaybackDiag.bump("anim-inapp-fallback")
+                    self.failedURL = self.loadedURL
+                    if let fallback = self.fallbackURL {
+                        self.play(fallback)
+                    }
+                }
+            }
             player.play()
         }
 
         func stop() {
+            statusObservation?.invalidate()
+            statusObservation = nil
             if let endObserver {
                 NotificationCenter.default.removeObserver(endObserver)
                 self.endObserver = nil

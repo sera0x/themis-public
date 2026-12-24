@@ -26,7 +26,13 @@ enum PlaybackDiag {
                                    // build 169 resolve diag
                                    "won-vision", "won-remixpo", "won-tvsimply", "won-vr",
                                    "won-remixsigned", "signed-attempted", "signed-won",
-                                   "signed-refused", "ciphered", "visitor-rotated"]
+                                   "signed-refused", "ciphered", "visitor-rotated",
+                                   // build 169 animated-art diag
+                                   "anim-found", "anim-fetched", "anim-swapped",
+                                   "anim-still-gate", "anim-still-nocover",
+                                   "anim-still-fetchfail", "anim-still-videopending",
+                                   "anim-still-oneshape", "anim-still-nourl",
+                                   "anim-inapp-fallback"]
 
     static func bump(_ k: String) { d.set(d.integer(forKey: "pb.\(k)") + 1, forKey: "pb.\(k)") }
     static func set(_ k: String, _ v: Int) { d.set(v, forKey: "pb.\(k)") }
@@ -54,6 +60,8 @@ enum PlaybackDiag {
         tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) REMIXSIGNED \(n("won-remixsigned"))
         signed attempted \(n("signed-attempted")) won \(n("signed-won")) refused \(n("signed-refused")) | ciphered \(n("ciphered")) | visitor rotated \(n("visitor-rotated")) | last resolve \(n("resolve-ms-last")) ms
         REMIXSIGNED: \(d.string(forKey: "pb.resolve.REMIXSIGNED") ?? "-")
+        animated found \(n("anim-found")) fetched \(n("anim-fetched")) swapped \(n("anim-swapped")) inapp-fallback \(n("anim-inapp-fallback")) | still gate \(n("anim-still-gate")) nocover \(n("anim-still-nocover")) fetchfail \(n("anim-still-fetchfail")) videopending \(n("anim-still-videopending")) oneshape \(n("anim-still-oneshape"))
+        ANIM: \(d.string(forKey: "pb.resolve.ANIM") ?? "-")
         last: \(d.string(forKey: "pb.last") ?? "-")
         """
     }

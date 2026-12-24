@@ -5841,6 +5841,8 @@ final class Player {
                     // card while one shape is still converting.
                     if let squareArtwork { self.lastAnimatedSquare = squareArtwork }
                     if let tallArtwork { self.lastAnimatedTall = tallArtwork }
+                    PlaybackDiag.bump("anim-swapped")
+                    PlaybackDiag.noteResolve("ANIM", "retry swapped square=\(localSquare != nil) tall=\(localTall != nil) gen=\(gen)")
                     self.publishNowPlaying()
                     return
                 }
@@ -6017,10 +6019,13 @@ final class Player {
         // is caught by the .themisLowDataModeChanged observer.
         guard #available(iOS 26.0, *) else { return }
         guard AnimatedArt.shared.enabled, !motionGate.blocked else {
+            PlaybackDiag.bump("anim-still-gate")
+            PlaybackDiag.noteResolve("ANIM", "still: gate (enabled=\(AnimatedArt.shared.enabled) blocked=\(motionGate.blocked))")
             Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
             return
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
+            PlaybackDiag.bump("anim-still-nourl")
             Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
             return
         }
@@ -6046,6 +6051,7 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
             guard let payload else {
+                PlaybackDiag.bump("anim-still-fetchfail")
                 // Still unreachable after retries: a failed fetch is
                 // NOT "no animated cover", so nothing animated is
                 // claimed -- but the real cover still fills the
@@ -6055,10 +6061,14 @@ final class Player {
                 }
                 return
             }
-            guard payload.available, let square = payload.square else {
+            // Build 169: tall-only covers are real animated
+            // covers. Requiring square here treated them as
+            // "no animated cover" and left the still up forever.
+            guard payload.available, payload.square != nil || payload.tall != nil else {
                 // Definitive "no animated cover": the track's own
                 // cover fills the lock screen as a static still.
                 // No generated or experimental art in its place.
+                PlaybackDiag.bump("anim-still-nocover")
                 if let self, token == self.motionToken, self.current?.id == track.id {
                     await self.setCoverStillArtwork(for: track, token: token)
                 }
@@ -6068,7 +6078,8 @@ final class Player {
             // the lock screen must show too — set it first, before the video,
             // so a video that cannot be made (HEVC, no motion cover) no longer
             // leaves the previous track's sleeve under the new title.
-            let posterURL = square.poster.flatMap {
+            PlaybackDiag.bump("anim-found")
+            let posterURL = (payload.square?.poster ?? payload.tall?.poster).flatMap {
                 API.artURL(src: $0.absoluteString, size: 1280)
             }
             var preview = await ImageStore.shared.image(for: posterURL)
@@ -6100,7 +6111,7 @@ final class Player {
             // variant; the app used to set only the square key, so the system
             // ignored it there and showed the still. Each key is only set
             // when the system says it supports it.
-            async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: square.hls, token: token, trackId: track.id)
+            async let squareLocal = self.localMotionVideo(for: key, mp4: payload.mp4, hls: payload.square?.hls, token: token, trackId: track.id)
             async let tallLocal = self.localMotionVideo(for: key + "|tall", mp4: payload.mp4_tall, hls: payload.tall?.hls, token: token, trackId: track.id)
             let localSquare = await squareLocal
             let localTall = await tallLocal
@@ -6110,7 +6121,11 @@ final class Player {
             // system. A release with no tall variant simply has no tall
             // key; the square key alone is correct and still animates
             // where the system uses it.
+            if localSquare != nil || localTall != nil {
+                PlaybackDiag.bump("anim-fetched")
+            }
             if localSquare == nil, localTall == nil {
+                PlaybackDiag.bump("anim-still-videopending")
                 // (1.17ds) The video is not ready yet (first-hit
                 // transcode), not absent: the real cover fills the
                 // lock screen as a static still so it never shrinks
@@ -6149,17 +6164,31 @@ final class Player {
             // same objects on every publish. Same artworkID across
             // publishes, so the system
             // does not re-request the assets.
+            // Build 169 regression fix: fresh artworkID on EVERY
+            // real animated set, not just the retry path. The
+            // system caches per artworkID; reusing the plain
+            // album key meant a still/failure cached under that
+            // ID (earlier play, gate-closed still era, diag era)
+            // replayed forever and the real video -- downloaded
+            // fine, server log 200s -- never swapped in. EYEBLEACH
+            // Dec 24: both mp4 variants 200 at 08:29 WAT, art
+            // still static. Same generation counter as retry.
+            self.animatedRetryGeneration += 1
+            let gen = self.animatedRetryGeneration
             var squareArtwork = localSquare.map {
-                makeAnimatedArtwork(id: key, preview: preview, url: $0)
+                makeAnimatedArtwork(id: key + "|g\(gen)", preview: preview, url: $0)
             }
             var tallArtwork = localTall.map {
-                makeAnimatedArtwork(id: key + "|tall", preview: tallPreview, url: $0)
+                makeAnimatedArtwork(id: key + "|tall|g\(gen)", preview: tallPreview, url: $0)
             }
             // One shape only (build 167): a square-only animated
             // cover left the lock screen on the small card, and a
             // tall-only one left the square key empty. Fill the
             // missing shape with the real cover as a static
             // still; the real animated shape is untouched.
+            if squareArtwork == nil || tallArtwork == nil {
+                PlaybackDiag.bump("anim-still-oneshape")
+            }
             if squareArtwork == nil || tallArtwork == nil,
                let stills = await coverStillArtworks(for: track, cover: preview) {
                 if squareArtwork == nil { squareArtwork = stills.square }
@@ -6173,6 +6202,8 @@ final class Player {
             applyAnimatedArtwork(to: &animatedInfo)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = animatedInfo
             if localSquare != nil || localTall != nil {
+                PlaybackDiag.bump("anim-swapped")
+                PlaybackDiag.noteResolve("ANIM", "swapped square=\(localSquare != nil) tall=\(localTall != nil) gen=\(gen)")
             }
         }
     }
