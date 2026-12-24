@@ -174,10 +174,10 @@ object OnDeviceResolver {
 
     // 0.5.18 total deadlines (iPhone parity): one budget shared
     // by every tier of a resolve, recovery re-resolve shorter.
-    const val RESOLVE_BUDGET_MS = 20_000L
-    const val RECOVERY_BUDGET_MS = 12_000L
-    private const val WEB_REMIX_VERSION = "1.20241202.01.00"
-    private const val MUSIC_ORIGIN = "https://music.youtube.com"
+    val RESOLVE_BUDGET_MS = 20_000L
+    val RECOVERY_BUDGET_MS = 12_000L
+    private val WEB_REMIX_VERSION = "1.20241202.01.00"
+    private val MUSIC_ORIGIN = "https://music.youtube.com"
 
     /** Per-resolve chain state: refusal class + one visitor
      *  rotation, shared by the anonymous tiers and the signed
