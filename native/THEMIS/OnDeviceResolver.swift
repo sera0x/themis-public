@@ -32,7 +32,12 @@ import Foundation
 /// is probed near the END of the stream before it is handed to
 /// AVPlayer. All four failing returns nil and the caller uses
 /// the server proxy exactly once, then honest retry/skip -- not
-/// infinite loading. Never returns a signatureCipher URL.
+/// infinite loading. Never hands AVPlayer a raw signatureCipher
+/// URL: build 170 solves cipher/n on the WEB_REMIX tiers via
+/// CipherSolver (player-JS extraction; clean cipher-failed
+/// fallthrough when extraction misses, e.g. the modern
+/// string-table-obfuscated player), and after the signed tier an
+/// alternate-copy search can win as tier+ALT.
 enum OnDeviceResolver {
     /// The headers the player must send when it fetches this URL.
     struct Resolved {
@@ -75,8 +80,20 @@ enum OnDeviceResolver {
     private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
     private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.anon")
+    /// Last videoDetails seen per videoId (any attempt, even a
+    /// refused one): alternate-copy fallback title/artist/duration
+    /// when the caller did not pass them (build 170).
+    private static var lastKnown: [String: (title: String, author: String, durationSec: Int)] = [:]
 
-    static func resolve(videoId: String, quality: String, budget: TimeInterval = 20) async -> Resolved? {
+    /// `title`/`artist`/`durationSec` (build 170, optional): the
+    /// catalogue track identity for the alternate-copy fallback
+    /// after every tier refuses this upload. Empty = alt-copy can
+    /// still use lastKnown videoDetails, else it is skipped.
+    /// Inflight dedupe is still videoId|quality: the first caller
+    /// wins, so Player's main call sites pass the track identity.
+    static func resolve(videoId: String, quality: String, budget: TimeInterval = 20,
+                        title: String = "", artist: String = "",
+                        durationSec: Int = 0) async -> Resolved? {
         let key = videoId + "|" + quality
         let task: Task<Resolved?, Never> = state.withLock {
             if let hit = cache[key], hit.expires > Date() {
@@ -84,7 +101,7 @@ enum OnDeviceResolver {
                 return Task<Resolved?, Never> { value }
             }
             if let running = inflight[key] { return running }
-            let started = Task<Resolved?, Never> { await resolveUncached(videoId: videoId, quality: quality, budget: budget) }
+            let started = Task<Resolved?, Never> { await resolveUncached(videoId: videoId, quality: quality, budget: budget, title: title, artist: artist, durationSec: durationSec) }
             inflight[key] = started
             return started
         }
@@ -131,7 +148,7 @@ enum OnDeviceResolver {
     /// app merges the two: local results first, YouTube results after.
     /// Returns [] on any failure (wave, signed out, parse) so the local
     /// search is never slowed or broken by it.
-    static func search(query: String, limit: Int = 10) async -> [Track] {
+    static func search(query: String, limit: Int = 10, timeout: TimeInterval = 12) async -> [Track] {
         let vd = state.withLock { visitorData }
         var clientDict: [String: Any] = [
             "clientName": "WEB", "clientVersion": "2.20240101.00.00",
@@ -169,7 +186,7 @@ enum OnDeviceResolver {
             request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
         }
         request.httpBody = data
-        request.timeoutInterval = 12
+        request.timeoutInterval = timeout
         guard let (payload, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return [] }
@@ -237,7 +254,7 @@ enum OnDeviceResolver {
         return Date().addingTimeInterval(3600)
     }
 
-    private static func resolveUncached(videoId: String, quality: String, budget: TimeInterval) async -> Resolved? {
+    private static func resolveUncached(videoId: String, quality: String, budget: TimeInterval, title: String, artist: String, durationSec: Int) async -> Resolved? {
         // -133 sentinel: the video-low pick (see attempt).
         let wantItag = quality == "video-low" ? -133
             : (quality == "low" ? 139 : 140)
@@ -289,11 +306,39 @@ enum OnDeviceResolver {
                                              deadline: signedDeadline)
             }
         }
+        if result == nil, wantItag != -133 {
+            // ALTERNATE-COPY FALLBACK (build 170): every tier
+            // refused THIS upload (bot wave / ciphered / login
+            // wall are often upload-specific). Search the same
+            // song, gate candidates hard (duration within
+            // max(4s, 3%), no live/remix/sped/slowed/cover/
+            // karaoke/instrumental marker the original title does
+            // not carry, title-token overlap), and try the chain
+            // + signed tier on the FIRST passing candidate only,
+            // capped at +10s for this stage. Worst case to a
+            // clean miss is therefore budget + 10 signed + 10
+            // alt-copy (~40s at the 20s budget, ~32s recovery),
+            // only when a title/duration is known; otherwise
+            // skipped with zero added wait. Runs even when signed
+            // out (the signed tier above is then a no-op skip).
+            // The winning URL is cached under the ORIGINAL
+            // videoId|quality by resolve(), tier suffixed +ALT.
+            let known = state.withLock { lastKnown[videoId] }
+            let altTitle = title.isEmpty ? (known?.title ?? "") : title
+            let altArtist = artist.isEmpty ? (known?.author ?? "") : artist
+            let altDuration = durationSec > 0 ? durationSec : (known?.durationSec ?? 0)
+            if !altTitle.isEmpty, altDuration > 0 {
+                result = await altCopy(originalId: videoId, wantItag: wantItag,
+                                       title: altTitle, artist: altArtist,
+                                       durationSec: altDuration,
+                                       deadline: Date().addingTimeInterval(10))
+            }
+        }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         PlaybackDiag.set("resolve-ms-last", ms)
         if let r = result {
             PlaybackDiag.bump("resolve-ok")
-            if !r.tier.isEmpty { PlaybackDiag.bump("won-" + r.tier.lowercased()) }
+            if !r.tier.isEmpty { PlaybackDiag.bump("won-" + r.tier.replacingOccurrences(of: "+ALT", with: "").lowercased()) }
             PlaybackDiag.note("resolved \(videoId) via \(r.tier) in \(ms) ms")
         } else {
             PlaybackDiag.bump("resolve-fail")
@@ -346,6 +391,63 @@ enum OnDeviceResolver {
         }
         PlaybackDiag.bump("signed-refused")
         return nil
+    }
+
+    /// Alternate-copy stage (build 170, see resolveUncached).
+    /// First gate-passing candidate only; chain then signed,
+    /// both inside `deadline`. No recursion: this calls chain /
+    /// signedAttempt directly, never resolveUncached, so an alt
+    /// candidate cannot spawn its own alt-copy search.
+    private static func altCopy(originalId: String, wantItag: Int,
+                                title: String, artist: String,
+                                durationSec: Int, deadline: Date) async -> Resolved? {
+        guard deadline.timeIntervalSinceNow > 6, durationSec > 0 else { return nil }
+        let query = (artist.isEmpty || artist == "YouTube") ? title : title + " " + artist
+        let candidates = await search(query: query, limit: 10,
+                                      timeout: min(4, max(1, deadline.timeIntervalSinceNow - 5)))
+        let tolerance = max(4, durationSec * 3 / 100)
+        let markers = ["live", "remix", "remixed", "sped", "slowed",
+                       "cover", "covers", "karaoke", "instrumental"]
+        func hasMarker(_ text: String, _ marker: String) -> Bool {
+            text.range(of: "\\b" + marker + "\\b",
+                       options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let titleTokens = Set(title.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 4 })
+        var chosen: Track?
+        for candidate in candidates {
+            guard let candidateId = candidate.videoId, candidateId != originalId,
+                  let candidateMs = candidate.durationMs, candidateMs > 0,
+                  abs(candidateMs / 1000 - durationSec) <= tolerance else { continue }
+            if markers.contains(where: { hasMarker(candidate.title, $0) && !hasMarker(title, $0) }) {
+                continue
+            }
+            if !titleTokens.isEmpty {
+                let candidateTokens = Set(candidate.title.lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted))
+                if titleTokens.isDisjoint(with: candidateTokens) { continue }
+            }
+            chosen = candidate
+            break
+        }
+        guard let candidate = chosen, let candidateId = candidate.videoId else {
+            PlaybackDiag.noteResolve("ALT", "no gate-passing alternate for \(originalId) (\(candidates.count) candidates)")
+            return nil
+        }
+        PlaybackDiag.noteResolve("ALT", "trying \(candidateId) for \(originalId): \(candidate.title)")
+        var result = await chain(videoId: candidateId, wantItag: wantItag, deadline: deadline)
+        if result == nil, deadline.timeIntervalSinceNow > 3 {
+            result = await signedAttempt(videoId: candidateId, wantItag: wantItag, deadline: deadline)
+        }
+        guard var won = result else {
+            PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) refused too")
+            return nil
+        }
+        won.tier += "+ALT"
+        PlaybackDiag.bump("altcopy-used")
+        PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) won via \(won.tier) for \(originalId)")
+        return won
     }
 
     // MARK: - visitor data (fallback only)
@@ -547,6 +649,14 @@ enum OnDeviceResolver {
         // (and it survives a relaunch) with no watch-page fetch.
         if let ctx = json["responseContext"] as? [String: Any],
            let fresh = ctx["visitorData"] as? String, fresh != vd { remember(fresh) }
+        if let details = json["videoDetails"] as? [String: Any],
+           let knownTitle = details["title"] as? String, !knownTitle.isEmpty {
+            let knownAuthor = details["author"] as? String ?? ""
+            let knownDuration = Int(details["lengthSeconds"] as? String ?? "") ?? 0
+            state.withLock {
+                lastKnown[videoId] = (knownTitle, knownAuthor, knownDuration)
+            }
+        }
         if let playability = json["playabilityStatus"] as? [String: Any],
            let status = playability["status"] as? String, status != "OK" {
             let reason = (playability["reason"] as? String) ?? ""
@@ -621,15 +731,71 @@ enum OnDeviceResolver {
             PlaybackDiag.noteResolve(tag, "no AAC format")
             return nil
         }
-        guard let link = chosen["url"] as? String, var streamURL = URL(string: link) else {
-            // Cipher/n gap named plainly (build 169): WEB_REMIX
-            // often answers signatureCipher-only formats. No
-            // cipher/n solver ships in this bundle -- deciphering
-            // needs the player JS + extraction that is not safely
-            // feasible to add unproven here -- so a ciphered pick
-            // is a clean miss, counted, never handed to AVPlayer.
+        // Build 170 cipher/n: WEB_REMIX tiers solve a ciphered
+        // pick (and transform `n` on a plain pick) via
+        // CipherSolver inside this tier's deadline; plain clients
+        // keep the build-169 clean miss. ciphered-seen always
+        // equals cipher-solved + cipher-failed in the diag.
+        let isRemix = kind == .webRemixPo || kind == .webRemixSigned
+        var streamURL: URL
+        if let link = chosen["url"] as? String, let plain = URL(string: link) {
+            streamURL = plain
+            let hasN = URLComponents(url: plain, resolvingAgainstBaseURL: false)?
+                .queryItems?.contains { $0.name == "n" } ?? false
+            if isRemix, hasN {
+                // `n` transform is an optimisation on a plain URL
+                // (untransformed usually still plays throttled):
+                // never spend a 3.4 MB player download on it
+                // unless the bundle is cached or time is ample,
+                // and reserve time for later tiers / the probe.
+                let allowDownload = deadline.timeIntervalSinceNow > 14
+                let nDeadline = deadline.addingTimeInterval(kind == .webRemixSigned ? -2 : -5)
+                if CipherSolver.hasCachedBundle || allowDownload,
+                   nDeadline.timeIntervalSinceNow > 1,
+                   let solved = await CipherSolver.solveN(
+                       url: plain, videoId: videoId,
+                       deadline: nDeadline, allowDownload: allowDownload) {
+                    streamURL = solved
+                    PlaybackDiag.bump("n-solved")
+                    PlaybackDiag.noteResolve(tag, "n transformed")
+                }
+            }
+        } else if let cipher = chosen["signatureCipher"] as? String, !cipher.isEmpty {
             PlaybackDiag.bump("ciphered")
-            PlaybackDiag.noteResolve(tag, "ciphered (no plain url, no solver in build 169)")
+            PlaybackDiag.bump("ciphered-seen")
+            guard isRemix else {
+                PlaybackDiag.bump("cipher-failed")
+                PlaybackDiag.noteResolve(tag, "ciphered on plain client, solver not run")
+                return nil
+            }
+            // REMIXPO is mid-chain: cap the solver so TVSIMPLY/VR
+            // keep a chance, and do not start a player download
+            // with <9s left. REMIXSIGNED is the last tier: solver
+            // may use the signed deadline minus probe reserve.
+            // A cached bundle solves with no network either way.
+            if !CipherSolver.hasCachedBundle, kind == .webRemixPo,
+               deadline.timeIntervalSinceNow < 9 {
+                PlaybackDiag.bump("cipher-failed")
+                PlaybackDiag.noteResolve(tag, "cipher skipped: budget <9s, no cached player bundle")
+                return nil
+            }
+            let solverDeadline = kind == .webRemixSigned
+                ? deadline.addingTimeInterval(-2)
+                : min(deadline.addingTimeInterval(-5), Date().addingTimeInterval(10))
+            if solverDeadline.timeIntervalSinceNow > 1,
+               let solved = await CipherSolver.solveDetailed(
+                   signatureCipher: cipher, videoId: videoId, deadline: solverDeadline) {
+                streamURL = solved.url
+                PlaybackDiag.bump("cipher-solved")
+                if solved.nSolved { PlaybackDiag.bump("n-solved") }
+                PlaybackDiag.noteResolve(tag, "cipher solved\(solved.nSolved ? " + n" : "") itag \(chosen["itag"] as? Int ?? 0)")
+            } else {
+                PlaybackDiag.bump("cipher-failed")
+                PlaybackDiag.noteResolve(tag, "cipher solve failed (see CIPHER diag)")
+                return nil
+            }
+        } else {
+            PlaybackDiag.noteResolve(tag, "no url or signatureCipher on chosen format")
             return nil
         }
         if let pot = gvsPoToken {

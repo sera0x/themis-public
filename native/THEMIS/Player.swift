@@ -2333,7 +2333,7 @@ final class Player {
                     self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
                 }
             }
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                 // Remember it for the real queue either way.
                 self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                 guard self.previewToken == token, !installed.done else { return }
@@ -3310,8 +3310,9 @@ final class Player {
             // dur-30: if the user skips before then, the next song
             // starts at once instead of paying a cold resolve gap.
             if prefetchedURLs[nid] == nil {
+                let nextTrack = queue[index + 1]
                 Task {
-                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                    if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high", title: nextTrack.title, artist: nextTrack.artist, durationSec: (nextTrack.durationMs ?? 0) / 1000) {
                         self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
                     }
                 }
@@ -3335,8 +3336,9 @@ final class Player {
         // 502 wave. Only the device-resolved direct URL is cached.
         // Resolve the direct URL in the background (a URL only, no
         // audio bytes), so a tap can start from it at once.
+        let previousTrack = queue[index - 1]
         Task {
-            if let resolved = await OnDeviceResolver.resolve(videoId: pid, quality: self.isDataSaver ? "low" : "high") {
+            if let resolved = await OnDeviceResolver.resolve(videoId: pid, quality: self.isDataSaver ? "low" : "high", title: previousTrack.title, artist: previousTrack.artist, durationSec: (previousTrack.durationMs ?? 0) / 1000) {
                 guard self.index > 0, self.queue[self.index - 1].videoId == pid else { return }
                 self.prefetchedURLs[pid] = (resolved.url, resolved.headers)
             }
@@ -3523,7 +3525,7 @@ final class Player {
                     setCurrentItem(url: proxy, track: track, autoplay: autoplay)
                 }
                 Task { @MainActor in
-                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                         guard self.current?.id == trackId else { return }
                         self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                         // The proxy item failed outright (or there is no
@@ -3692,7 +3694,7 @@ final class Player {
         // again at once and otherwise skips with a toast.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality)
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
             guard self.current?.id == track.id, !self.userStopped else { return }
             if let direct {
                 if self.player.timeControlStatus == .playing {
@@ -3803,10 +3805,12 @@ final class Player {
             prebufferIdle(videoId: nid, url: cached.url, headers: cached.headers)
             return
         }
+        let nextTrack = queue[index + 1]
         Task { @MainActor [weak self] in
             guard let self,
                   let resolved = await OnDeviceResolver.resolve(
-                      videoId: nid, quality: self.isDataSaver ? "low" : "high")
+                      videoId: nid, quality: self.isDataSaver ? "low" : "high",
+                      title: nextTrack.title, artist: nextTrack.artist, durationSec: (nextTrack.durationMs ?? 0) / 1000)
             else { return }
             self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
             // Still the next track? Pre-buffer it on the idle
@@ -4684,7 +4688,7 @@ final class Player {
         Task { @MainActor [weak self] in
             guard let self, self.current?.id == track.id,
                   !self.userStopped, self.playbackIntent else { return }
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: 12) {
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: 12, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                 guard self.current?.id == track.id, !self.userStopped else { return }
                 self.resetStallClock()
                 self.setCurrentItem(url: direct.url, track: track,
@@ -4822,8 +4826,8 @@ final class Player {
                 // it is the only working path in a bot wave. The old
                 // code tried it only on even attempts, so the first
                 // retry hit the dead server proxy.
-                if let videoId = self.current?.videoId,
-                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high") {
+                if let videoId = self.current?.videoId, let currentTrack = self.current,
+                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: currentTrack.title, artist: currentTrack.artist, durationSec: (currentTrack.durationMs ?? 0) / 1000) {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
                     if let track = self.current {
@@ -5034,7 +5038,7 @@ final class Player {
             if attempt % 2 == 0 {
                 Task { [weak self] in
                     guard let self else { return }
-                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high") {
+                    if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                         guard !self.userStopped, self.current?.id == trackId,
                               self.midSongRetryCount == attempt, self.midSongRetrying else { return }
                         self.resetStallClock()
@@ -5286,8 +5290,9 @@ final class Player {
                             // Resolve the direct URL now, in the background,
                             // so the next track starts at once instead of
                             // paying an on-device resolve gap.
+                            let nextTrack = self.queue[self.index + 1]
                             Task {
-                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high") {
+                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high", title: nextTrack.title, artist: nextTrack.artist, durationSec: (nextTrack.durationMs ?? 0) / 1000) {
                                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
                                     // Pre-buffer the next track on the idle
                                     // player NOW (24s before the crossfade),

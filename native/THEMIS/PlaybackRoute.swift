@@ -27,6 +27,9 @@ enum PlaybackDiag {
                                    "won-vision", "won-remixpo", "won-tvsimply", "won-vr",
                                    "won-remixsigned", "signed-attempted", "signed-won",
                                    "signed-refused", "ciphered", "visitor-rotated",
+                                   // build 170 cipher/n + alt-copy diag
+                                   "ciphered-seen", "cipher-solved", "cipher-failed",
+                                   "n-solved", "altcopy-used",
                                    // build 169 animated-art diag
                                    "anim-found", "anim-fetched", "anim-swapped",
                                    "anim-still-gate", "anim-still-nocover",
@@ -45,7 +48,8 @@ enum PlaybackDiag {
     static func reset() {
         for k in counters { d.removeObject(forKey: "pb.\(k)") }
         for k in ["pb.last", "pb.resolve.VR", "pb.resolve.VISION", "pb.resolve.REMIXPO",
-                  "pb.resolve.TVSIMPLY", "pb.resolve.REMIXSIGNED", "pb.resolve-ms-last"] {
+                  "pb.resolve.TVSIMPLY", "pb.resolve.REMIXSIGNED", "pb.resolve-ms-last",
+                  "pb.resolve.CIPHER", "pb.resolve.ALT"] {
             d.removeObject(forKey: k)
         }
     }
@@ -60,6 +64,9 @@ enum PlaybackDiag {
         tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) REMIXSIGNED \(n("won-remixsigned"))
         signed attempted \(n("signed-attempted")) won \(n("signed-won")) refused \(n("signed-refused")) | ciphered \(n("ciphered")) | visitor rotated \(n("visitor-rotated")) | last resolve \(n("resolve-ms-last")) ms
         REMIXSIGNED: \(d.string(forKey: "pb.resolve.REMIXSIGNED") ?? "-")
+        cipher seen \(n("ciphered-seen")) solved \(n("cipher-solved")) failed \(n("cipher-failed")) | n-solved \(n("n-solved")) | altcopy used \(n("altcopy-used"))
+        CIPHER: \(d.string(forKey: "pb.resolve.CIPHER") ?? "-")
+        ALT: \(d.string(forKey: "pb.resolve.ALT") ?? "-")
         animated found \(n("anim-found")) fetched \(n("anim-fetched")) swapped \(n("anim-swapped")) inapp-fallback \(n("anim-inapp-fallback")) | still gate \(n("anim-still-gate")) nocover \(n("anim-still-nocover")) fetchfail \(n("anim-still-fetchfail")) videopending \(n("anim-still-videopending")) oneshape \(n("anim-still-oneshape"))
         ANIM: \(d.string(forKey: "pb.resolve.ANIM") ?? "-")
         last: \(d.string(forKey: "pb.last") ?? "-")
