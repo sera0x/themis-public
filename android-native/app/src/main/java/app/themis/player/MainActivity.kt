@@ -253,18 +253,18 @@ import org.json.JSONObject
 
 // Option B Depth Dock tokens. Pure B/W, no Material You dynamic color,
 // no glass. Layered charcoal gives the depth; white is the highlight.
-private val Bg = Color(0xFF000000)
-private val Card = Color(0xFF101012)
-private val CardRaised = Color(0xFF1A1A1C)
-private val Dock = Color(0xFF0A0A0A)
-private val Highlight = Color(0xFF222224)
+private val Bg = Color(0xFF121212)
+private val Card = Color(0xFF1A1A1A)
+private val CardRaised = Color(0xFF242424)
+private val Dock = Color(0xFF121212)
+private val Highlight = Color(0xFF242424)
 /** ON fill for toggled controls. Never white (Excel 2026-12-16).
  *  0.5.13 readable toggle: mid-grey track (was #5C5C66, read as
  *  grey-on-grey) with a black knob on switches, white text on
  *  chips -- state reads at a glance, still pure B/W family. */
-private val ToggleOn = Color(0xFF9A9AA3)
+private val ToggleOn = Color(0xFF9A9A9A)
 private val Hairline = Color.White.copy(alpha = 0.08f)
-private val Dim = Color(0xFF9A9AA3)
+private val Dim = Color(0xFF9A9A9A)
 
 // Legibility over light cover art (Discover full-bleed cards): white
 // text carries a soft black shadow on top of the scrim gradient.
@@ -591,16 +591,27 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
             .apply { if (trimBars) transformations(TrimBarsTransformation) }
             .build()
     }
+    // Art-speed prefetch (0.5.20): warm fallback covers in Coil
+    // cache so a dead primary swaps instantly, bounded to 3.
+    LaunchedEffect(candidates) {
+        val loader = coil.Coil.imageLoader(ctx)
+        candidates.drop(1).take(3).forEach { u ->
+            loader.enqueue(ImageRequest.Builder(ctx).data(u).size(320).build())
+        }
+    }
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier
         .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
         .clip(shape).background(CardRaised)
         .border(1.dp, Hairline, shape), Alignment.Center) {
-        // Letter tile, never a placeholder note glyph (0.5.13):
-        // title initial, THEMIS T when the caller has no title.
-        Text(desc?.trim()?.firstOrNull { it.isLetterOrDigit() }
-                ?.uppercase() ?: "T",
-            color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        // Letter tile only after all candidates exhausted (0.5.20
+        // art-speed): during load show plain raised surface, no
+        // letter flash while cover is on its way.
+        if (attempt > candidates.size + 1) {
+            Text(desc?.trim()?.firstOrNull { it.isLetterOrDigit() }
+                    ?.uppercase() ?: "T",
+                color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
         AsyncImage(req, desc, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             onError = {
@@ -1420,7 +1431,7 @@ fun ThemisApp(
         surfaceContainerLowest = Color.Black,
         surfaceContainerLow = Bg, surfaceContainer = Card,
         surfaceContainerHigh = CardRaised, surfaceContainerHighest = Highlight,
-        outline = Color(0xFF2C2C2E), outlineVariant = Color(0xFF232327),
+        outline = Color(0xFF2C2C2C), outlineVariant = Color(0xFF242424),
         inverseSurface = Color.White, inverseOnSurface = Color.Black,
         inversePrimary = Color.Black,
         error = Color.White, onError = Color.Black,
@@ -1585,8 +1596,8 @@ fun LoginScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Box(
                 Modifier.fillMaxWidth().height(48.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(Color(0xFF161618))
-                    .border(1.dp, Color(0xFF26262A), RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1A1A))
+                    .border(1.dp, Color(0xFF242424), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1647,8 +1658,8 @@ fun LoginScreen(onDone: () -> Unit) {
 
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF0B0B0C))
-                .border(1.dp, Color(0xFF1E1E22), RoundedCornerShape(8.dp))
+                .background(Color(0xFF121212))
+                .border(1.dp, Color(0xFF1A1A1A), RoundedCornerShape(8.dp))
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1656,8 +1667,8 @@ fun LoginScreen(onDone: () -> Unit) {
                 fontFamily = FontFamily.Monospace, letterSpacing = 1.6.sp)
             Spacer(Modifier.height(16.dp))
             Row(
-                Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF161618))
-                    .border(1.dp, Color(0xFF26262A), CircleShape).padding(4.dp),
+                Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF1A1A1A))
+                    .border(1.dp, Color(0xFF242424), CircleShape).padding(4.dp),
             ) {
                 listOf(false to "Sign in", true to "Create account").forEach { (isSignup, label) ->
                     val selected = signup == isSignup
@@ -1720,10 +1731,10 @@ fun LoginScreen(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF26262A)))
+                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF242424)))
                 Text("  OR  ", color = Dim, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                     letterSpacing = 1.4.sp)
-                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF26262A)))
+                Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF242424)))
             }
             Spacer(Modifier.height(18.dp))
 
@@ -4307,7 +4318,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
 /**
  * Up Next as a bottom sheet in the add-to-playlist shape -- the
  * Android-distinct solid equivalent of the iOS Liquid Glass sheet:
- * opaque CardRaised (0xFF1A1A1C), B/W, custom drag handle, Done.
+ * opaque CardRaised (0xFF242424), B/W, custom drag handle, Done.
  * No translucency/glass, no dynamic colour (the scheme is fixed
  * darkColorScheme, never Material You). Same content as iOS:
  * now-playing header, UP NEXT count + CLEAR, tap a row to play it,
@@ -5749,7 +5760,7 @@ fun MoodRow(actions: Actions) {
                     Box(Modifier.size(cardDp)
                         .clip(RoundedCornerShape(cardRadius.dp))
                         .background(Brush.verticalGradient(listOf(
-                            Color(0xFF1B1B1F), Color(0xFF000000),
+                            Color(0xFF1B1B1F), Color(0xFF121212),
                             Color(0xFF3A3A40), Color(0xFFE8E8EC))))) {
                         DjCardArt(Modifier.fillMaxSize())
                         Box(Modifier.align(Alignment.BottomEnd)
@@ -9711,7 +9722,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
         NotesTray(notes, loading, social, actions = actions,
             onNoteClick = { openThread(it) }) { loadNotes() }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF242424)))
         when {
             loading -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
                 WavyLoader()
@@ -9999,7 +10010,7 @@ private fun ChatThread(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232327)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF242424)))
 
         if (msgs.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {

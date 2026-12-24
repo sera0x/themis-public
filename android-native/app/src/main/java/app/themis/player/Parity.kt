@@ -116,12 +116,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val PCard = Color(0xFF101012)
-private val PCardRaised = Color(0xFF1A1A1C)
-private val PHighlight = Color(0xFF222224)
-private val PToggleOn = Color(0xFF9A9AA3)
-private val PDim = Color(0xFF9A9AA3)
-private val PHairline = Color(0xFF232327)
+private val PCard = Color(0xFF1A1A1A)
+private val PCardRaised = Color(0xFF242424)
+private val PHighlight = Color(0xFF242424)
+private val PToggleOn = Color(0xFF9A9A9A)
+private val PDim = Color(0xFF9A9A9A)
+private val PHairline = Color(0xFF242424)
 
 // ---------------------------------------------------------------- audio state
 
