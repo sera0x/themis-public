@@ -13,8 +13,8 @@ import org.junit.runner.RunWith
  * the datacenter emulator gets LOGIN_REQUIRED regardless, so a
  * live resolve here proves nothing about Excel's phone), plus a
  * report-only live resolve attempt whose diag line is logged.
- * WEB_REMIX/BotGuard PoToken is deliberately absent (see
- * OnDeviceResolver doc); this test asserts it is not faked.
+ * (0.5.18 added a signed WEB_REMIX refused tier; BotGuard
+ * PoToken/decipherer are still absent -- see Resolver018ProofTest.)
  */
 @RunWith(AndroidJUnit4::class)
 class Resolver015ProofTest {

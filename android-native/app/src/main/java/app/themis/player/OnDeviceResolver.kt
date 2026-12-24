@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** Playback diagnostics, persisted so Settings can show the last
@@ -25,8 +26,15 @@ object PlaybackDiag {
     @Volatile var resolveFail: Int = 0
     @Volatile var signedIn: Boolean = false
     @Volatile var lastAttempts: String = ""
-    // Song cache (0.5.11): chunk hits/misses + MB on disk, so
-    // Settings proves caching instead of Excel guessing.
+    // 0.5.18 parity diag: which tier won, signed-tier
+    // attempted/won/refused, ciphered-format count, resolve ms.
+    @Volatile var tierWon: String = ""
+    @Volatile var signedAttempted: Int = 0
+    @Volatile var signedWon: Int = 0
+    @Volatile var signedRefused: Int = 0
+    @Volatile var ciphered: Int = 0
+    @Volatile var lastResolveMs: Long = 0
+    // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
     @Volatile var cacheMisses: Int = 0
     @Volatile var cacheMb: Long = 0
@@ -42,6 +50,12 @@ object PlaybackDiag {
         resolveFail = p.getInt("fail", 0)
         signedIn = p.getBoolean("signedIn", false)
         lastAttempts = p.getString("attempts", "") ?: ""
+        tierWon = p.getString("tierWon", "") ?: ""
+        signedAttempted = p.getInt("signedAttempted", 0)
+        signedWon = p.getInt("signedWon", 0)
+        signedRefused = p.getInt("signedRefused", 0)
+        ciphered = p.getInt("ciphered", 0)
+        lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
         cacheMb = PlayerCache.diskBytes(ctx) / (1024 * 1024)
@@ -55,6 +69,12 @@ object PlaybackDiag {
             .putInt("fail", resolveFail)
             .putBoolean("signedIn", signedIn)
             .putString("attempts", lastAttempts)
+            .putString("tierWon", tierWon)
+            .putInt("signedAttempted", signedAttempted)
+            .putInt("signedWon", signedWon)
+            .putInt("signedRefused", signedRefused)
+            .putInt("ciphered", ciphered)
+            .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
             .putInt("cacheMisses", cacheMisses).apply()
     }
@@ -71,6 +91,9 @@ object PlaybackDiag {
         val attempts = if (lastAttempts.isNotBlank())
             " · $lastAttempts" else ""
         return "Resolve: $client$itag$auth · ok $resolveOk / fail $resolveFail$err$attempts" +
+            " · ${lastResolveMs}ms · signed a/w/r " +
+            "$signedAttempted/$signedWon/$signedRefused" +
+            " · ciphered $ciphered" +
             " · song cache $cacheMb MB · hits $cacheHits"
     }
 }
@@ -111,16 +134,27 @@ object PlaybackDiag {
  * refuses some URLs only deep into the file, and a middle probe
  * let those through to die mid-song / fall to the bot-checked
  * server proxy and stick on 503.
- * WEB_REMIX + BotGuard PoToken is NOT in this build, honestly:
- * WEB_REMIX adaptive formats are signatureCipher (no plain url)
- * and the app has no player-JS decipherer; minting a PoToken
- * needs YouTube's BotGuard JS VM run in a WebView plus an
- * integrity-token exchange bound to visitor/video. That is a
- * large unproven surface that cannot be validated from a
- * datacenter emulator (LOGIN_REQUIRED there regardless), so no
- * dead tier was added to burn resolve latency. Server /audio
- * stays last resort, with one honest on-device retry if the
- * proxy itself refuses (PlaybackService).
+ * 0.5.18 parity bundle (Excel 2026-12-24, iPhone stuck-at-0:00
+ * twin): ONE total resolve deadline -- 20 s across the anonymous
+ * tiers (+ the signed tier below, which gets a reserved slice),
+ * 12 s for a recovery re-resolve -- so a refused track falls to
+ * the proxy / skips in seconds, never minutes at 0:00. Per-tier
+ * request max 7 s and probe max 3 s, both deadline-capped.
+ * Signed-in refused tier: the YouTube sign-in cookie IS
+ * available to this resolver (authCookies, CookieManager), so
+ * when every anonymous tier is REFUSED (LOGIN_REQUIRED /
+ * playability / probe refusal) and the user is signed in, ONE
+ * WEB_REMIX attempt carries Cookie + SAPISIDHASH family +
+ * X-Goog-AuthUser + Origin https://music.youtube.com -- the web
+ * client that cookie belongs to. Plain clients still never
+ * carry it. Honest gaps, named: there is still NO BotGuard
+ * PoToken mint (no GVS pot= is sent) and NO player-JS
+ * decipherer, so WEB_REMIX signatureCipher formats cannot be
+ * opened yet; a ciphered answer is counted in diag
+ * (signedRefused/ciphered), not faked. A plain-URL WEB_REMIX
+ * answer is probe-gated like every tier. Server /audio stays
+ * last resort, with one honest on-device retry if the proxy
+ * itself refuses (PlaybackService, 12 s recovery budget).
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -137,6 +171,30 @@ object OnDeviceResolver {
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15"
+
+    // 0.5.18 total deadlines (iPhone parity): one budget shared
+    // by every tier of a resolve, recovery re-resolve shorter.
+    const val RESOLVE_BUDGET_MS = 20_000L
+    const val RECOVERY_BUDGET_MS = 12_000L
+    private const val WEB_REMIX_VERSION = "1.20241202.01.00"
+    private const val MUSIC_ORIGIN = "https://music.youtube.com"
+
+    /** Per-resolve chain state: refusal class + one visitor
+     *  rotation, shared by the anonymous tiers and the signed
+     *  tier gate. */
+    class ChainState {
+        var refused = false
+        var rotated = false
+    }
+
+    // Watchdog recovery: next resolve for this videoId runs on
+    // the 12 s recovery budget (consumed once).
+    private val pendingRecovery = mutableMapOf<String, Long>()
+    fun markRecovery(videoId: String) {
+        synchronized(cache) {
+            pendingRecovery[videoId] = RECOVERY_BUDGET_MS
+        }
+    }
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -202,6 +260,42 @@ object OnDeviceResolver {
             .edit().putString("anonVisitorData", vd).apply()
     }
 
+    /** LOGIN_REQUIRED rotation (0.5.18): the persisted guest
+     *  visitor id was refused, so drop it -- later tiers in this
+     *  chain and the next resolve start as a fresh guest instead
+     *  of re-presenting the flagged identity. */
+    private fun rotateVisitor(ctx: Context, state: ChainState) {
+        if (state.rotated) return
+        state.rotated = true
+        visitorData = null
+        ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
+            .edit().remove("anonVisitorData").apply()
+        Api.logProof("visitorData rotated on LOGIN_REQUIRED")
+    }
+
+    /** SAPISIDHASH family for the signed WEB_REMIX tier: SHA-1
+     *  of "<ts> <value> <origin>", the web client's own auth
+     *  shape (pattern reimplemented, no code copied). Pure --
+     *  the proof test asserts the shape without a session. */
+    fun sapisidAuth(cookies: Map<String, String>,
+                    ts: Long): String? {
+        fun hash(name: String, value: String): String {
+            val input = "$ts $value $MUSIC_ORIGIN"
+            val hex = MessageDigest.getInstance("SHA-1")
+                .digest(input.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return "$name ${ts}_$hex"
+        }
+        val parts = mutableListOf<String>()
+        cookies["SAPISID"]?.let { parts += hash("SAPISIDHASH", it) }
+        cookies["__Secure-1PAPISID"]?.let {
+            parts += hash("SAPISID1PHASH", it) }
+        cookies["__Secure-3PAPISID"]?.let {
+            parts += hash("SAPISID3PHASH", it) }
+        return parts.takeIf { it.isNotEmpty() }
+            ?.joinToString(" ")
+    }
+
     /** Signed-in cookies harvested from the connect WebView store.
      *  Full auth set (not just the classic five): modern Google
      *  sessions also carry __Secure-1/3PSID + __Secure-1/3PAPISID,
@@ -239,7 +333,9 @@ object OnDeviceResolver {
 
     /** Blocking resolve (called from ExoPlayer's loader thread). */
     fun resolveBlocking(ctx: Context, videoId: String,
-                        quality: String): Resolved? {
+                        quality: String,
+                        budgetMs: Long = 0L): Resolved? {
+        val startedAt = System.currentTimeMillis()
         val key = "$videoId|$quality"
         synchronized(cache) {
             cache[key]?.let { (r, exp) ->
@@ -261,20 +357,51 @@ object OnDeviceResolver {
         }
         val exclude = synchronized(cache) { bannedClient.remove(key) }
         val errors = mutableListOf<String>()
-        // Signed-in state is diagnostics/label truth only: plain
-        // clients never carry the web session (see class doc).
+        // One total deadline for the whole chain (0.5.18): the
+        // anonymous tiers and the signed tier share it, so a
+        // refused track reaches the proxy in ~20 s worst case
+        // (12 s on a recovery re-resolve), never minutes.
+        val budget = when {
+            budgetMs > 0 -> budgetMs
+            else -> synchronized(cache) {
+                pendingRecovery.remove(videoId)
+            } ?: RESOLVE_BUDGET_MS
+        }
+        val deadline = startedAt + budget
+        // Signed-in state gates ONLY the WEB_REMIX tier below:
+        // plain clients never carry the web session (class doc).
         PlaybackDiag.signedIn = hasAuthCookies()
         // Persistent guest visitor ID first (0.5.15): a stable
         // anonymous identity across resolves, fetched once and
-        // kept in prefs -- never the signed-in session's.
-        if (visitorData == null) fetchVisitorData(ctx)
-        val result = tiered(ctx, videoId, wantItag, exclude,
-            errors = errors)
+        // kept in prefs -- never the signed-in session's. The
+        // fetch is deadline-capped and skipped when the budget
+        // is too small to spare it (recovery).
+        if (visitorData == null &&
+            deadline - System.currentTimeMillis() > 12_000) {
+            fetchVisitorData(ctx, minOf(6_000L,
+                deadline - System.currentTimeMillis() - 10_000))
+        }
+        val state = ChainState()
+        // Reserve a slice for the signed tier when signed in, so
+        // slow anonymous tiers cannot eat its whole chance.
+        val anonDeadline = if (PlaybackDiag.signedIn)
+            deadline - minOf(6_000L, budget * 3 / 10) else deadline
+        var result = tiered(ctx, videoId, wantItag, exclude,
+            errors = errors, deadline = anonDeadline, state = state)
+        if (result == null && state.refused &&
+            PlaybackDiag.signedIn &&
+            deadline - System.currentTimeMillis() >= 2_500) {
+            result = attemptSigned(ctx, videoId, wantItag,
+                deadline, errors, state)
+        }
+        PlaybackDiag.lastResolveMs =
+            System.currentTimeMillis() - startedAt
         PlaybackDiag.lastAttempts = errors.distinct()
             .joinToString("; ").take(240)
         PlaybackDiag.lastVideoId = videoId
         if (result != null) {
             PlaybackDiag.resolveOk++
+            PlaybackDiag.tierWon = result.client
             PlaybackDiag.lastClient = result.client
             PlaybackDiag.lastItag = result.itag
             PlaybackDiag.lastError = ""
@@ -296,6 +423,10 @@ object OnDeviceResolver {
         PlaybackDiag.save(ctx)
         Api.logProof("resolve ${if (result != null) "ok" else "fail"} " +
             "id=$videoId client=${result?.client} itag=${result?.itag} " +
+            "ms=${PlaybackDiag.lastResolveMs} budget=$budget " +
+            "signed a/w/r=${PlaybackDiag.signedAttempted}/" +
+            "${PlaybackDiag.signedWon}/${PlaybackDiag.signedRefused} " +
+            "ciphered=${PlaybackDiag.ciphered} " +
             "err=${PlaybackDiag.lastError}")
         return result
     }
@@ -319,9 +450,14 @@ object OnDeviceResolver {
             }
         }
         val errors = mutableListOf<String>()
-        if (visitorData == null) fetchVisitorData(ctx)
+        // Muted layer, anonymous only, 12 s total: a slow video
+        // resolve must never hold the cover hostage.
+        val deadline = System.currentTimeMillis() +
+            RECOVERY_BUDGET_MS
+        if (visitorData == null) fetchVisitorData(ctx, 3_000)
         val result = tiered(ctx, videoId, WANT_VIDEO_LOW, null,
-            errors = errors)
+            errors = errors, deadline = deadline,
+            state = ChainState())
         if (result != null) {
             synchronized(cache) {
                 cache[key] = result to expiryMs(result.url)
@@ -363,12 +499,20 @@ object OnDeviceResolver {
                        wantItag: Int,
                        excludeClient: String? = null,
                        errors: MutableList<String> = mutableListOf(),
+                       deadline: Long,
+                       state: ChainState,
                        ): Resolved? {
         for (client in tierOrder) {
             if (client.tag == excludeClient) continue
-            val r = attempt(ctx, videoId, wantItag, client, errors)
-                ?: continue
-            if (probe(r, errors)) return r
+            if (deadline - System.currentTimeMillis() < 1_500) {
+                synchronized(errors) {
+                    errors += "deadline before ${client.tag}"
+                }
+                break
+            }
+            val r = attempt(ctx, videoId, wantItag, client,
+                errors, deadline, state) ?: continue
+            if (probe(r, errors, deadline, state)) return r
         }
         return null
     }
@@ -386,7 +530,9 @@ object OnDeviceResolver {
      *  refusal (403/404/410) rejects the tier here, before
      *  ExoPlayer can stick on it. */
     private fun probe(r: Resolved,
-                      errors: MutableList<String>): Boolean {
+                      errors: MutableList<String>,
+                      deadline: Long,
+                      state: ChainState): Boolean {
         val httpUrl = r.url.toHttpUrlOrNull() ?: return true
         val length = httpUrl.queryParameter("clen")?.toLongOrNull() ?: 0L
         val at = probeOffset(length)
@@ -396,11 +542,16 @@ object OnDeviceResolver {
         val builder = Request.Builder().url(url)
         for ((k, v) in r.headers) builder.header(k, v)
         val call = http.newCall(builder.build())
-        call.timeout().timeout(6, TimeUnit.SECONDS)
+        // Probe max 3 s, deadline-capped (iPhone parity).
+        val remain = deadline - System.currentTimeMillis()
+        call.timeout().timeout(
+            minOf(3_000L, maxOf(1_000L, remain)),
+            TimeUnit.MILLISECONDS)
         return try {
             call.execute().use { resp ->
                 val code = resp.code
                 if (code == 403 || code == 404 || code == 410) {
+                    state.refused = true
                     synchronized(errors) {
                         errors += "${r.client} PROBE HTTP $code"
                     }
@@ -416,7 +567,7 @@ object OnDeviceResolver {
         }
     }
 
-    private fun fetchVisitorData(ctx: Context) {
+    private fun fetchVisitorData(ctx: Context, timeoutMs: Long) {
         runCatching {
             val req = Request.Builder()
                 .url("https://www.youtube.com/watch?v=aqz-KE-bpKQ" +
@@ -424,7 +575,10 @@ object OnDeviceResolver {
                 .header("User-Agent", SAFARI_UA)
                 .header("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
                 .build()
-            http.newCall(req).execute().use { resp ->
+            val call = http.newCall(req)
+            call.timeout().timeout(
+                maxOf(1_000L, timeoutMs), TimeUnit.MILLISECONDS)
+            call.execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 val marker = "\"visitorData\":\""
                 val start = body.indexOf(marker)
@@ -439,7 +593,9 @@ object OnDeviceResolver {
 
     private fun attempt(ctx: Context, videoId: String, wantItag: Int,
                         which: Client,
-                        errors: MutableList<String>): Resolved? {
+                        errors: MutableList<String>,
+                        deadline: Long,
+                        state: ChainState): Resolved? {
         val tag = which.tag
         fun fail(msg: String): Resolved? {
             synchronized(errors) { errors += "$tag $msg" }
@@ -519,11 +675,17 @@ object OnDeviceResolver {
         val payload: String
         try {
             val call = http.newCall(builder.build())
-            // Bound each tier so sequential fallthrough stays fast
-            // even when a client hangs (0.5.15).
-            call.timeout().timeout(7, TimeUnit.SECONDS)
+            // Per-tier max 7 s AND deadline-capped (0.5.18): the
+            // tiers share one budget, they do not stack.
+            val remain = deadline - System.currentTimeMillis()
+            if (remain < 1_000) return fail("deadline")
+            call.timeout().timeout(minOf(7_000L, remain),
+                TimeUnit.MILLISECONDS)
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    if (resp.code == 403 || resp.code == 429) {
+                        state.refused = true
+                    }
                     return fail("HTTP ${resp.code}")
                 }
                 payload = resp.body?.string().orEmpty()
@@ -533,26 +695,55 @@ object OnDeviceResolver {
         }
         val json = runCatching { JSONObject(payload) }.getOrNull()
             ?: return fail("unreadable answer")
-        // Keep the persistent guest identity fresh from anonymous
-        // responses themselves (0.5.15): YouTube rotates/assigns
-        // visitorData in responseContext; persisting it means the
-        // next resolve reuses the same guest instead of starting
-        // cold or depending on the watch-page scrape.
+        val playability = json.optJSONObject("playabilityStatus")
+        val status = playability?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "OK") {
+            state.refused = true
+            // A refused guest identity is dropped, never kept:
+            // rotate so later tiers / the next resolve present a
+            // fresh guest (0.5.18). The response's own
+            // visitorData is NOT persisted on a refusal.
+            if (status == "LOGIN_REQUIRED") rotateVisitor(ctx, state)
+            return fail("$status " +
+                playability?.optString("reason").orEmpty())
+        }
+        // Keep the persistent guest identity fresh from OK
+        // anonymous responses (0.5.15).
         json.optJSONObject("responseContext")
             ?.optString("visitorData")
             ?.takeIf { it.isNotBlank() }
             ?.let { rememberVisitor(ctx, it) }
-        val playability = json.optJSONObject("playabilityStatus")
-        val status = playability?.optString("status").orEmpty()
-        if (status.isNotBlank() && status != "OK") {
-            return fail("$status " +
-                playability?.optString("reason").orEmpty())
-        }
         val formats: JSONArray = json.optJSONObject("streamingData")
             ?.optJSONArray("adaptiveFormats")
             ?: return fail("no streamingData")
         val all = (0 until formats.length())
             .mapNotNull { formats.optJSONObject(it) }
+        val pick = pickFormat(all, wantItag)
+            ?: return fail("no format for itag $wantItag")
+        val link = pick.optString("url")
+        if (link.isBlank()) {
+            if (pick.optString("signatureCipher").isNotBlank()) {
+                PlaybackDiag.ciphered++
+            }
+            return fail("ciphered (no plain url)")
+        }
+        return Resolved(
+            url = link,
+            // UA only: SimpMusic fetches googlevideo with no
+            // Origin/Referer; adding web headers to a native-client
+            // URL is a refusal trigger.
+            headers = mapOf("User-Agent" to userAgent),
+            client = which.tag,
+            itag = pick.optInt("itag"),
+        )
+    }
+
+    /** Shared format pick for the anonymous tiers and the
+     *  signed WEB_REMIX tier: same itag rules everywhere. A
+     *  ciphered pick is returned as-is; callers count/refuse it
+     *  (no decipherer in this build). */
+    private fun pickFormat(all: List<JSONObject>,
+                           wantItag: Int): JSONObject? {
         val pick: JSONObject?
         if (wantItag == WANT_VIDEO_LOW) {
             // Video-only MP4: 133 (240p) first, else lowest
@@ -570,7 +761,7 @@ object OnDeviceResolver {
                 }.minWithOrNull(compareBy(
                     { it.optInt("height") },
                     { it.optInt("bitrate") }))
-            if (pick == null) return fail("no low video/mp4 format")
+            
         } else if (wantItag == 250) {
             // Balanced: Opus-in-WebM itag 250 (~70 kbps). If a track
             // has no 250, fall UP to High AAC 140 (same philosophy as
@@ -587,7 +778,7 @@ object OnDeviceResolver {
                 ?: aac.firstOrNull { it.optInt("itag") == 139 }
                 ?: opus.firstOrNull { it.optInt("itag") == 249 }
                 ?: aac.firstOrNull() ?: opus.firstOrNull()
-            if (pick == null) return fail("no balanced format")
+            
         } else {
             // AAC only (iPhone parity; ExoPlayer also handles it
             // best here).
@@ -611,18 +802,125 @@ object OnDeviceResolver {
                 audio.maxByOrNull { kbps(it) }
                     ?: audio.firstOrNull { it.optInt("itag") == 140 }
             }
-            if (pick == null) return fail("no AAC format")
+            
         }
+        return pick
+    }
+
+    /** Signed-in refused tier (0.5.18): ONE WEB_REMIX attempt,
+     *  only after the anonymous tiers were refused and only with
+     *  the user's own sign-in cookie -- Cookie + SAPISIDHASH
+     *  family + X-Goog-AuthUser + Origin music.youtube.com, the
+     *  web client that cookie belongs to. No anonymous
+     *  visitorData on the signed request (identity mismatch is a
+     *  refusal trigger), no cookie on plain clients or on the
+     *  googlevideo fetch, sign-in popup untouched. No PoToken
+     *  mint exists in this build, so no GVS pot= is sent, and
+     *  signatureCipher formats cannot be opened (no decipherer):
+     *  both gaps are counted in diag, never faked. */
+    private fun attemptSigned(ctx: Context, videoId: String,
+                              wantItag: Int, deadline: Long,
+                              errors: MutableList<String>,
+                              state: ChainState): Resolved? {
+        val tag = "WEB_REMIX_SIGNED"
+        fun fail(msg: String): Resolved? {
+            synchronized(errors) { errors += "$tag $msg" }
+            PlaybackDiag.lastError = "$tag $msg"
+            PlaybackDiag.signedRefused++
+            return null
+        }
+        val cookies = authCookies()
+        val auth = sapisidAuth(cookies,
+            System.currentTimeMillis() / 1000)
+            ?: return null
+        PlaybackDiag.signedAttempted++
+        val cookieHeader = (cookies.map { "${it.key}=${it.value}" } +
+            listOfNotNull(
+                if ("PREF" in cookies) null else "PREF=hl=en&tz=UTC",
+                if ("SOCS" in cookies) null else "SOCS=CAI"))
+            .joinToString("; ")
+        val client = JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", WEB_REMIX_VERSION)
+            .put("hl", "en").put("gl", "US")
+        val cpn = (1..16).map {
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
+                kotlin.random.Random.nextInt(64)]
+        }.joinToString("")
+        val body = JSONObject()
+            .put("videoId", videoId)
+            .put("cpn", cpn)
+            .put("context", JSONObject().put("client", client))
+            .put("playbackContext", JSONObject().put(
+                "contentPlaybackContext", JSONObject()
+                    .put("html5Preference", "HTML5_PREF_WANTS")))
+            .put("racyCheckOk", true)
+            .put("contentCheckOk", true)
+        val builder = Request.Builder()
+            .url("$MUSIC_ORIGIN/youtubei/v1/player?prettyPrint=false")
+            .post(body.toString()
+                .toRequestBody("application/json".toMediaType()))
+            .header("Content-Type", "application/json")
+            .header("X-Youtube-Client-Name", "67")
+            .header("X-Youtube-Client-Version", WEB_REMIX_VERSION)
+            .header("User-Agent", SAFARI_UA)
+            .header("Origin", MUSIC_ORIGIN)
+            .header("Referer", "$MUSIC_ORIGIN/")
+            .header("Cookie", cookieHeader)
+            .header("Authorization", auth)
+            .header("X-Goog-AuthUser", "0")
+        val payload: String
+        try {
+            val call = http.newCall(builder.build())
+            val remain = deadline - System.currentTimeMillis()
+            if (remain < 1_000) return fail("deadline")
+            call.timeout().timeout(minOf(6_000L, remain),
+                TimeUnit.MILLISECONDS)
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return fail("HTTP ${resp.code}")
+                }
+                payload = resp.body?.string().orEmpty()
+            }
+        } catch (e: Exception) {
+            return fail("${e.javaClass.simpleName}: ${e.message}")
+        }
+        val json = runCatching { JSONObject(payload) }.getOrNull()
+            ?: return fail("unreadable answer")
+        val playability = json.optJSONObject("playabilityStatus")
+        val status = playability?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "OK") {
+            return fail("$status " +
+                playability?.optString("reason").orEmpty())
+        }
+        val formats: JSONArray = json.optJSONObject("streamingData")
+            ?.optJSONArray("adaptiveFormats")
+            ?: return fail("no streamingData")
+        val all = (0 until formats.length())
+            .mapNotNull { formats.optJSONObject(it) }
+        val pick = pickFormat(all, wantItag)
+            ?: return fail("no format for itag $wantItag")
         val link = pick.optString("url")
-        if (link.isBlank()) return fail("ciphered (no plain url)")
-        return Resolved(
+        if (link.isBlank()) {
+            if (pick.optString("signatureCipher").isNotBlank()) {
+                PlaybackDiag.ciphered++
+            }
+            return fail("ciphered (no decipherer)")
+        }
+        val resolved = Resolved(
             url = link,
-            // UA only: SimpMusic fetches googlevideo with no
-            // Origin/Referer; adding web headers to a native-client
-            // URL is a refusal trigger.
-            headers = mapOf("User-Agent" to userAgent),
-            client = which.tag,
+            // UA only to googlevideo: the web cookie never
+            // leaves the WEB_REMIX request.
+            headers = mapOf("User-Agent" to SAFARI_UA),
+            client = tag,
             itag = pick.optInt("itag"),
         )
+        if (!probe(resolved, errors, deadline, state)) {
+            return fail("probe refused")
+        }
+        PlaybackDiag.signedWon++
+        Api.logProof("signed tier won id=$videoId " +
+            "itag=${resolved.itag}")
+        return resolved
     }
 }

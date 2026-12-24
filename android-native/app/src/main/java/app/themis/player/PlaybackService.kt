@@ -55,6 +55,15 @@ class PlaybackService : MediaSessionService() {
     // Permanent audio-focus loss (WhatsApp call / other player)
     // resume watchdog; transient loss is Media3's own handling.
     private var focusResume: AudioFocusResume? = null
+    // Cold stall watchdog (0.5.18, iPhone intent parity): intent
+    // is playWhenReady, NOT isPlaying (false while loading, which
+    // is exactly the stuck-at-0:00 state). Cold = position < 1 s
+    // still BUFFERING; patience 30 s, then one recovery
+    // re-resolve on the 12 s budget. Max 2 fires per track until
+    // it reaches READY / changes, so a dead track cannot loop.
+    private var stallSinceMs = 0L
+    private var stallId: String? = null
+    private var stallFires = 0
 
     private val proofTicker = object : Runnable {
         override fun run() {
@@ -62,6 +71,38 @@ class PlaybackService : MediaSessionService() {
                 // Keep the widget resume position honest (<=5s stale)
                 // without re-rendering the widget every tick.
                 NowPlayingWidget.publishPosition(this@PlaybackService, p)
+                // Cold stall watchdog (see stallSinceMs).
+                val coldStuck = p.playWhenReady && !p.isPlaying &&
+                    p.playbackState == Player.STATE_BUFFERING &&
+                    p.currentPosition < 1_000 &&
+                    p.mediaItemCount > 0
+                if (coldStuck) {
+                    val id = p.currentMediaItem?.mediaId
+                    if (id != stallId) {
+                        stallId = id; stallFires = 0
+                        stallSinceMs = System.currentTimeMillis()
+                    } else if (stallSinceMs == 0L) {
+                        stallSinceMs = System.currentTimeMillis()
+                    } else if (System.currentTimeMillis() -
+                            stallSinceMs >= 30_000 &&
+                        stallFires < 2 && !id.isNullOrBlank()) {
+                        stallFires++
+                        stallSinceMs = System.currentTimeMillis()
+                        Api.logProof("cold stall watchdog fire " +
+                            "$stallFires id=$id")
+                        OnDeviceResolver.evict(id, Api.quality)
+                        OnDeviceResolver.clearNegative(id, Api.quality)
+                        OnDeviceResolver.markRecovery(id)
+                        p.seekTo(p.currentMediaItemIndex, 0L)
+                        p.prepare()
+                        p.play()
+                    }
+                } else {
+                    stallSinceMs = 0L
+                    if (p.playbackState == Player.STATE_READY) {
+                        stallId = null; stallFires = 0
+                    }
+                }
                 if (p.isPlaying) {
                     Api.logProof(
                         "pos=${p.currentPosition} dur=${p.duration} " +
@@ -481,9 +522,12 @@ private class ResolvingDataSource(
                 Api.logProof("server proxy refused id=$videoId " +
                     "err=${e.message}; on-device retry")
                 OnDeviceResolver.clearNegative(videoId, Api.quality)
+                // Recovery re-resolve: 12 s budget, never a second
+                // full chain (0.5.18 deadline parity).
                 val retry = runCatching {
                     OnDeviceResolver.resolveBlocking(
-                        ctx, videoId, Api.quality)
+                        ctx, videoId, Api.quality,
+                        OnDeviceResolver.RECOVERY_BUDGET_MS)
                 }.getOrNull() ?: throw e
                 val rewritten = dataSpec.buildUpon()
                     .setUri(Uri.parse(retry.url))
