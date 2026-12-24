@@ -40,30 +40,30 @@ final class ToastCenter {
 enum Theme {
     static var glass: Bool { Appearance.shared.mode == .glass }
 
-    static var bg: Color { Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255) }
+    static var bg: Color { Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255) }
     static var surface: Color {
         glass ? Color.white.opacity(0.07)
-              : Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255)
+              : Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255)
     }
     static var surfaceHi: Color {
         glass ? Color.white.opacity(0.12)
-              : Color(red: 0x1F / 255, green: 0x1F / 255, blue: 0x24 / 255)
+              : Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)
     }
-    static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255)
-    static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF6 / 255)
-    static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x93 / 255)
+    static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF5 / 255)
+    static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF4 / 255)
+    static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x8A / 255)
     /// ON track / selected fill for toggled controls. Never white:
     /// the knob/icon/text on top is white, so a white fill made the
     /// whole control one solid white block (Excel, 2026-12-16).
     /// Mid-dark grey keeps the white knob clearly visible.
-    static let toggleOn = Color(red: 0x5C / 255, green: 0x5C / 255, blue: 0x66 / 255)
+    static let toggleOn = Color(red: 0x5C / 255, green: 0x5C / 255, blue: 0x5C / 255)
     static var hairline: Color { Color.white.opacity(glass ? 0.08 : 0.07) }
 
-    /// Web liquid glass: --glass rgba(24,24,27,.62), --glass-line
+    /// Web liquid glass: --glass rgba(26,26,26,.62), --glass-line
     /// rgba(255,255,255,.08), backdrop blur(24px) saturate(180%). SwiftUI
     /// has no saturate filter, so the material carries the blur and this
     /// tint carries the colour.
-    static var glassTint: Color { Color(red: 0x18 / 255, green: 0x18 / 255, blue: 0x1B / 255).opacity(0.62) }
+    static var glassTint: Color { Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255).opacity(0.62) }
     static var glassLine: Color { Color.white.opacity(0.08) }
 
     /// Build 162 de-uniformed radii (AI-look audit): one radius
@@ -218,7 +218,11 @@ struct TrackCard: View {
     var body: some View {
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
-                Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle, placeholderSize: 44)
+                // 148pt card: 320px cover is retina-sharp and a
+                // fifth the bytes of 640 (20KB vs 96KB measured),
+                // so shelves fill in instead of queueing behind
+                // oversized downloads. Player still gets 1280.
+                Artwork(url: track.artURL(size: 320), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle, placeholderSize: 44)
                     .frame(width: width, height: width)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                 Text(track.title)

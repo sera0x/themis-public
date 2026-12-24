@@ -484,7 +484,7 @@ struct NowPlayingWidgetView: View {
 
     private var artworkBackground: some View {
         ZStack {
-            Color(red: 0x0D / 255, green: 0x0D / 255, blue: 0x0F / 255)
+            Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255)
             artwork
         }
     }

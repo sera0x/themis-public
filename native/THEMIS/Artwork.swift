@@ -46,6 +46,27 @@ final class ImageStore: @unchecked Sendable {
         Task { _ = await self.image(for: url) }
     }
 
+    /// Prefetch a list's covers before the rows scroll into view.
+    /// Bounded to 6 concurrent fetches: an unbounded storm of
+    /// /artwork requests against the 1-CPU origin is what left
+    /// shelves blank. Cached covers cost nothing and are skipped.
+    func prefetch(_ urls: [URL?]) {
+        let todo = urls.compactMap { $0 }.filter { cachedImage(for: $0) == nil }
+        guard !todo.isEmpty else { return }
+        Task(priority: .utility) {
+            await withTaskGroup(of: Void.self) { group in
+                var next = 0
+                func add() {
+                    guard next < todo.count else { return }
+                    let url = todo[next]; next += 1
+                    group.addTask { _ = await self.image(for: url) }
+                }
+                for _ in 0..<min(6, todo.count) { add() }
+                for await _ in group { add() }
+            }
+        }
+    }
+
     /// Trim near-black borders (the letterbox bars baked into YouTube
     /// thumbnails) and center-crop to square. A cover that is already
     /// square with no black border comes back unchanged.
@@ -313,16 +334,28 @@ struct Artwork: View {
     var placeholderSize: CGFloat = 22
     @State private var image: UIImage?
 
+    /// Synchronous cache hit, checked during render: a cover
+    /// already on disk must never flash the letter tile while
+    /// the async task starts (Excel Dec 24: letter placeholder
+    /// showing instead of art that was already cached).
+    private var displayImage: UIImage? {
+        if let image { return image }
+        for candidate in [url] + fallbacks {
+            if let hit = ImageStore.shared.cachedImage(for: candidate) { return hit }
+        }
+        return nil
+    }
+
     var body: some View {
         ZStack {
             Color.white.opacity(0.06)
-            if image == nil, let placeholderInitial,
+            if displayImage == nil, let placeholderInitial,
                let letter = placeholderInitial.trimmingCharacters(in: .whitespaces).first {
                 Text(String(letter).uppercased())
                     .font(.system(size: placeholderSize, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.55))
             }
-            if let image {
+            if let image = displayImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()

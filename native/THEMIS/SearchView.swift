@@ -527,6 +527,8 @@ struct SearchView: View {
             // newer results with the old query's songs.
             guard seq == searchSeq else { return }
             results = payload.results
+            ImageStore.shared.prefetch(
+                payload.results.prefix(20).map { $0.artURL(size: 240) })
             similar = []
             versions = payload.versions
             artistTracks = payload.artistTracks

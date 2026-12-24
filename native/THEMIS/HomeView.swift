@@ -363,6 +363,11 @@ struct HomeView: View {
                 }
             }
             shelves = loaded
+            // Warm the first shelves' covers before they scroll
+            // into view; letter tiles only on real failure.
+            ImageStore.shared.prefetch(
+                loaded.prefix(3).flatMap { $0.items.prefix(10) }
+                    .map { $0.artURL(size: 320) })
             loggedImpressions.removeAll()
             lastLoadAt = Date()
             // A fresh load restarts the endless pages from the first seed.
