@@ -22,9 +22,14 @@ enum PlaybackRoute {
 enum PlaybackDiag {
     private static let d = UserDefaults.standard
     private static let counters = ["phone-first-start", "resolve-ok", "resolve-fail",
-                                   "direct-ok", "direct-fail", "resolve-failed-use-proxy"]
+                                   "direct-ok", "direct-fail", "resolve-failed-use-proxy",
+                                   // build 169 resolve diag
+                                   "won-vision", "won-remixpo", "won-tvsimply", "won-vr",
+                                   "won-remixsigned", "signed-attempted", "signed-won",
+                                   "signed-refused", "ciphered", "visitor-rotated"]
 
     static func bump(_ k: String) { d.set(d.integer(forKey: "pb.\(k)") + 1, forKey: "pb.\(k)") }
+    static func set(_ k: String, _ v: Int) { d.set(v, forKey: "pb.\(k)") }
     static func note(_ s: String) { NSLog("THEMIS playback: %@", s); d.set(s, forKey: "pb.last") }
     static func noteResolve(_ tag: String, _ s: String) {
         NSLog("THEMIS resolve %@: %@", tag, s)
@@ -33,7 +38,10 @@ enum PlaybackDiag {
 
     static func reset() {
         for k in counters { d.removeObject(forKey: "pb.\(k)") }
-        for k in ["pb.last", "pb.resolve.VR", "pb.resolve.VISION"] { d.removeObject(forKey: k) }
+        for k in ["pb.last", "pb.resolve.VR", "pb.resolve.VISION", "pb.resolve.REMIXPO",
+                  "pb.resolve.TVSIMPLY", "pb.resolve.REMIXSIGNED", "pb.resolve-ms-last"] {
+            d.removeObject(forKey: k)
+        }
     }
 
     static var summary: String {
@@ -43,6 +51,9 @@ enum PlaybackDiag {
         direct played \(n("direct-ok")) failed \(n("direct-fail")) | proxy after failed resolve \(n("resolve-failed-use-proxy"))
         VR: \(d.string(forKey: "pb.resolve.VR") ?? "-")
         VISION: \(d.string(forKey: "pb.resolve.VISION") ?? "-")
+        tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) REMIXSIGNED \(n("won-remixsigned"))
+        signed attempted \(n("signed-attempted")) won \(n("signed-won")) refused \(n("signed-refused")) | ciphered \(n("ciphered")) | visitor rotated \(n("visitor-rotated")) | last resolve \(n("resolve-ms-last")) ms
+        REMIXSIGNED: \(d.string(forKey: "pb.resolve.REMIXSIGNED") ?? "-")
         last: \(d.string(forKey: "pb.last") ?? "-")
         """
     }

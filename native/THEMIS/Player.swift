@@ -4684,7 +4684,7 @@ final class Player {
         Task { @MainActor [weak self] in
             guard let self, self.current?.id == track.id,
                   !self.userStopped, self.playbackIntent else { return }
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality) {
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: 12) {
                 guard self.current?.id == track.id, !self.userStopped else { return }
                 self.resetStallClock()
                 self.setCurrentItem(url: direct.url, track: track,
@@ -5151,7 +5151,7 @@ final class Player {
                 // isPlaying flag alone would stop it the moment the
                 // tick flips the flag off on a stall, and a retry in
                 // flight must stay watched until it really plays.
-                if (self.isPlaying || self.midSongRetrying), !self.userStopped {
+                if (self.isPlaying || self.midSongRetrying || self.playbackIntent), !self.userStopped {
                     let waiting = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                     if waiting {
                         if self.stalledSince == nil { self.stalledSince = Date() }
@@ -5175,7 +5175,7 @@ final class Player {
                     // most of a minute before the first byte; retrying at
                     // 10s only restarts that wait. Be patient until the song
                     // has actually started, strict once it is playing.
-                    let patience: TimeInterval = self.position < 1 ? 60 : 12
+                    let patience: TimeInterval = self.position < 1 ? 30 : 12
                     let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > patience } ?? false)
                         || Date().timeIntervalSince(self.lastAdvanceAt) > patience
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {

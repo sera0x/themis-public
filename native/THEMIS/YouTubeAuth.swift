@@ -53,6 +53,19 @@ final class YouTubeAuth {
         return "SAPISIDHASH \(ts)_\(hex)"
     }
 
+    /// SAPISIDHASH bound to a specific Origin (build 169 signed
+    /// WEB_REMIX tier sends Origin https://music.youtube.com, and
+    /// the hash YouTube checks is SHA1("<ts> <SAPISID> <origin>")).
+    /// The search path above keeps its existing header untouched.
+    func authorizationHeader(origin: String) -> String? {
+        guard let sapisid = cookies["SAPISID"] else { return nil }
+        let ts = Int(Date().timeIntervalSince1970)
+        let input = "\(ts) \(sapisid) \(origin)"
+        let digest = Insecure.SHA1.hash(data: Data(input.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "SAPISIDHASH \(ts)_\(hex)"
+    }
+
     private init() { load() }
 
 

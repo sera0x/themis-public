@@ -48,7 +48,16 @@ enum OnDeviceResolver {
         /// 139 ~48 kbps (low), 140 ~128 kbps (high), 141 ~256 kbps.
         var itag: Int = 0
         var bitrateKbps: Int = 0
+        /// Which tier won (VISION/REMIXPO/TVSIMPLY/VR/REMIXSIGNED),
+        /// for the diag counters.
+        var tier: String = ""
     }
+
+    /// WEB_REMIX client version, refreshed build 169 from yt-dlp's
+    /// client table (web_music 1.20260114.03.00; was the stale
+    /// 1.20250101.01.00). Phone-proven 0 until Excel tests.
+    private static let webRemixVersion = "1.20260114.03.00"
+    private static let musicOrigin = "https://music.youtube.com"
 
     private static let vrVersion = "1.65.10"
     private static let vrUA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
@@ -67,7 +76,7 @@ enum OnDeviceResolver {
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
     private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.anon")
 
-    static func resolve(videoId: String, quality: String) async -> Resolved? {
+    static func resolve(videoId: String, quality: String, budget: TimeInterval = 20) async -> Resolved? {
         let key = videoId + "|" + quality
         let task: Task<Resolved?, Never> = state.withLock {
             if let hit = cache[key], hit.expires > Date() {
@@ -75,7 +84,7 @@ enum OnDeviceResolver {
                 return Task<Resolved?, Never> { value }
             }
             if let running = inflight[key] { return running }
-            let started = Task<Resolved?, Never> { await resolveUncached(videoId: videoId, quality: quality) }
+            let started = Task<Resolved?, Never> { await resolveUncached(videoId: videoId, quality: quality, budget: budget) }
             inflight[key] = started
             return started
         }
@@ -228,28 +237,64 @@ enum OnDeviceResolver {
         return Date().addingTimeInterval(3600)
     }
 
-    private static func resolveUncached(videoId: String, quality: String) async -> Resolved? {
+    private static func resolveUncached(videoId: String, quality: String, budget: TimeInterval) async -> Resolved? {
         // -133 sentinel: the video-low pick (see attempt).
         let wantItag = quality == "video-low" ? -133
             : (quality == "low" ? 139 : 140)
         let started = Date()
-        var result = await chain(videoId: videoId, wantItag: wantItag)
-        if result == nil, visitorData == nil {
+        // TOTAL deadline (2026-12-24 stuck-at-0:00): four sequential
+        // clients x 12s + probes + PoToken mint + visitor fallback
+        // could hold a cold start silent for minutes with a pause
+        // icon. The chain now shares one budget; expiry is a clean
+        // miss and the caller installs the proxy / skips at once.
+        let deadline = started.addingTimeInterval(budget)
+        var result = await chain(videoId: videoId, wantItag: wantItag, deadline: deadline)
+        if result == nil, visitorData == nil, deadline.timeIntervalSinceNow > 8 {
             // Every client failed and we have no guest visitor id
             // yet: only now pay for the heavy watch page, once,
             // persist the id, and retry the two anonymous plain
             // clients that benefit from it (not the whole chain --
             // bounded wait, no infinite loading).
-            await fetchVisitorData()
+            await fetchVisitorData(timeout: min(6, deadline.timeIntervalSinceNow))
             if visitorData != nil {
                 result = await chain(videoId: videoId, wantItag: wantItag,
-                                     clients: [.vision, .tvSimply])
+                                     clients: [.vision, .tvSimply], deadline: deadline)
+            }
+        }
+        if result == nil, wantItag != -133 {
+            // SIGNED-IN REFUSED TIER (build 169, InterTune/Metrolist
+            // pattern, patterns only): anonymous first, unchanged.
+            // Only when every anonymous tier was refused AND the
+            // user signed in to YouTube on this phone, ONE
+            // WEB_REMIX attempt carries their own login (Cookie +
+            // SAPISIDHASH + X-Goog-AuthUser + music Origin) with a
+            // session-bound PoToken. Never a shared account, never
+            // on plain clients (build 118 LOGIN_REQUIRED lesson:
+            // cookie only ever goes to a web client). Signed out =
+            // skipped cleanly, zero added wait. Audio only: the
+            // muted Discover video layer never spends this budget.
+            // Budget: anonymous keeps its `budget` (20s normal,
+            // 12s recovery); the signed tier gets at most +10s
+            // past that, hard-capped at started+budget+10, so the
+            // worst case is ~30s to a clean miss / proxy / skip
+            // (~35s with the caller's proxy attempt), never the
+            // minutes-at-0:00 class. PoToken mint inside the tier
+            // is bounded by the same signed deadline via the
+            // request timeouts below; a slow mint eats the tier,
+            // it cannot extend it past the cap for the request.
+            let signedDeadline = min(Date().addingTimeInterval(10),
+                                     started.addingTimeInterval(budget + 10))
+            if signedDeadline.timeIntervalSinceNow > 3 {
+                result = await signedAttempt(videoId: videoId, wantItag: wantItag,
+                                             deadline: signedDeadline)
             }
         }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
-        if result != nil {
+        PlaybackDiag.set("resolve-ms-last", ms)
+        if let r = result {
             PlaybackDiag.bump("resolve-ok")
-            PlaybackDiag.note("resolved \(videoId) in \(ms) ms")
+            if !r.tier.isEmpty { PlaybackDiag.bump("won-" + r.tier.lowercased()) }
+            PlaybackDiag.note("resolved \(videoId) via \(r.tier) in \(ms) ms")
         } else {
             PlaybackDiag.bump("resolve-fail")
             PlaybackDiag.note("resolve failed for \(videoId) after \(ms) ms")
@@ -259,31 +304,58 @@ enum OnDeviceResolver {
 
     /// The clients, in build-165 order. Sequential on purpose:
     /// VISIONOS first, ANDROID_VR last and unable to win a race.
-    enum Client { case vision, webRemixPo, tvSimply, androidVR }
+    enum Client { case vision, webRemixPo, tvSimply, androidVR, webRemixSigned }
 
     private static func chain(videoId: String, wantItag: Int,
-                              clients: [Client] = [.vision, .webRemixPo, .tvSimply, .androidVR]) async -> Resolved? {
+                              clients: [Client] = [.vision, .webRemixPo, .tvSimply, .androidVR],
+                              deadline: Date) async -> Resolved? {
         for client in clients {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining < 2 { break }
+            // PoToken mint alone can take 12s: never start it
+            // unless the budget can still hold a player request.
+            if client == .webRemixPo, remaining < 10 { continue }
             // A resolved URL is not proven until a 1 KB range near
             // its END answers (enforcement often refuses only past
             // the first MB / near the tail). Refused URLs never
             // reach AVPlayer, where they sat at 0:00 retrying.
-            if let r = await attempt(videoId: videoId, wantItag: wantItag, client: client),
-               await probe(r) {
+            if let r = await attempt(videoId: videoId, wantItag: wantItag, client: client, deadline: deadline),
+               await probe(r, deadline: deadline) {
                 return r
             }
         }
         return nil
     }
 
+    /// The one signed-in refused-tier attempt + its tail probe,
+    /// with the diag counters. Returns nil when signed out
+    /// (not counted as attempted), refused, ciphered, or the
+    /// probe refuses the URL.
+    private static func signedAttempt(videoId: String, wantItag: Int, deadline: Date) async -> Resolved? {
+        let signedIn = await MainActor.run { YouTubeAuth.shared.isSignedIn }
+        guard signedIn else {
+            PlaybackDiag.noteResolve("REMIXSIGNED", "skipped: not signed in")
+            return nil
+        }
+        PlaybackDiag.bump("signed-attempted")
+        if let r = await attempt(videoId: videoId, wantItag: wantItag,
+                                 client: .webRemixSigned, deadline: deadline),
+           await probe(r, deadline: deadline) {
+            PlaybackDiag.bump("signed-won")
+            return r
+        }
+        PlaybackDiag.bump("signed-refused")
+        return nil
+    }
+
     // MARK: - visitor data (fallback only)
 
-    private static func fetchVisitorData() async {
+    private static func fetchVisitorData(timeout: TimeInterval) async {
         guard let url = URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ&bpctr=9999999999&has_verified=1") else { return }
         var request = URLRequest(url: url)
         request.setValue(safariUA, forHTTPHeaderField: "User-Agent")
         request.setValue("PREF=hl=en&tz=UTC; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         guard let (data, _) = try? await URLSession.shared.data(for: request) else { return }
         let body = String(data: data, encoding: .utf8) ?? ""
         if let vd = extract(body, after: "\"visitorData\":\"", until: "\"") { remember(vd) }
@@ -293,6 +365,21 @@ enum OnDeviceResolver {
         guard !vd.isEmpty else { return }
         state.withLock { visitorData = vd }
         UserDefaults.standard.set(vd, forKey: "odr.visitorData.anon")
+    }
+
+    /// LOGIN_REQUIRED can mean the guest visitor id went stale /
+    /// got tied to a refused session: drop it and refetch a fresh
+    /// anonymous one (bounded), so the NEXT resolve starts clean.
+    /// No retry inside the current attempt (one signed attempt).
+    private static func rotateVisitorData(deadline: Date) async {
+        state.withLock { visitorData = nil }
+        UserDefaults.standard.removeObject(forKey: "odr.visitorData.anon")
+        PlaybackDiag.bump("visitor-rotated")
+        let left = deadline.timeIntervalSinceNow
+        if left > 2 {
+            await fetchVisitorData(timeout: min(4, left))
+        }
+        PlaybackDiag.noteResolve("VISITOR", "rotated after LOGIN_REQUIRED, fresh=\(state.withLock { visitorData } != nil)")
     }
 
     private static func extract(_ text: String, after marker: String, until terminator: Character) -> String? {
@@ -305,7 +392,7 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
-    private static func attempt(videoId: String, wantItag: Int, client kind: Client) async -> Resolved? {
+    private static func attempt(videoId: String, wantItag: Int, client kind: Client, deadline: Date) async -> Resolved? {
         let tag: String
         let clientDict0: [String: Any]
         let uaOverride: String
@@ -323,8 +410,12 @@ enum OnDeviceResolver {
             uaOverride = visionUA; nameOverride = "101"; versionOverride = visionVersion
         case .webRemixPo:
             tag = "REMIXPO"
-            clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"]
-            uaOverride = safariUA; nameOverride = "67"; versionOverride = "1.20250101.01.00"
+            clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": webRemixVersion, "hl": "en", "gl": "US"]
+            uaOverride = safariUA; nameOverride = "67"; versionOverride = webRemixVersion
+        case .webRemixSigned:
+            tag = "REMIXSIGNED"
+            clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": webRemixVersion, "hl": "en", "gl": "US"]
+            uaOverride = safariUA; nameOverride = "67"; versionOverride = webRemixVersion
         case .tvSimply:
             tag = "TVSIMPLY"
             clientDict0 = ["clientName": "TVHTML5_SIMPLY", "clientVersion": "1.0", "hl": "en", "gl": "US"]
@@ -356,19 +447,37 @@ enum OnDeviceResolver {
             "racyCheckOk": true,
             "contentCheckOk": true,
         ]
-        if kind == .webRemixPo {
+        var gvsPoToken: String? = nil
+        if kind == .webRemixPo || kind == .webRemixSigned {
             // BotGuard PO token minted for WEB_REMIX on this phone
             // (hidden WKWebView). Mint failure is a clean miss --
             // the chain moves on, it never blocks playback.
+            // Signed tier: SESSION-bound token. No dataSyncId is
+            // stored by the existing sign-in (cookies only), so
+            // the binding identifier is the guest visitorData --
+            // named plainly: visitorData-bound, not dataSyncId.
+            // (yt-dlp GVS policy: web_music requires a GVS pot;
+            // the same session token rides the player request in
+            // serviceIntegrityDimensions and the stream URL as
+            // pot= below.)
+            let binding = kind == .webRemixSigned ? vd : nil
             guard let po = await MainActor.run(body: { PoTokenProvider.shared })
                 .token(for: videoId, clientName: "WEB_REMIX",
-                       clientVersion: "1.20250101.01.00") else {
+                       clientVersion: webRemixVersion, binding: binding,
+                       timeout: max(1, deadline.timeIntervalSinceNow - 3)) else {
                 PlaybackDiag.noteResolve(tag, "poToken mint failed")
                 return nil
             }
             body["serviceIntegrityDimensions"] = ["poToken": po]
+            if kind == .webRemixSigned {
+                gvsPoToken = po
+                PlaybackDiag.noteResolve(tag, "session poToken bound to \(binding == nil ? "videoId (no visitorData)" : "visitorData (no dataSyncId stored)")")
+            }
         }
-        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
+        // Signed tier speaks to the Music host its Origin claims;
+        // anonymous tiers keep the www host, unchanged.
+        let host = kind == .webRemixSigned ? "music.youtube.com" : "www.youtube.com"
+        guard let url = URL(string: "https://\(host)/youtubei/v1/player?prettyPrint=false"),
               let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -389,11 +498,32 @@ enum OnDeviceResolver {
         // AuthUser, no Origin; visitorData is anonymous-harvested
         // only (old possibly signed-tied value abandoned above).
         // The WEB search above keeps the user's login: web is the
-        // client that cookie belongs to.
+        // client that cookie belongs to. Build 169 signed tier is
+        // the same rule applied to playback: the login rides ONLY
+        // this WEB_REMIX request, reusing the exact cookie /
+        // SAPISIDHASH storage the search already uses, with the
+        // hash bound to the music Origin it is sent from.
+        if kind == .webRemixSigned {
+            let auth = await MainActor.run {
+                (YouTubeAuth.shared.cookieHeader,
+                 YouTubeAuth.shared.authorizationHeader(origin: musicOrigin),
+                 YouTubeAuth.shared.isSignedIn)
+            }
+            guard auth.2, let cookie = auth.0 else {
+                PlaybackDiag.noteResolve(tag, "skipped: no signed-in cookie")
+                return nil
+            }
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            if let authorization = auth.1 {
+                request.setValue(authorization, forHTTPHeaderField: "Authorization")
+            }
+            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+            request.setValue(musicOrigin, forHTTPHeaderField: "Origin")
+            request.setValue(musicOrigin + "/", forHTTPHeaderField: "Referer")
+        }
         request.httpBody = data
-        // Bounded per client: four sequential clients must not
-        // add up to infinite loading on a slow connection.
-        request.timeoutInterval = 12
+        // Bounded per client AND by the shared chain deadline.
+        request.timeoutInterval = max(2, min(8, deadline.timeIntervalSinceNow))
 
         let payload: Data
         let response: URLResponse
@@ -421,6 +551,9 @@ enum OnDeviceResolver {
            let status = playability["status"] as? String, status != "OK" {
             let reason = (playability["reason"] as? String) ?? ""
             PlaybackDiag.noteResolve(tag, "\(status) \(reason)")
+            if status == "LOGIN_REQUIRED" {
+                await rotateVisitorData(deadline: deadline)
+            }
             return nil
         }
         guard let streaming = json["streamingData"] as? [String: Any],
@@ -464,7 +597,7 @@ enum OnDeviceResolver {
                 author: details["author"] as? String ?? "",
                 durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0,
                 itag: chosen["itag"] as? Int ?? 0,
-                bitrateKbps: kbpsV(chosen))
+                bitrateKbps: kbpsV(chosen), tier: tag)
         }
         // AAC only: AVPlayer cannot play Opus-in-WebM.
         let audio = formats.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") }
@@ -488,11 +621,28 @@ enum OnDeviceResolver {
             PlaybackDiag.noteResolve(tag, "no AAC format")
             return nil
         }
-        guard let link = chosen["url"] as? String, let streamURL = URL(string: link) else {
-            PlaybackDiag.noteResolve(tag, "ciphered (no plain url)")
+        guard let link = chosen["url"] as? String, var streamURL = URL(string: link) else {
+            // Cipher/n gap named plainly (build 169): WEB_REMIX
+            // often answers signatureCipher-only formats. No
+            // cipher/n solver ships in this bundle -- deciphering
+            // needs the player JS + extraction that is not safely
+            // feasible to add unproven here -- so a ciphered pick
+            // is a clean miss, counted, never handed to AVPlayer.
+            PlaybackDiag.bump("ciphered")
+            PlaybackDiag.noteResolve(tag, "ciphered (no plain url, no solver in build 169)")
             return nil
         }
-        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps anon")
+        if let pot = gvsPoToken {
+            // GVS: attach the session PoToken to the stream URL.
+            var comps = URLComponents(url: streamURL, resolvingAgainstBaseURL: false)
+            var items = comps?.queryItems ?? []
+            if !items.contains(where: { $0.name == "pot" }) {
+                items.append(URLQueryItem(name: "pot", value: pot))
+                comps?.queryItems = items
+                if let withPot = comps?.url { streamURL = withPot }
+            }
+        }
+        PlaybackDiag.noteResolve(tag, "ok itag \(chosen["itag"] as? Int ?? 0) \(kbps(chosen))kbps \(kind == .webRemixSigned ? "signed+pot" : "anon")")
         // UA only (SimpMusic pattern): Origin/Referer on a plain
         // client's googlevideo URL invites refusal.
         let headers = ["User-Agent": uaOverride]
@@ -503,7 +653,7 @@ enum OnDeviceResolver {
             author: details["author"] as? String ?? "",
             durationSec: Int(details["lengthSeconds"] as? String ?? "") ?? 0,
             itag: chosen["itag"] as? Int ?? 0,
-            bitrateKbps: kbps(chosen))
+            bitrateKbps: kbps(chosen), tier: tag)
     }
 
     /// Probe: 1 KB near the END of the stream (build 165; was the
@@ -512,7 +662,7 @@ enum OnDeviceResolver {
     /// proves nothing. Network trouble (no answer) hands the URL
     /// on anyway; a refusal (403/404/410) rejects it here and the
     /// chain tries the next client.
-    private static func probe(_ r: Resolved) async -> Bool {
+    private static func probe(_ r: Resolved, deadline: Date) async -> Bool {
         var comps = URLComponents(url: r.url, resolvingAgainstBaseURL: false)
         let length = comps?.queryItems?.first { $0.name == "clen" }?.value.flatMap { Int64($0) } ?? 0
         let at = length > 16384 ? length - 8192 : 0
@@ -522,7 +672,7 @@ enum OnDeviceResolver {
         guard let url = comps?.url else { return true }
         var request = URLRequest(url: url)
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
-        request.timeoutInterval = 6
+        request.timeoutInterval = max(1, min(3, deadline.timeIntervalSinceNow))
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
