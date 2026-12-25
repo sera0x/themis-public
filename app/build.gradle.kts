@@ -11,8 +11,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 56
-        versionName = "0.5.24"
+        versionCode = 57
+        versionName = "0.5.25"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Stable release signing (0.5.8): ONE keystore for every build,
@@ -103,3 +103,53 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Figtree (OFL, see FIGTREE-LICENSE.txt) static TTFs are NOT in git:
+// binary files cannot go through the push path, so this task fetches
+// the pinned official Google Fonts files (fonts.gstatic.com, the
+// css2?family=Figtree:wght@400;500;700 instances) into res/font
+// before any resource processing, sha256-verified. A file already
+// present with the right hash is kept, so local/offline builds with
+// the fonts in place never touch the network.
+val figtreeFonts = mapOf(
+    "figtree_regular.ttf" to
+        ("https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_d_QF5e.ttf" to
+            "81f3fc9d8d4e307e5ae0dd43a03d22eb90d50b6cc72241552c460a59b6731b31"),
+    "figtree_medium.ttf" to
+        ("https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_dNQF5e.ttf" to
+            "f8a90c01bc4c31aa84be5cbff3e80784bfc0da37e5aaa23eb9e05108b9ba0ece"),
+    "figtree_bold.ttf" to
+        ("https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_eYR15e.ttf" to
+            "88aad0bfccf47bc631abd1351a0c815be98edf58c2c8706f72deb24a531639d6"),
+)
+val downloadFigtreeFonts by tasks.registering {
+    description = "Fetch sha256-pinned Figtree TTFs into res/font."
+    val fontDir = layout.projectDirectory.dir("src/main/res/font")
+    inputs.property("figtreeFonts", figtreeFonts.toString())
+    outputs.files(figtreeFonts.keys.map { fontDir.file(it) })
+    doLast {
+        fun sha256(f: java.io.File): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(f.readBytes())
+                .joinToString("") { "%02x".format(it) }
+        val dir = fontDir.asFile.apply { mkdirs() }
+        figtreeFonts.forEach { (name, spec) ->
+            val (url, want) = spec
+            val dest = java.io.File(dir, name)
+            if (dest.isFile && sha256(dest) == want) return@forEach
+            val tmp = java.io.File(dir, "$name.tmp")
+            java.net.URL(url).openStream().use { input ->
+                tmp.outputStream().use { input.copyTo(it) }
+            }
+            check(sha256(tmp) == want) {
+                "Figtree $name sha256 mismatch from $url; refusing it."
+            }
+            tmp.renameTo(dest)
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(downloadFigtreeFonts) }
+tasks.matching {
+    (it.name.startsWith("merge") || it.name.startsWith("process")) &&
+        it.name.endsWith("Resources")
+}.configureEach { dependsOn(downloadFigtreeFonts) }
