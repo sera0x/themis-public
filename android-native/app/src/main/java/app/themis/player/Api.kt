@@ -210,7 +210,11 @@ fun algoScore(seed: Track?, contextArtist: String, cand: Track): Int? {
     return score
 }
 
-class ApiException(val code: Int, message: String) : Exception(message)
+// decode=true: response arrived but did not parse (0.5.23 parity
+// with iOS APIError.decoding). A bad payload shape fails identically
+// on retry, so Api.get must never retry it.
+class ApiException(val code: Int, message: String,
+                   val decode: Boolean = false) : Exception(message)
 
 /** One playable catalogue row. Mirrors the iOS Track model: every field
  *  except title/artist may be missing on an imported upload. */
@@ -1080,7 +1084,7 @@ object Api {
         return runCatching { JSONObject(text) }.getOrElse {
             // A few endpoints answer a bare array; wrap it.
             runCatching { JSONObject().put("items", JSONArray(text)) }
-                .getOrElse { throw ApiException(resp.code, "Bad payload from $path") }
+                .getOrElse { throw ApiException(resp.code, "Bad payload from $path", decode = true) }
         }
     }
 
@@ -1096,7 +1100,11 @@ object Api {
             } catch (e: ApiException) {
                 // One retry rides out a server restart window
                 // (deploy = ~45s origin gap) instead of erroring.
-                if (e.code !in 502..504) throw e
+                // Never retry a decode error (0.5.23): the payload
+                // shape will not change 2s later. (Bad payloads
+                // already carried code 200, outside 502..504; the
+                // explicit flag keeps that guarantee if codes move.)
+                if (e.decode || e.code !in 502..504) throw e
                 Thread.sleep(2_000)
                 once()
             }
