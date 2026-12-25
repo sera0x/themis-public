@@ -393,6 +393,70 @@ enum OnDeviceResolver {
         return nil
     }
 
+    /// Derivative/version markers (build 173, mirrors server
+    /// _DERIVATIVE_RE). A candidate carrying a marker the original
+    /// title does not carry is a different recording: live Athens
+    /// Moody Orange is 3:17, identical to studio, so duration alone
+    /// can never separate them -- title/artist/channel must.
+    static let derivativeMarkers = ["live", "remix", "remixed", "sped",
+        "slowed", "speed up", "nightcore", "daycore", "reverb", "cover",
+        "covers", "karaoke", "instrumental", "acoustic", "unplugged",
+        "stripped", "demo", "tribute", "mashup", "bootleg", "concert",
+        "session", "performance", "extended", "pitched", "chopped",
+        "8d audio", "remake", "lofi", "lo-fi"]
+    static func hasDerivativeMarker(_ text: String, _ marker: String) -> Bool {
+        text.range(of: "\\b" + marker.replacingOccurrences(of: " ", with: "\\s+")
+                   + "\\b",
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// Strict same-recording gate for any alternate upload (build
+    /// 173; Android altCopyAccept parity): duration within
+    /// max(3s, 2%), EVERY original title token present, no new
+    /// derivative marker, and the channel must be the artist,
+    /// artist - Topic, or VEVO. Fan/concert/lyric channels with a
+    /// clean title (the Moody Orange live slip class) never pass.
+    static func altGateAccept(candidateTitle: String, candidateArtist: String,
+                              candidateDurationSec: Int, title: String,
+                              artist: String, durationSec: Int) -> Bool {
+        guard candidateDurationSec > 0, durationSec > 0 else { return false }
+        let tolerance = max(3, durationSec * 2 / 100)
+        guard abs(candidateDurationSec - durationSec) <= tolerance else { return false }
+        if derivativeMarkers.contains(where: {
+            hasDerivativeMarker(candidateTitle, $0)
+                && !hasDerivativeMarker(title, $0) }) { return false }
+        func tokens(_ text: String) -> Set<String> {
+            Set(text.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 2 })
+        }
+        let want = tokens(title)
+        guard !want.isEmpty, want.isSubset(of: tokens(candidateTitle)) else {
+            return false
+        }
+        let candChannel = candidateArtist.lowercased()
+        let wantArtist = artist.lowercased()
+            .replacingOccurrences(of: " - topic", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        guard !wantArtist.isEmpty else { return false }
+        return candChannel.contains(wantArtist)
+            || candChannel.contains("vevo")
+            || candidateTitle.lowercased().contains(wantArtist)
+                && (candChannel.contains("topic") || candChannel.contains("vevo"))
+    }
+    /// Rank gate-passing alternates: Topic/official-audio first,
+    /// then VEVO, then closest duration. Search order alone put a
+    /// lyric/fan upload first for Moody Orange.
+    static func altRank(candidateTitle: String, candidateArtist: String,
+                        candidateDurationSec: Int, durationSec: Int) -> Int {
+        let channel = candidateArtist.lowercased()
+        let title = candidateTitle.lowercased()
+        var rank = abs(candidateDurationSec - durationSec) * 10
+        if channel.contains("- topic") { rank -= 1000 }
+        if title.contains("official audio") { rank -= 500 }
+        if channel.contains("vevo") { rank -= 300 }
+        return rank
+    }
+
     /// Alternate-copy stage (build 170, see resolveUncached).
     /// First gate-passing candidate only; chain then signed,
     /// both inside `deadline`. No recursion: this calls chain /
@@ -405,49 +469,47 @@ enum OnDeviceResolver {
         let query = (artist.isEmpty || artist == "YouTube") ? title : title + " " + artist
         let candidates = await search(query: query, limit: 10,
                                       timeout: min(4, max(1, deadline.timeIntervalSinceNow - 5)))
-        let tolerance = max(4, durationSec * 3 / 100)
-        let markers = ["live", "remix", "remixed", "sped", "slowed",
-                       "cover", "covers", "karaoke", "instrumental"]
-        func hasMarker(_ text: String, _ marker: String) -> Bool {
-            text.range(of: "\\b" + marker + "\\b",
-                       options: [.regularExpression, .caseInsensitive]) != nil
-        }
-        let titleTokens = Set(title.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count >= 4 })
-        var chosen: Track?
-        for candidate in candidates {
+        // Build 173: strict shared gate (artist/channel + every
+        // title token + full marker list), ranked Topic/official
+        // first, up to 3 candidates -- not first-search-result wins.
+        let gated = candidates.filter { candidate in
             guard let candidateId = candidate.videoId, candidateId != originalId,
-                  let candidateMs = candidate.durationMs, candidateMs > 0,
-                  abs(candidateMs / 1000 - durationSec) <= tolerance else { continue }
-            if markers.contains(where: { hasMarker(candidate.title, $0) && !hasMarker(title, $0) }) {
-                continue
-            }
-            if !titleTokens.isEmpty {
-                let candidateTokens = Set(candidate.title.lowercased()
-                    .components(separatedBy: CharacterSet.alphanumerics.inverted))
-                if titleTokens.isDisjoint(with: candidateTokens) { continue }
-            }
-            chosen = candidate
-            break
+                  let candidateMs = candidate.durationMs else { return false }
+            return altGateAccept(candidateTitle: candidate.title,
+                                 candidateArtist: candidate.artist,
+                                 candidateDurationSec: candidateMs / 1000,
+                                 title: title, artist: artist,
+                                 durationSec: durationSec)
+        }.sorted {
+            altRank(candidateTitle: $0.title, candidateArtist: $0.artist,
+                    candidateDurationSec: ($0.durationMs ?? 0) / 1000,
+                    durationSec: durationSec)
+            < altRank(candidateTitle: $1.title, candidateArtist: $1.artist,
+                      candidateDurationSec: ($1.durationMs ?? 0) / 1000,
+                      durationSec: durationSec)
         }
-        guard let candidate = chosen, let candidateId = candidate.videoId else {
+        guard !gated.isEmpty else {
             PlaybackDiag.noteResolve("ALT", "no gate-passing alternate for \(originalId) (\(candidates.count) candidates)")
             return nil
         }
-        PlaybackDiag.noteResolve("ALT", "trying \(candidateId) for \(originalId): \(candidate.title)")
-        var result = await chain(videoId: candidateId, wantItag: wantItag, deadline: deadline)
-        if result == nil, deadline.timeIntervalSinceNow > 3 {
-            result = await signedAttempt(videoId: candidateId, wantItag: wantItag, deadline: deadline)
+        for candidate in gated.prefix(3) {
+            guard let candidateId = candidate.videoId,
+                  deadline.timeIntervalSinceNow > 3 else { break }
+            PlaybackDiag.noteResolve("ALT", "trying \(candidateId) for \(originalId): \(candidate.title)")
+            var result = await chain(videoId: candidateId, wantItag: wantItag, deadline: deadline)
+            if result == nil, deadline.timeIntervalSinceNow > 3 {
+                result = await signedAttempt(videoId: candidateId, wantItag: wantItag, deadline: deadline)
+            }
+            guard var won = result else {
+                PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) refused too")
+                continue
+            }
+            won.tier += "+ALT"
+            PlaybackDiag.bump("altcopy-used")
+            PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) won via \(won.tier) for \(originalId)")
+            return won
         }
-        guard var won = result else {
-            PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) refused too")
-            return nil
-        }
-        won.tier += "+ALT"
-        PlaybackDiag.bump("altcopy-used")
-        PlaybackDiag.noteResolve("ALT", "alternate \(candidateId) won via \(won.tier) for \(originalId)")
-        return won
+        return nil
     }
 
     // MARK: - visitor data (fallback only)

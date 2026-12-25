@@ -96,7 +96,11 @@ actor MotionCache {
             if let payload = await MotionPayloadCache.shared.fetch(apiURL) {
                 guard payload.available else { return nil }
                 let asset = payload.square ?? payload.tall
-                guard let hls = asset?.hls else { return nil }
+                // Build 173: an mp4-only payload (hls nil) is still
+                // a real cover; play the mp4 as the primary source
+                // instead of reporting no motion in-app.
+                let mp4Only = payload.square != nil ? payload.mp4 : payload.mp4_tall
+                guard let hls = asset?.hls ?? mp4Only else { return nil }
                 let poster = payload.square?.poster
                     .flatMap { API.artURL(src: $0.absoluteString, size: 1280) }
                     ?? asset?.poster

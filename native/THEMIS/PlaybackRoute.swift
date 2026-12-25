@@ -41,7 +41,8 @@ enum PlaybackDiag {
                                    "anim-fetch-dedupe", "anim-still-blocked-known",
                                    "anim-gate-moving", "anim-gate-systemlow",
                                    "anim-gate-applow", "anim-gate-datasaver",
-                                   "anim-tall-first",
+                                   "anim-tall-first", "anim-still-first",
+                                   "anim-still-failed",
                                    // build 172 cold deadline owner
                                    "cold-started", "cold-watchdog",
                                    "cold-recover", "cold-deadline",
@@ -88,7 +89,7 @@ enum PlaybackDiag {
         ALT: \(d.string(forKey: "pb.resolve.ALT") ?? "-")
         animated found \(n("anim-found")) fetched \(n("anim-fetched")) swapped \(n("anim-swapped")) inapp-fallback \(n("anim-inapp-fallback")) | still gate \(n("anim-still-gate")) nocover \(n("anim-still-nocover")) fetchfail \(n("anim-still-fetchfail")) videopending \(n("anim-still-videopending")) oneshape \(n("anim-still-oneshape"))
         ANIM: \(d.string(forKey: "pb.resolve.ANIM") ?? "-")
-        anim reused \(n("anim-reused")) cache-hit \(n("anim-cache-hit")) fetch-dedupe \(n("anim-fetch-dedupe")) still-blocked-known \(n("anim-still-blocked-known")) tall-first \(n("anim-tall-first")) | gate moving \(n("anim-gate-moving")) systemlow \(n("anim-gate-systemlow")) applow \(n("anim-gate-applow")) datasaver \(n("anim-gate-datasaver"))
+        anim reused \(n("anim-reused")) cache-hit \(n("anim-cache-hit")) fetch-dedupe \(n("anim-fetch-dedupe")) still-blocked-known \(n("anim-still-blocked-known")) tall-first \(n("anim-tall-first")) still-first \(n("anim-still-first")) still-failed \(n("anim-still-failed")) | gate moving \(n("anim-gate-moving")) systemlow \(n("anim-gate-systemlow")) applow \(n("anim-gate-applow")) datasaver \(n("anim-gate-datasaver"))
         cold started \(n("cold-started")) last \(n("cold-start-ms")) ms | watchdog \(n("cold-watchdog")) recover \(n("cold-recover")) deadline-skip \(n("cold-deadline")) yielded \(n("cold-yielded")) cancelled-loser \(n("cold-cancelled-loser")) claim-age \(n("claim-age-ms")) ms
         end watchdog \(n("end-watchdog")) advance \(n("end-advance")) guard-cleared \(n("end-guard-cleared")) | item-duration \(n("end-item-duration-ms")) ms queue \(n("end-queue-count"))
         resume restored \(n("resume-restored")) seek-landed \(n("resume-seek-landed")) seek-timeout \(n("resume-seek-timeout")) position-saved \(n("resume-position-saved")) | resume \(n("resume-ms")) ms at \(n("resume-position-ms")) ms

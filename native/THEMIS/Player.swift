@@ -6176,19 +6176,13 @@ final class Player {
                 var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                 info[MPMediaItemPropertyArtwork] = Self.blankArtwork
                 if #available(iOS 26.0, *) {
-                    // A failed STATIC cover load never clears a real
-                    // animated cover already installed for this
-                    // album (build 172 upgrade-only rule).
-                    if self.animatedSquareRank < 2 && self.animatedTallRank < 2 {
-                        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-                        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-                        self.lastAnimatedSquare = nil
-                        self.lastAnimatedTall = nil
-                        self.animatedSquareRank = 0
-                        self.animatedTallRank = 0
-                    } else {
-                        self.applyAnimatedArtwork(to: &info)
-                    }
+                    // A failed STATIC cover load never clears the
+                    // animated keys (build 173: build 172 cleared
+                    // them whenever no REAL shape was installed,
+                    // which also nuked the rank-1 cover still and
+                    // dropped the lock screen back to the square
+                    // card). Re-apply whatever is installed.
+                    self.applyAnimatedArtwork(to: &info)
                 }
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
                 return
@@ -6425,7 +6419,7 @@ final class Player {
                 var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
                 if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
                    let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
-                    tallPreview = tallPoster
+                    tallPreview = tallPoster.centerCropped(toAspect: 3.0 / 4.0) // build 173: artURL square-crops; 3:4 key needs a 3:4 preview
                 }
                 if let localTall = await tallLocal,
                    token == self.motionToken, self.current?.id == track.id {
@@ -6495,8 +6489,14 @@ final class Player {
     // play goes straight to the copy that works instead of re-trying the
     // dead primary.
     private var winningUploads: [String: String] {
-        get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads") as? [String: String]) ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads") }
+        // Build 173: v2 key invalidates every pre-173 winner once.
+        // Winners were remembered forever with no revalidation, so a
+        // live/derivative copy that won under the old loose gate
+        // (Moody Orange) kept playing after the gate was fixed.
+        // Cost: one fresh primary resolve per track, then only
+        // strict-gate winners are remembered again.
+        get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads.v2") as? [String: String]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads.v2") }
     }
 
     /// Non-VEVO thumbnail URL per track (UserDefaults, persists like
@@ -6552,21 +6552,33 @@ final class Player {
         } else {
             yt = ytRaw
         }
-        // Live exclusion: a studio track must not fall back to a live
-        // recording (Moody Orange: the live version won because it is
-        // 1s off the studio length). Drop live-marked candidates unless
-        // the track itself is a live track.
-        let trackIsLive = track.title.localizedCaseInsensitiveContains("live")
-        let ytNoLive: [Track]
-        if trackIsLive {
-            ytNoLive = yt
-        } else {
-            ytNoLive = yt.filter { cand in
-                let t = cand.title.lowercased()
-                return !t.contains("live")
+        // Build 173 strict gate (was: only the word "live" dropped,
+        // no artist/title check, VEVO-then-search-order): every
+        // candidate must pass OnDeviceResolver.altGateAccept --
+        // duration, every title token, full derivative marker list,
+        // artist/Topic/VEVO channel. Clean-title live/fan uploads
+        // (Moody Orange) no longer pass. Unknown track duration =
+        // no alternate from search (server duplicates already ran).
+        if let known = track.durationMs, known > 0 {
+            yt = yt.filter { cand in
+                guard let ms = cand.durationMs else { return false }
+                return OnDeviceResolver.altGateAccept(
+                    candidateTitle: cand.title, candidateArtist: cand.artist,
+                    candidateDurationSec: ms / 1000, title: track.title,
+                    artist: track.artist, durationSec: known / 1000)
+            }.sorted {
+                OnDeviceResolver.altRank(
+                    candidateTitle: $0.title, candidateArtist: $0.artist,
+                    candidateDurationSec: ($0.durationMs ?? 0) / 1000,
+                    durationSec: known / 1000)
+                < OnDeviceResolver.altRank(
+                    candidateTitle: $1.title, candidateArtist: $1.artist,
+                    candidateDurationSec: ($1.durationMs ?? 0) / 1000,
+                    durationSec: known / 1000)
             }
+        } else {
+            yt = []
         }
-        yt = ytNoLive
         let vevo = yt.filter { $0.artist.localizedCaseInsensitiveContains("vevo") }
         let rest = yt.filter { !$0.artist.localizedCaseInsensitiveContains("vevo") }
         // If the primary video itself is a VEVO upload and it failed,
@@ -6613,10 +6625,21 @@ final class Player {
                 let tol = max(7, known / 1000 / 20)
                 if abs(direct.durationSec - known / 1000) > tol { continue }
             }
-            let vt = direct.title.lowercased()
-            let tt = track.title.lowercased()
-            let markers = ["live", "remix", "slowed", "sped up", "nightcore", "cover", "karaoke", "instrumental", "8d audio", "reverb"]
-            if markers.contains(where: { vt.contains($0) && !tt.contains($0) }) { continue }
+            // Build 173: full marker list, word-boundary (was a
+            // 10-marker substring check), plus resolved author must
+            // be the artist/Topic/VEVO when the server/search gave
+            // us an id we could not gate before resolving.
+            if OnDeviceResolver.derivativeMarkers.contains(where: {
+                OnDeviceResolver.hasDerivativeMarker(direct.title, $0)
+                    && !OnDeviceResolver.hasDerivativeMarker(track.title, $0)
+            }) { continue }
+            if !direct.author.isEmpty, !track.artist.isEmpty {
+                let author = direct.author.lowercased()
+                let wantArtist = track.artist.lowercased()
+                if !author.contains(wantArtist) && !author.contains("vevo") {
+                    continue
+                }
+            }
             guard current?.id == track.id else { return false }
             var wins = winningUploads
             wins[track.id] = altId
@@ -6675,6 +6698,22 @@ final class Player {
             if known.squareRank == 2 && known.tallRank == 2 { return }
             // One shape still missing: fall through to fetch only
             // the missing shape; the known shape stays installed.
+        }
+        // Build 173 still-first (Excel Dec 25: Tems + Moody Orange
+        // square card on build 172): the cover still used to install
+        // only AFTER the payload fetch / mp4 download resolved
+        // (fetchfail/nocover/videopending/oneshape), so a slow or
+        // converting animated cover left the lock screen as the
+        // small square card for minutes -- and forever when the
+        // poster preview fetch failed. Fill both shapes with the
+        // still NOW, in parallel; install is upgrade-only, so a
+        // real tall/square replaces it the moment it lands and a
+        // known real shape is never downgraded.
+        if animatedSquareRank < 2 || animatedTallRank < 2 {
+            PlaybackDiag.bump("anim-still-first")
+            Task { [weak self] in
+                await self?.setCoverStillArtwork(for: track, token: token)
+            }
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             PlaybackDiag.bump("anim-still-nourl")
@@ -6743,11 +6782,20 @@ final class Player {
             // re-downloaded. Upgrade-only from here on.
             self.publishNowPlaying()
             if let preview { NowPlayingStore.publishArtwork(preview) }
-            guard let preview else { return }
+            guard let preview else {
+                // Build 173: no poster preview used to abandon the
+                // track with NO still and NO retry (square card for
+                // the whole song). The still path fetches its own
+                // cover; the payload stays remembered for next play.
+                PlaybackDiag.bump("anim-still-failed")
+                PlaybackDiag.noteResolve("ANIM", "still: no preview key=\(key)")
+                await self.setCoverStillArtwork(for: track, token: token)
+                return
+            }
             var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
             if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
                let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
-                tallPreview = tallPoster
+                tallPreview = tallPoster.centerCropped(toAspect: 3.0 / 4.0) // build 173: artURL square-crops; 3:4 key needs a 3:4 preview
             }
             guard token == self.motionToken, self.current?.id == track.id else { return }
             // Tall first: the 3:4 shape is the fullscreen lock
@@ -6828,7 +6876,7 @@ final class Player {
         var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
         if let tallPosterURL = payload.tall?.poster.flatMap({ API.artURL(src: $0.absoluteString, size: 1280) }),
            let tallPoster = await ImageStore.shared.image(for: tallPosterURL) {
-            tallPreview = tallPoster
+            tallPreview = tallPoster.centerCropped(toAspect: 3.0 / 4.0) // build 173: artURL square-crops; 3:4 key needs a 3:4 preview
         }
         guard token == motionToken, current?.id == track.id else { return }
         if let localTall = await AnimatedArtworkCache.shared.cachedFile(for: key + "|tall") {
@@ -6915,18 +6963,21 @@ final class Player {
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
         guard let cover, token == motionToken, current?.id == track.id else {
-            // No cover to still from: clear only when no real
-            // animated cover is installed for this album.
-            if force || (animatedSquareRank < 2 && animatedTallRank < 2) {
-                clearStaleAnimatedArtwork()
+            // Build 173: a failed still must not clear whatever is
+            // already installed (build 172 clearStale here nuked a
+            // rank-1 still / one real shape back to the square
+            // card). Leave the keys; diag says why.
+            if token == motionToken, current?.id == track.id {
+                PlaybackDiag.bump("anim-still-failed")
+                PlaybackDiag.noteResolve("ANIM", "still: no cover")
             }
             return
         }
         guard let stills = await coverStillArtworks(for: track, cover: cover),
               token == motionToken, current?.id == track.id else {
-            if token == motionToken, current?.id == track.id,
-               force || (animatedSquareRank < 2 && animatedTallRank < 2) {
-                clearStaleAnimatedArtwork()
+            if token == motionToken, current?.id == track.id {
+                PlaybackDiag.bump("anim-still-failed")
+                PlaybackDiag.noteResolve("ANIM", "still: encode failed")
             }
             return
         }
@@ -7052,7 +7103,7 @@ final class MotionPayloadCache: @unchecked Sendable {
     func fetch(_ url: URL) async -> MotionPayload? {
         let key = url.absoluteString
         if let hit = lock.withLock({ cache[key] }) {
-            let ttl: TimeInterval = hit.payload.available ? 6 * 3600 : 1800
+            let ttl: TimeInterval = hit.payload.available ? 6 * 3600 : 300 // build 173: a cold/false no-cover must not poison 30 min
             if Date().timeIntervalSince(hit.at) < ttl {
                 PlaybackDiag.bump("anim-cache-hit")
                 return hit.payload
