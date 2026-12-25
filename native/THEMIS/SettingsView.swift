@@ -450,8 +450,12 @@ struct SettingsView: View {
             sectionTitle("Playback")
             VStack(spacing: 0) {
                 crossfadeRow
-                divider
-                djTalkRow
+                // Bundle 178: DJ talk setting hidden with DJ
+                // flagged off; row + key stay for rollback/179.
+                if FeatureFlags.djEnabled {
+                    divider
+                    djTalkRow
+                }
                 divider
                 toggleRow(icon: .checkmark, title: "Normalise volume",
                           subtitle: "Match loudness across tracks",

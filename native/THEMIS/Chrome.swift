@@ -22,6 +22,12 @@ final class Navigation {
     var homePath: [String] = []
     var showSettings = false
     var showDJ = false
+    /// Bundle 178: Circle room screen + Blend page, presented
+    /// as MainTabs overlays exactly like DJ was. `blendId`
+    /// nil with showBlend true is the invite hub.
+    var showCircle = false
+    var showBlend = false
+    var blendId: String?
     /// Build 163 (Excel): the fullscreen-player DJ pill is NOT
     /// always-on. It appears only after DJ has been used this
     /// app session (home DJ card -> DJ talks -> DJ screen

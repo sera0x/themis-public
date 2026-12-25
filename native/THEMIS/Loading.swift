@@ -111,19 +111,19 @@ struct SkeletonShelf: View {
 struct SkeletonGrid: View {
     var count: Int = 6
 
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 18) {
+        LazyVGrid(columns: columns, spacing: 14) {
             ForEach(0..<count, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 8) {
-                    SkeletonBlock(height: 158, radius: Theme.radius, fill: Theme.surfaceHi)
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(height: 119, radius: Theme.radius, fill: Theme.surfaceHi)
                     SkeletonBlock(width: 110, height: 11)
                     SkeletonBlock(width: 64, height: 10)
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .shimmer()
     }
 }

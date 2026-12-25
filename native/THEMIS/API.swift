@@ -340,6 +340,91 @@ final class API: @unchecked Sendable {
         try await post("collab/join", body: ["code": code])
     }
 
+    // MARK: - Circle (bundle 178) + Blend (bundle 178)
+    //
+    // Circle routes per SPEC section 2 (Redis room state,
+    // SSE for guests -- the SSE client itself lives in
+    // CircleView.swift because it streams). Blend routes per
+    // IMPLEMENTATION.md. Track payloads ride as minimal dicts
+    // so the server can echo a playable row to guests without
+    // a catalogue lookup for songs it has never seen.
+
+    private func circleTrackBody(_ track: Track) -> [String: Any] {
+        var body: [String: Any] = [
+            "id": track.id,
+            "video_id": track.videoId ?? "",
+            "title": track.title,
+            "artist": track.artist,
+        ]
+        if let album = track.album, !album.isEmpty { body["album"] = album }
+        if let ms = track.durationMs { body["duration_ms"] = ms }
+        if let thumb = track.thumbnail, !thumb.isEmpty {
+            body["thumbnail"] = thumb
+        }
+        return body
+    }
+
+    func circleCreate() async throws -> CircleRoom {
+        try await post("circle/create", body: [:])
+    }
+
+    func circleJoin(code: String) async throws -> CircleRoom {
+        try await post("circle/join", body: ["code": code])
+    }
+
+    func circleLeave(code: String) async throws {
+        let _: EmptyReply = try await post("circle/leave", body: ["code": code])
+    }
+
+    /// Host-only state post. The server stamps started_at_ms
+    /// on receipt; guests extrapolate from position_ms.
+    func circlePostState(code: String, track: Track?, queue: [Track],
+                         queueIndex: Int, positionMs: Int,
+                         playing: Bool) async throws {
+        var body: [String: Any] = [
+            "code": code,
+            "queue": queue.prefix(50).map { circleTrackBody($0) },
+            "queue_index": queueIndex,
+            "position_ms": positionMs,
+            "playing": playing,
+        ]
+        if let track { body["track"] = circleTrackBody(track) }
+        let _: EmptyReply = try await post("circle/state", body: body)
+    }
+
+    func circleSuggest(code: String, track: Track) async throws {
+        let _: EmptyReply = try await post(
+            "circle/suggest",
+            body: ["code": code, "track": circleTrackBody(track)])
+    }
+
+    func circleApprove(code: String, suggestionId: String,
+                       approve: Bool) async throws -> CircleRoom {
+        try await post("circle/approve", body: [
+            "code": code, "suggestion_id": suggestionId, "approve": approve,
+        ])
+    }
+
+    func blendInvite() async throws -> CollabInvite {
+        try await post("blend/invite", body: [:])
+    }
+
+    func blendAccept(code: String) async throws -> BlendSummary {
+        try await post("blend/accept", body: ["code": code])
+    }
+
+    func blends() async throws -> BlendListPayload {
+        try await get("blend/list")
+    }
+
+    func blend(id: String) async throws -> BlendDetail {
+        try await get("blend/\(id)")
+    }
+
+    func blendLeave(id: String) async throws {
+        let _: EmptyReply = try await post("blend/\(id)/leave", body: [:])
+    }
+
     /// Ask the server to build a playlist from one artist's catalogue.
     func playlistFromArtist(_ artist: String, name: String? = nil) async throws -> PlaylistSummary {
         var body: [String: Any] = ["artist": artist, "limit": 20]

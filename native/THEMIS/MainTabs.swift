@@ -98,7 +98,7 @@ struct MainTabs: View {
             // liquid-glass circles, so the floating back/gear/avatar
             // sat beside the page's own back button -- two backs.
             // Removal resigns focus and leaves one back: the page's.
-            if !nav.isPushed && !nav.showDJ {
+            if !nav.isPushed && !nav.showDJ && !nav.showCircle && !nav.showBlend {
                 TopScrim()
 
                 // Build 103: no full-screen VStack+Spacer overlay.
@@ -118,7 +118,7 @@ struct MainTabs: View {
             // the glass mini-player + tab pill and read as overlap.
             // Fade content out behind the stack instead.
             // No scrim in a thread: it dimmed the composer/messages.
-            if !nav.chatPushed && !nav.showDJ {
+            if !nav.chatPushed && !nav.showDJ && !nav.showCircle && !nav.showBlend {
                 // Same build-103 rule: gradient pinned by alignment,
                 // never a Spacer stack over the scroll surface, and
                 // the whole scrim is touch-transparent.
@@ -131,7 +131,7 @@ struct MainTabs: View {
                     .allowsHitTesting(false)
             }
 
-            if !nav.showDJ { VStack(spacing: 8) {
+            if !nav.showDJ && !nav.showCircle && !nav.showBlend { VStack(spacing: 8) {
                 // Global download queue pill (Inkmic pattern): progress
                 // + pause/resume for the whole queue, on every tab,
                 // above the mini player. A chat thread owns the bottom
@@ -269,10 +269,23 @@ struct MainTabs: View {
             // DJ mode overlay at MainTabs level (build 146 fix):
             // presented from Home it sat under the floating top bar
             // and tab pill, so the DJ close pill was not hittable.
-            if nav.showDJ {
+            // Bundle 178: DJ overlay only if the flag flips
+            // back; Circle/Blend take the same overlay slot.
+            if FeatureFlags.djEnabled && nav.showDJ {
                 DJView()
                     .transition(.opacity)
                     .zIndex(6)
+            }
+            if nav.showCircle {
+                CircleView(onClose: { nav.showCircle = false })
+                    .transition(.opacity)
+                    .zIndex(6)
+            }
+            if nav.showBlend {
+                BlendView(blendId: nav.blendId,
+                          onClose: { nav.showBlend = false })
+                    .transition(.opacity)
+                    .zIndex(7)
             }
         }
         // The tab pill/mini player must not float above the keyboard,
@@ -535,6 +548,9 @@ extension MainTabs {
 struct MiniPlayer: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
+    /// Bundle 178: observed so the Circle chip appears/leaves
+    /// with the room, not on the next player re-render.
+    @State private var circle = CircleStore.shared
     var namespace: Namespace.ID
     var onOpen: () -> Void
 
@@ -598,7 +614,28 @@ struct MiniPlayer: View {
             // Black waveform, NO DJ text. Tap = DJ Switch from
             // wherever you are: song switches, Brian talks again,
             // no screen opens. Absent before any DJ use.
-            if nav.djUsedThisSession {
+            // Bundle 178: in a Circle, the miniplayer carries
+            // a "Circle · N" chip; tap reopens the room (leave
+            // lives there). Replaces the DJ wave's slot.
+            if circle.room != nil {
+                Button { Haptics.light(); nav.showCircle = true } label: {
+                    HStack(spacing: 5) {
+                        WebIcon(name: .people, size: 13)
+                        Text("Circle · \(circle.memberCount)")
+                            .font(.themis(12, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.white))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("miniplayer-circle-chip")
+                .accessibilityLabel("In a Circle, \(circle.memberCount) listening")
+            }
+            if FeatureFlags.djEnabled && nav.djUsedThisSession {
                 Button { Haptics.light(); DJSwitch.perform() } label: {
                     Image(systemName: "waveform")
                         .font(.system(size: 14, weight: .bold))

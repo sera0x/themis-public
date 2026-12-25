@@ -58,16 +58,19 @@ enum Theme {
     static let dim = Color(red: 0xAA / 255, green: 0xAA / 255, blue: 0xAA / 255)
     static let faint = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x8A / 255)
 
-    // Bundle 176 layout tokens: 16pt screen margin, 64pt rows with
-    // 48pt cover (r4), Library list cover 56 on a 74pt pitch, chips
-    // 32pt tall r8 on #242424 with no border (selected white/black),
-    // section titles 24/700, row title 16/500, meta 14/400 #AAA.
+    // Bundle 177 density tokens (measured vs Spotify 414pt, Dec25):
+    // 16pt margin (same), 60pt rows with 44pt cover (r4), Library
+    // list cover 48 on a 64pt pitch, Library grid 3 col / 12 gutter
+    // (~119pt cover vs Spotify 117), chips 32pt tall r8 on #242424
+    // with no border (selected white/black), page 22/700, section
+    // 20/700, row title 15/500, meta 13/400 #AAA. Icons 24/20/16
+    // and 44pt hits unchanged.
     static let margin: CGFloat = 16
-    static let rowHeight: CGFloat = 64
-    static let rowCover: CGFloat = 48
+    static let rowHeight: CGFloat = 60
+    static let rowCover: CGFloat = 44
     static let rowCoverRadius: CGFloat = 4
-    static let libraryCover: CGFloat = 56
-    static let libraryPitch: CGFloat = 74
+    static let libraryCover: CGFloat = 48
+    static let libraryPitch: CGFloat = 64
     static let chipHeight: CGFloat = 32
     static let chipRadius: CGFloat = 8
     /// ON track / selected fill for toggled controls. Never white:
@@ -87,9 +90,9 @@ enum Theme {
     /// Build 162 de-uniformed radii (AI-look audit): one radius
     /// family for everything read as a template. Art 8, cards 12,
     /// fields 12 (not full pill), sheets 24 top.
-    static var radius: CGFloat { 12 }
-    static var cardRadius: CGFloat { 12 }
-    static let artRadius: CGFloat = 8
+    static var radius: CGFloat { 10 }
+    static var cardRadius: CGFloat { 10 }
+    static let artRadius: CGFloat = 6
     static let fieldRadius: CGFloat = 12
     static let sheetRadius: CGFloat = 24
 }
@@ -423,7 +426,7 @@ struct TrackRow: View {
             }
             onPlay()
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
                     .frame(width: Theme.rowCover, height: Theme.rowCover)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
@@ -437,17 +440,17 @@ struct TrackRow: View {
                     }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
-                        .font(.themis(16, weight: .medium))
+                        .font(.themis(15, weight: .medium))
                         .foregroundStyle(playing ? Theme.accent : Theme.text)
                         .lineLimit(1)
                     Text("\(kindLabel) • \(track.artist)")
-                        .font(.themis(14))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .padding(.trailing, trailingReserve)
             .frame(maxWidth: .infinity, minHeight: Theme.rowHeight, alignment: .leading)
             .contentShape(Rectangle())

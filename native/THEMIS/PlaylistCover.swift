@@ -454,7 +454,7 @@ struct CoverPatternView: View {
 /// (playlist / smart / mood cards, playlist header). Black glyph on
 /// white, per the mockups; the chrome around it stays B/W.
 struct CoverPlayButton: View {
-    var diameter: CGFloat = 36
+    var diameter: CGFloat = 32
     var busy: Bool = false
     var action: () -> Void
 
@@ -474,7 +474,8 @@ struct CoverPlayButton: View {
             }
             .frame(width: diameter, height: diameter)
             .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-            .contentShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
         .disabled(busy)

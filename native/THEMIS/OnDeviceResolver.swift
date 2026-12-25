@@ -306,6 +306,19 @@ enum OnDeviceResolver {
                                              deadline: signedDeadline)
             }
         }
+        // Build 177 wrong-song gate: primary/signed winner whose
+        // own title is a different song (remembered winner or
+        // catalogue id drift) is refused here, so alt-copy/proxy
+        // for the real track runs instead of wrong audio playing
+        // under the right name/art. Alt-copy results are already
+        // strict-gated and skip this (they run after).
+        if let r = result, wantItag != -133, !title.isEmpty,
+           !identityAccept(resolvedTitle: r.title, title: title) {
+            PlaybackDiag.bump("wrong-audio-blocked")
+            PlaybackDiag.noteResolve("IDENTITY",
+                "rejected \(videoId) resolved as '\(r.title)' for '\(title)'")
+            result = nil
+        }
         if result == nil, wantItag != -133 {
             // ALTERNATE-COPY FALLBACK (build 170): every tier
             // refused THIS upload (bot wave / ciphered / login
@@ -442,6 +455,30 @@ enum OnDeviceResolver {
             || candChannel.contains("vevo")
             || candidateTitle.lowercased().contains(wantArtist)
                 && (candChannel.contains("topic") || candChannel.contains("vevo"))
+    }
+    /// Wrong-song gate (build 177, Dupe/Omo Ope): a resolved
+    /// upload whose own title shares ZERO tokens with the track
+    /// title is a different song, however close the duration
+    /// (Dupe 2:43 catalogue vs Omo Ope same artist, ~same length:
+    /// duration/author/marker checks all passed, title never
+    /// checked on the primary/winner path). Zero-overlap only --
+    /// subset would false-reject feat./version catalogue titles
+    /// the upload title omits. Empty resolved title = unverifiable,
+    /// allowed (catalogue id is the identity then). Derivative
+    /// markers the track does not carry also reject (Moody class).
+    static func identityAccept(resolvedTitle: String, title: String) -> Bool {
+        guard !resolvedTitle.isEmpty, !title.isEmpty else { return true }
+        if derivativeMarkers.contains(where: {
+            hasDerivativeMarker(resolvedTitle, $0)
+                && !hasDerivativeMarker(title, $0) }) { return false }
+        func tokens(_ text: String) -> Set<String> {
+            Set(text.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 2 })
+        }
+        let want = tokens(title)
+        guard !want.isEmpty else { return true }
+        return !want.isDisjoint(with: tokens(resolvedTitle))
     }
     /// Rank gate-passing alternates: Topic/official-audio first,
     /// then VEVO, then closest duration. Search order alone put a

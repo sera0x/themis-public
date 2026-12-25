@@ -227,7 +227,7 @@ struct PlaylistView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(name.isEmpty ? fallbackName : name)
-                    .font(.themis(27, weight: .bold))
+                    .font(.themis(24, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 HStack(spacing: 7) {

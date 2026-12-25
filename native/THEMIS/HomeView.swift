@@ -7,6 +7,11 @@ struct HomeView: View {
     @State private var shelves: [Shelf] = []
     /// The shared Home charts (three rows + Discover badge).
     @State private var trending = TrendingStore.shared
+    /// Bundle 178: Circle store (card subtitle while in a
+    /// room) + Your Blends shelf rows.
+    @State private var circle = CircleStore.shared
+    @State private var blends: [BlendSummary] = []
+    @State private var pendingBlends = 0
     /// Chart entry being search-resolved after a tap (no video_id):
     /// its card shows a spinner until playback starts or it fails.
     @State private var resolvingChartId: String?
@@ -46,7 +51,7 @@ struct HomeView: View {
             .background(Capsule().fill(Color.white.opacity(0.02)))
             .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
             Text("Home")
-                .font(.themis(37, weight: .bold))
+                .font(.themis(30, weight: .bold))
                 .tracking(-2)
                 .foregroundStyle(Theme.text)
             Text("Made from what you actually play.")
@@ -56,13 +61,13 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
-    // Web .card: flex 0 0 43%, max 184px.
-    private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.43, 184) }
+    // Bundle 177 shelf card: 34% / max 140pt (was 43% / 184pt).
+    private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.34, 140) }
 
-    /// Mood/DJ row card: square, clamp(128, 34% of screen, 168)
+    /// Mood/DJ row card: square, clamp(112, 30% of screen, 140)
     /// so the next card always peeks on any phone width.
     private var moodCardWidth: CGFloat {
-        min(max(UIScreen.main.bounds.width * 0.34, 128), 168)
+        min(max(UIScreen.main.bounds.width * 0.30, 112), 140)
     }
 
     /// DJ entry (Excel approved 2026-12-20): FIRST card in the
@@ -93,7 +98,7 @@ struct HomeView: View {
             Button { nav.showDJ = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("DJ")
-                        .font(.themis(14, weight: .bold))
+                        .font(.themis(13, weight: .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("your personal DJ")
@@ -110,7 +115,157 @@ struct HomeView: View {
         // Warm the exact DJ opening line (am_echo) while browsing,
         // so tapping DJ speaks instantly instead of waiting on
         // server synth or falling back to a wrong voice.
-        .onAppear { DJVoice.shared.prefetchOpening() }
+        .onAppear { if FeatureFlags.djEnabled { DJVoice.shared.prefetchOpening() } }
+    }
+
+
+    /// Circle entry (bundle 178, Excel Dec 25 scrap DJ): takes
+    /// the DJ card's exact slot -- first card in the mood row,
+    /// same square + labels. Black C surface, people mark,
+    /// no new accent colour. While in a room the subtitle
+    /// says so and the card reopens the room.
+    private var circleCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                Button { nav.showCircle = true } label: {
+                    ZStack {
+                        Theme.surfaceHi
+                        Circle()
+                            .stroke(Color.white.opacity(0.35), lineWidth: 1.5)
+                            .frame(width: moodCardWidth * 0.52,
+                                   height: moodCardWidth * 0.52)
+                            .offset(x: -moodCardWidth * 0.10, y: -moodCardWidth * 0.06)
+                        Circle()
+                            .stroke(Color.white.opacity(0.20), lineWidth: 1.5)
+                            .frame(width: moodCardWidth * 0.52,
+                                   height: moodCardWidth * 0.52)
+                            .offset(x: moodCardWidth * 0.10, y: -moodCardWidth * 0.06)
+                        WebIcon(name: .people, size: moodCardWidth * 0.30)
+                            .foregroundStyle(Theme.text)
+                            .offset(y: -moodCardWidth * 0.06)
+                    }
+                    .frame(width: moodCardWidth, height: moodCardWidth)
+                    .clipShape(RoundedRectangle(cornerRadius: moodCardWidth * 0.14,
+                                                style: .continuous))
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-circle-button")
+                .accessibilityLabel("Circle, listen together")
+                CoverPlayButton(busy: false) { nav.showCircle = true }
+                    .padding(8)
+            }
+            Button { nav.showCircle = true } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Circle")
+                        .font(.themis(14, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(circle.room == nil
+                         ? "listen together"
+                         : "in a Circle · \(circle.memberCount)")
+                        .font(.themis(12))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+        }
+        .frame(width: moodCardWidth, alignment: .leading)
+    }
+
+    /// Your Blends shelf (bundle 178): one card per Blend
+    /// (25 from you + 25 from your partner, daily), then the
+    /// invite card. Always present when Blend is on, even
+    /// with zero Blends -- the invite card is the entry.
+    private var blendsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your Blends")
+                    .font(.themis(24, weight: .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(Theme.text)
+                Text(pendingBlends > 0
+                     ? "\(pendingBlends) invite\(pendingBlends == 1 ? "" : "s") waiting"
+                     : "25 from you, 25 from them, every day")
+                    .font(.themis(13))
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 13) {
+                    ForEach(blends) { blend in
+                        Button {
+                            nav.blendId = blend.id
+                            nav.showBlend = true
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                BlendCoverMosaic(tracks: blend.coverTracks,
+                                                 size: cardWidth)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("You + \(blend.partner.label)")
+                                        .font(.themis(15, weight: .bold))
+                                        .tracking(-0.3)
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text(blend.matchLine)
+                                        .font(.themis(12))
+                                        .foregroundStyle(Theme.dim)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: cardWidth, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier("home-blend-card")
+                    }
+                    Button {
+                        nav.blendId = nil
+                        nav.showBlend = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ZStack {
+                                Theme.surfaceHi
+                                WebIcon(name: .person_add, size: 40)
+                                    .foregroundStyle(Theme.text)
+                            }
+                            .frame(width: cardWidth, height: cardWidth)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius,
+                                                        style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Blend with a friend")
+                                    .font(.themis(15, weight: .bold))
+                                    .tracking(-0.3)
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(1)
+                                Text("one playlist, both tastes")
+                                    .font(.themis(12))
+                                    .foregroundStyle(Theme.dim)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(width: cardWidth, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("home-blend-invite")
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .accessibilityIdentifier("home-blends-row")
+    }
+
+    /// Best-effort shelf load beside Home's own: a failed
+    /// Blend list hides the cards, never blocks Home.
+    private func loadBlends() async {
+        guard FeatureFlags.blendEnabled else { return }
+        if let payload = try? await API.shared.blends() {
+            blends = payload.blends
+            pendingBlends = payload.pending.count
+        }
     }
 
     /// "Pick a mood. Press play." -- six mood cards under the hero.
@@ -123,7 +278,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Pick a mood. Press play.")
-                    .font(.themis(24, weight: .bold))
+                    .font(.themis(20, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                 Text("Songs for each mood")
@@ -133,7 +288,13 @@ struct HomeView: View {
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    djCard
+                    // Bundle 178: Circle takes the DJ slot.
+                    // DJ card only returns if the flag flips back.
+                    if FeatureFlags.circleEnabled {
+                        circleCard
+                    } else if FeatureFlags.djEnabled {
+                        djCard
+                    }
                     ForEach(Mood.all) { mood in
                         VStack(alignment: .leading, spacing: 8) {
                             ZStack(alignment: .bottomTrailing) {
@@ -153,7 +314,7 @@ struct HomeView: View {
                             Button { playMood(mood) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(mood.name)
-                                        .font(.themis(14, weight: .bold))
+                                        .font(.themis(13, weight: .medium))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(mood.sub)
@@ -235,7 +396,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $nav.homePath) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if loading {
                         skeleton
                     } else if let error {
@@ -243,6 +404,9 @@ struct HomeView: View {
                     } else {
                         heroSection
                         moodSection
+                        if FeatureFlags.blendEnabled {
+                            blendsSection
+                        }
                         // The three chart rows, in order. Each hides
                         // when its chart is empty.
                         if !trending.items.isEmpty {
@@ -329,6 +493,7 @@ struct HomeView: View {
         // Charts load beside the shelves, never in front of them:
         // a slow or missing chart must not delay Home.
         .task { await trending.refresh() }
+        .task { await loadBlends() }
     }
 
     private var skeleton: some View {
@@ -410,7 +575,7 @@ struct HomeView: View {
     private func sectionHeader(_ title: String, subtitle: String?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.themis(24, weight: .bold))
+                .font(.themis(20, weight: .bold))
                 .tracking(-0.8)
                 .foregroundStyle(Theme.text)
             Spacer()
@@ -428,7 +593,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(shelf.title, subtitle: shelf.subtitle)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 13) {
+                HStack(spacing: 12) {
                     ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
                         TrackCard(track: track, width: cardWidth) {
                             if shelf.id == "jump_back_in" {
@@ -468,7 +633,7 @@ struct HomeView: View {
             // a two-line wrap beside a right-aligned subtitle.
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.themis(24, weight: .bold))
+                    .font(.themis(20, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
@@ -480,7 +645,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 13) {
+                HStack(spacing: 12) {
                     ForEach(items) { item in
                         TrendingCard(item: item, width: cardWidth,
                                      identifierPrefix: cardPrefix,
@@ -534,7 +699,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(header, subtitle: subtitle)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 13) {
+                HStack(spacing: 12) {
                     ForEach(shelves) { shelf in
                         MixCard(shelf: shelf, width: cardWidth) {
                             if !shelf.items.isEmpty {
@@ -606,11 +771,11 @@ struct ShelfDetailView: View {
                     Artwork(url: shelf.items.first?.artURL(size: 640),
                             fallbacks: shelf.items.first?.artFallbacks ?? [],
                             placeholderInitial: shelf.title, placeholderSize: 64)
-                        .frame(width: 220, height: 220)
+                        .frame(width: 180, height: 180)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
                     Text(shelf.title)
-                        .font(.themis(28, weight: .bold))
+                        .font(.themis(24, weight: .bold))
                         .tracking(-0.8)
                         .foregroundStyle(Theme.text)
                     if let subtitle = shelf.subtitle, !subtitle.isEmpty {
@@ -708,7 +873,7 @@ private struct MixCard: View {
                     }
                 }
                 Text(shelf.title)
-                    .font(.themis(15, weight: .bold))
+                    .font(.themis(14, weight: .medium))
                     .tracking(-0.3)
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
@@ -738,14 +903,14 @@ private struct ArtistCircle: View {
                     url: artist.videoId.flatMap { API.artURL(videoId: $0, size: 320) },
                     fallbacks: []
                 )
-                .frame(width: 96, height: 96)
+                .frame(width: 80, height: 80)
                 .clipShape(Circle())
                 Text(artist.name)
                     .font(.themis(13, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
             }
-            .frame(width: 104)
+            .frame(width: 92)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
@@ -759,7 +924,7 @@ struct ErrorNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Could not load")
-                .font(.themis(15, weight: .bold))
+                .font(.themis(14, weight: .medium))
                 .foregroundStyle(Theme.text)
             Text(message)
                 .font(.themis(13))

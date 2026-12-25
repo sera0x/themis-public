@@ -43,12 +43,14 @@ struct LibraryView: View {
 
     enum Section: String, CaseIterable { case playlists = "Playlists", albums = "Albums", liked = "Liked", artists = "Artists" }
 
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    /// Bundle 177: 3 columns, 12pt gutter -> ~119pt cover at 414pt
+    /// (Spotify measured 117pt; bundle176 2-col was ~184pt).
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     libraryHeader
                     sectionChips
 
@@ -65,7 +67,7 @@ struct LibraryView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 12).padding(.bottom, 76)
+                .padding(.vertical, 8).padding(.bottom, 76)
             }
             .screenBackground()
             .refreshable { await load() }
@@ -159,7 +161,7 @@ struct LibraryView: View {
     private var libraryHeader: some View {
         HStack(spacing: 4) {
             Text("Your Library")
-                .font(.themis(24, weight: .bold))
+                .font(.themis(22, weight: .bold))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
             Button { gridMode.toggle() } label: {
@@ -205,9 +207,9 @@ struct LibraryView: View {
                 ForEach(Section.allCases, id: \.self) { item in
                     Button { section = item } label: {
                         Text(item.rawValue)
-                            .font(.themis(14, weight: .medium))
+                            .font(.themis(13, weight: .medium))
                             .foregroundStyle(section == item ? Color.black : Theme.text)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 12)
                             .frame(height: Theme.chipHeight)
                             .background(section == item ? Color.white : Theme.surfaceHi,
                                         in: RoundedRectangle(cornerRadius: Theme.chipRadius, style: .continuous))
@@ -241,25 +243,25 @@ struct LibraryView: View {
     private func albumGrid(title: String, albums: [AlbumSummary]) -> some View {
         Group {
             if !albums.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(.themis(24, weight: .bold))
+                        .font(.themis(18, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, Theme.margin)
-                    LazyVGrid(columns: columns, spacing: 18) {
+                    LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(albums) { album in
                             Button {
                                 openedAlbum = album.release
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     GeometryReader { geo in
                                         Artwork(url: album.cover)
                                         .frame(width: geo.size.width, height: geo.size.width)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
                                     .aspectRatio(1, contentMode: .fit)
                                     Text(album.name)
-                                        .font(.themis(14, weight: .bold))
+                                        .font(.themis(13, weight: .medium))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(album.artist)
@@ -364,7 +366,7 @@ struct LibraryView: View {
         // It shows as a normal playlist tile: the first
         // downloaded song's cover, not a generic icon.
         Button { showDownloads = true } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 GeometryReader { geo in
                     if let first = downloads.downloaded.first,
                        let art = API.artURL(videoId: first.videoId, size: 640) {
@@ -376,14 +378,14 @@ struct LibraryView: View {
                             .fill(Theme.surfaceHi)
                             .aspectRatio(1, contentMode: .fit)
                             .overlay(
-                                WebIcon(name: .download_outline, size: 34)
+                                WebIcon(name: .download_outline, size: 24)
                                     .foregroundStyle(Theme.text)
                             )
                     }
                 }
                 .aspectRatio(1, contentMode: .fit)
                 Text("Downloads")
-                    .font(.themis(14, weight: .medium))
+                    .font(.themis(13, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Text(downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone")
@@ -395,7 +397,7 @@ struct LibraryView: View {
         .accessibilityIdentifier("downloads-tile")
     }
 
-    /// Grid (2 columns) or list (cover 56, 74pt pitch), remembered
+    /// Grid (3 columns) or list (cover 48, 64pt pitch), remembered
     /// via @AppStorage. Loading/error keep the grid branch, which
     /// owns the skeleton and the always-usable Downloads tile.
     @ViewBuilder
@@ -450,24 +452,24 @@ struct LibraryView: View {
         .padding(.horizontal, Theme.margin)
     }
 
-    /// One Library list row: 56pt cover, 74pt pitch, title 16/500,
-    /// meta 14/400 #AAA (bundle 176 tokens).
+    /// One Library list row: 48pt cover, 64pt pitch, title 15/500,
+    /// meta 13/400 #AAA (bundle 177 density tokens).
     private func libraryRow<Cover: View>(title: String, meta: String,
                                          onPlay: (() -> Void)? = nil,
                                          @ViewBuilder cover: () -> Cover,
                                          action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button(action: action) {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     cover()
                         .frame(width: Theme.libraryCover, height: Theme.libraryCover)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.themis(16, weight: .medium))
+                            .font(.themis(15, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(meta)
-                            .font(.themis(14))
+                            .font(.themis(13))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
@@ -497,7 +499,7 @@ struct LibraryView: View {
                 // Offline the library call never returns, so the grid
                 // would sit on skeletons: show the Downloads tile
                 // instead -- it is fully local and always works.
-                LazyVGrid(columns: columns, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: 14) {
                     downloadsTile
                 }
                 Text("You're offline — your downloaded songs are above.")
@@ -508,27 +510,27 @@ struct LibraryView: View {
                 SkeletonGrid(count: 6)
             }
         } else if let error {
-            LazyVGrid(columns: columns, spacing: 18) {
+            LazyVGrid(columns: columns, spacing: 14) {
                 downloadsTile
             }
             ErrorNote(message: error) { Task { await load() } }
         } else {
             // Taste Match is always first in the grid, even with no
             // playlists yet, so it is never hidden by an empty library.
-            LazyVGrid(columns: columns, spacing: 18) {
+            LazyVGrid(columns: columns, spacing: 14) {
                 // Spotify-style: Taste Match lives in the Playlists grid as
                 // a card, not in Settings and not as a pill above the grid.
                 Button { showTaste = true } label: {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                             .fill(Theme.accent)
                             .aspectRatio(1, contentMode: .fit)
                             .overlay(
-                                WebIcon(name: .people, size: 34)
+                                WebIcon(name: .people, size: 24)
                                     .foregroundStyle(.black)
                             )
                         Text("Taste match")
-                            .font(.themis(14, weight: .medium))
+                            .font(.themis(13, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text("Compare with a friend")
@@ -539,7 +541,7 @@ struct LibraryView: View {
                 .buttonStyle(PlainHit())
                 downloadsTile
                 ForEach(smartLists) { smart in
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         ZStack(alignment: .bottomTrailing) {
                             Button { smartOpened = smart } label: {
                                 GeometryReader { geo in
@@ -554,12 +556,12 @@ struct LibraryView: View {
                             CoverPlayButton(busy: playingCard == "smart:\(smart.key)") {
                                 playSmart(smart)
                             }
-                            .padding(8)
+                            .padding(6)
                         }
                         Button { smartOpened = smart } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(smart.name)
-                                    .font(.themis(14, weight: .medium))
+                                    .font(.themis(13, weight: .medium))
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
                                 Text(smart.sub ?? "\(smart.count) tracks")
@@ -620,21 +622,21 @@ struct LibraryView: View {
                     NavigationLink {
                         ArtistView(name: follow.name)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             FollowAvatar(name: follow.name, image: follow.image)
                             Text(follow.name)
-                                .font(.themis(15))
+                                .font(.themis(14))
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             WebIcon(name: .chevron_forward, size: 12)
                                 .foregroundStyle(Theme.dim)
                         }
                         .padding(.horizontal, Theme.margin)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PlainHit())
-                    Divider().overlay(Theme.hairline).padding(.leading, 72)
+                    Divider().overlay(Theme.hairline).padding(.leading, 66)
                 }
             }
         }
@@ -672,7 +674,7 @@ private struct FollowAvatar: View {
     var body: some View {
         if let url = URL(string: image), !image.isEmpty {
             Artwork(url: url)
-            .frame(width: 42, height: 42)
+            .frame(width: 40, height: 40)
             .clipShape(Circle())
         } else {
             letter
@@ -682,10 +684,10 @@ private struct FollowAvatar: View {
     private var letter: some View {
         Circle()
             .fill(Theme.surfaceHi)
-            .frame(width: 42, height: 42)
+            .frame(width: 40, height: 40)
             .overlay(
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.themis(17, weight: .bold))
+                    .font(.themis(16, weight: .bold))
                     .foregroundStyle(Theme.text)
             )
     }
@@ -698,7 +700,7 @@ struct PlaylistTile: View {
     var onPlay: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             // Cover and its play disc are sibling buttons, never a
             // button nested in the card's button: the disc must play
             // without also opening the page.
@@ -733,7 +735,7 @@ struct PlaylistTile: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playlist.name)
-                        .font(.themis(14, weight: .medium))
+                        .font(.themis(13, weight: .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("\(playlist.count) songs")
@@ -847,7 +849,7 @@ struct SmartPlaylistView: View {
                         .padding(.bottom, 10)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(smart.name)
-                                .font(.themis(20, weight: .bold))
+                                .font(.themis(18, weight: .bold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(2)
                             Text(smart.sub ?? "\(smart.count) tracks")
@@ -893,7 +895,7 @@ struct SmartPlaylistView: View {
                         }
                     }
                 }
-                .padding(.vertical, 12).padding(.bottom, 76)
+                .padding(.vertical, 8).padding(.bottom, 76)
             }
             .screenBackground()
             .navigationTitle(smart.name)

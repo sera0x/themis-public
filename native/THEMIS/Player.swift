@@ -6489,14 +6489,19 @@ final class Player {
     // play goes straight to the copy that works instead of re-trying the
     // dead primary.
     private var winningUploads: [String: String] {
+        // Build 177: v3 key invalidates every pre-177 winner once.
+        // tryUploadIds stored winners with no title-identity check
+        // (Dupe played Omo Ope audio, same artist/~duration), so
+        // v2 winners cannot be trusted either. Only identity-gated
+        // winners are remembered again.
         // Build 173: v2 key invalidates every pre-173 winner once.
         // Winners were remembered forever with no revalidation, so a
         // live/derivative copy that won under the old loose gate
         // (Moody Orange) kept playing after the gate was fixed.
         // Cost: one fresh primary resolve per track, then only
         // strict-gate winners are remembered again.
-        get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads.v2") as? [String: String]) ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads.v2") }
+        get { (UserDefaults.standard.dictionary(forKey: "themis.winningUploads.v3") as? [String: String]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.winningUploads.v3") }
     }
 
     /// Non-VEVO thumbnail URL per track (UserDefaults, persists like
@@ -6613,7 +6618,7 @@ final class Player {
         for (i, altId) in ids.enumerated() {
             guard current?.id == track.id else { return false }
             if i > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
-            guard let direct = await OnDeviceResolver.resolve(videoId: altId, quality: isDataSaver ? "low" : "high") else { continue }
+            guard let direct = await OnDeviceResolver.resolve(videoId: altId, quality: isDataSaver ? "low" : "high", title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) else { continue }
             // (build 64, ShadeTube scored-match gate) The resolved
             // video must BE this song: length within max(7s, 5%) of
             // the catalogue length, and no live/remix/slowed/sped/
@@ -6633,6 +6638,14 @@ final class Player {
                 OnDeviceResolver.hasDerivativeMarker(direct.title, $0)
                     && !OnDeviceResolver.hasDerivativeMarker(track.title, $0)
             }) { continue }
+            // Build 177: resolved title must be this song (zero
+            // token overlap = different song: Dupe vs Omo Ope).
+            // Server duplicates were never title-checked here.
+            if !OnDeviceResolver.identityAccept(resolvedTitle: direct.title,
+                                               title: track.title) {
+                PlaybackDiag.bump("wrong-audio-blocked")
+                continue
+            }
             if !direct.author.isEmpty, !track.artist.isEmpty {
                 let author = direct.author.lowercased()
                 let wantArtist = track.artist.lowercased()

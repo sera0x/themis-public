@@ -204,14 +204,14 @@ struct ArtistView: View {
                                             VStack(spacing: 8) {
                                                 if let thumb = sim.thumbnail, let url = URL(string: thumb) {
                                                     Artwork(url: url)
-                                                        .frame(width: 96, height: 96)
+                                                        .frame(width: 80, height: 80)
                                                         .clipShape(Circle())
                                                 } else {
                                                     Circle().fill(Theme.surfaceHi)
-                                                        .frame(width: 96, height: 96)
+                                                        .frame(width: 80, height: 80)
                                                         .overlay(
                                                             Text(String(sim.name.prefix(1)).uppercased())
-                                                                .font(.themis(32, weight: .bold))
+                                                                .font(.themis(24, weight: .bold))
                                                                 .foregroundStyle(Theme.dim)
                                                         )
                                                 }
@@ -298,7 +298,7 @@ struct ArtistView: View {
             // Name + meta, left-aligned and large, the way iOS 27 sets it.
             VStack(alignment: .leading, spacing: 4) {
                 Text(name)
-                    .font(.themis(28, weight: .bold))
+                    .font(.themis(24, weight: .bold))
                     .tracking(-0.5)
                     .foregroundStyle(Theme.text)
                 if !metaLine.isEmpty {
@@ -732,7 +732,7 @@ struct ReleaseView: View {
                         .padding(.top, 12)
                     VStack(spacing: 4) {
                         Text(release.name)
-                            .font(.themis(24, weight: .bold))
+                            .font(.themis(20, weight: .bold))
                             .foregroundStyle(Theme.text)
                             .multilineTextAlignment(.center)
                         Text(release.subtitle)

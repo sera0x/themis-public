@@ -55,7 +55,7 @@ struct SearchView: View {
                         // look like the search never ran at all.
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No results for “\(nav.query)”")
-                                .font(.themis(17, weight: .bold))
+                                .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text("Check the spelling, or try an artist or a song title.")
                                 .font(.themis(14))
@@ -138,7 +138,7 @@ struct SearchView: View {
                                 Artwork(url: url).frame(width: 44, height: 44).clipShape(Circle())
                             } else {
                                 Text(String(displayNameOnly(person.name).prefix(1)).uppercased())
-                                    .font(.themis(17, weight: .bold))
+                                    .font(.themis(15, weight: .bold))
                                     .foregroundStyle(Theme.text)
                             }
                         }
@@ -316,7 +316,7 @@ struct SearchView: View {
                                         .overlay(alignment: .bottomLeading) {
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(displayGenre(item.genre))
-                                                    .font(.themis(17, weight: .bold))
+                                                    .font(.themis(15, weight: .bold))
                                                     .foregroundStyle(.white)
                                                     .lineLimit(1)
                                                     .font(.themis(12))
@@ -609,7 +609,7 @@ struct GenreStationView: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title)
-                            .font(.themis(28, weight: .bold))
+                            .font(.themis(24, weight: .bold))
                             .foregroundStyle(Theme.text)
                         Text(loading ? "Loading..." : "\(tracks.count) tracks")
                             .font(.themis(14))
@@ -705,7 +705,7 @@ struct ArtistCard: View {
                         Artwork(url: artURL)
                     } else {
                         Text(String(name.prefix(1)).uppercased())
-                            .font(.themis(20, weight: .bold))
+                            .font(.themis(18, weight: .bold))
                             .foregroundStyle(Theme.dim)
                     }
                 }

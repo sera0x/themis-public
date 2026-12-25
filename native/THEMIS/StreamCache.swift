@@ -25,6 +25,9 @@ final class StreamCache: @unchecked Sendable {
     private struct IndexRow: Codable {
         var trackId: String?
         var lastAccess: Date
+        /// Build 177 identity stamp: title this file was cached
+        /// for. Rows without it were purged once (identityV2).
+        var title: String? = nil
     }
 
     private init() {
@@ -37,6 +40,22 @@ final class StreamCache: @unchecked Sendable {
         var mutableDirectory = directory
         try? mutableDirectory.setResourceValues(backupValues)
         loadIndex()
+        // Build 177: legacy stream-cache rows carry no title
+        // identity stamp, so a wrong-song file cached under a
+        // trackId (Dupe/Omo Ope class) would stick forever.
+        // This cache is disposable LRU, never user downloads:
+        // purge it once, then only identity-stamped rows serve.
+        if !UserDefaults.standard.bool(forKey: "streamCache.identityV2") {
+            UserDefaults.standard.set(true, forKey: "streamCache.identityV2")
+            lock.withLock {
+                for key in index.keys {
+                    try? FileManager.default.removeItem(
+                        at: directory.appendingPathComponent(Self.filename(key)))
+                }
+                index = [:]
+                saveIndex()
+            }
+        }
     }
 
     private static func filename(_ key: String) -> String {
@@ -59,6 +78,8 @@ final class StreamCache: @unchecked Sendable {
             for quality in qualities {
                 if let key = index.first(where: {
                     $0.value.trackId == track.id && $0.key.hasSuffix("-" + quality)
+                        && OnDeviceResolver.identityAccept(
+                            resolvedTitle: $0.value.title ?? "", title: track.title)
                 })?.key, let url = fileIfExists(key) {
                     touch(videoId: key)
                     return url
@@ -118,7 +139,8 @@ final class StreamCache: @unchecked Sendable {
         let dest = directory.appendingPathComponent(Self.filename(key))
         try? data.write(to: dest, options: .atomic)
         lock.withLock {
-            index[key] = IndexRow(trackId: track.id, lastAccess: Date())
+            index[key] = IndexRow(trackId: track.id, lastAccess: Date(),
+                                  title: track.title)
             saveIndex()
             evictIfNeeded()
         }

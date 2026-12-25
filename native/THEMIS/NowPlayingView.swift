@@ -620,7 +620,7 @@ struct NowPlayingView: View {
             // inside the player -- switch to the next DJ song
             // and Brian talks again (DJSwitch.perform, the exact
             // DJ-screen Switch behaviour), staying in the player.
-            if nav.djUsedThisSession {
+            if FeatureFlags.djEnabled && nav.djUsedThisSession {
                 Button { DJSwitch.perform() } label: {
                     Text("DJ")
                         .font(.themis(14, weight: .bold))

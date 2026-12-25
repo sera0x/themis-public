@@ -247,7 +247,15 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     /// itself first (a download cached under an older video id still
     /// counts when the catalogue swapped the id), then by video id.
     func localURL(for track: Track) -> URL? {
+        // Build 177: a trackId link whose stored title is a
+        // different song (and whose videoId is not the track's)
+        // is a wrong-audio link; never serve it. Explicit
+        // downloads are not purged -- the file stays listed
+        // under its own title for the user to delete/retry.
         if let hit = items.values.first(where: { $0.trackId == track.id }),
+           hit.videoId == track.videoId
+            || OnDeviceResolver.identityAccept(resolvedTitle: hit.title,
+                                               title: track.title),
            let url = localURL(hit.videoId) { return url }
         return localURL(track.videoId)
     }
@@ -631,7 +639,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
                 task = self.session.downloadTask(withResumeData: resumeData)
             } else {
                 let q = quality
-                if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: q) {
+                if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: q, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                     var request = URLRequest(url: direct.url)
                     for (k, v) in direct.headers { request.setValue(v, forHTTPHeaderField: k) }
                     request.timeoutInterval = 45
