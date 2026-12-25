@@ -49,9 +49,27 @@ enum Theme {
         glass ? Color.white.opacity(0.12)
               : Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)
     }
-    static let accent = Color(red: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF5 / 255)
-    static let text = Color(red: 0xF4 / 255, green: 0xF4 / 255, blue: 0xF4 / 255)
-    static let dim = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x8A / 255)
+    // Bundle 176 token blend (Claude + Kimi, Excel-approved): black C
+    // #121212/#1a1a1a/#242424 ground, text #FFF / #AAA / #8A8A8A.
+    // `dim` is the lifted secondary (#AAA); `faint` keeps the old
+    // #8A8A8A for tertiary text and off-state icons.
+    static let accent = Color.white
+    static let text = Color.white
+    static let dim = Color(red: 0xAA / 255, green: 0xAA / 255, blue: 0xAA / 255)
+    static let faint = Color(red: 0x8A / 255, green: 0x8A / 255, blue: 0x8A / 255)
+
+    // Bundle 176 layout tokens: 16pt screen margin, 64pt rows with
+    // 48pt cover (r4), Library list cover 56 on a 74pt pitch, chips
+    // 32pt tall r8 on #242424 with no border (selected white/black),
+    // section titles 24/700, row title 16/500, meta 14/400 #AAA.
+    static let margin: CGFloat = 16
+    static let rowHeight: CGFloat = 64
+    static let rowCover: CGFloat = 48
+    static let rowCoverRadius: CGFloat = 4
+    static let libraryCover: CGFloat = 56
+    static let libraryPitch: CGFloat = 74
+    static let chipHeight: CGFloat = 32
+    static let chipRadius: CGFloat = 8
     /// ON track / selected fill for toggled controls. Never white:
     /// the knob/icon/text on top is white, so a white fill made the
     /// whole control one solid white block (Excel, 2026-12-16).
@@ -74,6 +92,36 @@ enum Theme {
     static let artRadius: CGFloat = 8
     static let fieldRadius: CGFloat = 12
     static let sheetRadius: CGFloat = 24
+}
+
+extension Font {
+    /// Bundle 176 typeface: Figtree (SIL OFL 1.1, the free Circular
+    /// lookalike Excel approved -- no pirated Circular). Only three
+    /// weights exist in the design: 400 / 500 / 700. Anything heavier
+    /// or lighter a caller asks for is clamped onto those, so no
+    /// surface can drift back to semibold/heavy.
+    ///
+    /// The TTFs are fetched in CI (native/scripts/fetch_figtree.py)
+    /// because the push path is text-only; if they are ever missing
+    /// from the bundle this falls back to the system font at the
+    /// same size/weight instead of crashing or rendering blank.
+    static func themis(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        _ = FigtreeEmbedded.registerOnce
+        let name: String
+        let fallback: Font.Weight
+        switch weight {
+        case .medium:
+            name = "Figtree-Medium"; fallback = .medium
+        case .bold, .heavy, .black, .semibold:
+            name = "Figtree-Bold"; fallback = .bold
+        default:
+            name = "Figtree-Regular"; fallback = .regular
+        }
+        if UIFont(name: name, size: size) != nil {
+            return .custom(name, size: size)
+        }
+        return .system(size: size, weight: fallback)
+    }
 }
 
 /// Drop the keyboard from anywhere, including non-View code
@@ -226,11 +274,11 @@ struct TrackCard: View {
                     .frame(width: width, height: width)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                 Text(track.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.themis(13, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Text(track.artist)
-                    .font(.system(size: 12))
+                    .font(.themis(12))
                     .foregroundStyle(Theme.dim)
                     .lineLimit(1)
             }
@@ -352,7 +400,7 @@ struct TrackRow: View {
     /// reserved inside the play button so the title truncates before
     /// it instead of running underneath.
     private var trailingReserve: CGFloat {
-        (playing || showDuration) ? 138 : 94
+        (playing || showDuration) ? 150 : 106
     }
 
     var body: some View {
@@ -377,8 +425,8 @@ struct TrackRow: View {
         } label: {
             HStack(spacing: 12) {
                 Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
+                    .frame(width: Theme.rowCover, height: Theme.rowCover)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
                         if downloads.isDownloaded(track.videoId) {
                             WebIcon(name: .download_outline, size: 12)
@@ -389,11 +437,11 @@ struct TrackRow: View {
                     }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.themis(16, weight: .medium))
                         .foregroundStyle(playing ? Theme.accent : Theme.text)
                         .lineLimit(1)
                     Text("\(kindLabel) • \(track.artist)")
-                        .font(.system(size: 13))
+                        .font(.themis(14))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                 }
@@ -401,7 +449,7 @@ struct TrackRow: View {
             }
             .padding(.vertical, 6)
             .padding(.trailing, trailingReserve)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Theme.rowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
@@ -414,7 +462,7 @@ struct TrackRow: View {
                     Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
                         .font(.system(size: 20))
                         .foregroundStyle(library.isLiked(track) ? Color.white : Color.white.opacity(0.55))
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PlainHit())
@@ -466,7 +514,7 @@ struct TrackRow: View {
                     Image(systemName: "text.line.first.and.arrowtriangle.forward")
                     Text("Queue")
                 }
-                .font(.system(size: 12, weight: .semibold))
+                .font(.themis(12, weight: .bold))
                 .foregroundStyle(Theme.text)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

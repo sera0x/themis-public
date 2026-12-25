@@ -75,7 +75,7 @@ struct NowPlayingView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing")
                         .accessibilityIdentifier("player-title")
-                            .font(.system(size: 22, weight: .bold))
+                            .font(.themis(22, weight: .bold))
                             .tracking(-0.5)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
@@ -98,7 +98,7 @@ struct NowPlayingView: View {
                         } label: {
                             HStack(spacing: 7) {
                                 Text(track?.artist ?? "")
-                                    .font(.system(size: 15))
+                                    .font(.themis(15))
                                     .foregroundStyle(Color.white.opacity(0.6))
                                     .lineLimit(1)
                                 WebIcon(name: .chevron_forward, size: 11)
@@ -112,7 +112,7 @@ struct NowPlayingView: View {
                         // server actually sent one.
                         if let reason = track?.honestReasonLine {
                             Text(reason)
-                                .font(.system(size: 12))
+                                .font(.themis(12))
                                 .foregroundStyle(Color.white.opacity(0.5))
                                 .lineLimit(1)
                         }
@@ -136,7 +136,7 @@ struct NowPlayingView: View {
                             showSpeed = true
                         } label: {
                             Text("\(String(format: "%g", player.playbackRate))x")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.themis(13, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
                                 .controlGlass(Capsule())
@@ -302,7 +302,7 @@ struct NowPlayingView: View {
                     } label: {
                         HStack {
                             Text(rate == 1.0 ? "1x (Normal)" : "\(String(format: "%g", rate))x")
-                                .font(.system(size: 16))
+                                .font(.themis(16))
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             if player.playbackRate == rate {
@@ -351,7 +351,7 @@ struct NowPlayingView: View {
                 // Slightly left of centre, larger/bolder/white so it
                 // reads clearly against the artwork wash.
                 Text("Automixing")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.themis(13, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -488,7 +488,7 @@ struct NowPlayingView: View {
                 // The like is back in the title row, where it belongs.
                 if let status = downloadStatus {
                     Text(status)
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Color.white.opacity(0.75))
                 }
                 Spacer()
@@ -503,7 +503,7 @@ struct NowPlayingView: View {
             // play reloads it from the held position.
             if let error = player.lastError {
                 Text(error)
-                    .font(.system(size: 12))
+                    .font(.themis(12))
                     .foregroundStyle(Color.white.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -514,8 +514,8 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .shuffle24, size: 26)
-                        .foregroundStyle(.white)
+                    WebIcon(name: .shuffle24, size: 24)
+                        .foregroundStyle(player.isShuffled ? Color.white : Theme.faint)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
                 }
@@ -574,11 +574,11 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .repeat24, size: 26)
-                        .foregroundStyle(.white)
+                    WebIcon(name: .repeat24, size: 24)
+                        .foregroundStyle(player.repeatMode == .off ? Theme.faint : Color.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.repeatMode == .one {
-                        Text("1").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white).offset(y: 8)
+                        Text("1").font(.themis(11, weight: .bold)).foregroundStyle(.white).offset(y: 8)
                     } else if player.repeatMode == .all {
                         Circle().fill(.white).frame(width: 5, height: 5).offset(y: 9)
                     }
@@ -598,7 +598,7 @@ struct NowPlayingView: View {
     private var extraRow: some View {
         HStack(spacing: 10) {
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 26)
+                WebIcon(name: .lyrics24, size: 24)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
@@ -608,7 +608,7 @@ struct NowPlayingView: View {
             Spacer()
             // Build 157 (Excel pick B): DJ pill bottom row centre,
             // between lyrics and share. Pill language copied exactly
-            // from the DJ screen top-right pill (14 semibold, 22/9
+            // from the DJ screen top-right pill (14 bold, 22/9
             // padding, white 0.8 capsule stroke).
             // Build 163 (Excel): NOT always-on. No pill before any
             // DJ use this session; it appears after the home DJ
@@ -623,7 +623,7 @@ struct NowPlayingView: View {
             if nav.djUsedThisSession {
                 Button { DJSwitch.perform() } label: {
                     Text("DJ")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.themis(14, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 9)
@@ -637,7 +637,7 @@ struct NowPlayingView: View {
             Button {
                 if let track { ActionCenter.shared.present(track) }
             } label: {
-                WebIcon(name: .share24, size: 26)
+                WebIcon(name: .share24, size: 24)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
@@ -677,11 +677,11 @@ struct QueueSheet: View {
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(now.title)
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.themis(15, weight: .bold))
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
                                 Text(now.artist)
-                                    .font(.system(size: 13))
+                                    .font(.themis(13))
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
@@ -703,7 +703,7 @@ struct QueueSheet: View {
                 Section {
                     if rest.isEmpty {
                         Text("Nothing up next yet.")
-                            .font(.system(size: 15))
+                            .font(.themis(15))
                             .foregroundStyle(Theme.dim)
                             .frame(minHeight: 44)
                     }
@@ -717,11 +717,11 @@ struct QueueSheet: View {
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(track.title)
-                                        .font(.system(size: 15, weight: .medium))
+                                        .font(.themis(15, weight: .medium))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(track.artist)
-                                        .font(.system(size: 13))
+                                        .font(.themis(13))
                                         .foregroundStyle(Theme.dim)
                                         .lineLimit(1)
                                 }
@@ -772,7 +772,7 @@ struct QueueSheet: View {
                         Spacer()
                         if !rest.isEmpty {
                             Button("Clear") { player.clearQueue() }
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.themis(13, weight: .bold))
                                 .foregroundStyle(Theme.dim)
                                 .accessibilityIdentifier("queue-clear")
                         }
@@ -866,7 +866,7 @@ struct LyricsPanel: View {
                         WavyLoader().padding(.top, 120).centeredLoader()
                     } else if lines.isEmpty {
                         Text(plain ?? "No lyrics for this one")
-                            .font(.system(size: 16))
+                            .font(.themis(16))
                             .foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
@@ -897,26 +897,26 @@ struct LyricsPanel: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 if translating, let tr = line.translation {
                                     Text(tr)
-                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
+                                        .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
                                         .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
                                     Text(line.text)
-                                        .font(.system(size: 15))
+                                        .font(.themis(15))
                                         .foregroundStyle(Theme.dim.opacity(0.85))
                                 } else if let words = line.words, !words.isEmpty {
                                     Text(karaokeRealText(words: words, active: active))
-                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
+                                        .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
                                 } else {
                                     Text(line.text)
-                                        .font(.system(size: active ? 24 : 18, weight: active ? .bold : .regular))
+                                        .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
                                         .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
                                 }
                                 if lyricsSettings.meaningsOn, let meaning = line.meaning, expandedMeaning == i {
                                     Text("Meaning")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.themis(11, weight: .bold))
                                         .foregroundStyle(Theme.dim.opacity(0.7))
                                         .textCase(.uppercase)
                                     Text(meaning)
-                                        .font(.system(size: 14))
+                                        .font(.themis(14))
                                         .foregroundStyle(Theme.dim)
                                 }
                             }
@@ -1004,7 +1004,7 @@ struct LyricsPanel: View {
                                 ? "Tap a line to play from there · hold a line for its meaning"
                                 : "Tap a line to play from there")
                              : "Hold a line to see what it means")
-                            .font(.system(size: 13))
+                            .font(.themis(13))
                             .foregroundStyle(Theme.dim)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
@@ -1017,7 +1017,7 @@ struct LyricsPanel: View {
                                 Image(systemName: "exclamationmark.circle")
                                 Text("Meanings didn't load — tap to retry")
                             }
-                            .font(.system(size: 13))
+                            .font(.themis(13))
                             .foregroundStyle(Theme.dim)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1025,7 +1025,7 @@ struct LyricsPanel: View {
                     }
                     if lines.contains(where: { $0.translation != nil || $0.meaning != nil }) {
                         Text("Translations & meanings are AI-generated and may be wrong.")
-                            .font(.system(size: 12))
+                            .font(.themis(12))
                             .foregroundStyle(Theme.dim.opacity(0.7))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
@@ -1051,7 +1051,7 @@ struct LyricsPanel: View {
                 HStack(spacing: 8) {
                     WavyLoader().controlSize(.small)
                     Text(translatingLanguage.map { "Translating to \($0)\u{2026}" } ?? "Loading meanings\u{2026}")
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -1084,13 +1084,13 @@ struct LyricsPanel: View {
             let isSung = player.position >= w.end
             if isCurrent {
                 part.foregroundColor = Theme.text
-                part.font = .system(size: active ? 24 : 18, weight: .bold)
+                part.font = .themis(active ? 24 : 18, weight: .bold)
             } else if isSung {
                 part.foregroundColor = Theme.dim.opacity(0.6)
-                part.font = .system(size: active ? 24 : 18, weight: active ? .bold : .regular)
+                part.font = .themis(active ? 24 : 18, weight: active ? .bold : .regular)
             } else {
                 part.foregroundColor = Theme.dim
-                part.font = .system(size: active ? 24 : 18, weight: active ? .bold : .regular)
+                part.font = .themis(active ? 24 : 18, weight: active ? .bold : .regular)
             }
             result.append(part)
         }

@@ -25,6 +25,9 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>Anton-Regular.ttf</string>
+		<string>Figtree-Regular.ttf</string>
+		<string>Figtree-Medium.ttf</string>
+		<string>Figtree-Bold.ttf</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

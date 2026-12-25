@@ -15,7 +15,8 @@ struct LibraryView: View {
     @State private var showArtist = false
     @State private var showTransfer = false
     @State private var opened: PlaylistSummary?
-    @State private var notice: String?
+    /// Bundle 176: list/grid choice is remembered across launches.
+    @AppStorage("libraryGridMode") private var gridMode = true
     @State private var showImport = false
     @State private var showNew = false
     @State private var newName = ""
@@ -40,7 +41,7 @@ struct LibraryView: View {
             .filter { seen.insert($0.id).inserted }
     }
 
-    enum Section: String, CaseIterable { case playlists = "Playlists", liked = "Liked", artists = "Artists" }
+    enum Section: String, CaseIterable { case playlists = "Playlists", albums = "Albums", liked = "Liked", artists = "Artists" }
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -48,29 +49,19 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    libraryActions
+                    libraryHeader
+                    sectionChips
 
-                    if let notice {
-                        InAppNotice(text: notice)
-                            .padding(.horizontal, 18)
-                    }
-
-                    Picker("", selection: $section) {
-                        ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 18)
-
+                    // Bundle 176: Playlists is playlists only. Albums
+                    // (incl. Singles & EPs) live under their own chip,
+                    // followed artists under Artists -- nothing stacks
+                    // under Playlists any more. Shared playlists are
+                    // already inside allPlaylists, so they stay here.
                     switch section {
-                    case .playlists: playlistsGrid
+                    case .playlists: playlistsContent
+                    case .albums: albumsSection
                     case .liked: likedSection
                     case .artists: artistsSection
-                    }
-
-                    if section == .playlists {
-                        sharedSection
-                        albumsSection
-                        followingSection
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,97 +153,88 @@ struct LibraryView: View {
         }
     }
 
-    private var libraryActions: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                actionCard("Import", icon: .download_outline) { showImport = true }
-                actionCard("New playlist", icon: .add) { showNew = true }
-                actionCard("Join a playlist", icon: .person_add) { showJoin = true }
-                actionCard("Artist playlist", icon: .sparkles_outline) { showArtist = true }
-                actionCard("Transfer music", icon: .sync) {
-                    showTransfer = true
-                }
+    /// Bundle 176 header: 24/700 title, list/grid toggle, and ONE
+    /// "+" menu holding every create/import action (the old row of
+    /// five action pills is gone).
+    private var libraryHeader: some View {
+        HStack(spacing: 4) {
+            Text("Your Library")
+                .font(.themis(24, weight: .bold))
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            Button { gridMode.toggle() } label: {
+                WebIcon(name: gridMode ? .list : .albums, size: 24)
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 18)
+            .buttonStyle(PlainHit())
+            .accessibilityLabel(gridMode ? "Show as list" : "Show as grid")
+            Menu {
+                Button { showNew = true } label: {
+                    Label { Text("New playlist") } icon: { WebIcon(name: .add, size: 20) }
+                }
+                Button { showImport = true } label: {
+                    Label { Text("Import") } icon: { WebIcon(name: .download_outline, size: 20) }
+                }
+                Button { showJoin = true } label: {
+                    Label { Text("Join a playlist") } icon: { WebIcon(name: .person_add, size: 20) }
+                }
+                Button { showArtist = true } label: {
+                    Label { Text("Artist playlist") } icon: { WebIcon(name: .sparkles_outline, size: 20) }
+                }
+                Button { showTransfer = true } label: {
+                    Label { Text("Transfer music") } icon: { WebIcon(name: .sync, size: 20) }
+                }
+            } label: {
+                WebIcon(name: .add, size: 24)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Create or import")
         }
+        .padding(.horizontal, Theme.margin)
     }
 
-    private func actionCard(_ title: String, icon: WebIconName, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// Chips: 32pt tall, r8, #242424, no border; selected is
+    /// white on black text (bundle 176 tokens).
+    private var sectionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                WebIcon(name: icon, size: 14)
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                ForEach(Section.allCases, id: \.self) { item in
+                    Button { section = item } label: {
+                        Text(item.rawValue)
+                            .font(.themis(14, weight: .medium))
+                            .foregroundStyle(section == item ? Color.black : Theme.text)
+                            .padding(.horizontal, 14)
+                            .frame(height: Theme.chipHeight)
+                            .background(section == item ? Color.white : Theme.surfaceHi,
+                                        in: RoundedRectangle(cornerRadius: Theme.chipRadius, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityAddTraits(section == item ? .isSelected : [])
+                }
             }
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 14)
-            .frame(height: 40)
-            .background(Theme.surface, in: Capsule())
-            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+            .padding(.horizontal, Theme.margin)
+            // 44pt hit height around the 32pt chip.
+            .frame(minHeight: 44)
         }
-        .buttonStyle(PlainHit())
     }
 
     // MARK: - Stage 4 sections
 
 
-    private var sharedSection: some View {
-        Group {
-            if let shared = payload?.shared, !shared.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Shared with you")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 18)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(shared) { playlist in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ZStack(alignment: .bottomTrailing) {
-                                        Button { opened = playlist } label: {
-                                            PlaylistCoverView(
-                                                seed: playlist.id,
-                                                artURLs: [API.mediaURL(playlist.cover)],
-                                                uploadedURL: PlaylistCoverView.uploadedCoverURL(playlist.cover),
-                                                preset: playlist.preset,
-                                                cornerRadius: 12)
-                                            .frame(width: 140, height: 140)
-                                        }
-                                        .buttonStyle(PlainHit())
-                                        CoverPlayButton(busy: playingCard == "playlist:\(playlist.id)") {
-                                            playPlaylist(playlist)
-                                        }
-                                        .padding(8)
-                                    }
-                                    Button { opened = playlist } label: {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(playlist.name)
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(Theme.text)
-                                                .lineLimit(1)
-                                            Text("\(playlist.count) tracks")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(Theme.dim)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(PlainHit())
-                                }
-                                .frame(width: 140, alignment: .leading)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
-                }
-            }
-        }
-    }
-
     private var albumsSection: some View {
         Group {
-            albumGrid(title: "Albums", albums: albums.filter(\.isAlbum))
-            albumGrid(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+            if albums.isEmpty {
+                empty("No albums yet")
+            } else {
+                albumGrid(title: "Albums", albums: albums.filter(\.isAlbum))
+                albumGrid(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+            }
         }
     }
 
@@ -261,9 +243,9 @@ struct LibraryView: View {
             if !albums.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(title)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.themis(24, weight: .bold))
                         .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, Theme.margin)
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(albums) { album in
                             Button {
@@ -277,11 +259,11 @@ struct LibraryView: View {
                                     }
                                     .aspectRatio(1, contentMode: .fit)
                                     Text(album.name)
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.themis(14, weight: .bold))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(album.artist)
-                                        .font(.system(size: 12))
+                                        .font(.themis(12))
                                         .foregroundStyle(Theme.dim)
                                         .lineLimit(1)
                                 }
@@ -289,38 +271,7 @@ struct LibraryView: View {
                             .buttonStyle(PlainHit())
                         }
                     }
-                    .padding(.horizontal, 18)
-                }
-            }
-        }
-    }
-
-    private var followingSection: some View {
-        Group {
-            if let follows = payload?.follows, !follows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Following")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 18)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(follows, id: \.name) { follow in
-                                Button {
-                                    ActionCenter.shared.openArtist(follow.name)
-                                } label: {
-                                    Text(follow.name)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(Theme.text)
-                                        .padding(.horizontal, 14)
-                                        .frame(height: 36)
-                                        .background(Theme.surface, in: Capsule())
-                                }
-                                .buttonStyle(PlainHit())
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
+                    .padding(.horizontal, Theme.margin)
                 }
             }
         }
@@ -343,7 +294,8 @@ struct LibraryView: View {
     }
 
     private func bump() {
-        notice = "Your library is up to date."
+        // Bundle 176: no "library up to date" banner -- a successful
+        // import/transfer just refreshes; failures surface as errors.
         Task { await load() }
     }
 
@@ -431,16 +383,111 @@ struct LibraryView: View {
                 }
                 .aspectRatio(1, contentMode: .fit)
                 Text("Downloads")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.themis(14, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Text(downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone")
-                    .font(.system(size: 12))
+                    .font(.themis(12))
                     .foregroundStyle(Theme.dim)
             }
         }
         .buttonStyle(PlainHit())
         .accessibilityIdentifier("downloads-tile")
+    }
+
+    /// Grid (2 columns) or list (cover 56, 74pt pitch), remembered
+    /// via @AppStorage. Loading/error keep the grid branch, which
+    /// owns the skeleton and the always-usable Downloads tile.
+    @ViewBuilder
+    private var playlistsContent: some View {
+        if gridMode || loading || error != nil {
+            playlistsGrid
+        } else {
+            playlistsList
+        }
+    }
+
+    private var playlistsList: some View {
+        LazyVStack(spacing: 0) {
+            libraryRow(title: "Taste match", meta: "Compare with a friend") {
+                RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
+                    .fill(Theme.accent)
+                    .overlay(WebIcon(name: .people, size: 24).foregroundStyle(.black))
+            } action: { showTaste = true }
+            libraryRow(title: "Downloads",
+                       meta: downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone") {
+                if let first = downloads.downloaded.first,
+                   let art = API.artURL(videoId: first.videoId, size: 320) {
+                    Artwork(url: art)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
+                        .fill(Theme.surfaceHi)
+                        .overlay(WebIcon(name: .download_outline, size: 24).foregroundStyle(Theme.text))
+                }
+            } action: { showDownloads = true }
+            ForEach(smartLists) { smart in
+                libraryRow(title: smart.name, meta: smart.sub ?? "\(smart.count) tracks",
+                           onPlay: { playSmart(smart) }) {
+                    PlaylistCoverView(
+                        seed: smart.key.isEmpty ? smart.name : smart.key,
+                        artURLs: [API.mediaURL(smart.cover) ?? smartCoverFallback[smart.key]],
+                        cornerRadius: Theme.rowCoverRadius)
+                } action: { smartOpened = smart }
+            }
+            ForEach(allPlaylists) { playlist in
+                libraryRow(title: playlist.name, meta: "\(playlist.count) songs",
+                           onPlay: { playPlaylist(playlist) }) {
+                    PlaylistCoverView(
+                        seed: playlist.id.isEmpty ? playlist.name : playlist.id,
+                        artURLs: [API.mediaURL(playlist.cover)],
+                        uploadedURL: PlaylistCoverView.uploadedCoverURL(playlist.cover),
+                        preset: playlist.preset,
+                        cornerRadius: Theme.rowCoverRadius)
+                } action: { opened = playlist }
+            }
+        }
+        .padding(.horizontal, Theme.margin)
+    }
+
+    /// One Library list row: 56pt cover, 74pt pitch, title 16/500,
+    /// meta 14/400 #AAA (bundle 176 tokens).
+    private func libraryRow<Cover: View>(title: String, meta: String,
+                                         onPlay: (() -> Void)? = nil,
+                                         @ViewBuilder cover: () -> Cover,
+                                         action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Button(action: action) {
+                HStack(spacing: 12) {
+                    cover()
+                        .frame(width: Theme.libraryCover, height: Theme.libraryCover)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.themis(16, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text(meta)
+                            .font(.themis(14))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            if let onPlay {
+                Button(action: onPlay) {
+                    WebIcon(name: .play24, size: 20)
+                        .foregroundStyle(Theme.dim)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Play \(title)")
+            }
+        }
+        .frame(height: Theme.libraryPitch)
     }
 
     @ViewBuilder
@@ -454,7 +501,7 @@ struct LibraryView: View {
                     downloadsTile
                 }
                 Text("You're offline — your downloaded songs are above.")
-                    .font(.system(size: 13))
+                    .font(.themis(13))
                     .foregroundStyle(Theme.dim)
                     .padding(.top, 12)
             } else {
@@ -481,11 +528,11 @@ struct LibraryView: View {
                                     .foregroundStyle(.black)
                             )
                         Text("Taste match")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.themis(14, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text("Compare with a friend")
-                            .font(.system(size: 12))
+                            .font(.themis(12))
                             .foregroundStyle(Theme.dim)
                     }
                 }
@@ -512,11 +559,11 @@ struct LibraryView: View {
                         Button { smartOpened = smart } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(smart.name)
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.themis(14, weight: .medium))
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
                                 Text(smart.sub ?? "\(smart.count) tracks")
-                                    .font(.system(size: 12))
+                                    .font(.themis(12))
                                     .foregroundStyle(Theme.dim)
                                     .lineLimit(1)
                             }
@@ -533,7 +580,7 @@ struct LibraryView: View {
                                  onPlay: { playPlaylist(playlist) })
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Theme.margin)
         }
     }
 
@@ -552,10 +599,10 @@ struct LibraryView: View {
                 }
                 .padding(.trailing, 46)
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Theme.margin)
         } else if loading {
             SkeletonBlock(height: 108, radius: Theme.cardRadius, fill: Theme.surface)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, Theme.margin)
                 .shimmer()
         } else {
             empty("Nothing liked yet")
@@ -576,13 +623,13 @@ struct LibraryView: View {
                         HStack(spacing: 12) {
                             FollowAvatar(name: follow.name, image: follow.image)
                             Text(follow.name)
-                                .font(.system(size: 15))
+                                .font(.themis(15))
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             WebIcon(name: .chevron_forward, size: 12)
                                 .foregroundStyle(Theme.dim)
                         }
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, Theme.margin)
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
                     }
@@ -595,10 +642,10 @@ struct LibraryView: View {
 
     private func empty(_ message: String) -> some View {
         Text(message)
-            .font(.system(size: 14))
+            .font(.themis(14))
             .foregroundStyle(Theme.dim)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Theme.margin)
             .padding(.top, 24)
     }
 
@@ -638,7 +685,7 @@ private struct FollowAvatar: View {
             .frame(width: 42, height: 42)
             .overlay(
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.themis(17, weight: .bold))
                     .foregroundStyle(Theme.text)
             )
     }
@@ -686,11 +733,11 @@ struct PlaylistTile: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playlist.name)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.themis(14, weight: .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("\(playlist.count) songs")
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Theme.dim)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -719,10 +766,10 @@ struct LikedHero: View {
                 )
             VStack(alignment: .leading, spacing: 4) {
                 Text(playlist.name)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.themis(18, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Text("\(playlist.count) songs")
-                    .font(.system(size: 13))
+                    .font(.themis(13))
                     .foregroundStyle(Theme.dim)
             }
             Spacer()
@@ -800,17 +847,17 @@ struct SmartPlaylistView: View {
                         .padding(.bottom, 10)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(smart.name)
-                                .font(.system(size: 20, weight: .bold))
+                                .font(.themis(20, weight: .bold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(2)
                             Text(smart.sub ?? "\(smart.count) tracks")
-                                .font(.system(size: 13))
+                                .font(.themis(13))
                                 .foregroundStyle(Theme.dim)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, Theme.margin)
                     .padding(.bottom, 8)
                     if loading {
                         SkeletonTracks(count: 6)
@@ -825,11 +872,11 @@ struct SmartPlaylistView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(track.title)
-                                            .font(.system(size: 15, weight: .medium))
+                                            .font(.themis(15, weight: .medium))
                                             .foregroundStyle(Theme.text)
                                             .lineLimit(1)
                                         Text(track.artist)
-                                            .font(.system(size: 13))
+                                            .font(.themis(13))
                                             .foregroundStyle(Theme.dim)
                                             .lineLimit(1)
                                     }
@@ -837,7 +884,7 @@ struct SmartPlaylistView: View {
                                     WebIcon(name: .play24, size: 18)
                                         .foregroundStyle(Theme.dim)
                                 }
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, Theme.margin)
                                 .padding(.vertical, 6)
                                 .contentShape(Rectangle())
                             }

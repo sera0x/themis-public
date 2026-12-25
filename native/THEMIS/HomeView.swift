@@ -46,11 +46,11 @@ struct HomeView: View {
             .background(Capsule().fill(Color.white.opacity(0.02)))
             .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
             Text("Home")
-                .font(.system(size: 37, weight: .bold))
+                .font(.themis(37, weight: .bold))
                 .tracking(-2)
                 .foregroundStyle(Theme.text)
             Text("Made from what you actually play.")
-                .font(.system(size: 15))
+                .font(.themis(15))
                 .foregroundStyle(Theme.dim)
         }
         .padding(.horizontal, 16)
@@ -93,11 +93,11 @@ struct HomeView: View {
             Button { nav.showDJ = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("DJ")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.themis(14, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("your personal DJ")
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                 }
@@ -123,11 +123,11 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Pick a mood. Press play.")
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.themis(24, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                 Text("Songs for each mood")
-                    .font(.system(size: 13))
+                    .font(.themis(13))
                     .foregroundStyle(Theme.dim)
             }
             .padding(.horizontal, 16)
@@ -153,11 +153,11 @@ struct HomeView: View {
                             Button { playMood(mood) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(mood.name)
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.themis(14, weight: .bold))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(mood.sub)
-                                        .font(.system(size: 12))
+                                        .font(.themis(12))
                                         .foregroundStyle(Theme.dim)
                                         .lineLimit(1)
                                 }
@@ -410,13 +410,13 @@ struct HomeView: View {
     private func sectionHeader(_ title: String, subtitle: String?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.system(size: 20, weight: .bold))
+                .font(.themis(24, weight: .bold))
                 .tracking(-0.8)
                 .foregroundStyle(Theme.text)
             Spacer()
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 13))
+                    .font(.themis(13))
                     .foregroundStyle(Theme.dim)
             }
         }
@@ -468,13 +468,13 @@ struct HomeView: View {
             // a two-line wrap beside a right-aligned subtitle.
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.themis(24, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                 }
             }
@@ -610,16 +610,16 @@ struct ShelfDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
                     Text(shelf.title)
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.themis(28, weight: .bold))
                         .tracking(-0.8)
                         .foregroundStyle(Theme.text)
                     if let subtitle = shelf.subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 14))
+                            .font(.themis(14))
                             .foregroundStyle(Theme.dim)
                     }
                     Text("\(shelf.items.count) songs")
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                     Button {
                         guard !shelf.items.isEmpty else { return }
@@ -637,7 +637,7 @@ struct ShelfDetailView: View {
                                     ? .pause : .play, size: 18)
                             Text(player.contextShowsPause(tracks: shelf.items, artist: shelf.artist)
                                  ? "Pause" : "Play")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.themis(16, weight: .bold))
                         }
                         .foregroundStyle(Color.black)
                         .frame(maxWidth: .infinity)
@@ -698,7 +698,7 @@ private struct MixCard: View {
                         .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                     if let badge {
                         Text(badge)
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.themis(10, weight: .bold))
                             .tracking(0.8)
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 7)
@@ -708,13 +708,13 @@ private struct MixCard: View {
                     }
                 }
                 Text(shelf.title)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.themis(15, weight: .bold))
                     .tracking(-0.3)
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 if let subtitle = shelf.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(2)
                 }
@@ -741,7 +741,7 @@ private struct ArtistCircle: View {
                 .frame(width: 96, height: 96)
                 .clipShape(Circle())
                 Text(artist.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.themis(13, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
             }
@@ -759,13 +759,13 @@ struct ErrorNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Could not load")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.themis(15, weight: .bold))
                 .foregroundStyle(Theme.text)
             Text(message)
-                .font(.system(size: 13))
+                .font(.themis(13))
                 .foregroundStyle(Theme.dim)
             Button("Try again", action: retry)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.themis(13, weight: .bold))
                 .foregroundStyle(Theme.accent)
         }
         .padding(16)

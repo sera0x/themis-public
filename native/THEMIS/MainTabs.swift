@@ -182,7 +182,7 @@ struct MainTabs: View {
                         WebIcon(name: .download_outline, size: 16)
                             .foregroundStyle(Theme.text)
                         Text("You're offline — your downloads are ready")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.themis(13.5, weight: .bold))
                             .foregroundStyle(Theme.text)
                     }
                     .padding(.horizontal, 16)
@@ -206,7 +206,7 @@ struct MainTabs: View {
                             .foregroundStyle(Theme.text)
                     }
                     Text(message)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.themis(14, weight: .medium))
                         .foregroundStyle(Theme.text)
                 }
                 .padding(.horizontal, 18)
@@ -569,7 +569,7 @@ struct MiniPlayer: View {
                     .matchedGeometryEffect(id: "playerArt", in: namespace)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.current?.title ?? "")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.themis(13.5, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         // (1.17dk) Legibility over a light card scrolling
@@ -577,7 +577,7 @@ struct MiniPlayer: View {
                         // opaque fill. The bar itself is clear glass now.
                         .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                     Text(player.current?.artist ?? "")
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Color.white.opacity(0.65))
                         .lineLimit(1)
                         .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
@@ -601,7 +601,7 @@ struct MiniPlayer: View {
             if nav.djUsedThisSession {
                 Button { Haptics.light(); DJSwitch.perform() } label: {
                     Image(systemName: "waveform")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.black)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.white))
@@ -617,7 +617,7 @@ struct MiniPlayer: View {
             Button { Haptics.light(); player.previous() } label: {
                 WebIcon(name: .play_back, size: 20)
                     .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
@@ -628,9 +628,9 @@ struct MiniPlayer: View {
                 // (pause while loading/buffering too; tap pauses).
                 Group {
                     if player.showsPauseIcon {
-                        WebIcon(name: .pause24, size: 22).foregroundStyle(.white)
+                        WebIcon(name: .pause24, size: 24).foregroundStyle(.white)
                     } else {
-                        WebIcon(name: .play24, size: 22).foregroundStyle(.white)
+                        WebIcon(name: .play24, size: 24).foregroundStyle(.white)
                     }
                 }
                 .id(player.showsPauseIcon ? "pause" : "play")
@@ -646,7 +646,7 @@ struct MiniPlayer: View {
             Button { Haptics.light(); player.next() } label: {
                 WebIcon(name: .play_forward, size: 20)
                     .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
@@ -765,7 +765,7 @@ struct CustomTabBar: View {
         HStack(spacing: 2) {
             tab(.home, "Home", filled: .home, outline: .home_outline)
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
-            tab(.search, "Search", filled: .search_outline, outline: .search_outline)
+            tab(.search, "Search", filled: .search, outline: .search)
             tab(.library, "Library", filled: .library, outline: .library_outline)
             // Inbox joins the pill only once revealed: followed someone
             // new, or received a first incoming message. Hidden before.
@@ -851,13 +851,13 @@ struct CustomTabBar: View {
             }
         } label: {
             VStack(spacing: 3) {
-                WebIcon(name: active ? filled : outline, size: tab == .search ? 27 : 24)
+                WebIcon(name: active ? filled : outline, size: 24)
                     .overlay(alignment: .topTrailing) {
                         // Unread bubble on Inbox only: white bubble, black number (B/W accent),
                         // 99+ cap, hidden at zero.
                         if tab == .inbox, badges.totalBadge > 0 {
                             Text(badges.badgeText)
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.themis(10, weight: .bold))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
@@ -868,10 +868,9 @@ struct CustomTabBar: View {
                         }
                     }
                 Text(label)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.themis(10.5, weight: .medium))
             }
-            .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.6))
-            .scaleEffect(active ? 1.1 : 1)   // the lens magnifies what is under it
+            .foregroundStyle(active ? Theme.accent : Theme.dim)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background {
                 if active { lensShape }

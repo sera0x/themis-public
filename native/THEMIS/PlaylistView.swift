@@ -99,7 +99,7 @@ struct PlaylistView: View {
                                 WebIcon(name: .search, size: 14)
                                     .foregroundStyle(Theme.dim)
                                 TextField("Search Liked Songs", text: $query)
-                                    .font(.system(size: 14))
+                                    .font(.themis(14))
                                     .foregroundStyle(Theme.text)
                                     .autocorrectionDisabled()
                                     .textInputAutocapitalization(.never)
@@ -122,7 +122,7 @@ struct PlaylistView: View {
                         }
                         if filteredTracks.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("No songs match \(query)")
-                                .font(.system(size: 15))
+                                .font(.themis(15))
                                 .foregroundStyle(Theme.dim)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.top, 24)
@@ -212,7 +212,7 @@ struct PlaylistView: View {
                 if !isLiked && canEdit {
                     Button { showCover = true } label: {
                         Image(systemName: "pencil")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
                             .contentShape(Circle())
@@ -227,7 +227,7 @@ struct PlaylistView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(name.isEmpty ? fallbackName : name)
-                    .font(.system(size: 27, weight: .bold))
+                    .font(.themis(27, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 HStack(spacing: 7) {
@@ -237,7 +237,7 @@ struct PlaylistView: View {
                     Text(loading && tracks.isEmpty
                          ? "Loading songs…"
                          : "\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                     if collabCode != nil {
                         Label {
@@ -245,7 +245,7 @@ struct PlaylistView: View {
                         } icon: {
                             WebIcon(name: .people, size: 11)
                         }
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.themis(11, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .padding(.horizontal, 8)
                             .frame(height: 22)
@@ -269,9 +269,9 @@ struct PlaylistView: View {
                 } label: {
                     HStack(spacing: 7) {
                         WebIcon(name: player.contextShowsPause(tracks: tracks) ? .pause : .play,
-                                size: 16).font(.system(size: 14, weight: .bold))
+                                size: 16).font(.themis(14, weight: .bold))
                         Text(player.contextShowsPause(tracks: tracks) ? "Pause" : "Play")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.themis(15, weight: .bold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
@@ -289,8 +289,8 @@ struct PlaylistView: View {
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
-                        WebIcon(name: .shuffle, size: 16).font(.system(size: 14, weight: .bold))
-                        Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                        WebIcon(name: .shuffle, size: 16).font(.themis(14, weight: .bold))
+                        Text("Shuffle").font(.themis(15, weight: .bold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -307,7 +307,7 @@ struct PlaylistView: View {
                         if downloads.hasPending {
                             EqBars(color: .white, height: 11)
                         } else {
-                            WebIcon(name: .download_outline, size: 17)
+                            WebIcon(name: .download_outline, size: 24)
                                 .foregroundStyle(.white)
                         }
                     }
@@ -329,7 +329,7 @@ struct PlaylistView: View {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white)
                         }
                         .frame(width: 44, height: 44)
@@ -347,7 +347,7 @@ struct PlaylistView: View {
                     } label: {
                         ZStack {
                             Circle().fill(Theme.surfaceHi)
-                            WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 17)
+                            WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 24)
                                 .foregroundStyle(allTracksLiked ? .white : .white.opacity(0.55))
                         }
                         .frame(width: 44, height: 44)
@@ -509,11 +509,11 @@ struct PlaylistRow: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.themis(15, weight: .medium))
                             .foregroundStyle(playing ? Theme.accent : Theme.text)
                             .lineLimit(1)
                         Text(track.artist)
-                            .font(.system(size: 12.5))
+                            .font(.themis(12.5))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }

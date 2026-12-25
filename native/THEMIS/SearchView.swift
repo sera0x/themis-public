@@ -55,10 +55,10 @@ struct SearchView: View {
                         // look like the search never ran at all.
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No results for “\(nav.query)”")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.themis(17, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text("Check the spelling, or try an artist or a song title.")
-                                .font(.system(size: 14))
+                                .font(.themis(14))
                                 .foregroundStyle(Theme.dim)
                         }
                         .padding(.horizontal, 16)
@@ -123,7 +123,7 @@ struct SearchView: View {
         // LazyVStack children and are built lazily as they scroll in.
         Group {
             Text("People")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.themis(12, weight: .bold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 16)
@@ -138,16 +138,16 @@ struct SearchView: View {
                                 Artwork(url: url).frame(width: 44, height: 44).clipShape(Circle())
                             } else {
                                 Text(String(displayNameOnly(person.name).prefix(1)).uppercased())
-                                    .font(.system(size: 17, weight: .bold))
+                                    .font(.themis(17, weight: .bold))
                                     .foregroundStyle(Theme.text)
                             }
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(displayNameOnly(person.name))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text).lineLimit(1)
                             Text("@\(person.username)")
-                                .font(.system(size: 13))
+                                .font(.themis(13))
                                 .foregroundStyle(Theme.dim).lineLimit(1)
                         }
                         Spacer()
@@ -187,7 +187,7 @@ struct SearchView: View {
                             WebIcon(name: row.recent ? .time_outline : .search_outline, size: 20)
                                 .foregroundStyle(Theme.dim)
                             Text(row.text)
-                                .font(.system(size: 16))
+                                .font(.themis(16))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                         }
@@ -219,7 +219,7 @@ struct SearchView: View {
                 if !recentTracks.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Recently played")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.themis(12, weight: .bold))
                             .tracking(1.1)
                             .foregroundStyle(Theme.dim)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -231,11 +231,11 @@ struct SearchView: View {
                                                 .frame(width: 120, height: 120)
                                                 .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                                             Text(track.title)
-                                                .font(.system(size: 12.5, weight: .medium))
+                                                .font(.themis(12.5, weight: .medium))
                                                 .foregroundStyle(Theme.text)
                                                 .lineLimit(1)
                                             Text(track.artist)
-                                                .font(.system(size: 11))
+                                                .font(.themis(11))
                                                 .foregroundStyle(Theme.dim)
                                                 .lineLimit(1)
                                         }
@@ -251,7 +251,7 @@ struct SearchView: View {
                 if !recent.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Recent searches")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.themis(12, weight: .bold))
                             .tracking(1.1)
                             .foregroundStyle(Theme.dim)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -259,7 +259,7 @@ struct SearchView: View {
                                 ForEach(recent, id: \.self) { item in
                                     Button { nav.query = item } label: {
                                         Text(item)
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.themis(13, weight: .medium))
                                             .foregroundStyle(Theme.text)
                                             .padding(.horizontal, 12).padding(.vertical, 8)
                                             .background(Theme.surface, in: Capsule())
@@ -276,11 +276,11 @@ struct SearchView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Text("Browse genres")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             Text("Tap to load")
-                                .font(.system(size: 13))
+                                .font(.themis(13))
                                 .foregroundStyle(Theme.dim)
                         }
                     }
@@ -289,11 +289,11 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("Browse genres")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Spacer()
                             Text("\(genres.count) genres")
-                                .font(.system(size: 15))
+                                .font(.themis(15))
                                 .foregroundStyle(Theme.dim)
                         }
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -316,10 +316,10 @@ struct SearchView: View {
                                         .overlay(alignment: .bottomLeading) {
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(displayGenre(item.genre))
-                                                    .font(.system(size: 17, weight: .bold))
+                                                    .font(.themis(17, weight: .bold))
                                                     .foregroundStyle(.white)
                                                     .lineLimit(1)
-                                                    .font(.system(size: 12))
+                                                    .font(.themis(12))
                                                     .foregroundStyle(.white.opacity(0.75))
                                                     .lineLimit(1)
                                             }
@@ -335,10 +335,10 @@ struct SearchView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("No matches for “\(nav.query)” yet")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.themis(15, weight: .medium))
                         .foregroundStyle(Theme.text)
                     Text("Keep typing — matches appear as you type, or tap a suggestion above.")
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                 }
             }
@@ -411,7 +411,7 @@ struct SearchView: View {
         // SwiftUI reuse/jump rows mid-scroll.
         Group {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.themis(12, weight: .bold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 16)
@@ -609,10 +609,10 @@ struct GenreStationView: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title)
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.themis(28, weight: .bold))
                             .foregroundStyle(Theme.text)
                         Text(loading ? "Loading..." : "\(tracks.count) tracks")
-                            .font(.system(size: 14))
+                            .font(.themis(14))
                             .foregroundStyle(Theme.dim)
                     }
                     Spacer()
@@ -630,7 +630,7 @@ struct GenreStationView: View {
                             HStack(spacing: 5) {
                                 WebIcon(name: .add, size: 15)
                                 Text("Save")
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.themis(14, weight: .bold))
                             }
                             .foregroundStyle(Theme.bg)
                             .padding(.horizontal, 14)
@@ -649,7 +649,7 @@ struct GenreStationView: View {
                     ErrorNote(message: error) { Task { await load() } }
                 } else if tracks.isEmpty {
                     Text("No songs in this genre yet.")
-                        .font(.system(size: 14))
+                        .font(.themis(14))
                         .foregroundStyle(Theme.dim)
                         .padding(.horizontal, 16)
                 } else {
@@ -705,7 +705,7 @@ struct ArtistCard: View {
                         Artwork(url: artURL)
                     } else {
                         Text(String(name.prefix(1)).uppercased())
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.themis(20, weight: .bold))
                             .foregroundStyle(Theme.dim)
                     }
                 }
@@ -714,11 +714,11 @@ struct ArtistCard: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.themis(16, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("Artist · open profile" + (count > 1 ? " · \(count) songs" : ""))
-                        .font(.system(size: 12))
+                        .font(.themis(12))
                         .foregroundStyle(Theme.dim)
                 }
                 Spacer(minLength: 6)

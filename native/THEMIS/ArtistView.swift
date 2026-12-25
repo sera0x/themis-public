@@ -94,7 +94,7 @@ struct ArtistView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 18.4, weight: .bold))
+            .font(.themis(18.4, weight: .bold))
             .tracking(-0.7)
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 16)
@@ -113,7 +113,7 @@ struct ArtistView: View {
                         .padding(.top, 16)
                 } else if tracks.isEmpty {
                     Text("No songs for this artist yet.")
-                        .font(.system(size: 14))
+                        .font(.themis(14))
                         .foregroundStyle(Theme.dim)
                         .padding(.horizontal, 18)
                         .padding(.top, 24)
@@ -121,11 +121,11 @@ struct ArtistView: View {
                     if let bio, !bio.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("About")
-                                .font(.system(size: 18.4, weight: .bold))
+                                .font(.themis(18.4, weight: .bold))
                                 .tracking(-0.7)
                                 .foregroundStyle(Theme.text)
                             Text(bio)
-                                .font(.system(size: 14))
+                                .font(.themis(14))
                                 .foregroundStyle(Theme.dim)
                                 .lineLimit(bioExpanded ? nil : 4)
                             // Only for a bio long enough to be truncated
@@ -137,7 +137,7 @@ struct ArtistView: View {
                                     withAnimation(.easeInOut(duration: 0.25)) { bioExpanded.toggle() }
                                 } label: {
                                     Text(bioExpanded ? "See less" : "See more")
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.themis(14, weight: .bold))
                                         .foregroundStyle(Theme.text)
                                 }
                                 .buttonStyle(PlainHit())
@@ -145,7 +145,7 @@ struct ArtistView: View {
                             }
                             if !originLine.isEmpty {
                                 Text(originLine)
-                                    .font(.system(size: 12.5))
+                                    .font(.themis(12.5))
                                     .foregroundStyle(Theme.dim)
                             }
                         }
@@ -159,8 +159,8 @@ struct ArtistView: View {
                                 ZStack { RoundedRectangle(cornerRadius: 8).fill(Color.white).frame(width: 48, height: 48)
                                     Image(systemName: "heart.fill").foregroundStyle(.black) }
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Liked Songs").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                                    Text("\(liked.count) song\(liked.count == 1 ? "" : "s") by \(name)").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                                    Text("Liked Songs").font(.themis(16, weight: .bold)).foregroundStyle(Theme.text)
+                                    Text("\(liked.count) song\(liked.count == 1 ? "" : "s") by \(name)").font(.themis(13)).foregroundStyle(Theme.dim)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").foregroundStyle(Theme.dim)
@@ -192,7 +192,7 @@ struct ArtistView: View {
                     if !similar.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Similar artists")
-                                .font(.system(size: 18.4, weight: .bold))
+                                .font(.themis(18.4, weight: .bold))
                                 .tracking(-0.7)
                                 .foregroundStyle(Theme.text)
                                 .padding(.horizontal, 16)
@@ -211,12 +211,12 @@ struct ArtistView: View {
                                                         .frame(width: 96, height: 96)
                                                         .overlay(
                                                             Text(String(sim.name.prefix(1)).uppercased())
-                                                                .font(.system(size: 32, weight: .bold))
+                                                                .font(.themis(32, weight: .bold))
                                                                 .foregroundStyle(Theme.dim)
                                                         )
                                                 }
                                                 Text(sim.name)
-                                                    .font(.system(size: 13, weight: .medium))
+                                                    .font(.themis(13, weight: .medium))
                                                     .foregroundStyle(Theme.text)
                                                     .lineLimit(1)
                                             }
@@ -298,17 +298,17 @@ struct ArtistView: View {
             // Name + meta, left-aligned and large, the way iOS 27 sets it.
             VStack(alignment: .leading, spacing: 4) {
                 Text(name)
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.themis(28, weight: .bold))
                     .tracking(-0.5)
                     .foregroundStyle(Theme.text)
                 if !metaLine.isEmpty {
                     Text(metaLine)
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                 }
                 if !listenersLine.isEmpty {
                     Text(listenersLine)
-                        .font(.system(size: 13))
+                        .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                 }
             }
@@ -395,9 +395,9 @@ struct ArtistView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: isFollowing ? "checkmark" : "plus")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12, weight: .bold))
                         Text(isFollowing ? "Following" : "Follow")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.themis(14, weight: .bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
@@ -421,7 +421,7 @@ struct ArtistView: View {
                 } label: {
                     HStack(spacing: 7) {
                         WebIcon(name: .shuffle, size: 13)
-                        Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                        Text("Shuffle").font(.themis(15, weight: .bold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -442,7 +442,7 @@ struct ArtistView: View {
                             WebIcon(name: .add_circle_outline, size: 16)
                                 .foregroundStyle(.white)
                         }
-                        Text("Playlist").font(.system(size: 15, weight: .semibold))
+                        Text("Playlist").font(.themis(15, weight: .bold))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -474,11 +474,11 @@ struct ArtistView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(latest.subtitle.uppercased())
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.themis(10.5, weight: .bold))
                                 .tracking(0.8)
                                 .foregroundStyle(Theme.dim)
                             Text(latest.name)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(2)
                         }
@@ -621,11 +621,11 @@ private struct ArtistRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 14.5, weight: .medium))
+                            .font(.themis(14.5, weight: .medium))
                             .foregroundStyle(playing ? Theme.accent : Theme.text)
                             .lineLimit(1)
                         Text(track.artist)
-                            .font(.system(size: 12))
+                            .font(.themis(12))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
@@ -666,7 +666,7 @@ private struct ReleaseShelf: View {
         if !releases.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text(title)
-                    .font(.system(size: 18.4, weight: .bold))
+                    .font(.themis(18.4, weight: .bold))
                     .tracking(-0.7)
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 16)
@@ -679,11 +679,11 @@ private struct ReleaseShelf: View {
                                         .frame(width: 148, height: 148)
                                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     Text(rel.name)
-                                        .font(.system(size: 13, weight: .medium))
+                                        .font(.themis(13, weight: .medium))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(rel.subtitle)
-                                        .font(.system(size: 12))
+                                        .font(.themis(12))
                                         .foregroundStyle(Theme.dim)
                                         .lineLimit(1)
                                 }
@@ -732,11 +732,11 @@ struct ReleaseView: View {
                         .padding(.top, 12)
                     VStack(spacing: 4) {
                         Text(release.name)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.themis(24, weight: .bold))
                             .foregroundStyle(Theme.text)
                             .multilineTextAlignment(.center)
                         Text(release.subtitle)
-                            .font(.system(size: 12.5))
+                            .font(.themis(12.5))
                             .foregroundStyle(Theme.dim)
                     }
                     HStack(spacing: 12) {
@@ -753,7 +753,7 @@ struct ReleaseView: View {
                             }
                         } label: {
                             Text(player.contextShowsPause(tracks: songs, artist: songs.first?.artist)
-                                 ? "Pause" : "Play").font(.system(size: 15, weight: .semibold))
+                                 ? "Pause" : "Play").font(.themis(15, weight: .bold))
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Color.white, in: Capsule())
@@ -762,7 +762,7 @@ struct ReleaseView: View {
                             guard !songs.isEmpty else { return }
                             player.play(songs.shuffled(), startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
-                            Text("Shuffle").font(.system(size: 15, weight: .semibold))
+                            Text("Shuffle").font(.themis(15, weight: .bold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 44)
                                 .background(Theme.surfaceHi, in: Capsule())
@@ -793,7 +793,7 @@ struct ReleaseView: View {
 
                 if songs.isEmpty {
                     Text("No songs listed for this release.")
-                        .font(.system(size: 14))
+                        .font(.themis(14))
                         .foregroundStyle(Theme.dim)
                         .padding(.horizontal, 18).padding(.top, 24)
                 } else {
@@ -829,7 +829,7 @@ struct ArtistLikedView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text("\(tracks.count) liked song\(tracks.count == 1 ? "" : "s")")
-                    .font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    .font(.themis(14)).foregroundStyle(Theme.dim)
                     .padding(.horizontal, 18).padding(.top, 16)
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
                     TrackRow(track: track, playing: player.current?.id == track.id) {

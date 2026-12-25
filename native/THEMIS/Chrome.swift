@@ -146,7 +146,7 @@ struct GlassTopBar: View {
                     hideKeyboard()
                 } label: {
                     Text("Cancel")
-                        .font(.system(size: 15))
+                        .font(.themis(15))
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
@@ -173,7 +173,7 @@ struct GlassTopBar: View {
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            WebIcon(name: .search_outline, size: 18)
+            WebIcon(name: .search_outline, size: 20)
                 .foregroundStyle(Theme.dim)
             TextField("Artists, Songs, Lyrics, and...", text: $nav.query)
                 .focused($searchFocused)
@@ -185,7 +185,7 @@ struct GlassTopBar: View {
                 }
                 .onChange(of: actions.artist) { _, new in if new != nil { searchFocused = false } }
                 .onChange(of: nav.searchPath) { _, _ in searchFocused = false }
-                .font(.system(size: 14))
+                .font(.themis(14))
                 .foregroundStyle(Theme.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -203,7 +203,7 @@ struct GlassTopBar: View {
                     searchFocused = false
                     hideKeyboard()
                 } label: {
-                    WebIcon(name: .close_circle_outline, size: 18)
+                    WebIcon(name: .close_circle_outline, size: 20)
                         .foregroundStyle(Theme.dim)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
@@ -233,7 +233,7 @@ struct GlassTopBar: View {
 
     private var initial: some View {
         Text(String((session.me?.displayName ?? "?").prefix(1)).uppercased())
-            .font(.system(size: 13, weight: .bold))
+            .font(.themis(13, weight: .bold))
             .foregroundStyle(Theme.text)
     }
 }
@@ -259,7 +259,7 @@ private struct AvatarCircle: View {
                     .scaledToFill()
             } else {
                 Text(initial)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.themis(13, weight: .bold))
                     .foregroundStyle(Theme.text)
             }
         }
