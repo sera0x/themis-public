@@ -116,11 +116,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+// 0.5.25 tokens, same central values as MainActivity (black C,
+// text #FFF/#AAA/#8A8A8A). Parity keeps its own prefixed copies.
+private val PBg = Color(0xFF121212)
 private val PCard = Color(0xFF1A1A1A)
 private val PCardRaised = Color(0xFF242424)
 private val PHighlight = Color(0xFF242424)
 private val PToggleOn = Color(0xFF9A9A9A)
-private val PDim = Color(0xFF9A9A9A)
+private val PDim = Color(0xFFAAAAAA)
+private val PFaint = Color(0xFF8A8A8A)
 private val PHairline = Color(0xFF242424)
 
 // ---------------------------------------------------------------- audio state
@@ -423,7 +427,7 @@ fun ParitySwitchRow(title: String, sub: String, checked: Boolean,
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(title, color = Color.White, fontWeight = FontWeight.Medium)
             Text(sub, color = PDim, fontSize = 13.sp)
         }
         Switch(checked = checked, onCheckedChange = onChange,
@@ -446,7 +450,7 @@ fun ParityNavRow(label: String, sub: String, tag: String,
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = Color.White, fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold)
+                fontWeight = FontWeight.Medium)
             Text(sub, color = PDim, fontSize = 13.sp)
         }
         Text("›", color = PDim, fontSize = 22.sp)
@@ -516,7 +520,7 @@ fun ParityAudioSettings() {
                 .testTag("settings_sleep")) {
             Column(Modifier.weight(1f)) {
                 Text("Sleep timer", color = Color.White,
-                    fontWeight = FontWeight.SemiBold)
+                    fontWeight = FontWeight.Medium)
                 Text(if (ParityAudio.sleepUntilMs > 0 ||
                         ParityAudio.sleepAtTrackEnd)
                         ParityAudio.sleepLabel.ifBlank { "On" }
@@ -594,7 +598,7 @@ fun SleepCountdownText() {
     }
     if (text.isNotBlank()) {
         Text(text, color = PDim, fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             modifier = Modifier.testTag("sleep_countdown"))
     }
 }
@@ -783,7 +787,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
             Text("Got a friend's code?", color = Color.White,
-                fontWeight = FontWeight.SemiBold)
+                fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             ParityCodeField(codeInput, "Enter code", "blend_code_input") {
                 codeInput = it
@@ -807,7 +811,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                         fontSize = 44.sp, fontWeight = FontWeight.Bold)
                     Text(m.optString("label").ifBlank { "Taste match" },
                         color = Color.White, fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold)
+                        fontWeight = FontWeight.Medium)
                     Text("with " + m.optString("with"), color = PDim,
                         fontSize = 14.sp)
                     Spacer(Modifier.height(12.dp))
@@ -818,7 +822,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                     if (artists != null && artists.length() > 0) {
                         Spacer(Modifier.height(12.dp))
                         Text("You both listen to", color = Color.White,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.Medium)
                         for (i in 0 until min(artists.length(), 8)) {
                             Text(artists.optString(i), color = PDim,
                                 fontSize = 14.sp,
@@ -870,7 +874,7 @@ fun CollabScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)) {
             Text("Enter an invite code", color = Color.White,
-                fontWeight = FontWeight.SemiBold)
+                fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             ParityCodeField(codeInput, "Invite code", "collab_code_input") {
                 codeInput = it
@@ -968,7 +972,7 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
                     Column(Modifier.padding(horizontal = 20.dp)
                         .testTag("rec_received_${rec.id}")) {
                         Text("From ${rec.fromName}", color = PDim,
-                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         if (rec.note.isNotBlank()) Text(
                             "“${rec.note}”", color = Color.White,
                             fontSize = 14.sp)
@@ -990,7 +994,7 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
                             if (rec.state.isNotBlank())
                                 " · ${rec.state}" else "",
                             color = PDim, fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.Medium)
                         if (rec.note.isNotBlank()) Text(
                             "“${rec.note}”", color = Color.White,
                             fontSize = 14.sp)
@@ -1210,7 +1214,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(track.title, color = Color.White, fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        fontWeight = FontWeight.Medium, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     Text(track.displayArtist, color = PDim,
                         fontSize = 12.5.sp, maxLines = 1,
@@ -1569,7 +1573,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                 Spacer(Modifier.width(4.dp))
                                 Text(ShareThemes[themeIdx].name,
                                     color = PDim, fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     modifier = Modifier.align(
                                         Alignment.CenterVertically))
                             }
@@ -1588,7 +1592,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                 Alignment.Center) {
                                 Text("Save", color = Color.White,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold)
+                                    fontWeight = FontWeight.Medium)
                             }
                             Box(Modifier.weight(1f).height(50.dp)
                                 .clip(RoundedCornerShape(14.dp))
@@ -1600,7 +1604,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                 Alignment.Center) {
                                 Text("Share", color = Color.Black,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold)
+                                    fontWeight = FontWeight.Medium)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -1612,7 +1616,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                             Alignment.Center) {
                             Text("Back", color = Color.White,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold)
+                                fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -1629,7 +1633,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     .testTag("track_sheet_close"),
                     Alignment.Center) {
                     Text("Close", color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold)
+                        fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -1953,7 +1957,7 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(acct.username, color = Color.White,
-                                fontWeight = FontWeight.SemiBold)
+                                fontWeight = FontWeight.Medium)
                             Text(if (acct.username == current)
                                     "Signed in now" else "Tap Switch to use",
                                 color = PDim, fontSize = 13.sp)

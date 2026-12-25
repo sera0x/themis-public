@@ -67,10 +67,17 @@ object ShareLinks {
                 pathId = rest.substringAfter("/", "")
                 rest.substringBefore("/")
             }
+            // Circle /c/<code> + Blend invite /b/<code> landings.
+            uri.scheme == "https" && uri.host == "themis.dkit.name.ng" &&
+                (uri.path?.startsWith("/c/") == true ||
+                    uri.path?.startsWith("/b/") == true) -> {
+                pathId = uri.path!!.substring(3)
+                if (uri.path!!.startsWith("/c/")) "circle" else "blend"
+            }
             else -> null
         } ?: return null
         if (kind !in setOf("track", "artist", "playlist", "album",
-                "taste", "collab")) return null
+                "taste", "collab", "circle", "blend")) return null
         fun q(k: String) = uri.getQueryParameter(k)?.trim().orEmpty()
         return DeepLink(
             kind = kind,

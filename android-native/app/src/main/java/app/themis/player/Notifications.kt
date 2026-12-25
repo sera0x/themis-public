@@ -295,7 +295,7 @@ class NotificationWorker(ctx: Context, params: WorkerParameters) :
     }
 }
 
-private val NotifDim = Color(0xFF9A9AA3)
+private val NotifDim = Color(0xFFAAAAAA) // 0.5.25 text secondary
 
 @Composable
 fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
@@ -355,7 +355,7 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
                     .testTag("notif_permission_banner")) {
                 Column(Modifier.weight(1f)) {
                     Text("Notifications are off", color = Color.White,
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text("Tap to turn on message, share and follower alerts",
                         color = NotifDim, fontSize = 13.sp)
                 }
@@ -388,7 +388,7 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.title, color = Color.White, fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            fontWeight = FontWeight.Medium, maxLines = 1)
                         Text(item.body, color = NotifDim, fontSize = 13.sp,
                             maxLines = 2)
                     }

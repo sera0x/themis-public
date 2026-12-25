@@ -1,0 +1,773 @@
+package app.themis.player
+
+// Bundle178 prep (2026-12-25): Circle + Blend Compose screens.
+// Drop-in NEW file for android-native/app/src/main/java/app/themis/player/
+// Style copied from Parity.kt / MainActivity.kt 0.5.25 tokens:
+// black C #121212/#1A1A1A/#242424, text #FFF/#AAA/#8A8A8A,
+// weights 400/500/700, margin 16-20, radius 16 cards, PillBtn,
+// ScreenTitle, TrackRow, ParityCodeField, Kubai icons only.
+// Android keeps its OWN B/W design (no iPhone clone, no glass).
+//
+// Wiring (patches/03-wiring-circle-blend.patch):
+//   Dest.Circle(code) / Dest.BlendPlaylist(id) + routes,
+//   Home mood-row first card = CircleCard (replaces DJ card),
+//   Your Blends shelf = BlendHomeShelf, miniplayer CircleChip.
+// Bundle179 wiring: Actions.playerPositionMs/seekToPositionMs
+// landed, host pushes state 2s, guest drift-seeks >2.5s.
+// Server deployed live; phone-proven: 0 (2-phone gate owed).
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// 0.5.25 tokens, prefixed copies like Parity.kt (PBg/PCard/...).
+private val CBg = Color(0xFF121212)
+private val CCard = Color(0xFF1A1A1A)
+private val CCardRaised = Color(0xFF242424)
+private val CDim = Color(0xFFAAAAAA)
+private val CFaint = Color(0xFF8A8A8A)
+private val CHairline = Color(0xFF242424)
+
+// ---------------------------------------------------------------- home card
+
+/** Home mood-row FIRST card, replacing the DJ card (mock A).
+ *  Same square footprint as mood cards; caller passes size via
+ *  modifier. No fake member counts: copy is the feature, plain. */
+@Composable
+fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.clickable { onClick() }.testTag("home_circle_button")) {
+        Box(
+            Modifier.fillMaxWidth().height(148.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.verticalGradient(listOf(
+                    Color(0xFF242424), Color(0xFF121212)))),
+        ) {
+            // Overlapping rings: two listeners, one song. Plain
+            // shapes, no hand-drawn art asset needed.
+            Box(Modifier.align(Alignment.Center)
+                .padding(end = 34.dp).size(64.dp)
+                .border(2.dp, Color.White, CircleShape))
+            Box(Modifier.align(Alignment.Center)
+                .padding(start = 34.dp).size(64.dp)
+                .border(2.dp, CFaint, CircleShape))
+            Box(Modifier.align(Alignment.BottomEnd)
+                .padding(10.dp).size(38.dp).clip(CircleShape)
+                .background(Color.White), Alignment.Center) {
+                Icon(KubaiIcons.Play, "Open Circle", tint = Color.Black,
+                    modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Circle", color = Color.White, maxLines = 1,
+            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            overflow = TextOverflow.Ellipsis)
+        Text("listen together, live", color = CDim, fontSize = 13.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Miniplayer chip while in a room: "Circle · 3", tap = leave.
+ *  Caller shows it only when CircleSession.room != null. */
+@Composable
+fun CircleChip(memberCount: Int, onLeave: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(99.dp)).background(CCardRaised)
+            .clickable { onLeave() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("mini_circle_chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape)
+            .background(Color.White))
+        Spacer(Modifier.width(6.dp))
+        Text("Circle · $memberCount", color = Color.White,
+            fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Live room holder so the miniplayer chip + Now Playing profile
+ *  opt-in read one truth. In-memory only; process death = left. */
+object CircleSession {
+    var room by mutableStateOf<CircleRoom?>(null)
+    var receivedAtMs by mutableLongStateOf(0L)
+    fun update(r: CircleRoom?) {
+        room = if (r?.ended == true) null else r
+        receivedAtMs = System.currentTimeMillis()
+    }
+}
+
+// ---------------------------------------------------------------- circle
+
+/** Circle landing + room (mock B/C). Host-only control: guests
+ *  suggest, like, leave. onSync(track, positionMs, playing) is the
+ *  guest playback hook; default plays the track from 0 (drift-seek
+ *  needs the Actions seek callback named in the header). */
+@Composable
+fun CircleScreen(
+    actions: Actions,
+    initialCode: String = "",
+    onBack: () -> Unit,
+    onSync: (Track, Long, Boolean) -> Unit = { t, _, _ ->
+        actions.playQueue(listOf(t), 0)
+    },
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var room by remember { mutableStateOf(CircleSession.room) }
+    var codeInput by remember { mutableStateOf(initialCode) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    var lastSyncedTrackId by remember { mutableStateOf("") }
+    var lastSeekAtMs by remember { mutableLongStateOf(0L) }
+    // Actions is rebuilt every recomposition with fresh player
+    // truth; effects must read the latest, not capture stale.
+    val liveActions by rememberUpdatedState(actions)
+
+    fun applyRoom(r: CircleRoom) {
+        room = r
+        CircleSession.update(r)
+        if (r.ended) {
+            notice = "Circle ended. Your song keeps playing."
+            room = null
+            return
+        }
+        // Guest follow: new track = play here + seek to host
+        // position once resolved; same track = drift-seek only
+        // past 2.5s (5s cooldown, never seek-loop); play/pause
+        // mirrors the host (guest transport lock).
+        val t = r.track
+        if (!r.isHost && t != null) {
+            val nowMs = System.currentTimeMillis()
+            if (t.id != lastSyncedTrackId) {
+                lastSyncedTrackId = t.id
+                val expected = circleExpectedMs(r, nowMs, nowMs)
+                onSync(t, expected, r.playing)
+                scope.launch {
+                    delay(1_500)
+                    if (lastSyncedTrackId == t.id && expected > 3_000) {
+                        liveActions.seekToPositionMs(expected)
+                        lastSeekAtMs = System.currentTimeMillis()
+                    }
+                }
+            } else {
+                val seek = circleDriftSeekMs(
+                    r, liveActions.playerPositionMs, nowMs, nowMs)
+                if (seek != null && r.playing &&
+                    nowMs - lastSeekAtMs > 5_000) {
+                    liveActions.seekToPositionMs(seek)
+                    lastSeekAtMs = nowMs
+                }
+                if (r.playing != liveActions.playerPlaying) {
+                    liveActions.togglePlayer()
+                }
+            }
+        }
+    }
+    fun create() {
+        if (busy) return
+        busy = true; notice = ""
+        scope.launch {
+            runCatching {
+                Api.circleCreate(actions.currentTrack, actions.queue)
+            }.onSuccess { applyRoom(it) }
+                .onFailure { notice = "Could not start a Circle." }
+            busy = false
+        }
+    }
+    fun join(code: String) {
+        if (busy || code.isBlank()) return
+        busy = true; notice = ""
+        scope.launch {
+            runCatching { Api.circleJoin(code) }
+                .onSuccess { applyRoom(it) }
+                .onFailure {
+                    notice = "No Circle with that code, or it ended."
+                }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (initialCode.isNotBlank() && room == null) join(initialCode)
+    }
+    // 2s poll while in a room (Android poll fallback; server SSE
+    // /circle/stream is canonical and iOS uses it).
+    LaunchedEffect(room?.code) {
+        val code = room?.code ?: return@LaunchedEffect
+        while (true) {
+            delay(2_000)
+            runCatching { Api.circleState(code) }
+                .onSuccess { applyRoom(it) }
+        }
+    }
+    // Host push: track/play/pause/skip/queue changes land on the
+    // server within 2s; 10s heartbeat keeps the room alive
+    // against the 30-min host-silence death.
+    LaunchedEffect(room?.code, room?.isHost) {
+        val r = room ?: return@LaunchedEffect
+        if (!r.isHost) return@LaunchedEffect
+        var lastKey = ""
+        var lastPushMs = 0L
+        while (true) {
+            val a = liveActions
+            val key = listOf(
+                a.currentTrack?.id ?: "", a.playerPlaying.toString(),
+                a.queueIndex.toString(),
+                a.queue.joinToString(",") { it.id }).joinToString("|")
+            val nowMs = System.currentTimeMillis()
+            if (key != lastKey || nowMs - lastPushMs > 10_000) {
+                lastKey = key
+                lastPushMs = nowMs
+                runCatching {
+                    Api.circlePushState(
+                        r.code, a.currentTrack, a.queue,
+                        a.playerPositionMs, a.playerPlaying)
+                }.onSuccess { applyRoom(it) }
+            }
+            delay(2_000)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(CBg)
+        .testTag("circle_screen")) {
+        ScreenTitle("Circle",
+            room?.let { "Code ${it.code} · ${it.members.size} listening" }
+                ?: "Listen together, live", onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)) {
+            if (notice.isNotBlank()) {
+                Text(notice, color = CDim, fontSize = 14.sp,
+                    modifier = Modifier.testTag("circle_notice"))
+                Spacer(Modifier.height(14.dp))
+            }
+            val r = room
+            if (r == null) {
+                Column(Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(CCard).padding(18.dp)) {
+                    Text("Start a Circle", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("You control the music. Friends join with " +
+                        "a code and hear the same song at the same " +
+                        "moment on their own phone.",
+                        color = CDim, fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                    PillBtn(if (busy) "Starting…" else "Start Circle",
+                        active = true,
+                        modifier = Modifier.testTag("circle_create")) {
+                        create()
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("Join with a code", color = Color.White,
+                    fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(10.dp))
+                ParityCodeField(codeInput, "4-letter code",
+                    "circle_code_input") { codeInput = it.uppercase() }
+                Spacer(Modifier.height(12.dp))
+                PillBtn(if (busy) "Joining…" else "Join Circle",
+                    active = true,
+                    modifier = Modifier.testTag("circle_join")) {
+                    join(codeInput)
+                }
+            } else {
+                // Members
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("circle_members")) {
+                    r.members.take(10).forEach { m ->
+                        Column(horizontalAlignment =
+                            Alignment.CenterHorizontally) {
+                            Box(Modifier.size(44.dp).clip(CircleShape)
+                                .background(CCardRaised)
+                                .border(1.dp,
+                                    if (m.isHost) Color.White
+                                    else CHairline, CircleShape),
+                                Alignment.Center) {
+                                Text(m.name.take(1).uppercase(),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                            Text(if (m.isHost) "host" else m.name,
+                                color = CFaint, fontSize = 11.sp,
+                                maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                r.track?.let { t ->
+                    Text("Now playing", color = CFaint, fontSize = 12.sp)
+                    Text(t.title, color = Color.White, fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("circle_now_title"))
+                    Text(t.displayArtist, color = CDim, fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                } ?: Text("Nothing playing yet.", color = CDim,
+                    fontSize = 14.sp)
+                if (r.isHost) {
+                    Row(horizontalArrangement =
+                        Arrangement.spacedBy(10.dp)) {
+                        PillBtn(if (actions.playerPlaying) "Pause"
+                            else "Play", active = true,
+                            modifier = Modifier.testTag("circle_play")) {
+                            actions.togglePlayer()
+                        }
+                        PillBtn("Skip",
+                            modifier = Modifier.testTag("circle_skip")) {
+                            actions.nextPlayer()
+                        }
+                        PillBtn("Share code",
+                            modifier = Modifier.testTag("circle_share")) {
+                            shareText(ctx,
+                                "Join my Circle on THEMIS: ${r.shareUrl}")
+                        }
+                    }
+                    if (r.suggestions.isNotEmpty()) {
+                        Spacer(Modifier.height(20.dp))
+                        Text("Suggested", color = Color.White,
+                            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        r.suggestions.forEach { s ->
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.track.title,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Text("from @${s.fromHandle}",
+                                        color = CFaint, fontSize = 12.sp)
+                                }
+                                PillBtn("Add", compact = true,
+                                    modifier = Modifier.testTag(
+                                        "circle_approve_${s.id}")) {
+                                    scope.launch {
+                                        runCatching {
+                                            Api.circleApprove(
+                                                r.code, s.id, true)
+                                        }.onSuccess { applyRoom(it) }
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                PillBtn("No", compact = true) {
+                                    scope.launch {
+                                        runCatching {
+                                            Api.circleApprove(
+                                                r.code, s.id, false)
+                                        }.onSuccess { applyRoom(it) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                } else {
+                    Text("The host controls the music.",
+                        color = CFaint, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement =
+                        Arrangement.spacedBy(10.dp)) {
+                        PillBtn(if (r.likedByMe) "Liked" else "Like",
+                            active = r.likedByMe,
+                            modifier = Modifier.testTag("circle_like")) {
+                            scope.launch {
+                                runCatching { Api.circleLike(r.code) }
+                                runCatching { Api.circleState(r.code) }
+                                    .onSuccess { applyRoom(it) }
+                            }
+                        }
+                        actions.currentTrack?.let { cur ->
+                            PillBtn("Suggest this song",
+                                modifier = Modifier.testTag(
+                                    "circle_suggest")) {
+                                scope.launch {
+                                    runCatching {
+                                        Api.circleSuggest(r.code, cur)
+                                    }.onSuccess {
+                                        actions.toast(
+                                            "Sent to the host")
+                                    }.onFailure {
+                                        actions.toast(
+                                            "Could not suggest")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (r.queue.isNotEmpty()) {
+                    Spacer(Modifier.height(20.dp))
+                    Text("Up next", color = Color.White, fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold)
+                    r.queue.take(20).forEachIndexed { i, t ->
+                        TrackRow(t, actions, onClick = {
+                            if (r.isHost) actions.playQueue(r.queue, i)
+                        })
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+                PillBtn(if (r.isHost) "End Circle" else "Leave Circle",
+                    modifier = Modifier.testTag("circle_leave")) {
+                    scope.launch {
+                        runCatching { Api.circleLeave(r.code) }
+                        CircleSession.update(null)
+                        room = null
+                        onBack()
+                    }
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- blend
+
+/** Your Blends shelf (mock A). Renders nothing while loading or
+ *  when empty-and-no-invite, so Home never shows a dead shelf;
+ *  the invite entry lives in You/Blend screen instead. */
+@Composable
+fun BlendHomeShelf(
+    onOpenBlend: (String) -> Unit,
+    onInvite: () -> Unit,
+) {
+    var blends by remember { mutableStateOf<List<BlendSummary>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        runCatching { Api.blendList() }
+            .onSuccess { blends = it }
+        loaded = true
+    }
+    if (!loaded) return
+    Column(Modifier.padding(horizontal = 16.dp)
+        .testTag("blend_shelf")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Your Blends", color = Color.White, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold)
+                Text("25 songs from you, 25 from them, daily",
+                    color = CDim, fontSize = 13.sp)
+            }
+            PillBtn("Invite", compact = true,
+                modifier = Modifier.testTag("blend_shelf_invite")) {
+                onInvite()
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (blends.isEmpty()) {
+            Text("No Blends yet. Invite a friend and THEMIS builds " +
+                "one playlist from both of your listening.",
+                color = CDim, fontSize = 14.sp,
+                modifier = Modifier.testTag("blend_shelf_empty"))
+        }
+        blends.forEach { b ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(CCard)
+                    .clickable { if (!b.pending) onOpenBlend(b.id) }
+                    .padding(16.dp)
+                    .testTag("blend_card_${b.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(48.dp).clip(CircleShape)
+                    .background(CCardRaised), Alignment.Center) {
+                    Text(b.partnerName.take(1).uppercase(),
+                        color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Blend with ${b.partnerName}",
+                        color = Color.White, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(when {
+                        b.pending -> "Waiting for them to accept"
+                        b.matchPercent != null ->
+                            "${b.matchPercent}% taste match · " +
+                                "${b.trackCount} songs"
+                        else -> "Still learning your taste · " +
+                            "${b.trackCount} songs"
+                    }, color = CDim, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+/** Blend playlist page (mock D): taste match %, honest 25+25,
+ *  row tags from you / from {partner} / both of you, daily refresh
+ *  label, leave deletes for both. Supersedes the taste-only
+ *  BlendScreen in Parity.kt once BLEND_ENABLED flips; that screen
+ *  stays as the invite/code entry until then. */
+@Composable
+fun BlendPlaylistScreen(
+    actions: Actions,
+    blendId: String,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var detail by remember { mutableStateOf<BlendDetail?>(null) }
+    var error by remember { mutableStateOf("") }
+    var confirmLeave by remember { mutableStateOf(false) }
+    LaunchedEffect(blendId) {
+        runCatching { Api.blendDetail(blendId) }
+            .onSuccess { detail = it }
+            .onFailure { error = "Could not load this Blend." }
+    }
+    Column(Modifier.fillMaxSize().background(CBg)
+        .testTag("blend_playlist_screen")) {
+        ScreenTitle(
+            detail?.let { "Blend with ${it.summary.partnerName}" }
+                ?: "Blend",
+            detail?.updatedLabel?.ifBlank { null }
+                ?: "Updates daily from both of your listening",
+            onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)) {
+            when {
+                error.isNotBlank() ->
+                    Text(error, color = CDim, fontSize = 14.sp)
+                detail == null ->
+                    Text("Loading…", color = CDim, fontSize = 14.sp)
+                else -> {
+                    val d = detail!!
+                    Column(Modifier.clip(RoundedCornerShape(16.dp))
+                        .background(CCard).padding(18.dp)
+                        .testTag("blend_match_card")) {
+                        if (d.summary.matchPercent != null) {
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                                Text("${d.summary.matchPercent}%",
+                                    color = Color.White, fontSize = 44.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag(
+                                        "blend_match_percent"))
+                                d.summary.matchDelta
+                                    ?.takeIf { kotlin.math.abs(it) >= 2 }
+                                    ?.let { delta ->
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            if (delta > 0) "+$delta"
+                                            else "$delta",
+                                            color = CDim, fontSize = 14.sp)
+                                    }
+                            }
+                            Text("taste match", color = CDim,
+                                fontSize = 14.sp)
+                        } else {
+                            Text("Still learning", color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold)
+                            Text("Keep listening — your match shows " +
+                                "once both sides have enough plays.",
+                                color = CDim, fontSize = 14.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("${d.yourCount} from you · " +
+                            "${d.partnerCount} from " +
+                            "${d.summary.partnerName} · " +
+                            "${d.tracks.size} songs",
+                            color = CDim, fontSize = 13.sp,
+                            modifier = Modifier.testTag("blend_counts"))
+                        if (d.tracks.size < 50) {
+                            Text("Blend fills up as you both listen " +
+                                "more. It never pads with random songs.",
+                                color = CFaint, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    if (d.tracks.isNotEmpty()) {
+                        PillBtn("Play Blend", active = true,
+                            modifier = Modifier.testTag("blend_play")) {
+                            actions.playQueue(
+                                d.tracks.map { it.track }, 0)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    d.tracks.forEachIndexed { i, row ->
+                        val tag = when (row.tag) {
+                            BlendTag.YOU -> "from you"
+                            BlendTag.PARTNER ->
+                                "from ${d.summary.partnerName}"
+                            BlendTag.BOTH -> "both of you"
+                            BlendTag.UNKNOWN -> null
+                        }
+                        TrackRow(row.track, actions,
+                            onClick = {
+                                actions.playQueue(
+                                    d.tracks.map { it.track }, i)
+                            },
+                            subtitle = tag)
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    if (!confirmLeave) {
+                        PillBtn("Leave Blend",
+                            modifier = Modifier.testTag("blend_leave")) {
+                            confirmLeave = true
+                        }
+                    } else {
+                        Text("Leaving deletes this Blend for both " +
+                            "of you.", color = CDim, fontSize = 14.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement =
+                            Arrangement.spacedBy(10.dp)) {
+                            PillBtn("Delete Blend", active = true,
+                                modifier = Modifier.testTag(
+                                    "blend_leave_confirm")) {
+                                scope.launch {
+                                    runCatching {
+                                        Api.blendLeave(blendId)
+                                    }.onSuccess {
+                                        actions.toast("Blend deleted")
+                                        onBack()
+                                    }.onFailure {
+                                        actions.toast(
+                                            "Could not leave Blend")
+                                    }
+                                }
+                            }
+                            PillBtn("Keep it") { confirmLeave = false }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+/** Blend invite/accept entry (profile + share link + code).
+ *  Replaces the taste-compare copy: accepting creates the 25+25
+ *  playlist in both Libraries, it does not just show a score. */
+@Composable
+fun BlendInviteScreen(
+    actions: Actions,
+    initialCode: String = "",
+    onOpenBlend: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var handle by remember { mutableStateOf("") }
+    var codeInput by remember { mutableStateOf(initialCode) }
+    var invite by remember { mutableStateOf<BlendSummary?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().background(CBg)
+        .testTag("blend_invite_screen")) {
+        ScreenTitle("Blend",
+            "One playlist from both of your listening", onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)) {
+            Text("Every day: 25 songs from your listening and 25 " +
+                "from theirs, in one playlist, with your taste " +
+                "match on top.", color = CDim, fontSize = 14.sp)
+            Spacer(Modifier.height(18.dp))
+            ParityCodeField(handle, "Friend's @handle",
+                "blend_invite_handle") { handle = it }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillBtn(if (busy) "Sending…" else "Invite",
+                    active = true,
+                    modifier = Modifier.testTag("blend_invite_send")) {
+                    if (!busy) {
+                        busy = true; notice = ""
+                        scope.launch {
+                            runCatching {
+                                Api.blendInvite(
+                                    handle.removePrefix("@"))
+                            }.onSuccess {
+                                invite = it
+                                notice = "Invite sent. The Blend " +
+                                    "appears in both Libraries once " +
+                                    "they accept."
+                            }.onFailure {
+                                notice = "Could not send that invite."
+                            }
+                            busy = false
+                        }
+                    }
+                }
+                PillBtn("Share invite link",
+                    modifier = Modifier.testTag("blend_invite_share")) {
+                    scope.launch {
+                        runCatching { Api.blendInvite(null) }
+                            .onSuccess { inv ->
+                                invite = inv
+                                shareText(ctx, "Blend with me on " +
+                                    "THEMIS: " + (inv.inviteUrl
+                                        ?: "$BASE/blend/${inv.id}"))
+                            }.onFailure {
+                                notice = "Could not make an invite link."
+                            }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Text("Got an invite?", color = Color.White,
+                fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(10.dp))
+            ParityCodeField(codeInput, "Enter invite code",
+                "blend_accept_input") { codeInput = it }
+            Spacer(Modifier.height(12.dp))
+            PillBtn(if (busy) "Accepting…" else "Accept Blend",
+                active = true,
+                modifier = Modifier.testTag("blend_accept")) {
+                if (!busy && codeInput.isNotBlank()) {
+                    busy = true; notice = ""
+                    scope.launch {
+                        runCatching { Api.blendAccept(codeInput) }
+                            .onSuccess { onOpenBlend(it.id) }
+                            .onFailure {
+                                notice = "That invite did not work."
+                            }
+                        busy = false
+                    }
+                }
+            }
+            if (notice.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text(notice, color = CDim, fontSize = 14.sp,
+                    modifier = Modifier.testTag("blend_invite_notice"))
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}

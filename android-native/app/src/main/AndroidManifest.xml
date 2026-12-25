@@ -37,6 +37,8 @@
                 <data android:scheme="themis" android:host="album" />
                 <data android:scheme="themis" android:host="taste" />
                 <data android:scheme="themis" android:host="collab" />
+                <data android:scheme="themis" android:host="circle" />
+                <data android:scheme="themis" android:host="blend" />
             </intent-filter>
             <!-- Share links https://themis.dkit.name.ng/s/… autoVerify
                  stays OFF until a stable release keystore exists (CI
@@ -50,6 +52,12 @@
                 <data android:scheme="https"
                     android:host="themis.dkit.name.ng"
                     android:pathPrefix="/s/" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/c/" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/b/" />
             </intent-filter>
             <!-- Google sign-in return: themis://auth?t=<session token> -->
             <intent-filter>
