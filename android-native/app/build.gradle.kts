@@ -105,12 +105,19 @@ dependencies {
 }
 
 // Figtree (OFL, see FIGTREE-LICENSE.txt) static TTFs are NOT in git:
-// binary files cannot go through the push path, so this task fetches
-// the pinned official Google Fonts files (fonts.gstatic.com, the
-// css2?family=Figtree:wght@400;500;700 instances) into res/font
-// before any resource processing, sha256-verified. A file already
-// present with the right hash is kept, so local/offline builds with
-// the fonts in place never touch the network.
+// binary files cannot go through the push path, so the pinned
+// official Google Fonts files (fonts.gstatic.com, the
+// css2?family=Figtree:wght@400;500;700 instances) are fetched into
+// res/font, sha256-verified. A file already present with the right
+// hash is kept, so local/offline builds with the fonts in place
+// never touch the network.
+//
+// Proof runs 51810157692 + 51832656634 died in Build APKs in ~13s
+// (configuration stage, before compile) after this fetch was wired
+// as a task with an eager tasks.named("preBuild") lookup. So: fetch
+// at configuration time (fonts guaranteed present before any
+// resource task is even planned), and wire the verifier task
+// lazily with configureEach -- no eager task lookup anywhere.
 val figtreeFonts = mapOf(
     "figtree_regular.ttf" to
         ("https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_d_QF5e.ttf" to
@@ -122,68 +129,69 @@ val figtreeFonts = mapOf(
         ("https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_eYR15e.ttf" to
             "88aad0bfccf47bc631abd1351a0c815be98edf58c2c8706f72deb24a531639d6"),
 )
-val downloadFigtreeFonts by tasks.registering {
-    description = "Fetch sha256-pinned Figtree TTFs into res/font."
-    val fontDir = layout.projectDirectory.dir("src/main/res/font")
-    inputs.property("figtreeFonts", figtreeFonts.toString())
-    outputs.files(figtreeFonts.keys.map { fontDir.file(it) })
-    doLast {
-        fun sha256(f: java.io.File): String =
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest(f.readBytes())
-                .joinToString("") { "%02x".format(it) }
-        val dir = fontDir.asFile.apply { mkdirs() }
-        figtreeFonts.forEach { (name, spec) ->
-            val (url, want) = spec
-            val dest = java.io.File(dir, name)
-            if (dest.isFile && sha256(dest) == want) return@forEach
-            // Proof run 51810157692 died in Build APKs with the
-            // fonts absent: one bare openStream() had no timeout,
-            // retry or diagnostics, so a transient fetch failure
-            // killed the whole build unnamed. Retry with timeouts
-            // and fail naming the font + URL.
-            val tmp = java.io.File(dir, "$name.tmp")
-            var lastError: Exception? = null
-            var fetched = false
-            for (attempt in 1..5) {
-                try {
-                    val conn = java.net.URL(url).openConnection()
-                        as java.net.HttpURLConnection
-                    conn.connectTimeout = 15_000
-                    conn.readTimeout = 30_000
-                    conn.setRequestProperty("User-Agent", "THEMIS-CI")
-                    conn.inputStream.use { input ->
-                        tmp.outputStream().use { input.copyTo(it) }
-                    }
-                    check(sha256(tmp) == want) {
-                        "Figtree $name sha256 mismatch from $url"
-                    }
-                    fetched = true
-                    break
-                } catch (e: Exception) {
-                    lastError = e
-                    println("Figtree $name fetch attempt $attempt " +
-                        "failed: ${e.message}")
-                    if (attempt < 5) Thread.sleep(2_000L * attempt)
+
+fun ensureFigtreeFonts() {
+    fun sha256(f: java.io.File): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(f.readBytes())
+            .joinToString("") { "%02x".format(it) }
+    val dir = layout.projectDirectory.dir("src/main/res/font").asFile
+    dir.mkdirs()
+    figtreeFonts.forEach { (name, spec) ->
+        val (url, want) = spec
+        val dest = java.io.File(dir, name)
+        if (dest.isFile && sha256(dest) == want) return@forEach
+        val tmp = java.io.File(dir, "$name.tmp")
+        var lastError: Exception? = null
+        var fetched = false
+        for (attempt in 1..5) {
+            try {
+                val conn = java.net.URL(url).openConnection()
+                    as java.net.HttpURLConnection
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 30_000
+                conn.setRequestProperty("User-Agent", "THEMIS-CI")
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
                 }
+                check(sha256(tmp) == want) {
+                    "Figtree $name sha256 mismatch from $url"
+                }
+                fetched = true
+                break
+            } catch (e: Exception) {
+                lastError = e
+                println("Figtree $name fetch attempt $attempt " +
+                    "failed: ${e.message}")
+                if (attempt < 5) Thread.sleep(2_000L * attempt)
             }
-            check(fetched) {
-                "Figtree $name could not be fetched from $url " +
-                    "after 5 attempts: ${lastError?.message}"
-            }
-            if (!tmp.renameTo(dest)) {
-                tmp.copyTo(dest, overwrite = true)
-                tmp.delete()
-            }
-            check(dest.isFile && sha256(dest) == want) {
-                "Figtree $name missing/corrupt after fetch"
-            }
-            println("Figtree $name ready (${dest.length()} bytes)")
         }
+        check(fetched) {
+            "Figtree $name could not be fetched from $url " +
+                "after 5 attempts: ${lastError?.message}"
+        }
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+        }
+        check(dest.isFile && sha256(dest) == want) {
+            "Figtree $name missing/corrupt after fetch"
+        }
+        println("Figtree $name ready (${dest.length()} bytes)")
     }
 }
-tasks.named("preBuild") { dependsOn(downloadFigtreeFonts) }
-tasks.matching {
-    (it.name.startsWith("merge") || it.name.startsWith("process")) &&
-        it.name.endsWith("Resources")
-}.configureEach { dependsOn(downloadFigtreeFonts) }
+
+ensureFigtreeFonts()
+
+val downloadFigtreeFonts by tasks.registering {
+    description = "Verify sha256-pinned Figtree TTFs in res/font."
+    doLast { ensureFigtreeFonts() }
+}
+tasks.configureEach {
+    if (name == "preBuild" ||
+        ((name.startsWith("merge") || name.startsWith("process")) &&
+            name.endsWith("Resources"))
+    ) {
+        dependsOn(downloadFigtreeFonts)
+    }
+}
