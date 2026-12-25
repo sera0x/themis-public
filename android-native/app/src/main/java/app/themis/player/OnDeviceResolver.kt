@@ -1379,6 +1379,9 @@ object OnDeviceResolver {
         "instrumental", "acoustic", "mashup", "8d audio",
         "pitched", "chopped", "lo-fi", "lofi", "tribute",
         "karaoke version", "live version", "cover version",
+        // Build 173 parity with server/iOS (Moody Orange live slip):
+        "unplugged", "stripped", "bootleg", "concert", "session",
+        "performance", "extended", "remake", "demo",
     )
 
     /** Title identity for the alt-copy gate: lowercase, drop
