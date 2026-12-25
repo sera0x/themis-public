@@ -3363,6 +3363,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // overlap of empty pad, ~5dp visible gap.
             onDiscover && player.current != null -> 144.dp
             onDiscover -> 76.dp
+            // Recap/Wrapped hides the mini-player (Excel Dec25):
+            // dock-only pad, no dead space where the pill was.
+            d is Dest.Recap -> 108.dp
             player.current != null -> 176.dp
             else -> 108.dp
         } + if (showDownloadPill) 60.dp else 0.dp
@@ -3492,9 +3495,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            // Mini-player everywhere except inbox/chat thread
-            // (Excel: only inbox hides it), Discover included.
-            if (!inboxThreadOpen) player.current?.let { t ->
+            // Mini-player everywhere except inbox/chat thread and
+            // Recap/Wrapped (Excel Dec25), Discover included.
+            if (!inboxThreadOpen && dest !is Dest.Recap) player.current?.let { t ->
                 MiniPlayer(t, player.playing,
                     progress = if (player.duration > 0)
                         (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
@@ -4119,6 +4122,7 @@ fun copyLink(ctx: android.content.Context, link: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
         as android.content.ClipboardManager
     cm.setPrimaryClip(android.content.ClipData.newPlainText("THEMIS link", link))
+    android.widget.Toast.makeText(ctx, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
 }
 
 fun shareText(ctx: android.content.Context, text: String) {

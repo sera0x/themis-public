@@ -11,8 +11,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "0.5.26"
+        versionCode = 59
+        versionName = "0.5.27"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Stable release signing (0.5.8): ONE keystore for every build,
@@ -137,14 +137,48 @@ val downloadFigtreeFonts by tasks.registering {
             val (url, want) = spec
             val dest = java.io.File(dir, name)
             if (dest.isFile && sha256(dest) == want) return@forEach
+            // Proof run 51810157692 died in Build APKs with the
+            // fonts absent: one bare openStream() had no timeout,
+            // retry or diagnostics, so a transient fetch failure
+            // killed the whole build unnamed. Retry with timeouts
+            // and fail naming the font + URL.
             val tmp = java.io.File(dir, "$name.tmp")
-            java.net.URL(url).openStream().use { input ->
-                tmp.outputStream().use { input.copyTo(it) }
+            var lastError: Exception? = null
+            var fetched = false
+            for (attempt in 1..5) {
+                try {
+                    val conn = java.net.URL(url).openConnection()
+                        as java.net.HttpURLConnection
+                    conn.connectTimeout = 15_000
+                    conn.readTimeout = 30_000
+                    conn.setRequestProperty("User-Agent", "THEMIS-CI")
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    }
+                    check(sha256(tmp) == want) {
+                        "Figtree $name sha256 mismatch from $url"
+                    }
+                    fetched = true
+                    break
+                } catch (e: Exception) {
+                    lastError = e
+                    println("Figtree $name fetch attempt $attempt " +
+                        "failed: ${e.message}")
+                    if (attempt < 5) Thread.sleep(2_000L * attempt)
+                }
             }
-            check(sha256(tmp) == want) {
-                "Figtree $name sha256 mismatch from $url; refusing it."
+            check(fetched) {
+                "Figtree $name could not be fetched from $url " +
+                    "after 5 attempts: ${lastError?.message}"
             }
-            tmp.renameTo(dest)
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            check(dest.isFile && sha256(dest) == want) {
+                "Figtree $name missing/corrupt after fetch"
+            }
+            println("Figtree $name ready (${dest.length()} bytes)")
         }
     }
 }
