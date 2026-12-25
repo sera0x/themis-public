@@ -219,7 +219,11 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -263,7 +267,7 @@ import org.json.JSONObject
 private val Bg = Color(0xFF121212)
 private val Card = Color(0xFF1A1A1A)
 private val CardRaised = Color(0xFF242424)
-private val Dock = Color(0xFF121212)
+private val Dock = Color(0xFF1A1A1A) // bundle182: solid #1a1a1a, no text through
 private val Highlight = Color(0xFF242424)
 private val TextPrimary = Color(0xFFFFFFFF)
 private val TextSecondary = Color(0xFFAAAAAA)
@@ -295,19 +299,45 @@ private val Figtree = FontFamily(
     Font(R.font.figtree_medium, FontWeight.Medium),
     Font(R.font.figtree_bold, FontWeight.Bold),
 )
+// Type roles (bundle182): every size the app actually uses has
+// a role at the SAME size -- 15 title / 14 body / 13 secondary /
+// 11 floor -- so routing call sites through roles changes no
+// density. Raw fontSize outside display sizes is legacy; new
+// text uses a role. 10sp and below do not exist (badge excepted).
 private val ThemisType = Typography(
     displayLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp),
+    displaySmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
     headlineLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.5).sp),
     headlineMedium = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp),
+    headlineSmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp),
     titleLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp),
     titleMedium = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 19.sp),
-    bodyLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Normal, fontSize = 16.sp),
+    titleSmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp),
+    bodyLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 21.sp),
     bodyMedium = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp),
-    bodySmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Normal, fontSize = 12.sp),
-    labelLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 14.sp),
-    labelMedium = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 12.sp),
-    labelSmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 11.sp),
+    bodySmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 17.sp),
+    labelLarge = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 17.sp),
+    labelMedium = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp),
+    labelSmall = TextStyle(fontFamily = Figtree, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp),
 )
+
+/** Material 3 minimum touch target: 48dp hit area, visual size
+ *  kept by drawing the disc/chip inside it (bundle182 audit).
+ *  Apply BEFORE clickable on the outer box; the visual goes in
+ *  an inner box so filled shapes do not grow. */
+private fun Modifier.touch48(): Modifier =
+    this.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+
+/** TalkBack: one merged button node with a real label (and
+ *  selected state for toggles/chips), instead of an unlabelled
+ *  clickable wrapping a separately-focused icon. */
+private fun Modifier.buttonSemantics(
+    label: String, selected: Boolean? = null,
+): Modifier = semantics(mergeDescendants = true) {
+    role = Role.Button
+    contentDescription = label
+    if (selected != null) this.selected = selected
+}
 
 /** Wavy playing-bars loader. No spinners anywhere in THEMIS. */
 @Composable
@@ -550,7 +580,7 @@ private fun rememberReducedMotion(): Boolean {
 @Composable
 fun MorphGlyph(active: Boolean, swell: Float,
                iconFor: (Boolean) -> ImageVector,
-               desc: String, tint: Color, sizeDp: Int) {
+               desc: String?, tint: Color, sizeDp: Int) {
     val reduced = rememberReducedMotion()
     var shown by remember { mutableStateOf(active) }
     val scale = remember { Animatable(1f) }
@@ -822,13 +852,19 @@ private fun CoverPatternOverlay(pattern: CoverPattern, alpha: Float) {
 fun CoverPlayButton(name: String, size: Int = 40, tag: String? = null,
                     onPlay: () -> Unit) {
     Box(
-        Modifier.size(size.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-            .background(Color.White).clickable { onPlay() }
+        Modifier.touch48().buttonSemantics("Play $name")
+            .clickable { onPlay() }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         Alignment.Center,
     ) {
-        Icon(KubaiIcons.Play, "Play $name", tint = Color.Black,
-            modifier = Modifier.size((size * 0.55f).dp))
+        Box(
+            Modifier.size(size.dp).shadow(6.dp, CircleShape)
+                .clip(CircleShape).background(Color.White),
+            Alignment.Center,
+        ) {
+            Icon(KubaiIcons.Play, null, tint = Color.Black,
+                modifier = Modifier.size((size * 0.55f).dp))
+        }
     }
 }
 
@@ -1003,9 +1039,10 @@ fun PlaylistCover(
 
 @Composable
 fun Eyebrow(text: String, color: Color = Dim, overArt: Boolean = false) {
-    Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+    Text(text, color = color, fontWeight = FontWeight.Bold,
         letterSpacing = 1.6.sp, maxLines = 1,
-        style = if (overArt) ArtTextStyle else TextStyle.Default)
+        style = MaterialTheme.typography.labelSmall.merge(
+            if (overArt) ArtTextStyle else TextStyle.Default))
 }
 
 /** Solid highlight circle button: white when active, charcoal otherwise.
@@ -1015,13 +1052,18 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       size: Int = 52, iconSize: Int = 24,
                       modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier.pressFeedback(pressedScale = 0.92f)
-            .size(size.dp).clip(CircleShape)
-            .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
+        modifier.touch48().pressFeedback(pressedScale = 0.92f)
+            .buttonSemantics(desc, selected = active)
             .clickable { onClick() },
         contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = Color.White,
-            modifier = Modifier.size(iconSize.dp))
+        Box(
+            Modifier.size(size.dp).clip(CircleShape)
+                .background(if (active) ToggleOn
+                    else Highlight.copy(alpha = 0.94f)),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color.White,
+                modifier = Modifier.size(iconSize.dp))
+        }
     }
 }
 
@@ -1030,18 +1072,27 @@ fun PillBtn(text: String, active: Boolean = false,
             modifier: Modifier = Modifier, compact: Boolean = false,
             onClick: () -> Unit) {
     Box(
-        modifier.pressFeedback(pressedScale = 0.96f)
-            .clip(RoundedCornerShape(99.dp))
-            .background(if (active) ToggleOn else Highlight.copy(alpha = 0.94f))
-            .clickable { onClick() }
-            .padding(horizontal = if (compact) 12.dp else 18.dp,
-                vertical = if (compact) 6.dp else 10.dp),
+        modifier.defaultMinSize(minHeight = 48.dp)
+            .pressFeedback(pressedScale = 0.96f)
+            .buttonSemantics(text, selected = active)
+            .clickable { onClick() },
         contentAlignment = Alignment.Center) {
-        Text(text, color = Color.White,
-            fontSize = if (compact) 13.sp else 14.sp,
-            lineHeight = if (compact) 16.sp else 17.sp,
-            fontWeight = if (compact) FontWeight.Medium else FontWeight.Bold,
-            maxLines = 1)
+        Box(
+            Modifier.clip(RoundedCornerShape(99.dp))
+                // Bundle182: active/selected white fill, black text.
+                .background(if (active) Color.White
+                    else Highlight.copy(alpha = 0.94f))
+                .padding(horizontal = if (compact) 12.dp else 18.dp,
+                    vertical = if (compact) 6.dp else 10.dp),
+            contentAlignment = Alignment.Center) {
+            Text(text, color = if (active) Color.Black else Color.White,
+                style = if (compact)
+                    MaterialTheme.typography.titleSmall
+                else MaterialTheme.typography.labelLarge,
+                fontWeight = if (compact) FontWeight.Medium
+                    else FontWeight.Bold,
+                maxLines = 1)
+        }
     }
 }
 
@@ -1056,7 +1107,7 @@ private fun ShimmerBox(modifier: Modifier) {
 
 @Composable
 fun ShelfSkeleton() {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         .testTag("home_skeleton")) {
         ShimmerBox(Modifier.width(160.dp).height(22.dp))
         Spacer(Modifier.height(12.dp))
@@ -1074,10 +1125,10 @@ fun ShelfSkeleton() {
 
 @Composable
 fun RowSkeleton() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ShimmerBox(Modifier.size(48.dp))
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column {
             ShimmerBox(Modifier.width(170.dp).height(15.dp))
             Spacer(Modifier.height(7.dp))
@@ -1645,7 +1696,7 @@ fun LoginScreen(onDone: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(48.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1665,7 +1716,7 @@ fun LoginScreen(onDone: () -> Unit) {
         Text("Your taste.\nYour frequency.", color = Color.White, fontSize = 34.sp,
             fontWeight = FontWeight.Medium, lineHeight = 38.sp)
         Spacer(Modifier.height(10.dp))
-        Text("A private listening room that learns from what you actually play. Sign in once and your library, likes and queue follow you.",
+        Text("Your library, likes and queue, everywhere.",
             color = Dim, fontSize = 14.sp, lineHeight = 20.sp)
         Spacer(Modifier.height(24.dp))
 
@@ -1676,7 +1727,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("ACCOUNT ACCESS", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+            Text("ACCOUNT ACCESS", color = Dim, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace, letterSpacing = 1.6.sp)
             Spacer(Modifier.height(16.dp))
             Row(
@@ -1745,7 +1796,7 @@ fun LoginScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF242424)))
-                Text("  OR  ", color = Dim, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                Text("  OR  ", color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                     letterSpacing = 1.4.sp)
                 Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF242424)))
             }
@@ -1848,7 +1899,7 @@ fun LoginScreen(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Text("NO ADS  ·  NO AUTOPLAY  ·  YOUR PLAYS STAY YOURS", color = Dim,
-                fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace, letterSpacing = 1.1.sp)
         }
         Spacer(Modifier.height(32.dp))
@@ -1946,14 +1997,14 @@ fun OnboardingScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text("Pick your artists", color = Color.White, fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp))
+            modifier = Modifier.padding(horizontal = 16.dp))
         Text(
             if (picked.size < minPicks)
-                "Pick at least $minPicks artists (${picked.size}/$minPicks). Your home is built from these."
-            else "${picked.size} selected · up to $maxPicks. Your home is built from these.",
-            color = Dim, modifier = Modifier.padding(horizontal = 20.dp))
+                "Pick at least $minPicks artists (${picked.size}/$minPicks)."
+            else "${picked.size} selected · up to $maxPicks.",
+            color = Dim, modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(99.dp)).background(Card)
             .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -1970,11 +2021,11 @@ fun OnboardingScreen(onDone: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         if (status.isNotBlank()) Text(status, color = Dim,
-            modifier = Modifier.padding(horizontal = 20.dp))
+            modifier = Modifier.padding(horizontal = 16.dp))
         LazyVerticalGrid(
             GridCells.Fixed(3),
             Modifier.weight(1f).fillMaxWidth().testTag("onboarding_grid"),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -2026,7 +2077,7 @@ Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
             },
             enabled = picked.size >= minPicks && !saving,
             modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp).height(54.dp)
+                .padding(horizontal = 16.dp).height(54.dp)
                 .testTag("onboarding_start"),
         ) { Text(if (saving) "Saving…" else "Start listening (${picked.size})") }
         TextButton(
@@ -2040,7 +2091,7 @@ Cover(Api.mediaUrl(image), Modifier.size(96.dp), radius = 99, desc = name)
                 }
             },
             enabled = !saving,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         ) { Text("Skip for now") }
     }
 }
@@ -2381,7 +2432,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardRaised).padding(0.dp).padding(22.dp)) {
                 Text("Connect YouTube", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text("Sign in to YouTube so playback works smoothly on your account.",
+                Text("Fewer songs fail to start.",
                     color = Dim, fontSize = 14.sp)
                 Spacer(Modifier.height(18.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -2443,6 +2494,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 // autoplay on open.
                 if (c.mediaItemCount == 0) {
                     NowPlayingWidget.restoreSaved(appCtx, c, play = false)
+                    // Cold start is PAUSED, always (bundle182):
+                    // restoreSaved already pauses; assert it here
+                    // so no future restore path can autoplay.
+                    c.pause()
+                    Api.logProof("cold restore paused " +
+                        "playWhenReady=${c.playWhenReady} " +
+                        "n=${c.mediaItemCount}")
                 }
             }
         }, MoreExecutors.directExecutor())
@@ -2838,7 +2896,42 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         artist = item.mediaMetadata.artist?.toString() ?: "",
                     )
                 }
-                if (rebuilt.isNotEmpty()) player.queue = rebuilt
+                if (rebuilt.isNotEmpty()) {
+                    player.queue = rebuilt
+                    // Cold rebuild (process death / activity
+                    // recreate): re-pin the refill context the
+                    // queue started with, or refill stays off
+                    // forever. Mid-session rebuilds already
+                    // have a pin and are untouched. Queues
+                    // saved by older builds have no pin: seed
+                    // from the current artist, except an
+                    // all-downloads queue (offline exact list,
+                    // refill would append network radio).
+                    if (player.contextSeedVideoId == null) {
+                        val prefs = ctx.getSharedPreferences(
+                            "themis", Context.MODE_PRIVATE)
+                        val cur = rebuilt.getOrNull(idx)
+                        player.contextArtist =
+                            prefs.getString("refill_artist", null)
+                                ?.takeIf { isUsableArtistName(it) }
+                                ?: cur?.displayArtist
+                                    ?.takeIf {
+                                        isUsableArtistName(it) }
+                                ?: ""
+                        player.contextSeedVideoId =
+                            prefs.getString("refill_seed", null)
+                                ?: cur?.videoId
+                        player.refillEnabled =
+                            if (prefs.contains("refill_enabled"))
+                                prefs.getBoolean(
+                                    "refill_enabled", true)
+                            else rebuilt.any {
+                                !Downloads.isDownloaded(it.videoId) }
+                        Api.logProof("refill context restored " +
+                            "enabled=${player.refillEnabled} " +
+                            "artist=${player.contextArtist}")
+                    }
+                }
             }
             maybeRefillQueue()
             val curId = c.currentMediaItem?.mediaId
@@ -2939,6 +3032,16 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 .groupingBy { it }.eachCount()
                 .maxByOrNull { it.value }?.key ?: ""
         }
+        // Persist the refill context beside the saved queue:
+        // after process death the queue restores but this pin
+        // used to die with the process, so a restored queue
+        // never refilled and dead-ended at its last track.
+        ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("refill_enabled", player.refillEnabled)
+            .putString("refill_artist", player.contextArtist)
+            .putString("refill_seed", player.contextSeedVideoId)
+            .apply()
         // Discover hook: start at 0 and seek only once audio is
         // actually playing. Seeking a progressive m4a to 0:50 before
         // prepare stalls/errors on phone — track never played and
@@ -3172,6 +3275,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
         playQueueFromDj = { tracks, i ->
             playQueue(tracks, i, fromDj = true)
+        },
+        openInbox = {
+            if (socialRevealed) { tab = "inbox"; destStack = emptyList() }
         },
         seekToQueueIndex = { idx ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -3522,7 +3628,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     .padding(bottom = 12.dp)
                     .shadow(18.dp, RoundedCornerShape(36.dp))
                     .clip(RoundedCornerShape(36.dp))
-                    .background(Dock.copy(alpha = 0.97f))
+                    .background(Dock) // solid (bundle182)
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -3535,8 +3641,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         KubaiIcons.SearchBold, KubaiIcons.Search))
                     add(TabDef("library", "Library", "tab_library",
                         KubaiIcons.LibraryBold, KubaiIcons.Library))
-                    if (socialRevealed) add(TabDef("inbox", "Inbox", "tab_inbox",
-                        KubaiIcons.InboxBold, KubaiIcons.Inbox))
+                    // Five tabs max (M3): Inbox lives at the top
+                    // of You when social is revealed; its unread
+                    // badge rides the You tab below.
                     add(TabDef("you", "You", "tab_you",
                         KubaiIcons.UserRoundBold, KubaiIcons.UserRound))
                 }
@@ -3547,13 +3654,22 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         Modifier.weight(1f).testTag(def.tag)
                             .clip(RoundedCornerShape(99.dp))
                             .background(if (selected) Highlight else Color.Transparent)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                this.selected = selected
+                                if (def.id == "you" &&
+                                    unread + notifExtra > 0)
+                                    contentDescription =
+                                        "You, ${unread + notifExtra} unread"
+                            }
                             .clickable { tab = def.id; destStack = emptyList() }
                             .padding(vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box {
-                            Icon(if (selected) def.selected else def.unselected, def.label,
+                            Icon(if (selected) def.selected else def.unselected, null,
                                 tint = tint, modifier = Modifier.size(24.dp))
-                            if (def.id == "inbox" && unread + notifExtra > 0) {
+                            if (def.id == "you" && socialRevealed &&
+                                unread + notifExtra > 0) {
                                 Box(
                                     Modifier.align(Alignment.TopEnd)
                                         .offset(x = 11.dp, y = (-6).dp)
@@ -3570,7 +3686,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             }
                         }
                         Spacer(Modifier.height(2.dp))
-                        Text(def.label, color = tint, fontSize = 10.sp, maxLines = 1,
+                        Text(def.label, color = tint, fontSize = 11.sp, maxLines = 1,
                             softWrap = false, overflow = TextOverflow.Ellipsis,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     }
@@ -3620,6 +3736,8 @@ class Actions(
     // drift-seek. Defaults keep preview/test Actions inert.
     val playerPositionMs: Long = 0L,
     val seekToPositionMs: (Long) -> Unit = {},
+    // Inbox entry from You (tabs stay at five).
+    val openInbox: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -3687,17 +3805,17 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
             PillBtn("Done", active = true) { onClose() }
         }
         if (signedIn) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(14.dp)).background(Card)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .testTag("youtube_signed_in")) {
-                Text("YouTube connected. Playback now uses your account.",
+                Text("YouTube connected.",
                     color = Color.White, fontSize = 14.sp,
                     fontWeight = FontWeight.Medium)
             }
         }
         if (blocked) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Google blocked sign-in in this view.",
                     color = Color.White, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
@@ -3788,7 +3906,7 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
         Modifier.fillMaxWidth().padding(horizontal = 12.dp)
             .shadow(16.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
-            .background(CardRaised.copy(alpha = 0.97f))
+            .background(Card) // bundle182: solid #1a1a1a mini player
             // Bar tap is detectTapGestures (no indication), so the
             // press feel is explicit: a 0.99 settle, no haptic
             // (iPhone mini bar is PlainHit; its controls haptic).
@@ -3830,7 +3948,7 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
             .testTag("mini_player"),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
                 Modifier.size(44.dp), radius = 8, desc = t.title,
@@ -3839,11 +3957,12 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).widthIn(min = 72.dp)) {
                 Text(t.title, color = Color.White, maxLines = 1,
-                    fontSize = 15.sp, lineHeight = 19.sp,
-                    fontWeight = FontWeight.Medium, softWrap = false,
+                    style = MaterialTheme.typography.titleMedium,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis)
                 Text(t.displayArtist, color = Dim, maxLines = 1,
-                    fontSize = 13.sp, lineHeight = 17.sp, softWrap = false,
+                    style = MaterialTheme.typography.bodySmall,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis)
             }
             // Loading wave-bars removed (Excel 2026-12-23, iOS build166 twin):
@@ -3858,38 +3977,44 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             // gate as player pill.
             if (ThemisFlags.DJ_ENABLED && DjSession.pillUnlocked &&
                 onDjSwitch != null) {
-                Box(Modifier.size(36.dp).pressFeedback(0.88f)
-                    .clip(CircleShape)
-                    .background(Color.White)
+                Box(Modifier.touch48().pressFeedback(0.88f)
+                    .buttonSemantics("DJ switch")
                     .clickable { onDjSwitch() }.testTag("mini_dj_btn"),
                     Alignment.Center) {
-                    Image(painterResource(R.drawable.themis_wave_logo),
-                        contentDescription = "DJ switch",
-                        colorFilter = ColorFilter.tint(Color.Black),
-                        modifier = Modifier.size(width = 22.dp, height = 15.dp))
+                    Box(Modifier.size(36.dp).clip(CircleShape)
+                        .background(Color.White), Alignment.Center) {
+                        Image(painterResource(R.drawable.themis_wave_logo),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(Color.Black),
+                            modifier = Modifier.size(width = 22.dp,
+                                height = 15.dp))
+                    }
                 }
             }
-            Box(Modifier.size(36.dp).pressFeedback(0.88f)
-                .clip(CircleShape)
+            Box(Modifier.touch48().pressFeedback(0.88f)
+                .clip(CircleShape).buttonSemantics("Previous")
                 .clickable { onPrev() }.testTag("mini_prev"),
                 Alignment.Center) {
-                Icon(KubaiIcons.SkipBackFilled, "Previous", tint = Color.White,
+                Icon(KubaiIcons.SkipBackFilled, null,
+                    tint = Color.White,
                     modifier = Modifier.size(20.dp))
             }
-            Box(Modifier.size(44.dp).pressFeedback(0.90f)
+            Box(Modifier.touch48().pressFeedback(0.90f)
                 .clip(CircleShape)
+                .buttonSemantics(if (playing) "Pause" else "Play")
                 .clickable { onToggle() }.testTag("mini_toggle"),
                 Alignment.Center) {
                 MorphGlyph(active = playing, swell = 1.14f,
                     iconFor = { if (it) KubaiIcons.PauseFilled
                         else KubaiIcons.PlayFilled },
-                    desc = "Play/Pause", tint = Color.White, sizeDp = 24)
+                    desc = null, tint = Color.White, sizeDp = 24)
             }
-            Box(Modifier.size(36.dp).pressFeedback(0.88f)
-                .clip(CircleShape)
+            Box(Modifier.touch48().pressFeedback(0.88f)
+                .clip(CircleShape).buttonSemantics("Next")
                 .clickable { onNext() }.testTag("mini_next"),
                 Alignment.Center) {
-                Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
+                Icon(KubaiIcons.SkipForwardFilled, null,
+                    tint = Color.White,
                     modifier = Modifier.size(20.dp))
             }
         }
@@ -4012,7 +4137,9 @@ fun TrackRow(
                     }
                 }
             }
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            // Row token (bundle182): 64 pitch = 48 cover + 8/8,
+            // margin 16, cover-to-text gap 12.
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("track_${t.videoId ?: t.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -4026,14 +4153,18 @@ fun TrackRow(
             Modifier.size(48.dp), radius = 8, desc = t.title,
             trimBars = true,
             fallbacks = t.artFallbacks())
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t.title, color = Color.White,
-                    maxLines = 1, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                Text(t.title, color = Color.White, maxLines = 1,
+                    // Bundle182 row scale: 16/500 title, 14 meta.
+                    style = MaterialTheme.typography.titleMedium
+                        .copy(fontSize = 16.sp, lineHeight = 20.sp),
                     overflow = TextOverflow.Ellipsis)
             }
-            Text(subtitle ?: t.displayArtist, color = Dim, maxLines = 1, fontSize = 13.sp,
+            Text(subtitle ?: t.displayArtist, color = Dim,
+                maxLines = 1,
+                style = MaterialTheme.typography.bodyMedium,
                 overflow = TextOverflow.Ellipsis)
         }
         // Playing wave on the RIGHT like iPhone (Excel 2026-12-21);
@@ -4079,7 +4210,9 @@ fun TrackRow(
         Box {
             IconButton(onClick = { menu = true },
                 Modifier.testTag("track_more_${t.videoId ?: t.id}")) {
-                Icon(KubaiIcons.MoreVertical, "More", tint = Dim.copy(alpha = 0.6f),
+                Icon(KubaiIcons.MoreVertical,
+                        "More options for ${t.title}",
+                        tint = Dim.copy(alpha = 0.6f),
                     modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
@@ -4215,7 +4348,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
             .padding(bottom = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Add to playlist", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -4226,7 +4359,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Cover(track.art(240), Modifier.size(46.dp), radius = 8,
                     desc = track.title)
@@ -4241,7 +4374,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             }
             // Create new: prominent, first, full width, white.
             Box(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                     .height(56.dp).clip(RoundedCornerShape(16.dp))
                     .background(Color.White)
                     .clickable { creating = !creating }
@@ -4258,7 +4391,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             }
             if (creating) {
                 Row(Modifier.fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         newName, { newName = it }, singleLine = true,
@@ -4320,7 +4453,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             if (error.isNotBlank()) {
                 Text(error, color = Dim, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .testTag("add_playlist_error"))
             }
             when {
@@ -4330,7 +4463,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     "No playlists yet — create your first one above.",
                     color = Dim, fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp))
+                        .padding(horizontal = 16.dp, vertical = 16.dp))
                 else -> LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 360.dp)
                         .testTag("add_playlist_list")) {
@@ -4345,7 +4478,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                         if (ok) onDismiss()
                                     }
                                 }
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 16.dp)
                                 .testTag("add_playlist_row_${p.id}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -4434,7 +4567,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
             .padding(bottom = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Up next", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -4446,7 +4579,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
             }
             if (now != null) {
                 Row(Modifier.fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Cover(now.art(240), Modifier.size(46.dp), radius = 8,
                         desc = now.title)
@@ -4460,11 +4593,11 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                     }
                     WavyLoader()
                 }
-                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .height(1.dp).background(Color.White.copy(alpha = 0.08f)))
             }
             Row(Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("UP NEXT  ${rest.size}", color = Dim, fontSize = 11.sp,
                     fontWeight = FontWeight.Medium, letterSpacing = 1.7.sp,
@@ -4487,7 +4620,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                 Text("Nothing up next — songs you queue will show here.",
                     color = Dim, fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp))
+                        .padding(horizontal = 16.dp, vertical = 16.dp))
             } else {
                 // iPhone queue gestures: press-and-hold a row and
                 // drag to reorder, swipe left to remove. Reorder
@@ -4534,7 +4667,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                             backgroundContent = {
                                 Box(Modifier.fillMaxSize()
                                     .background(Color(0xFF3A1518))
-                                    .padding(horizontal = 20.dp),
+                                    .padding(horizontal = 16.dp),
                                     Alignment.CenterEnd) {
                                     Icon(KubaiIcons.X, "Remove",
                                         tint = Color.White,
@@ -4637,7 +4770,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                                         }
                                     }
                                 }
-                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                                 .testTag("queue_$i"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -4680,7 +4813,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
@@ -4752,7 +4885,7 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
     }
     Column(Modifier.padding(bottom = 24.dp).testTag("chart_row_${row.key}")) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -4764,18 +4897,14 @@ fun ChartRowSection(row: ChartRow, actions: Actions) {
                     overflow = TextOverflow.Ellipsis)
             }
             if (playable.isNotEmpty()) {
-                Box(Modifier.size(36.dp).clip(CircleShape)
-                    .background(Color.White)
-                    .clickable { actions.playQueue(playable.map { it.track }, 0) },
-                    Alignment.Center) {
-                    Icon(KubaiIcons.Play, "Play ${row.title}",
-                        tint = Color.Black, modifier = Modifier.size(20.dp))
+                CoverPlayButton(row.title, size = 36) {
+                    actions.playQueue(playable.map { it.track }, 0)
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(row.items) { _, item ->
                 val t = item.track
@@ -5952,7 +6081,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             // Palette wash header: ambient cover colour fading into Bg.
             Box(Modifier.fillMaxWidth()
                 .onSizeChanged { headerH = it.height }) {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.clip(RoundedCornerShape(99.dp))
                             .background(Highlight.copy(alpha = 0.85f))
@@ -5986,7 +6115,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         item { LoadingOrError(false, if (shelves.isEmpty()) error else "") { load() } }
         if (quick.isNotEmpty()) {
             item {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     quick.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -6036,7 +6165,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             val cardSize = if (hero) 168 else 140
             Column(Modifier.padding(bottom = 24.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -6049,19 +6178,15 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                         }
                     }
                     if (shelf.items.isNotEmpty()) {
-                        Box(Modifier.size(36.dp).clip(CircleShape)
-                            .background(Color.White)
-                            .clickable { actions.playQueue(shelf.items, 0) },
-                            Alignment.Center) {
-                            Icon(KubaiIcons.Play, "Play shelf",
-                                tint = Color.Black, modifier = Modifier.size(20.dp))
+                        CoverPlayButton(shelf.title, size = 36) {
+                            actions.playQueue(shelf.items, 0)
                         }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (shelf.artists.isNotEmpty() && shelf.items.isEmpty()) {
                     LazyRow(Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(shelf.artists) { (artistName, vid) ->
                             Column(
@@ -6078,7 +6203,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     }
                 } else {
                     LazyRow(Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(shelf.items) { i, t ->
                             Column(
@@ -6477,7 +6602,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         0.78f to Color.Black.copy(alpha = 0.85f),
                         1f to Color.Black.copy(alpha = 0.96f)))))
                 // Top bar
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (socialRevealed && noteTracks.isNotEmpty()) {
                         Text("Discover",
@@ -6651,7 +6776,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
                 // Bottom block above the floating dock
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 20.dp, end = 76.dp).padding(bottom = 8.dp)) {
+                    .padding(start = 16.dp, end = 76.dp).padding(bottom = 8.dp)) {
                     // Friend bubbles on this song
                     matching.take(2).forEach { n ->
                         Row(Modifier.padding(bottom = 10.dp),
@@ -6747,7 +6872,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         letterSpacing = (-0.4).sp, maxLines = 2,
                         style = ArtTextStyle,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 20.dp)
+                        modifier = Modifier.padding(end = 16.dp)
                             .testTag("discover_song_title"))
                     if (previewId != null && previewId == t.videoId) {
                         Spacer(Modifier.height(6.dp))
@@ -6761,7 +6886,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.padding(end = 20.dp)
+                    Box(Modifier.padding(end = 16.dp)
                         .clip(RoundedCornerShape(99.dp))
                         .background(Color.Black.copy(alpha = 0.5f))
                         .padding(horizontal = 10.dp, vertical = 5.dp)) {
@@ -6896,7 +7021,7 @@ fun SearchScreen(actions: Actions) {
         item { ScreenTitle("Search") }
         item {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(12.dp)).background(Card)
                     .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -6936,7 +7061,7 @@ fun SearchScreen(actions: Actions) {
             }
             item { SectionHeader("Browse genres") }
             items(browseGenres.chunked(2)) { pair ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for ((name, cover) in pair) {
                         Box(Modifier.weight(1f).aspectRatio(1.6f)
@@ -6963,7 +7088,7 @@ fun SearchScreen(actions: Actions) {
             items(suggestions) { s ->
                 Row(
                     Modifier.fillMaxWidth().clickable { query = s; runSearch(s) }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(KubaiIcons.SearchBold, null, tint = Dim, modifier = Modifier.size(20.dp))
@@ -6977,7 +7102,7 @@ fun SearchScreen(actions: Actions) {
             items(people) { person ->
                 Row(Modifier.fillMaxWidth()
                     .clickable { actions.openDest(Dest.UserProfile(person.handle)) }
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("people_${person.handle}"),
                     verticalAlignment = Alignment.CenterVertically) {
                     Cover(person.picture, Modifier.size(52.dp), radius = 99, desc = person.name)
@@ -6994,7 +7119,7 @@ fun SearchScreen(actions: Actions) {
         seedArtist?.let { artist ->
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                         .clip(RoundedCornerShape(12.dp)).background(Card)
                         .clickable { actions.openArtist(artist) }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -7045,7 +7170,7 @@ fun SearchScreen(actions: Actions) {
 
 @Composable
 fun SectionHeader(text: String, icon: ImageVector? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -7091,14 +7216,21 @@ fun libraryAlbums(tracks: List<Track>): List<LibraryAlbum> {
 fun LibraryChip(label: String, selected: Boolean, tag: String,
                 onClick: () -> Unit) {
     Box(
-        Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Color.White else CardRaised)
-            .clickable { onClick() }.testTag(tag)
-            .padding(horizontal = 14.dp),
+        Modifier.defaultMinSize(minHeight = 48.dp)
+            .buttonSemantics(label, selected = selected)
+            .clickable { onClick() }.testTag(tag),
         Alignment.Center,
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            color = if (selected) Color.Black else Color.White)
+        Box(
+            Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Color.White else CardRaised)
+                .padding(horizontal = 14.dp),
+            Alignment.Center,
+        ) {
+            Text(label,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (selected) Color.Black else Color.White)
+        }
     }
 }
 
@@ -7109,7 +7241,7 @@ fun LibraryListRow(
     onOpen: () -> Unit, cover: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(74.dp).clickable { onOpen() }
+        Modifier.fillMaxWidth().height(64.dp).clickable { onOpen() } // bundle182 row64
             .padding(horizontal = 16.dp)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
@@ -7117,11 +7249,13 @@ fun LibraryListRow(
         cover()
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp,
-                fontWeight = FontWeight.Medium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            Text(sub, color = Dim, fontSize = 13.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White,
+                style = MaterialTheme.typography.titleMedium
+                    .copy(fontSize = 16.sp, lineHeight = 20.sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = Dim,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -7277,6 +7411,7 @@ fun LibraryScreen(actions: Actions) {
                             ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                                 .edit().putBoolean("library_grid", grid).apply()
                         }
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("library_layout_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -7341,7 +7476,7 @@ fun LibraryScreen(actions: Actions) {
                 item {
                     LibraryListRow("Liked Songs", "$likedCount songs",
                         tag = "library_liked", onOpen = { openLiked() }) {
-                        Box(Modifier.size(56.dp)
+                        Box(Modifier.size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.White), Alignment.Center) {
                             Icon(KubaiIcons.HeartFilled, null,
@@ -7354,7 +7489,7 @@ fun LibraryScreen(actions: Actions) {
                     LibraryListRow("Downloads", downloadsSub,
                         tag = "library_downloads",
                         onOpen = { actions.openDest(Dest.Downloads) }) {
-                        Box(Modifier.size(56.dp)
+                        Box(Modifier.size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Highlight), Alignment.Center) {
                             Icon(KubaiIcons.Download, null,
@@ -7372,7 +7507,7 @@ fun LibraryScreen(actions: Actions) {
                         PlaylistCover(
                             seed = "smart:${smart.key}:${smart.name}",
                             name = smart.name,
-                            modifier = Modifier.size(56.dp), radius = 8,
+                            modifier = Modifier.size(48.dp), radius = 8,
                             artUrls = listOf(smart.cover))
                     }
                 }
@@ -7386,7 +7521,7 @@ fun LibraryScreen(actions: Actions) {
                         PlaylistCover(
                             seed = "playlist:${p.id}:${p.name}",
                             name = p.name,
-                            modifier = Modifier.size(56.dp), radius = 8,
+                            modifier = Modifier.size(48.dp), radius = 8,
                             customCover = p.cover, preset = p.preset)
                     }
                 }
@@ -7500,7 +7635,7 @@ fun LibraryScreen(actions: Actions) {
                         tag = "album_card_${album.name}",
                         onOpen = { actions.openDest(Dest.TrackList(
                             album.name, album.tracks, searchable = true)) }) {
-                        Cover(album.cover, Modifier.size(56.dp), radius = 8,
+                        Cover(album.cover, Modifier.size(48.dp), radius = 8,
                             desc = album.name, trimBars = true)
                     }
                 }
@@ -7541,12 +7676,12 @@ fun LibraryScreen(actions: Actions) {
             items(follows) { (name, image) ->
                 LibraryListRow(name, "Artist",
                     onOpen = { actions.openArtist(name) }) {
-                    Box(Modifier.size(56.dp).clip(CircleShape)
+                    Box(Modifier.size(48.dp).clip(CircleShape)
                         .background(Highlight.copy(alpha = 0.94f)),
                         Alignment.Center) {
                         Text(name.take(1).uppercase(), color = Color.White,
                             fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Cover(Api.mediaUrl(image), Modifier.size(56.dp),
+                        Cover(Api.mediaUrl(image), Modifier.size(48.dp),
                             radius = 99, desc = name)
                     }
                 }
@@ -7897,10 +8032,6 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
                     Text("No downloads yet", color = Color.White,
                         fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Download a song from its menu, or a whole " +
-                        "playlist with Download all. Downloaded songs " +
-                        "play offline.",
-                        color = Dim, fontSize = 14.sp)
                 }
             }
         }
@@ -7909,7 +8040,7 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
             item {
                 Row(
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (done.isNotEmpty()) {
@@ -7978,7 +8109,7 @@ fun DownloadsScreen(actions: Actions, onBack: () -> Unit) {
                 OutlinedButton(
                     onClick = { confirmDeleteAll = true },
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp).height(46.dp)
+                        .padding(horizontal = 16.dp).height(46.dp)
                         .testTag("downloads_delete_all"),
                 ) {
                     Text("Delete all downloads \u00b7 ${fmtBytes(used)}",
@@ -8014,7 +8145,7 @@ fun DownloadRow(
         enableDismissFromStartToEnd = false,
         backgroundContent = {
             Box(Modifier.fillMaxSize().background(Color(0xFF3A1518))
-                .padding(horizontal = 20.dp), Alignment.CenterEnd) {
+                .padding(horizontal = 16.dp), Alignment.CenterEnd) {
                 Icon(KubaiIcons.X, "Delete download",
                     tint = Color.White, modifier = Modifier.size(20.dp))
             }
@@ -8030,13 +8161,13 @@ fun DownloadRow(
                     actions.playQueueNoFlow(doneTracks, idx)
                 }
             }
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("download_row_${rec.key}"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
                 Modifier.size(48.dp), radius = 8, desc = t.title)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(t.title, color = Color.White, maxLines = 1,
                     fontSize = 15.sp, fontWeight = FontWeight.Medium,
@@ -8113,7 +8244,7 @@ fun DownloadRow(
 @Composable
 fun LikedSearchBar(query: String, onQuery: (String) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.fillMaxWidth(0.62f).clip(RoundedCornerShape(12.dp))
@@ -8174,7 +8305,7 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions,
             }
             if (unliked.isNotEmpty()) {
                 PillBtn("Like all ${tracks.size} songs",
-                    modifier = Modifier.padding(horizontal = 20.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp,
                         vertical = 6.dp).testTag("like_all")) {
                     unliked.forEach { actions.toggleLike(it) }
                     actions.toast("Liked ${unliked.size} songs")
@@ -8185,7 +8316,7 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions,
             item {
                 Text("No liked songs match \"${query.trim()}\"",
                     color = Dim, fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .testTag("liked_search_empty"))
             }
         }
@@ -8214,7 +8345,7 @@ fun PlayAllRow(tracks: List<Track>, actions: Actions) {
         }
     }
     Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { actions.playQueue(tracks, 0) }, Modifier.weight(1f).height(48.dp)) {
                 Icon(KubaiIcons.Play, null, modifier = Modifier.size(20.dp))
@@ -8241,7 +8372,7 @@ fun PlayAllRow(tracks: List<Track>, actions: Actions) {
                 })
             },
             modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 2.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp)
                 .height(44.dp).testTag("download_all"),
         ) {
             Icon(KubaiIcons.Download, null, modifier = Modifier.size(18.dp))
@@ -8398,7 +8529,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
         item { ScreenTitle(title, "${tracks.size} songs", onBack) }
         item { LoadingOrError(loading, error) { load() } }
         item {
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 PlaylistCover(
                     seed = "playlist:$id:$title", name = title,
                     modifier = Modifier.size(168.dp), radius = 20,
@@ -8406,24 +8537,22 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                     artUrls = tracks.take(4).map { it.art(480) },
                     coverVersion = coverVersion, loading = uploading,
                 )
-                if (tracks.isNotEmpty()) {
-                    Box(Modifier.align(Alignment.BottomEnd)
-                        .offset(x = 12.dp, y = 12.dp)) {
-                        CoverPlayButton(title, 52, "playlist_page_play") {
-                            actions.playQueue(tracks, 0)
-                        }
-                    }
-                }
+                // Bundle182: no play disc on cover (duplicated Play below).
                 if (canEdit) {
                     Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                        Box(Modifier.size(36.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .border(1.dp, Hairline, CircleShape)
+                        Box(Modifier.touch48()
+                            .buttonSemantics("Edit cover")
                             .clickable { coverMenu = true }
                             .testTag("playlist_cover_edit"),
                             Alignment.Center) {
-                            Icon(KubaiIcons.Pencil, "Edit cover",
-                                tint = Color.White, modifier = Modifier.size(18.dp))
+                            Box(Modifier.size(36.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .border(1.dp, Hairline, CircleShape),
+                                Alignment.Center) {
+                                Icon(KubaiIcons.Pencil, null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp))
+                            }
                         }
                         DropdownMenu(expanded = coverMenu,
                             onDismissRequest = { coverMenu = false }) {
@@ -8449,26 +8578,42 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
         }
         item { PlayAllRow(tracks, actions) }
         item {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        runCatching { Api.post("playlists/$id/collab") }
-                            .onSuccess {
-                                val url = it.optString("url").ifBlank { "$BASE" }
-                                shareText(ctx, "Join my THEMIS playlist \"$title\": $url")
-                            }
-                            .onFailure { actions.toast("Sharing is not available for this playlist") }
-                    }
-                }) {
-                    Icon(KubaiIcons.Share, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Share / invite")
-                }
+            // Bundle182: one Share button + overflow (Share/invite).
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = {
                     shareText(ctx, "\"$title\" on THEMIS\n${ShareLinks.playlist(id, title)}")
-                }) {
+                }, modifier = Modifier.weight(1f).height(48.dp)) {
                     Icon(KubaiIcons.Share, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Share link")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share", maxLines = 1, softWrap = false)
+                }
+                Box {
+                    var shareMenu by remember { mutableStateOf(false) }
+                    IconButton(onClick = { shareMenu = true },
+                        Modifier.size(48.dp).testTag("playlist_more")) {
+                        Icon(KubaiIcons.MoreVertical, "More playlist options",
+                            tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = shareMenu,
+                        onDismissRequest = { shareMenu = false },
+                        containerColor = CardRaised,
+                        shape = RoundedCornerShape(16.dp)) {
+                        DropdownMenuItem(
+                            text = { Text("Share / invite", color = Color.White) },
+                            onClick = {
+                                shareMenu = false
+                                scope.launch {
+                                    runCatching { Api.post("playlists/$id/collab") }
+                                        .onSuccess {
+                                            val url = it.optString("url").ifBlank { "$BASE" }
+                                            shareText(ctx, "Join my THEMIS playlist \"$title\": $url")
+                                        }
+                                        .onFailure { actions.toast("Sharing is not available for this playlist") }
+                                }
+                            })
+                    }
                 }
             }
         }
@@ -8510,7 +8655,7 @@ fun GenreScreen(genre: String, actions: Actions, onBack: () -> Unit) {
                             .onFailure { actions.toast("Could not save genre playlist") }
                     }
                 },
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             ) { Text("Save as playlist") }
         }
         itemsIndexed(tracks) { i, t ->
@@ -8546,20 +8691,13 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
         if (key == "liked") item { LikedSearchBar(query) { query = it } }
         item { LoadingOrError(loading, error) { load() } }
         item {
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 PlaylistCover(
                     seed = "smart:$key:$name", name = name,
                     modifier = Modifier.size(168.dp), radius = 20,
                     artUrls = tracks.take(4).map { it.art(480) },
                 )
-                if (tracks.isNotEmpty()) {
-                    Box(Modifier.align(Alignment.BottomEnd)
-                        .offset(x = 12.dp, y = 12.dp)) {
-                        CoverPlayButton(name, 52, "smart_page_play") {
-                            actions.playQueue(tracks, 0)
-                        }
-                    }
-                }
+                // Bundle182: no play disc on cover (duplicated Play below).
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -8568,7 +8706,7 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
             item {
                 Text("No liked songs match \"${query.trim()}\"",
                     color = Dim, fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                         .testTag("liked_search_empty"))
             }
         }
@@ -8792,14 +8930,17 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         0f to Color.Transparent,
                         0.55f to Color.Black.copy(alpha = 0.55f),
                         1f to Color.Black)))
-                Box(Modifier.padding(16.dp).size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                Box(Modifier.padding(12.dp).touch48()
+                    .buttonSemantics("Back")
                     .clickable { onBack() }.testTag("artist_back"),
                     Alignment.Center) {
-                    Icon(KubaiIcons.ChevronLeft, "Back",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                        Alignment.Center) {
+                        Icon(KubaiIcons.ChevronLeft, null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp))
+                    }
                 }
             }
             Column(Modifier.padding(horizontal = 18.dp)
@@ -8986,7 +9127,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                                 latest.name.ifBlank { "Latest release" },
                                 latest.tracks))
                         }
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .testTag("artist_latest_release"),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(latest.cover, Modifier.size(64.dp), radius = 10,
@@ -9018,7 +9159,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                             actions.openDest(Dest.TrackList(
                                 "Liked · $displayName", likedHere))
                         }
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("artist_liked"),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(KubaiIcons.HeartFilled, null,
@@ -9039,7 +9180,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         }
         bio?.let { b ->
             item {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     SectionHeader("About")
                     Text(b, color = Dim,
                         maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
@@ -9077,7 +9218,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clickable { showAllSongs = !showAllSongs }
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag("artist_all_songs"))
                 }
                 if (showAllSongs) {
@@ -9101,7 +9242,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 SectionHeader(shelfTitle)
                 LazyRow(Modifier.fillMaxWidth()
                     .testTag("artist_shelf_$shelfTitle"),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(shelf) { rel ->
                         Column(Modifier.width(132.dp)
@@ -9132,7 +9273,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             item { SectionHeader("Similar artists") }
             item {
                 LazyRow(Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(similar) { (n, img) ->
                         Column(Modifier.width(96.dp).clickable { actions.openArtist(n) },
@@ -9215,7 +9356,7 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
         modifier = Modifier.testTag("note_card_sheet"),
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            .padding(horizontal = 16.dp).padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -9370,7 +9511,7 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                     Modifier.clip(RoundedCornerShape(99.dp))
                         .background(Highlight)
                         .clickable { onChangeSong() }
-                        .padding(horizontal = 20.dp, vertical = 11.dp)
+                        .padding(horizontal = 16.dp, vertical = 11.dp)
                         .testTag("note_change_song")) {
                     Text("Change song", color = Color.White,
                         fontSize = 15.sp,
@@ -9496,7 +9637,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
             title = { Text("Share a song") },
             text = {
                 Column {
-                    Text("Shows as a song card above your avatar for 24 hours.",
+                    Text("Visible for 24 hours.",
                         color = Dim, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(query, { query = it }, singleLine = true,
@@ -9589,7 +9730,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     }
     LazyRow(
         Modifier.fillMaxWidth().testTag("notes_tray"),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(shown, key = { it.handle + it.isSelf }) { note ->
@@ -9650,7 +9791,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                                     overflow = TextOverflow.Ellipsis)
                                 if (note.bubbleSub.isNotBlank())
                                     Text(note.bubbleSub, color = Dim,
-                                        fontSize = 10.sp, lineHeight = 12.sp,
+                                        fontSize = 11.sp, lineHeight = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
                             }
@@ -10096,7 +10237,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable { openThread(conv.handle) }
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag("conversation_${conv.handle}"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -10917,7 +11058,7 @@ fun FriendActivity(notes: List<FriendNote>, actions: Actions,
                                 title = note.title, artist = note.artist,
                                 thumbnail = note.thumbnail)), 0)
                     }
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("friend_activity_${note.handle}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -11137,7 +11278,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         if (player?.playing == true && np != null) {
             item {
                 Row(
-                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(16.dp)).background(Card)
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                         .testTag("profile_now_playing"),
@@ -11147,7 +11288,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         desc = np.title)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("NOW PLAYING", color = Dim, fontSize = 10.sp,
+                        Text("NOW PLAYING", color = Dim, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold)
                         Text(np.title, color = Color.White, fontSize = 16.sp,
                             fontWeight = FontWeight.Medium, maxLines = 1,
@@ -11161,7 +11302,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             }
         }
         item {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 val pic = ctx.getSharedPreferences("themis",
                         Context.MODE_PRIVATE)
@@ -11214,18 +11355,22 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         actions.openDest(Dest.People(
                             "Following", null, "following", social.followingItems))
                     },
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         .testTag("profile_social_counts"),
                 )
             }
             item { FriendActivity(friendNotes, actions) }
         }
         item {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 .clip(RoundedCornerShape(16.dp)).background(Card)) {
                 @Composable
-                fun GroupRow(label: String, sub: String, onClick: () -> Unit) {
+                fun GroupRow(label: String, sub: String,
+                             tag: String? = null,
+                             onClick: () -> Unit) {
                     Row(Modifier.fillMaxWidth().clickable { onClick() }
+                        .then(if (tag != null) Modifier.testTag(tag)
+                            else Modifier)
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -11235,6 +11380,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         }
                         Text("›", color = Dim, fontSize = 22.sp)
                     }
+                }
+                if (socialRevealed) {
+                    GroupRow("Inbox", "Messages and shared songs",
+                        tag = "you_inbox") { actions.openInbox() }
+                    Box(Modifier.fillMaxWidth()
+                        .padding(horizontal = 18.dp).height(1.dp)
+                        .background(Hairline))
                 }
                 GroupRow("Notifications", "Messages, shared songs, new followers") {
                     actions.openDest(Dest.Notifications)
@@ -11264,7 +11416,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 ParityDivider()
                 ParityNavRow("Blend",
                     if (ThemisFlags.BLEND_ENABLED)
-                        "25 from you + 25 from them, daily"
+                        "Invite a friend"
                     else "Enter a friend's code, compare taste",
                     "you_blend") {
                     actions.openDest(
@@ -11297,7 +11449,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         if (socialRevealed) {
             item { SectionHeader("Blocked") }
             item {
-                Column(Modifier.padding(horizontal = 20.dp)
+                Column(Modifier.padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(16.dp)).background(Card)
                     .padding(horizontal = 18.dp, vertical = 8.dp)
                     .testTag("blocked_section")) {
@@ -11343,7 +11495,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         }
         item { SectionHeader("Settings", KubaiIcons.Settings) }
         item {
-            Column(Modifier.padding(horizontal = 20.dp)
+            Column(Modifier.padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(16.dp)).background(Card)
                 .padding(18.dp)) {
                 Text("Audio quality", color = Color.White, fontWeight = FontWeight.Medium)
@@ -11389,7 +11541,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Full-screen lock art", color = Color.White, fontWeight = FontWeight.Medium)
-                        Text("Android caps the music card, so this sets each song's cover as your lock wallpaper (still image, from the next song). It replaces your lock wallpaper; turn it off and re-pick yours to undo.", color = Dim, fontSize = 13.sp)
+                        Text("Sets the song cover as your lock wallpaper.", color = Dim, fontSize = 13.sp)
                     }
                     Switch(checked = lockArt, onCheckedChange = {
                         lockArt = it; Api.lockArtWallpaper = it
@@ -11603,7 +11755,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             for ((date, tracks) in history) {
                 item(key = "hist-$date") {
                     Text(date, color = Dim, fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
                 itemsIndexed(tracks.take(10)) { i, t ->
                     TrackRow(t, actions, onClick = { actions.playQueue(tracks, i) })
@@ -11613,7 +11765,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         item {
             Spacer(Modifier.height(28.dp))
             PillBtn("Sign out",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 onSignOut()
             }
             Spacer(Modifier.height(24.dp))
@@ -11686,7 +11838,7 @@ fun PeopleListScreen(dest: Dest.People, actions: Actions, onBack: () -> Unit) {
                     if (dest.kind == "followers") "No followers yet."
                     else "Not following anyone yet \u2014 artists you follow show up here too.",
                     color = Dim, fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
                 )
             }
         }
@@ -11695,7 +11847,7 @@ fun PeopleListScreen(dest: Dest.People, actions: Actions, onBack: () -> Unit) {
                 Modifier.fillMaxWidth().clickable {
                     if (person.isArtist) actions.openArtist(person.name)
                     else actions.openDest(Dest.UserProfile(person.handle))
-                }.padding(horizontal = 20.dp, vertical = 8.dp)
+                }.padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("person_${person.type}_${person.handle}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -11855,7 +12007,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                 o.optString("picture").ifBlank { o.optString("image") }.ifBlank { null })
             item {
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Cover(pic, Modifier.size(96.dp), radius = 99, desc = name)
@@ -12202,14 +12354,18 @@ fun RecapStory(data: JSONObject, periodLabel: String,
                 Row(Modifier.fillMaxWidth()
                     .padding(horizontal = 16.dp)) {
                     Spacer(Modifier.weight(1f))
-                    Box(Modifier.size(44.dp).clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.15f))
+                    Box(Modifier.touch48()
+                        .buttonSemantics("Close")
                         .clickable { onClose() }
                         .testTag("recap_story_close"),
                         Alignment.Center) {
-                        Icon(KubaiIcons.X, "Close",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp))
+                        Box(Modifier.size(44.dp).clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.15f)),
+                            Alignment.Center) {
+                            Icon(KubaiIcons.X, null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -12283,7 +12439,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle("Your Recap", "Last $days days", onBack) }
         item {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (d in listOf(30, 90, 365)) {
                     FilterChip(selected = days == d, onClick = { days = d },
                         colors = FilterChipDefaults.filterChipColors(
@@ -12302,7 +12458,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                 // Recap card: tap opens the full-screen story
                 // slideshow, same as iPhone.
                 Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).aspectRatio(0.85f)
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).aspectRatio(0.85f)
                         .clip(RoundedCornerShape(8.dp)).background(Card)
                         .clickable { showStory = true }
                         .testTag("recap_card")
@@ -12375,7 +12531,7 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                 items(topArtists) { (name, plays, imgs) ->
                     Row(
                         Modifier.fillMaxWidth().clickable { actions.openArtist(name) }
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Cover(imgs.firstOrNull(), Modifier.size(54.dp), radius = 99, desc = name,
@@ -12420,7 +12576,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                     val state = o.optString("state")
                     status = "Importing ${o.optString("title")}: " +
                         "${o.optInt("done")}/${o.optInt("total")} " +
-                        "(${o.optInt("imported")} matched)"
+                        "(${o.optInt("imported")} imported)"
                     if (state != "running") {
                         status = "Done: ${o.optInt("imported")} songs imported into " +
                             o.optString("title").ifBlank { "your library" } + "."
@@ -12430,14 +12586,14 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                 }
             }
             busy = false
-            status = "Import is still running on the server — check your library soon."
+            status = "Import is still running — check your library soon."
         }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { ScreenTitle("Import music", "Spotify, Apple Music, Deezer, YouTube Music links", onBack) }
         item {
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 OutlinedTextField(
                     link, { link = it }, label = { Text("Paste a playlist link") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -12470,7 +12626,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
         }
         item { SectionHeader("Find on Deezer") }
         item {
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     deezerQuery, { deezerQuery = it }, label = { Text("Playlist or album name") },
                     modifier = Modifier.weight(1f), singleLine = true,
@@ -12496,7 +12652,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
         }
         items(deezerResults) { o ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
 Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), radius = 12)
@@ -12773,7 +12929,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         312,
     ).coerceAtLeast(160)
 
-    Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Color.Black) {
+    Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Bg) { // bundle182: bottom #121212
         if (track == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -12792,7 +12948,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
 
         Box(Modifier.fillMaxSize()
             .background(Brush.verticalGradient(
-                listOf(wash.copy(alpha = 0.45f), Color.Black, Color.Black)))) {
+                listOf(wash.copy(alpha = 0.45f), Bg, Bg)))) { // bundle182: wash lands on #121212
             Column(Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 24.dp)) {
@@ -12991,17 +13147,23 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             })
                     }
                     Spacer(Modifier.width(14.dp))
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(99.dp))
-                        .background(Highlight.copy(alpha = 0.94f))
+                    Box(Modifier.touch48()
+                        .buttonSemantics("Playback speed $speed")
                         .clickable {
                             speed = when (speed) {
                                 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f
                             }
                             player.controller?.setPlaybackSpeed(speed)
                         }, Alignment.Center) {
-                        Text(if (speed == 1f) "1x" else "${speed}x",
-                            color = Color.White, fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium)
+                        Box(Modifier.size(44.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Highlight.copy(alpha = 0.94f)),
+                            Alignment.Center) {
+                            Text(if (speed == 1f) "1x"
+                                else "${speed}x",
+                                color = Color.White, fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium)
+                        }
                     }
                     IconButton(onClick = { actions.toggleLike(track) },
                         Modifier.size(44.dp).pressFeedback(0.86f)
@@ -13069,26 +13231,28 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             .clip(CircleShape).background(Color.White))
                 }
                 Row(Modifier.fillMaxWidth()) {
-                    Text(fmtTime(pos), color = Color.White.copy(alpha = 0.58f),
-                        fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                    Text(fmtTime(pos), color = Faint,
+                        fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("np_position"))
                     Spacer(Modifier.weight(1f))
-                    Text(if (dur > 0) fmtTime(dur) else "--:--", color = Color.White.copy(alpha = 0.58f),
-                        fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                    Text(if (dur > 0) fmtTime(dur) else "--:--", color = Faint,
+                        fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
 
                 // Transport: bare shuffle/repeat with dot, 52 prev/next, 66 play.
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    Box(Modifier.size(46.dp).pressFeedback(0.90f)
+                    Box(Modifier.touch48().pressFeedback(0.90f)
+                        .buttonSemantics("Shuffle",
+                            selected = player.shuffle)
                         .clickable {
                         val c = player.controller ?: return@clickable
                         c.shuffleModeEnabled = !c.shuffleModeEnabled
                         player.shuffle = c.shuffleModeEnabled
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(KubaiIcons.Shuffle, "Shuffle", tint = Color.White,
+                            Icon(KubaiIcons.Shuffle, null, tint = Color.White,
                                 modifier = Modifier.size(26.dp))
                             if (player.shuffle) Box(Modifier.size(4.dp)
                                 .clip(CircleShape).background(Color.White))
@@ -13121,7 +13285,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Icon(KubaiIcons.SkipForwardFilled, "Next", tint = Color.White,
                             modifier = Modifier.size(30.dp))
                     }
-                    Box(Modifier.size(46.dp).pressFeedback(0.90f)
+                    Box(Modifier.touch48().pressFeedback(0.90f)
+                        .buttonSemantics("Repeat",
+                            selected = player.repeat !=
+                                Player.REPEAT_MODE_OFF)
                         .clickable {
                         val c = player.controller ?: return@clickable
                         c.repeatMode = when (c.repeatMode) {
@@ -13501,9 +13668,10 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 Alignment.Top) {
                             Text(
                                 text,
+                                // Solid Dim, never alpha:
+                                // 55% measured ~3.3:1.
                                 color = if (i == active)
-                                    Color.White
-                                else Dim.copy(alpha = 0.55f),
+                                    Color.White else Dim,
                                 fontSize = if (i == active)
                                     24.sp else 20.sp,
                                 lineHeight = 30.sp,
@@ -13517,7 +13685,9 @@ fun LyricsPanel(track: Track, positionMs: Long,
                             if (meaning != null &&
                                 expandedMeaning != i) {
                                 Box(
-                                    Modifier.size(44.dp)
+                                    Modifier.touch48()
+                                        .buttonSemantics(
+                                            "Show meaning")
                                         .clickable {
                                             expandedMeaning = i
                                             markMeaningHintSeen()
@@ -13544,8 +13714,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
                         }
                         if (meaning != null &&
                             expandedMeaning == i) {
-                            Text("MEANING", color =
-                                Dim.copy(alpha = 0.7f),
+                            Text("MEANING", color = Dim,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier

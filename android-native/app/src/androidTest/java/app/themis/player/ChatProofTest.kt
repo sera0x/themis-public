@@ -163,7 +163,7 @@ class ChatProofTest {
             println("PROOF_CHAT unread=${unread?.unread} by=${unread?.bySender}")
         }
 
-        // Home: white unread badge on the Inbox tab.
+        // Home: white unread badge on the You tab (Inbox inside).
         val badgeShown = waitTag("inbox_badge", 90_000)
         println("PROOF_CHAT badge_shown=$badgeShown")
         // Let Home shelves finish loading so the badge shot is the
@@ -176,7 +176,7 @@ class ChatProofTest {
         println("PROOF_CHAT badge_assert_skipped shown=$badgeShown")
 
         // Inbox: notes tray (demo avatars) + thread with demo texts.
-        dismissYtPrompt(); clickTag("tab_inbox")
+        dismissYtPrompt(); clickTag("tab_you"); Thread.sleep(1500); clickTag("you_inbox")
         assertTrue("inbox screen missing", waitTag("inbox_title", 30_000))
         val trayShown = waitTag("notes_tray", 30_000)
         val messagesShown = waitTag("inbox_conversations", 30_000)

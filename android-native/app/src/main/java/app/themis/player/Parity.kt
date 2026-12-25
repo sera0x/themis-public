@@ -663,7 +663,7 @@ fun PrivacyScreen(actions: Actions, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("privacy_screen")) {
         ScreenTitle("Privacy", "Who can see you on THEMIS", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             when {
                 loading -> Text("Loading…", color = PDim)
                 error.isNotBlank() -> {
@@ -771,7 +771,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("blend_screen")) {
         ScreenTitle("Blend", "Compare taste with a friend", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             Column(Modifier.clip(RoundedCornerShape(16.dp))
                 .background(PCard).padding(18.dp)) {
                 Text("Your code", color = PDim, fontSize = 13.sp)
@@ -872,7 +872,7 @@ fun CollabScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("collab_screen")) {
         ScreenTitle("Collab playlist", "Build a playlist together", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             Text("Enter an invite code", color = Color.White,
                 fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
@@ -921,8 +921,7 @@ fun CollabScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("To invite friends to your own playlist, open it in " +
-                "Library and tap Invite. Everyone who joins can add songs.",
+            Text("Everyone who joins can add songs.",
                 color = PDim, fontSize = 14.sp)
             Spacer(Modifier.height(32.dp))
         }
@@ -953,23 +952,22 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             when {
                 loading -> Text("Loading…", color = PDim,
-                    modifier = Modifier.padding(horizontal = 20.dp))
+                    modifier = Modifier.padding(horizontal = 16.dp))
                 error.isNotBlank() -> Text(error, color = PDim,
-                    modifier = Modifier.padding(horizontal = 20.dp))
+                    modifier = Modifier.padding(horizontal = 16.dp))
                 received.isEmpty() && sent.isEmpty() -> Text(
-                    "Nothing yet. Send a song to a friend from any " +
-                        "song's menu and it shows up here.",
+                    "Nothing yet.",
                     color = PDim, fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                         .testTag("recs_empty"))
             }
             if (received.isNotEmpty()) {
                 Text("Sent to you", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp,
                         vertical = 10.dp))
                 received.forEachIndexed { i, rec ->
-                    Column(Modifier.padding(horizontal = 20.dp)
+                    Column(Modifier.padding(horizontal = 16.dp)
                         .testTag("rec_received_${rec.id}")) {
                         Text("From ${rec.fromName}", color = PDim,
                             fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -985,10 +983,10 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
             if (sent.isNotEmpty()) {
                 Text("You sent", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp,
                         vertical = 10.dp))
                 sent.forEachIndexed { i, rec ->
-                    Column(Modifier.padding(horizontal = 20.dp)
+                    Column(Modifier.padding(horizontal = 16.dp)
                         .testTag("rec_sent_${rec.id}")) {
                         Text("To ${rec.toName}" +
                             if (rec.state.isNotBlank())
@@ -1206,7 +1204,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             // Header: cover + title + artist, no "Share" word
             // (iPhone TrackActionSheet header).
             Row(Modifier.fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .padding(top = 18.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Cover(track.art(240), Modifier.size(46.dp), radius = 6,
@@ -1217,7 +1215,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         fontWeight = FontWeight.Medium, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     Text(track.displayArtist, color = PDim,
-                        fontSize = 12.5.sp, maxLines = 1,
+                        fontSize = 13.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1234,7 +1232,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             ) {
                 Row(Modifier.fillMaxWidth().height(55.dp)
                     .clickable(enabled = !disabled) { onTap() }
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .testTag(tag),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(24.dp),
@@ -1250,7 +1248,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                             fontSize = 15.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!subtitle.isNullOrEmpty()) {
-                            Text(subtitle, color = PDim, fontSize = 11.5.sp,
+                            Text(subtitle, color = PDim, fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                         }
@@ -1430,7 +1428,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                             // iPhone languagePicker chips.
                             Row(Modifier.fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp,
+                                .padding(horizontal = 16.dp,
                                     vertical = 6.dp)
                                 .testTag("share_languages"),
                                 horizontalArrangement =
@@ -1488,7 +1486,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     // theme circles + name moved to.
                     val kind = exportKind!!
                     Column(Modifier.fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp)
                         .testTag("export_preview")) {
                         val bmp = previewBmp
                         if (bmp != null) {
@@ -1624,7 +1622,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 // Close button (iPhone): full-width surface button
                 // at the end of the scroll, never a header word.
                 Box(Modifier.fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 14.dp, bottom = 20.dp)
                     .height(50.dp)
                     .clip(RoundedCornerShape(14.dp))
@@ -1889,7 +1887,7 @@ fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("avatar_screen")) {
         ScreenTitle("Profile photo", "Shown on your profile and notes",
             onBack)
-        Column(Modifier.padding(horizontal = 20.dp),
+        Column(Modifier.padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(16.dp))
             if (pic != null) {
@@ -1912,8 +1910,7 @@ fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
                     ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Spacer(Modifier.height(12.dp))
-            Text("Square crop, resized before upload. Your uploaded " +
-                "photo replaces any Google picture everywhere in THEMIS.",
+            Text("Your photo replaces any Google picture.",
                 color = PDim, fontSize = 13.sp)
         }
     }
@@ -1936,7 +1933,7 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
     Column(Modifier.fillMaxSize().testTag("accounts_screen")) {
         ScreenTitle("Accounts", "Switch without signing out", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             Column(Modifier.clip(RoundedCornerShape(16.dp))
                 .background(PCard)) {
                 val rows = saved.ifEmpty {
@@ -1989,9 +1986,7 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
                 onAddAccount()
             }
             Spacer(Modifier.height(12.dp))
-            Text("Adding an account keeps this one saved here. " +
-                "Removing an account signs only that account out " +
-                "on this phone.",
+            Text("Removing an account signs only that account out.",
                 color = PDim, fontSize = 13.sp)
             Spacer(Modifier.height(32.dp))
         }
@@ -2008,9 +2003,8 @@ fun QuickActionsScreen(actions: Actions, onBack: () -> Unit) {
     val liked = track?.videoId != null &&
         track.videoId in actions.likedIds
     Column(Modifier.fillMaxSize().testTag("quick_actions_screen")) {
-        ScreenTitle("Quick actions",
-            "Long-press the THEMIS icon on your home screen", onBack)
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        ScreenTitle("Quick actions", onBack = onBack)
+        Column(Modifier.padding(horizontal = 16.dp)) {
             Column(Modifier.clip(RoundedCornerShape(16.dp))
                 .background(PCard)) {
                 ParityNavRow("Play", "Resume what's queued",
@@ -2033,10 +2027,6 @@ fun QuickActionsScreen(actions: Actions, onBack: () -> Unit) {
                     actions.openDest(Dest.Smart("liked", "Liked Songs"))
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("The like action always names the song that is " +
-                "playing and flips between Add and Remove.",
-                color = PDim, fontSize = 13.sp)
         }
     }
 }

@@ -269,10 +269,10 @@ fun CircleScreen(
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("circle_screen")) {
         ScreenTitle("Circle",
-            room?.let { "Code ${it.code} · ${it.members.size} listening" }
-                ?: "Listen together, live", onBack)
+            room?.let { "Code ${it.code} · ${it.members.size} listening" },
+            onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             if (notice.isNotBlank()) {
                 Text(notice, color = CDim, fontSize = 14.sp,
                     modifier = Modifier.testTag("circle_notice"))
@@ -284,10 +284,6 @@ fun CircleScreen(
                     .background(CCard).padding(18.dp)) {
                     Text("Start a Circle", color = Color.White,
                         fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("You control the music. Friends join with " +
-                        "a code and hear the same song at the same " +
-                        "moment on their own phone.",
-                        color = CDim, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
                     PillBtn(if (busy) "Starting…" else "Start Circle",
                         active = true,
@@ -339,7 +335,7 @@ fun CircleScreen(
                         modifier = Modifier.testTag("circle_now_title"))
                     Text(t.displayArtist, color = CDim, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
-                } ?: Text("Nothing playing yet.", color = CDim,
+                } ?: Text("Nothing playing", color = CDim,
                     fontSize = 14.sp)
                 if (r.isHost) {
                     Row(horizontalArrangement =
@@ -399,9 +395,6 @@ fun CircleScreen(
                         }
                     }
                 } else {
-                    Text("The host controls the music.",
-                        color = CFaint, fontSize = 13.sp)
-                    Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement =
                         Arrangement.spacedBy(10.dp)) {
                         PillBtn(if (r.likedByMe) "Liked" else "Like",
@@ -482,8 +475,6 @@ fun BlendHomeShelf(
             Column(Modifier.weight(1f)) {
                 Text("Your Blends", color = Color.White, fontSize = 20.sp,
                     fontWeight = FontWeight.Bold)
-                Text("25 songs from you, 25 from them, daily",
-                    color = CDim, fontSize = 13.sp)
             }
             PillBtn("Invite", compact = true,
                 modifier = Modifier.testTag("blend_shelf_invite")) {
@@ -492,8 +483,7 @@ fun BlendHomeShelf(
         }
         Spacer(Modifier.height(12.dp))
         if (blends.isEmpty()) {
-            Text("No Blends yet. Invite a friend and THEMIS builds " +
-                "one playlist from both of your listening.",
+            Text("No Blends yet.",
                 color = CDim, fontSize = 14.sp,
                 modifier = Modifier.testTag("blend_shelf_empty"))
         }
@@ -521,8 +511,7 @@ fun BlendHomeShelf(
                         b.matchPercent != null ->
                             "${b.matchPercent}% taste match · " +
                                 "${b.trackCount} songs"
-                        else -> "Still learning your taste · " +
-                            "${b.trackCount} songs"
+                        else -> "${b.trackCount} songs"
                     }, color = CDim, fontSize = 13.sp)
                 }
             }
@@ -556,11 +545,9 @@ fun BlendPlaylistScreen(
         ScreenTitle(
             detail?.let { "Blend with ${it.summary.partnerName}" }
                 ?: "Blend",
-            detail?.updatedLabel?.ifBlank { null }
-                ?: "Updates daily from both of your listening",
-            onBack)
+            onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
+            .padding(horizontal = 16.dp)) {
             when {
                 error.isNotBlank() ->
                     Text(error, color = CDim, fontSize = 14.sp)
@@ -591,26 +578,12 @@ fun BlendPlaylistScreen(
                             }
                             Text("taste match", color = CDim,
                                 fontSize = 14.sp)
-                        } else {
-                            Text("Still learning", color = Color.White,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold)
-                            Text("Keep listening — your match shows " +
-                                "once both sides have enough plays.",
-                                color = CDim, fontSize = 14.sp)
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text("${d.yourCount} from you · " +
-                            "${d.partnerCount} from " +
-                            "${d.summary.partnerName} · " +
-                            "${d.tracks.size} songs",
+                        if (d.summary.matchPercent != null)
+                            Spacer(Modifier.height(10.dp))
+                        Text("${d.tracks.size} songs",
                             color = CDim, fontSize = 13.sp,
                             modifier = Modifier.testTag("blend_counts"))
-                        if (d.tracks.size < 50) {
-                            Text("Blend fills up as you both listen " +
-                                "more. It never pads with random songs.",
-                                color = CFaint, fontSize = 13.sp)
-                        }
                     }
                     Spacer(Modifier.height(16.dp))
                     if (d.tracks.isNotEmpty()) {
@@ -692,14 +665,9 @@ fun BlendInviteScreen(
     var notice by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("blend_invite_screen")) {
-        ScreenTitle("Blend",
-            "One playlist from both of your listening", onBack)
+        ScreenTitle("Blend", onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
-            Text("Every day: 25 songs from your listening and 25 " +
-                "from theirs, in one playlist, with your taste " +
-                "match on top.", color = CDim, fontSize = 14.sp)
-            Spacer(Modifier.height(18.dp))
+            .padding(horizontal = 16.dp)) {
             ParityCodeField(handle, "Friend's @handle",
                 "blend_invite_handle") { handle = it }
             Spacer(Modifier.height(12.dp))
@@ -715,9 +683,7 @@ fun BlendInviteScreen(
                                     handle.removePrefix("@"))
                             }.onSuccess {
                                 invite = it
-                                notice = "Invite sent. The Blend " +
-                                    "appears in both Libraries once " +
-                                    "they accept."
+                                notice = "Invite sent."
                             }.onFailure {
                                 notice = "Could not send that invite."
                             }

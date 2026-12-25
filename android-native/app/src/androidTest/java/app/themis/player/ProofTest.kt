@@ -534,15 +534,16 @@ class ProofTest {
         assertTrue("notes tray shown on profile (inbox only)", trayHidden)
 
         // After: normal launch. themis-test follows someone, so
-        // social/me reveals Inbox between Library and You.
+        // social/me reveals Inbox at the top of You (five tabs).
         relaunchSocial(false); dismissYtPrompt()
         // Gate: inbox only after following a person or first incoming
         // message. Artist follows do not reveal, so inbox may stay
         // hidden for themis-test; that is correct, not a failure.
-        val inboxShown = waitTag("tab_inbox", 20_000)
+        clickTag("tab_you"); Thread.sleep(1500)
+        val inboxShown = waitTag("you_inbox", 20_000)
         println("PROOF_SOCIAL_REVEALED inbox_present=$inboxShown")
         if (inboxShown) {
-            dismissYtPrompt(); clickTag("tab_inbox")
+            dismissYtPrompt(); clickTag("tab_you"); Thread.sleep(1500); clickTag("you_inbox")
             waitTag("inbox_title", 30_000)
             Thread.sleep(5000); dismissYtPrompt()
             val trayShown = compose.onAllNodesWithTag("notes_tray")
@@ -561,7 +562,7 @@ class ProofTest {
                 Intent(ctx3, MainActivity::class.java)
                     .putExtra("chat_proof_demo", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Thread.sleep(3500); dismissYtPrompt(); clickTag("tab_inbox"); Thread.sleep(2000)
+            Thread.sleep(3500); dismissYtPrompt(); clickTag("tab_you"); Thread.sleep(1500); clickTag("you_inbox"); Thread.sleep(2000)
             val rowsShown = waitTag("conversation_themisdemo1", 30_000)
             println("PROOF_CHAT_DEMO inbox_rows=$rowsShown")
             Thread.sleep(1500); shot("03f2-inbox-demo")

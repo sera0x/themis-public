@@ -364,7 +364,7 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
             }
         }
         if (!loading && rows.isEmpty()) {
-            Text("Nothing yet. Messages, shared songs and new followers land here.",
+            Text("Nothing yet.",
                 color = NotifDim, fontSize = 14.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp))
         }
@@ -399,15 +399,7 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
                     }
                 }
             }
-            item {
-                Spacer(Modifier.height(16.dp))
-                Text("Alerts check every 15 minutes in the background, " +
-                    "and instantly while THEMIS is open. Push code " +
-                    "is ready; it switches on with a Firebase project.",
-                    color = NotifDim, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp))
-                Spacer(Modifier.height(24.dp))
-            }
+            item { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
