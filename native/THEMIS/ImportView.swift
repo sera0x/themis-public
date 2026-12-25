@@ -57,6 +57,7 @@ struct ImportPlaylistsView: View {
     @State private var importing: String?
     @State private var imported: Set<String> = []
     @State private var showHelp = false
+    @State private var openedPlaylistId: String?
     @State private var services: [ImportService] = []
 
     var onImported: () -> Void = {}
@@ -92,10 +93,18 @@ struct ImportPlaylistsView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
+        .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .navigationTitle("Import playlists")
         .navigationBarTitleDisplayMode(.inline)
         .pushedDetailChrome()
+        .sheet(item: Binding(get: { openedPlaylistId.map(PlaylistRef.init) },
+                             set: { openedPlaylistId = $0?.id })) { ref in
+            NavigationStack {
+                PlaylistView(playlistId: ref.id, fallbackName: job?.title ?? "Playlist")
+            }
+            .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $showHelp) {
             TransferHelpView(services: services) { picked in
                 showHelp = false
@@ -437,11 +446,26 @@ struct ImportPlaylistsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                 } else {
-                    Text(job.imported > 0
-                         ? "Imported \(job.imported) new songs into your library."
-                         : "Everything in that playlist was already in your library.")
+                    Text(job.playlistId != nil
+                         ? "Saved to your Library as \(job.title) — \(job.items.count) songs."
+                         : (job.imported > 0
+                            ? "Imported \(job.imported) new songs into your library."
+                            : "Everything in that playlist was already in your library."))
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.text)
+                    if let playlistId = job.playlistId {
+                        Button {
+                            openedPlaylistId = playlistId
+                        } label: {
+                            Text("Open playlist")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.bg)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 42)
+                                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                        }
+                        .buttonStyle(PlainHit())
+                    }
                     if !job.unmatched.isEmpty {
                         Text("\(job.unmatched.count) song\(job.unmatched.count == 1 ? "" : "s") could not be matched.")
                             .font(.system(size: 12))
@@ -768,3 +792,5 @@ struct TransferHelpView: View {
         }
     }
 }
+
+struct PlaylistRef: Identifiable { let id: String }

@@ -1322,11 +1322,13 @@ struct ImportJob: Codable {
     let items: [Track]
     let unmatched: [String]
     let detail: String?
+    let playlistId: String?
 
     enum CodingKeys: String, CodingKey {
         case state, title, total, done, imported, items, unmatched, detail
         case jobId = "job_id"
         case sourceName = "source_name"
+        case playlistId = "playlist_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -1341,6 +1343,7 @@ struct ImportJob: Codable {
         items = (try c.decodeIfPresent([Track].self, forKey: .items)) ?? []
         unmatched = (try c.decodeIfPresent([String].self, forKey: .unmatched)) ?? []
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        playlistId = try c.decodeIfPresent(String.self, forKey: .playlistId)
     }
 
     var isRunning: Bool { state == "running" }

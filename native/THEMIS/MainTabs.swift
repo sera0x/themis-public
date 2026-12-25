@@ -709,15 +709,25 @@ struct MiniPlayer: View {
 /// mini-player pinned to the bottom; only inbox/chat sheets omit it.
 struct SheetMiniPlayer: ViewModifier {
     @State private var player = Player.shared
+    @State private var keyboardUp = false
     @Namespace private var ns
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if player.hasTrack {
+            // Keyboard up: pill hides instead of riding above the
+            // keyboard and blocking the swipe-down to dismiss it
+            // (Excel Dec 25, import sheet). It returns on dismiss.
+            if player.hasTrack && !keyboardUp {
                 MiniPlayer(namespace: ns) { dismiss() }
                     .padding(.horizontal, 12).padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: keyboardUp)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 }
 extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer()) } }
