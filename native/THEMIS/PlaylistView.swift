@@ -146,7 +146,9 @@ struct PlaylistView: View {
             .scrollIndicators(.hidden)
         }
         .screenBackground()
-        .navigationTitle(name.isEmpty ? fallbackName : name)
+        // Bundle 182: no inline nav title -- it duplicated the
+        // header title directly under it. Back button only.
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -195,16 +197,10 @@ struct PlaylistView: View {
                     .frame(width: 152, height: 152)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
-                    // Play disc straddling the cover's bottom edge.
-                    CoverPlayButton(diameter: 44) {
-                        guard !tracks.isEmpty else { return }
-                        player.play(tracks, startAt: 0)
-                    }
-                    .offset(x: -10, y: 14)
-                    .opacity(tracks.isEmpty ? 0.4 : 1)
-                    .disabled(tracks.isEmpty)
+                    // Bundle 182: no play disc on the cover -- it
+                    // duplicated the Play pill below (Claude
+                    // duplicate-play verdict). One Play, labelled.
                 }
-                .padding(.bottom, 14)
                 // Pencil beside the cover: upload your own cover (or
                 // pick a built-in) through the existing cover sheet,
                 // which posts to playlists/{id}/cover. Not on Liked
@@ -311,55 +307,39 @@ struct PlaylistView: View {
                                 .foregroundStyle(.white)
                         }
                     }
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                 }
                 .buttonStyle(PlainHit())
                 .disabled(tracks.isEmpty || connectivity.isOffline)
                 .opacity(tracks.isEmpty || connectivity.isOffline ? 0.4 : 1)
                 .accessibilityLabel("Download this playlist")
 
-                // A link to this playlist on the web player, handed to the
-                // system share sheet. Not on Liked Songs: that is private.
-                if !isLiked {
-                    Button {
-                        ShareCenter.shared.sharePlaylist(
-                            id: playlistId,
-                            name: name.isEmpty ? fallbackName : name)
-                    } label: {
-                        ZStack {
-                            Circle().fill(Theme.surfaceHi)
-                            Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(PlainHit())
-                    .accessibilityLabel("Share this playlist")
-                }
-
-                // Liking a playlist likes every song in it, so they all
-                // land in Liked Songs. Not shown on Liked Songs itself.
-                if !isLiked {
-                    Button {
-                        guard !tracks.isEmpty else { return }
-                        Task { await LibraryState.shared.setLikedAll(tracks, to: !allTracksLiked) }
-                    } label: {
-                        ZStack {
-                            Circle().fill(Theme.surfaceHi)
-                            WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 24)
-                                .foregroundStyle(allTracksLiked ? .white : .white.opacity(0.55))
-                        }
-                        .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(PlainHit())
-                    .disabled(tracks.isEmpty)
-                    .opacity(tracks.isEmpty ? 0.4 : 1)
-                    .accessibilityLabel(allTracksLiked ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
-                }
-
                 if !isLiked {
                     Menu {
+                        // Bundle 182: Share and Like-all moved here
+                        // from circles in the Play/Shuffle row, which
+                        // squeezed Shuffle (Claude crowding verdict).
+                        Button {
+                            ShareCenter.shared.sharePlaylist(
+                                id: playlistId,
+                                name: name.isEmpty ? fallbackName : name)
+                        } label: {
+                            Label {
+                                Text("Share this playlist")
+                            } icon: {
+                                WebIcon(name: .share_outline, size: 16)
+                            }
+                        }
+                        Button {
+                            guard !tracks.isEmpty else { return }
+                            Task { await LibraryState.shared.setLikedAll(tracks, to: !allTracksLiked) }
+                        } label: {
+                            Label {
+                                Text(allTracksLiked ? "Remove all songs from Liked Songs" : "Add all songs to Liked Songs")
+                            } icon: {
+                                WebIcon(name: allTracksLiked ? .heart : .heart_outline, size: 16)
+                            }
+                        }
                         Button {
                             showCover = true
                         } label: {
@@ -384,7 +364,7 @@ struct PlaylistView: View {
                             WebIcon(name: .ellipsis_horizontal, size: 20)
                                 .foregroundStyle(.white)
                         }
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                     }
                     .accessibilityLabel("Playlist options")
                 }
@@ -491,7 +471,7 @@ struct PlaylistRow: View {
             if showArt {
                 // A mixed playlist shows each song's cover in the list.
                 Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .padding(.leading, 18)
                     .allowsHitTesting(false)
@@ -509,11 +489,11 @@ struct PlaylistRow: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.themis(15, weight: .medium))
+                            .font(.themis(16, weight: .medium))
                             .foregroundStyle(playing ? Theme.accent : Theme.text)
                             .lineLimit(1)
                         Text(track.artist)
-                            .font(.themis(12.5))
+                            .font(.themis(14))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
@@ -525,7 +505,8 @@ struct PlaylistRow: View {
                         EqBars(color: Theme.accent)
                     }
                 }
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
+                .frame(minHeight: 64)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())

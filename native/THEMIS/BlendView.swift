@@ -198,11 +198,6 @@ struct BlendView: View {
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                Text(detail == nil
-                     ? "One playlist from two people's listening."
-                     : "25 from you, 25 from \(detail?.partner.label ?? "them"). Updates daily.")
-                    .font(.themis(13))
-                    .foregroundStyle(Theme.dim)
             }
             Spacer()
             Button { onClose() } label: {
@@ -241,22 +236,10 @@ struct BlendView: View {
                             .background(Theme.surfaceHi, in: Capsule())
                     }
                 }
-            } else {
-                Text("Taste match still learning")
-                    .font(.themis(20, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                Text("Keep listening, your match appears once you both have enough plays.")
-                    .font(.themis(13))
-                    .foregroundStyle(Theme.dim)
             }
-            Text("\(detail.fromYou) from you · \(detail.fromPartner) from \(detail.partner.label) · \(detail.tracks.count) songs")
+            Text("\(detail.tracks.count) songs")
                 .font(.themis(13))
                 .foregroundStyle(Theme.dim)
-            if detail.tracks.count < 50 {
-                Text("Keep listening, Blend fills up to 50 as you both play more.")
-                    .font(.themis(12))
-                    .foregroundStyle(Theme.faint)
-            }
         }
 
         Button {
@@ -420,9 +403,6 @@ struct BlendView: View {
             Text("Blend with a friend")
                 .font(.themis(17, weight: .bold))
                 .foregroundStyle(Theme.text)
-            Text("Send them your invite link. When they accept, you both get one playlist: 25 songs from your listening, 25 from theirs, refreshed every day.")
-                .font(.themis(13))
-                .foregroundStyle(Theme.dim)
             if let inviteURL {
                 HStack(spacing: 10) {
                     ShareLink(item: inviteURL) {

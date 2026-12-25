@@ -75,7 +75,7 @@ struct LoginView: View {
                     .lineSpacing(2)
                     .foregroundStyle(Theme.text)
                     .padding(.bottom, 10)
-                Text("A private listening room that learns from what you actually play. Sign in once and your library, likes and queue follow you.")
+                Text("Your library, likes and queue, everywhere.")
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.dim)
                     .lineSpacing(3)

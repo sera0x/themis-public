@@ -96,7 +96,7 @@ struct OnboardingView: View {
                 .tracking(-1)
                 .foregroundStyle(Theme.text)
                 .padding(.bottom, 8)
-            Text("Choose \(Self.minPicks)–\(Self.maxPicks) artists you love. Your feed and radio build from them — no import needed.")
+            Text("Choose \(Self.minPicks)–\(Self.maxPicks) artists you love.")
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
@@ -245,7 +245,7 @@ struct OnboardingView: View {
             }
             Button("Not now", role: .cancel) { Task { await finish() } }
         } message: {
-            Text("Signed-in YouTube plays more songs reliably — fewer tracks fail to start.")
+            Text("Fewer songs fail to start.")
         }
         .sheet(isPresented: $showYouTubeLogin, onDismiss: {
             guard finishAfterYouTubeLogin else { return }

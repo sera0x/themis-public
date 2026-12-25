@@ -454,12 +454,6 @@ struct CircleView: View {
                     .font(.themis(28, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
-                Text(store.room == nil
-                     ? "Listen together, same song, same moment."
-                     : store.isHost ? "You host. Guests follow you."
-                     : "The host controls playback.")
-                    .font(.themis(13))
-                    .foregroundStyle(Theme.dim)
             }
             Spacer()
             Button { onClose() } label: {
@@ -532,9 +526,6 @@ struct CircleView: View {
                     .font(.themis(13))
                     .foregroundStyle(Theme.dim)
             }
-            Text("Up to 10 guests. Only people with the code or link can join, it is never listed publicly.")
-                .font(.themis(12))
-                .foregroundStyle(Theme.faint)
         }
     }
 
@@ -638,9 +629,7 @@ struct CircleView: View {
                         in: RoundedRectangle(cornerRadius: Theme.cardRadius,
                                              style: .continuous))
         } else {
-            Text(store.isHost
-                 ? "Play something and your guests will hear it with you."
-                 : "Waiting for the host to play something.")
+            Text("Nothing playing")
                 .font(.themis(14))
                 .foregroundStyle(Theme.dim)
         }

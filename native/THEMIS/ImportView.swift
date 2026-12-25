@@ -139,7 +139,7 @@ struct ImportPlaylistsView: View {
                     Text("Coming from another app?")
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("Transfer with Soundiiz or TuneMyMusic, or paste a public link. THEMIS never asks for another app's password.")
+                    Text("Paste a public playlist link.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -160,7 +160,7 @@ struct ImportPlaylistsView: View {
 
     private var deezerImport: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Search Deezer and tap a playlist or album. Every song is matched to a playable recording here — no link and nothing linked to an account on the other service.")
+            Text("Search Deezer, tap a playlist.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.dim)
 
@@ -348,7 +348,7 @@ struct ImportPlaylistsView: View {
 
     private var linkImport: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Paste a public playlist link from \(source == .apple ? "Apple Music" : source.title). Every song is matched to a playable recording here — nothing is linked to your account on the other service.")
+            Text("Paste a public playlist link.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.dim)
 
@@ -642,10 +642,10 @@ struct TransferHelpView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Three steps, no password sharing")
+                        Text("Three steps")
                             .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(Theme.text)
-                        Text("THEMIS does not ask you to sign in to another music service. Use a transfer tool to move the playlist to a public one, then import that link.")
+                        Text("Paste a public playlist link.")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -657,7 +657,7 @@ struct TransferHelpView: View {
                         step(2, "Send the playlist somewhere public",
                              "Transfer it to Spotify, Apple Music or Deezer and make the playlist public. This is the copy THEMIS can read.")
                         step(3, "Bring the link to THEMIS",
-                             "Copy the public playlist link and paste it here, or search for it on Deezer. Every song is matched to a playable recording.")
+                             "Copy the public playlist link and paste it here, or search for it on Deezer.")
                     }
 
                     if !direct.isEmpty {

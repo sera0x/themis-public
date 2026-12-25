@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 /// Small memory + disk cache for cover art. Covers are the heaviest thing the
 /// app draws and the server already renders them square and cached, so a miss
@@ -12,7 +13,13 @@ final class ImageStore: @unchecked Sendable {
     private let directory: URL
 
     private init() {
-        memory.countLimit = 220
+        // Bundle 182: count alone was no cap at all -- 220
+        // decoded 1280px covers is ~1.4GB of bitmaps on a 4GB
+        // iPhone 11, and no cost was ever passed to NSCache.
+        // 48MB decoded + 120 entries; disk copies stay, so a
+        // shed/eviction costs a disk read, not a download.
+        memory.countLimit = 120
+        memory.totalCostLimit = 48 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = .shared
         config.httpShouldSetCookies = true
@@ -33,9 +40,43 @@ final class ImageStore: @unchecked Sendable {
         guard let url else { return nil }
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
-        guard let data = try? Data(contentsOf: file), let image = UIImage(data: data) else { return nil }
-        memory.setObject(image, forKey: url as NSURL)
+        guard let data = try? Data(contentsOf: file),
+              let image = Self.downsampled(data) else { return nil }
+        store(image, for: url)
         return image
+    }
+
+    /// Bundle 182: decoded-bitmap cost accounting + shed.
+    private func store(_ image: UIImage, for url: URL) {
+        let px = image.cgImage.map { $0.width * $0.height * 4 }
+            ?? Int(image.size.width * image.size.height * 4)
+        memory.setObject(image, forKey: url as NSURL, cost: px)
+    }
+
+    /// Drop every decoded cover (background / memory warning).
+    /// Disk cache is untouched; next display re-reads from disk.
+    func shed() { memory.removeAllObjects() }
+
+    /// Decode capped at 1024px on the long side via ImageIO
+    /// thumbnailing, so a 1280/3000px source never materialises
+    /// a full-size bitmap (barTrimmed then copies it again).
+    /// 1024 still covers the 768pt hero at retina-ish density
+    /// and the lock-screen preview; rows ask for 160-480.
+    nonisolated static func downsampled(_ data: Data,
+                                        maxPixel: Int = 1024) -> UIImage? {
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts) else {
+            return UIImage(data: data)
+        }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
     }
 
     /// Fetch a URL into the cache in the background, for a screen that is
@@ -226,11 +267,11 @@ final class ImageStore: @unchecked Sendable {
     private func fetchImage(for url: URL) async -> UIImage? {
         if let cached = memory.object(forKey: url as NSURL) { return cached }
         let file = directory.appendingPathComponent(Self.key(url))
-        if let data = try? Data(contentsOf: file), let raw = UIImage(data: data), !Self.isFlatPlaceholder(raw) {
+        if let data = try? Data(contentsOf: file), let raw = Self.downsampled(data), !Self.isFlatPlaceholder(raw) {
             // An old disk copy may be the raw letterboxed thumbnail: repair
             // it once and re-save the bar-trimmed copy.
             let image = Self.barTrimmed(raw)
-            memory.setObject(image, forKey: url as NSURL)
+            store(image, for: url)
             if image !== raw, let fixed = image.jpegData(compressionQuality: 0.92) {
                 try? fixed.write(to: file, options: .atomic)
             }
@@ -257,7 +298,7 @@ final class ImageStore: @unchecked Sendable {
         }
         guard let (data, response) = fetched,
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-              let raw = UIImage(data: data) else { return nil }
+              let raw = Self.downsampled(data) else { return nil }
         // A near-solid image is a placeholder, not a cover (the flat
         // red squares on profile history/top artists). Reject it so
         // the caller falls through to the next candidate / real art
@@ -274,7 +315,7 @@ final class ImageStore: @unchecked Sendable {
             .flatMap(Int.init) ?? 0
         let undersized = want > 0 && min(image.size.width, image.size.height) < CGFloat(want) * 0.75
         if !undersized {
-            memory.setObject(image, forKey: url as NSURL)
+            store(image, for: url)
             if let fixed = image.jpegData(compressionQuality: 0.92) {
                 try? fixed.write(to: file, options: .atomic)
             } else {

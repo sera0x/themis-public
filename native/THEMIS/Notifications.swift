@@ -310,16 +310,13 @@ struct NotificationsView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
                 if centre.items.isEmpty && !centre.loading {
-                    Text("Nothing yet. Messages, shared songs and new followers land here.")
+                    Text("Nothing yet.")
                         .foregroundStyle(Theme.dim)
                         .padding(.horizontal, 16).padding(.top, 32)
                 }
                 ForEach(centre.items) { item in
                     row(item)
                 }
-                Text("Alerts arrive while THEMIS is running or playing, and on background refresh. Instant push needs a paid Apple team — the code path is ready for it.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                    .padding(.horizontal, 16).padding(.top, 24)
             }.padding(.vertical, 16)
         }
         .screenBackground()

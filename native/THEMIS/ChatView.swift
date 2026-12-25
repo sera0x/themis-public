@@ -713,7 +713,7 @@ struct ChatView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                Text("People who follow you see the song in their inbox for 24 hours.")
+                Text("Visible for 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim)
                 if !noteError.isEmpty {
                     Text(noteError).font(.system(size: 13))

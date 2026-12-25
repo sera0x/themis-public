@@ -89,14 +89,9 @@ struct DownloadsView: View {
                     VStack(spacing: 12) {
                         WebIcon(name: .download_outline, size: 44)
                             .foregroundStyle(Theme.dim)
-                        Text("No downloads yet")
+                        Text("No downloads yet.")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Theme.text)
-                        Text("Download a song from its … menu and it will be here, ready when you have no internet.")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.dim)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

@@ -1065,11 +1065,18 @@ final class API: @unchecked Sendable {
         return payload.items.filter { $0.isPlayable }
     }
 
-    func radio(seedVideoId: String, userId: String) async throws -> [Track] {
+    /// Bundle 182: `exclude` (ids already queued) joins the
+    /// query, matching artistRadio/flow. Without it the server
+    /// handed back queued tracks, enqueueNext deduped them to
+    /// zero, and the tail starved. Server must honour exclude
+    /// on feed?section=radio (see PLAYBACK.md); an old server
+    /// ignoring the extra param degrades to today's behaviour.
+    func radio(seedVideoId: String, userId: String, exclude: [String] = []) async throws -> [Track] {
         let payload: FeedPayload = try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),
             URLQueryItem(name: "section", value: "radio"),
             URLQueryItem(name: "seed", value: seedVideoId),
+            URLQueryItem(name: "exclude", value: exclude.joined(separator: ",")),
         ])
         return payload.items.filter { $0.isPlayable }
     }

@@ -503,6 +503,18 @@ final class Player {
     /// _advancedFor). Without it the 0.25s clock and the end notification
     /// can both fire for the same ending and skip tracks into silence.
     private var advancingFor: String?
+    /// Bundle 182: bounded tail-refill retry (end of queue, refill
+    /// starved). Independent of the 0.25s tick, which stops firing
+    /// once the player pauses at the end -- that is why a starved
+    /// tail sat silent forever with a pause icon (Death in June,
+    /// 3:37/3:37, Up next empty, Excel Dec 26).
+    private var tailRetryTask: Task<Void, Never>?
+    private var tailRetryCount = 0
+    private var lastHorizonAttemptAt: Date?
+    /// Track whose deferred cold-restore extras (animated art,
+    /// lyrics) already started; resume() must not restart them
+    /// on every pause/play.
+    private var deferredExtrasTrackId: String?
     /// The track the user explicitly skipped FROM with Next/Previous.
     /// Set synchronously by next()/previous(); advanceAfterEnd's
     /// repeat-one branch refuses to replay it. See that branch.
@@ -866,6 +878,27 @@ final class Player {
     private var lastHorizonRefillAt: Date?
     var upcomingCount: Int { max(0, queue.count - index - 1) }
 
+    /// Bundle 182 memory shed (background / memory warning).
+    /// Drops: decoded cover cache (disk copies stay), known
+    /// animated previews for every album but the current one,
+    /// prefetched URLs except the next track's, and stops the
+    /// 20Hz visualizer timer (it published @Published bands
+    /// forever, background included, once first started).
+    /// Never touches queue, position, item, or intent: shedding
+    /// must not change what is playing or what plays next.
+    func shedMemory(keepCurrentArt: Bool) {
+        ImageStore.shared.shed()
+        AudioVisualizer.shared.stopTimer()
+        if let key = animatedAlbumKey, keepCurrentArt {
+            knownAnimated = knownAnimated.filter { $0.key == key }
+        } else {
+            knownAnimated = [:]
+        }
+        let nextVid = queue.indices.contains(index + 1)
+            ? queue[index + 1].videoId : nil
+        prefetchedURLs = prefetchedURLs.filter { $0.key == nextVid }
+    }
+
     /// Day 0: report how one play session ended, once.
     /// - full_listen: played to the end, or past ~85% of the track.
     /// - skip: advanced away early (before 30s, or before half).
@@ -1028,6 +1061,28 @@ final class Player {
         ) { [weak self] _ in
             self?.saveLastPlayed()
             UserDefaults.standard.synchronize()
+            // Bundle 182: shed decoded art + visualizer before iOS
+            // decides for us. Background audio keeps the process
+            // alive, so footprint at backgrounding is what gets
+            // the app killed while music plays (Excel Dec 26).
+            self?.shedMemory(keepCurrentArt: true)
+        }
+        // Bundle 182: there was NO memory-warning handler anywhere
+        // in the app. First warning now drops every cache that can
+        // be rebuilt from disk/network; playback state is untouched.
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            PlaybackDiag.bump("memory-warning-shed")
+            self?.shedMemory(keepCurrentArt: false)
+        }
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isPlaying || self.playbackIntent else { return }
+            AudioVisualizer.shared.startTimer()
         }
         // Build 172: terminate save too (force-close from the app
         // switcher while backgrounded posts willTerminate when the
@@ -1045,7 +1100,7 @@ final class Player {
         // the app. Fires while the app is alive (foreground, or
         // background with audio); a suspended app picks the command
         // up when it wakes.
-        widgetCommandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        widgetCommandTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkWidgetCommands() }
         }
         // Any motion gate flipping while the app is alive (1.17dr
@@ -1641,6 +1696,7 @@ final class Player {
         }
         userPlayedThisLaunch = true
         claimAudioForExplicitPlay()
+        tailRetryTask?.cancel(); tailRetryTask = nil; tailRetryCount = 0
         // Explicit play owns playback: a note/recap preview must not
         // keep sounding (or resume the old song) under the new pick.
         stopRecapPreview(resumePrevious: false)
@@ -1739,6 +1795,29 @@ final class Player {
         return try? await work()
     }
 
+    /// Bundle 182 single horizon owner: horizon 10, refill at
+    /// <=3 upcoming, append-never-clear, for EVERY queue kind
+    /// (radio, playlist, album, restored). Before this, the tick
+    /// refill was gated on isRadioQueue, restore never refilled,
+    /// and an explicit list simply ended -- then extendQueue's
+    /// one shot at the tail was the only chance, and its failure
+    /// was permanent silence. Metadata fetch only; never loads
+    /// audio, never moves index, never clears upcoming.
+    func ensureQueueHorizon(reason: String) {
+        guard let cur = current, let vid = cur.videoId,
+              upcomingCount <= 3 else { return }
+        guard !extending || isExtendingStale else { return }
+        // Throttle repeat triggers (tick/sheet/track-change can
+        // coincide), but an EMPTY upcoming always retries: that
+        // is the silence case, not a nicety.
+        if upcomingCount > 0,
+           let last = lastHorizonAttemptAt,
+           Date().timeIntervalSince(last) < 15 { return }
+        lastHorizonAttemptAt = Date()
+        print("[THEMIS-QUEUE] horizon refill reason=\(reason) upcoming=\(upcomingCount) seed=\(cur.displayTitle) — \(cur.displayArtist)")
+        topUpRadio(seed: vid, seedTrack: cur)
+    }
+
     /// Like/full-listen entry point: top up the tail seeded from
     /// the track playing now.
     func topUpFromCurrent(reason: String) {
@@ -1832,7 +1911,8 @@ final class Player {
             if self.upcomingCount < 10,
                let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: seed,
-                                           userId: Session.shared.userId)
+                                           userId: Session.shared.userId,
+                                           exclude: queued)
             }),
                !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                 return
@@ -1859,7 +1939,8 @@ final class Player {
                 for track in self.queue.reversed().prefix(3) where track.videoId != seed {
                     if let vid = track.videoId,
                        let radio = try? await API.shared.radio(seedVideoId: vid,
-                                                               userId: Session.shared.userId),
+                                                               userId: Session.shared.userId,
+                                                               exclude: queued),
                        !radio.isEmpty, !stale(), self.enqueueNext(radio, allowBeyondHorizon: allowBeyondHorizon, seedArtist: contextArtist) > 0, self.upcomingCount >= 10 {
                         return
                     }
@@ -1877,7 +1958,8 @@ final class Player {
     /// queue as exclude; if a fetch still adds nothing, fall back to the
     /// last track's artist radio, then to radio from an earlier queue
     /// track. Only when every fallback is empty does the caller stop.
-    private func extendQueue(from seed: String) async {
+    @discardableResult
+    private func extendQueue(from seed: String) async -> Bool {
         let entryGeneration = queueContextGeneration
         if extending {
             // A top-up is already in flight for this song; wait for it
@@ -1889,11 +1971,11 @@ final class Player {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
-        guard claimExtending() else { return }
+        guard claimExtending() else { return false }
         defer { releaseExtending() }
         // Switched context while waiting: the new play's own refill
         // owns the queue now.
-        guard entryGeneration == queueContextGeneration else { return }
+        guard entryGeneration == queueContextGeneration else { return false }
         let generation = entryGeneration
         let queued = queue.map { $0.id }
         // An artist radio is running: stay in that artist's world.
@@ -1903,7 +1985,7 @@ final class Player {
                exclude: queued),
            !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
             // Artist radio, not automixing: the pill stays for flow.
-            return
+            return true
         }
         if !hasArtistContext, flowMixOn,
            let flow = try? await API.shared.flow(seedVideoId: seed,
@@ -1911,13 +1993,20 @@ final class Player {
                                                  exclude: queued),
            !flow.isEmpty, generation == queueContextGeneration, enqueueNext(flow) > 0 {
             isAutomixing = true
-            return
+            return true
         }
-        if !hasArtistContext,
-           let radio = try? await API.shared.radio(seedVideoId: seed,
-                                                   userId: Session.shared.userId),
+        // Bundle 182: generic radio is no longer skipped when an
+        // artist context exists. artistRadio above already had
+        // first claim; if it added nothing, the server's
+        // coherent-only radio for THIS seed (same artist / genre,
+        // fail-closed server-side) is the honest next source --
+        // skipping it is how a niche artist (Death in June)
+        // dead-ended while a same-scene answer existed.
+        if let radio = try? await API.shared.radio(seedVideoId: seed,
+                                                   userId: Session.shared.userId,
+                                                   exclude: queued),
            !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
-            return
+            return true
         }
         // Nothing new from the seed: the last track's artist radio (with
         // the whole queue excluded), then radio from an earlier queue
@@ -1928,18 +2017,24 @@ final class Player {
                artist: artist, userId: Session.shared.userId,
                exclude: queued),
            !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
-            return
+            return true
         }
-        if !hasArtistContext {
-            for track in queue.reversed().prefix(3) where track.videoId != seed {
-                if let vid = track.videoId,
-                   let radio = try? await API.shared.radio(seedVideoId: vid,
-                                                           userId: Session.shared.userId),
-                   !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
-                    return
-                }
+        // Earlier-track radio: same-artist earlier tracks only
+        // when a context is pinned (an old-context track must not
+        // re-import its world); any earlier track when none is.
+        for track in queue.reversed().prefix(3) where track.videoId != seed {
+            if hasArtistContext,
+               track.displayArtist.lowercased()
+                   != (radioArtist ?? "").lowercased() { continue }
+            if let vid = track.videoId,
+               let radio = try? await API.shared.radio(seedVideoId: vid,
+                                                       userId: Session.shared.userId,
+                                                       exclude: queued),
+               !radio.isEmpty, generation == queueContextGeneration, enqueueNext(radio) > 0 {
+                return true
             }
         }
+        return false
     }
 
     func toggle() {
@@ -1948,6 +2043,15 @@ final class Player {
         // loads paused (setCurrentItem honours playbackIntent)
         // instead of starting over the listener.
         if isLoading && !isPlaying {
+            // Bundle 182: a load the user never asked for (cold
+            // restore preload, refill advance before any tap this
+            // launch) must not read as "playing" that the first
+            // tap pauses. That was Excel's pause-then-play dance
+            // after a background kill. First tap = play.
+            if !userPlayedThisLaunch {
+                resume()
+                return
+            }
             // Build 156: pressing play on a WEDGED cold load must
             // unstick it, not cancel the intent (cold DJ -> manual
             // play -> stuck, Excel 2026-12-21). A young load can
@@ -2085,6 +2189,7 @@ final class Player {
         cancelColdLosers()
         midSongRetrying = false
         midSongBackoffPending = false
+        tailRetryTask?.cancel(); tailRetryTask = nil; tailRetryCount = 0
         isPlaying = false
         // A pause mid-load must clear the loading flag too, or the
         // button keeps showing pause on a song that is now paused.
@@ -2148,11 +2253,82 @@ final class Player {
         // playback epoch: restart the clock here, like loadCurrent
         // and seek do. (Resetting in pause() would NOT fix it: the
         // pause itself still accrues after that reset.)
+        // Bundle 182: play on an ENDED item is a no-op (rate set
+        // at end-of-media, nothing sounds, pause icon over
+        // silence). Ended + next queued = advance; ended at the
+        // tail = refill-and-advance, else replay from 0. Never
+        // swallow the tap.
+        let itemDur = player.currentItem?.duration.seconds ?? 0
+        let endLimit = itemDur.isFinite && itemDur > 5 ? itemDur
+            : (catalogueDuration > 5 ? catalogueDuration : 0)
+        let rawPos = player.currentTime().seconds
+        if endLimit > 5, rawPos.isFinite, rawPos >= endLimit - 1.5,
+           !isConfirmedPlaying {
+            lastError = nil
+            tailRetryTask?.cancel(); tailRetryTask = nil
+            if index + 1 < queue.count {
+                advancingFor = nil
+                index += 1
+                loadCurrent(autoplay: true)
+            } else if let seed = current?.videoId {
+                isLoading = true
+                Task { [weak self] in
+                    guard let self else { return }
+                    let added = await self.extendQueue(from: seed)
+                    guard self.playbackIntent, !self.userStopped else { return }
+                    if added, self.index + 1 < self.queue.count {
+                        self.advancingFor = nil
+                        self.index += 1
+                        self.loadCurrent(autoplay: true)
+                    } else {
+                        // Still nothing honest to append: replay
+                        // this track from 0 rather than sit at
+                        // its end silent. Horizon refill keeps
+                        // trying for the NEXT end.
+                        self.position = 0
+                        self.resetStallClock()
+                        self.activateSession()
+                        self.player.seek(to: .zero) { [weak self] _ in
+                            Task { @MainActor in
+                                guard let self, self.playbackIntent,
+                                      !self.userStopped else { return }
+                                self.player.play()
+                                self.isPlaying = self.player.timeControlStatus == .playing
+                                self.isLoading = !self.isPlaying
+                                self.ensureQueueHorizon(reason: "ended-replay")
+                            }
+                        }
+                    }
+                }
+            } else {
+                // No seed to refill from: replay from 0.
+                position = 0
+                activateSession()
+                player.seek(to: .zero) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.playbackIntent,
+                              !self.userStopped else { return }
+                        self.player.play()
+                        self.isLoading = self.player.timeControlStatus != .playing
+                    }
+                }
+            }
+            return
+        }
         resetStallClock()
         userStopped = false
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
         activateSession()
+        // Bundle 182: cold-restore preload deferred animated
+        // art + lyrics; the explicit play tap starts them now.
+        if let cur = current, deferredExtrasTrackId != cur.id {
+            deferredExtrasTrackId = cur.id
+            loadAnimatedArtwork(for: cur)
+            loadTimedLyrics(for: cur)
+        }
+        ensureQueueHorizon(reason: "resume")
+        AudioVisualizer.shared.startTimer()
         // Exact manual/loudness volume (the old loudnessFactor
         // here silently dropped a manual volume), still ducked
         // if a DJ line is talking over the resume.
@@ -2722,6 +2898,8 @@ final class Player {
         midSongStallTask = nil
         midSongRetrying = false
         midSongBackoffPending = false
+        tailRetryTask?.cancel(); tailRetryTask = nil; tailRetryCount = 0
+        advancingFor = nil
         // Repeat-one must never override an explicit Next: remember the
         // track being skipped from, so a late end notification for it
         // cannot replay it (see advanceAfterEnd).
@@ -2782,8 +2960,14 @@ final class Player {
                 self.index += 1
                 self.loadCurrent(autoplay: true)
             } else {
+                // Bundle 182: not pause() -- the user did not
+                // ask for silence. Honest stopped state, play
+                // icon, tap play retries refill/replays.
                 self.isLoading = false
-                self.pause()
+                self.isPlaying = false
+                self.playbackIntent = false
+                self.lastError = "Couldn't load more songs — tap play to try again"
+                self.publishNowPlaying(reloadWidget: true)
             }
         }
     }
@@ -2800,6 +2984,8 @@ final class Player {
         midSongStallTask = nil
         midSongRetrying = false
         midSongBackoffPending = false
+        tailRetryTask?.cancel(); tailRetryTask = nil; tailRetryCount = 0
+        advancingFor = nil
         // A fade in flight when Previous is tapped must die: the user
         // explicitly navigated, and a crossfade that keeps running
         // finishes by advancing to the NEXT track -- the opposite of
@@ -3146,6 +3332,16 @@ final class Player {
             let bpmClose = (bpmDistance(track) ?? .infinity) <= 12
             guard sameArtist || serverGated || (genreOK && bpmClose) else {
                 rejected += 1
+                // Bundle 182 starvation pool, rank 2: same genre
+                // family without BPM proof. Admitted ONLY when
+                // nothing gated survived and upcoming <= 1 (see
+                // admission below) -- honest same-scene fallback,
+                // never a stranger, never unknown artist (the
+                // loop already filters those), never derivative.
+                if genreOK, track.id != current?.id,
+                   !(isDerivative(track) && !seedDerivative) {
+                    starvation.append(track)
+                }
                 continue
             }
             // 12: same song played in the last 7d never refills.
@@ -3176,14 +3372,22 @@ final class Player {
             fresh.append(track)
         }
         if fresh.isEmpty, upcomingCount <= 1, !starvation.isEmpty {
+            // Bundle 182: dedupe against current + UPCOMING only.
+            // `seen` holds the whole queue including played rows;
+            // when the artist's catalogue is exhausted the only
+            // honest refill IS a played same-artist/genre song,
+            // and blocking it guaranteed the empty queue.
+            let liveKeys = Set(queue.dropFirst(index).map(key))
+            var liveSeen = liveKeys
             for track in starvation {
                 let k = key(track)
-                if seen.contains(k) || sessionSkippedKeys.contains(k) { continue }
-                seen.insert(k)
+                if liveSeen.contains(k) || sessionSkippedKeys.contains(k) { continue }
+                liveSeen.insert(k)
                 fresh.append(track)
+                if fresh.count >= 10 { break }
             }
             if !fresh.isEmpty {
-                print("[THEMIS-QUEUE] starvation fallback admitted=\(fresh.count) same-artist recent context=\(radioArtist ?? "none")")
+                print("[THEMIS-QUEUE] starvation fallback admitted=\(fresh.count) same-artist/genre context=\(radioArtist ?? "none")")
             }
         }
         // Rank by algo score; server order breaks ties (stable).
@@ -3201,9 +3405,12 @@ final class Player {
         for t in queue.dropFirst(index + 1).prefix(10) {
             artistCounts[t.displayArtist.lowercased(), default: 0] += 1
         }
+        // Bundle 182: at an empty upcoming the 3-per-artist cap
+        // must not re-starve a same-artist-only refill.
+        let perArtistCap = upcomingCount == 0 ? 10 : 3
         fresh = fresh.filter { t in
             let a = t.displayArtist.lowercased()
-            if (artistCounts[a] ?? 0) >= 3 { return false }
+            if (artistCounts[a] ?? 0) >= perArtistCap { return false }
             artistCounts[a, default: 0] += 1
             return true
         }
@@ -3775,6 +3982,14 @@ final class Player {
         // lock screen with no animation for this track.
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
+        // Bundle 182 horizon: refill metadata as soon as a track
+        // loads with <=3 upcoming, every queue kind. The PLAY
+        // FIRST task below only refilled at index+1 == count and
+        // only after confirmed playing, so a short queue reached
+        // its tail before any fetch had even started.
+        if upcomingCount <= 3 {
+            ensureQueueHorizon(reason: "load-current")
+        }
         // Day 1 motion speed: the animated-art fetch used to start
         // only after the song was playing (the PLAY FIRST task below),
         // so on an 11s resolve the video download began ~12s in and
@@ -3785,7 +4000,16 @@ final class Player {
         // server's mp4 pre-warm, so the convert is already running
         // while the audio loads. The fetch is token-guarded, so a
         // track change abandons it.
-        loadAnimatedArtwork(for: track)
+        // Bundle 182: a paused cold-restore preload must not
+        // start animated-art downloads/exports, lyrics chains
+        // and share prefetches before the user has pressed
+        // anything -- that stack on cold open is memory + CPU
+        // the background-kill report is about. resume() starts
+        // them via refreshDeferredLoadExtras().
+        if autoplay {
+            deferredExtrasTrackId = track.id
+            loadAnimatedArtwork(for: track)
+        }
         // Lyrics speed: the lyrics fetch used to start only after the
         // song was playing (the PLAY FIRST task below), so the server's
         // cold provider chain (LRCLIB -> YTM -> lyrics.ovh -> Genius)
@@ -3796,8 +4020,10 @@ final class Player {
         // is a cache hit and instant. check() also records whether the
         // track has lyrics, so the three-dot menu knows without a
         // second fetch.
-        loadTimedLyrics(for: track)
-        ShareCenter.shared.prefetchLyrics(track: track)
+        if autoplay {
+            loadTimedLyrics(for: track)
+            ShareCenter.shared.prefetchLyrics(track: track)
+        }
         // PLAY FIRST. Everything below used to start in the same instant
         // as the song itself, on a one-core server that is also resolving
         // this track: three prepare() downloads, two warm-ups, a radio
@@ -3806,15 +4032,17 @@ final class Player {
         // (or 45 s pass), then run -- and only ONE track ahead is
         // prepared, because a second cold download is a second yt-dlp.
         let startedId = track.id
-        let startedVideoId = track.videoId
         let startedIndex = index
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // Bundle 182: paused preload (cold restore) does no
+            // prepare/warm/prewarm downloads at all. Horizon
+            // metadata refill already ran in loadCurrent.
+            if !autoplay { return }
             var waited = 0.0
             while waited < 45 {
                 if self.current?.id != startedId { return }
-                if !autoplay { if waited >= 3 { break } }
-                else if self.player.timeControlStatus == .playing, self.position > 1.0 { break }
+                if self.player.timeControlStatus == .playing, self.position > 1.0 { break }
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 waited += 0.5
             }
@@ -3841,8 +4069,8 @@ final class Player {
             // the PLAY FIRST work (never against the first byte):
             // by the track change its payload is already cached.
             self.preloadLyricsAroundCurrent()
-            if self.index + 1 >= self.queue.count, let seed = startedVideoId {
-                self.topUpRadio(seed: seed)
+            if self.upcomingCount <= 3 {
+                self.ensureQueueHorizon(reason: "play-first")
             }
         }
         if !autoplay {
@@ -4145,7 +4373,8 @@ final class Player {
             } else if contextArtist == nil || contextArtist!.isUnknownArtist,
                       let radio = await self.retryOnce({
                 try await API.shared.radio(seedVideoId: videoId,
-                                           userId: Session.shared.userId)
+                                           userId: Session.shared.userId,
+                                           exclude: self.queue.map { $0.id })
             }), !radio.isEmpty {
                 fresh = radio
             } else if (contextArtist == nil || contextArtist!.isUnknownArtist),
@@ -4302,7 +4531,10 @@ final class Player {
         // showing (Excel Dec 24). Now the pending seek is held
         // until the item is ready, lands, and only then does
         // playback begin (yield/play decision made at that moment).
-        if autoplay, let pending = pendingRestorePosition, pending > 1,
+        // Bundle 182: seek lands for a PAUSED preload too, so
+        // the first play tap sounds from the restored position
+        // instead of 0:00 under a restored progress bar.
+        if let pending = pendingRestorePosition, pending > 1,
            pendingRestoreTrackId == nil || pendingRestoreTrackId == track.id {
             isPlaying = false
             isLoading = playbackIntent && !userStopped
@@ -4447,6 +4679,13 @@ final class Player {
     /// while playing resumes on reopen; a song the user paused
     /// stays paused (no autoplay for an intentional pause).
     private static let savedWasPlayingKey = "themis.savedWasPlaying"
+    /// Bundle 182: queue context survives a kill. Without it a
+    /// restored queue lost radioArtist/isRadioQueue, so refill
+    /// had no artist to stay with and the tail dead-ended.
+    private static let savedRadioArtistKey = "themis.savedRadioArtist"
+    private static let savedIsRadioQueueKey = "themis.savedIsRadioQueue"
+    private static let savedRadioSeedIdKey = "themis.savedRadioSeedId"
+    private static let savedExplicitQueueKey = "themis.savedExplicitQueue"
     /// The playable proxy URL for the last track, saved with the queue:
     /// the in-memory prefetchedURLs is lost on a force-close, so without
     /// this the reopened app re-resolves the song (4-6s on 3G). The proxy
@@ -4507,11 +4746,23 @@ final class Player {
     }
 
     private func saveLastPlayed() {
-        guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
+        guard !queue.isEmpty else { return }
+        // Bundle 182: save a bounded window (10 played + current
+        // + all upcoming), not a queue that only ever grows.
+        // The tick used to JSON-encode the whole thing every 2s
+        // on the main actor; a long session made that a real
+        // CPU/battery cost in the background.
+        let windowStart = max(0, index - 10)
+        let window = Array(queue[windowStart...])
+        guard let data = try? JSONEncoder().encode(window) else { return }
         let d = UserDefaults.standard
         d.set(data, forKey: Self.savedQueueKey)
         d.set(Array(userQueuedIds), forKey: Self.savedUserQueuedKey)
-        d.set(index, forKey: Self.savedIndexKey)
+        d.set(index - windowStart, forKey: Self.savedIndexKey)
+        d.set(radioArtist, forKey: Self.savedRadioArtistKey)
+        d.set(isRadioQueue, forKey: Self.savedIsRadioQueueKey)
+        d.set(radioSeedId, forKey: Self.savedRadioSeedIdKey)
+        d.set(explicitQueueIds, forKey: Self.savedExplicitQueueKey)
         // Build 172: persist the LIVE playhead (the position var
         // only moves on confirmed playing and can lag a seek/pause)
         // together with the track it belongs to, so a stale
@@ -4546,6 +4797,13 @@ final class Player {
     /// instantly when the user presses play. Only an explicit user
     /// action (the lockscreen resume widget) passes autoplay: true.
     private func restoreLastPlayed(autoplay: Bool = false) {
+        // Bundle 182: explicit resume after a paused cold
+        // restore plays the preloaded item in place instead of
+        // re-decoding the saved queue and reloading the track.
+        if autoplay, current != nil, player.currentItem != nil {
+            resume()
+            return
+        }
         guard API.sessionToken() != nil,
               let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
               let saved = try? JSONDecoder().decode([Track].self, from: data),
@@ -4555,6 +4813,15 @@ final class Player {
         // learned length in as the total (Cross 4:06 on relaunch);
         // the server refresh below still corrects the current row.
         queue = saved
+        // Bundle 182: restore the refill context with the queue.
+        // Legacy saves (pre-182) have none: infer same-artist
+        // context from the restored current track so refill
+        // still has an honest artist to stay with.
+        radioArtist = UserDefaults.standard.string(forKey: Self.savedRadioArtistKey)
+        isRadioQueue = UserDefaults.standard.bool(forKey: Self.savedIsRadioQueueKey)
+        radioSeedId = UserDefaults.standard.string(forKey: Self.savedRadioSeedIdKey)
+        explicitQueueIds = UserDefaults.standard.stringArray(
+            forKey: Self.savedExplicitQueueKey) ?? []
         // Picks queued in the last session are picks still: restore
         // them (intersected with the restored queue) so the first
         // reseed after relaunch keeps them instead of wiping them.
@@ -4611,37 +4878,60 @@ final class Player {
         // Build 156: no prepare for the restored current track --
         // prepare is next-2 only, and loadCurrent hits the route
         // it needs directly.
-        let wasPlaying = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
-        // Cold open alone never steals: a song that was playing at
-        // force-close only resumes on reopen when no other audio
-        // is sounding; otherwise it restores paused and an
-        // explicit play tap takes audio. autoplay: true is an
-        // explicit widget/deep-link/resume tap and may take it.
-        if autoplay { claimAudioForExplicitPlay() }
-        if autoplay || (wasPlaying && !anyOtherAudioIsSounding) {
-            // Explicit widget/deep-link resume, or the song was
-            // playing when the app was force-closed: actually play.
-            // A user-paused song (wasPlaying false) restores paused.
-            // autoplay used to be accepted and then ignored -- this
-            // always restored paused and never loaded an item, so
-            // toggleOrResumeLast()/resume() with nothing loaded
-            // (fresh launch, queue not yet restored) did nothing
-            // audible. userPlayedThisLaunch must be set BEFORE
-            // loadCurrent, whose autoplay is gated on it.
+        // Bundle 182 (Excel Dec 26, supersedes wasPlaying
+        // auto-resume): cold reopen is ALWAYS paused, whatever
+        // was happening when iOS killed the app in the
+        // background. The old wasPlaying branch auto-started a
+        // cold load that showed a pause icon over silence, so
+        // the first tap paused intent and the second tap paid
+        // the resolve wait -- the pause-then-play dance.
+        // wasPlaying stays saved for diagnostics only.
+        _ = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
+        if radioArtist == nil, let cur = current,
+           !cur.displayArtist.isUnknownArtist {
+            radioArtist = cur.displayArtist.themisArtist
+        }
+        // Restored at/near the end: that song is finished.
+        // Reopen replayable from 0, paused, with horizon refill
+        // behind it -- never parked at 3:37/3:37, Up next empty.
+        if catalogueDuration > 5, position >= catalogueDuration - 2 {
+            position = 0
+            pendingRestorePosition = nil
+            pendingRestoreTrackId = nil
+        }
+        if autoplay {
+            // Explicit widget/deep-link/resume tap only.
+            claimAudioForExplicitPlay()
             consecutiveFailures = 0
             userPlayedThisLaunch = true
             userStopped = false
-            // Honest frozen state: loading from the first frame,
-            // bounded by loadCurrent's 35s cold deadline owner.
             isLoading = true
             loadCurrent(autoplay: true)
             ensureAudibleAfterOpen()
         } else {
-            // Paused: the user had paused it before closing.
-            // Cached URL still makes play instant on tap.
+            // Paused preload: install the item (cached URL /
+            // local file / proxy) and land the restore seek
+            // NOW, so one play tap sounds at once from the
+            // restored position. No intent, no loading state,
+            // play icon -- honest paused. Heavy extras
+            // (animated art, lyrics, warms) stay deferred
+            // until that tap (loadCurrent gates them).
+            playbackIntent = false
             userStopped = true
             isPlaying = false
+            isLoading = false
+            resumeAfterInterruption = false
+            loadCurrent(autoplay: false)
+            // loadCurrent's paused branch re-asserts the above;
+            // state it again so no async path can leave a
+            // loading/pause icon on a cold open.
+            playbackIntent = false
+            userStopped = true
+            isPlaying = false
+            isLoading = false
         }
+        // Queue must not reopen empty behind the current track.
+        ensureQueueHorizon(reason: "restore")
         publishNowPlaying(reloadWidget: true)
     }
 
@@ -5035,21 +5325,57 @@ final class Player {
             publishNowPlaying(reloadWidget: true)
             return
         }
-        Task { [weak self] in
-            guard let self else { return }
-            await self.extendQueue(from: seed)
-            if self.index + 1 < self.queue.count {
-                self.index += 1
-                self.loadCurrent(autoplay: true)
-            } else {
-                // Refill starved: intent stays on, guard clears, so
-                // the horizon refill that later lands a next track
-                // advances via enqueueNext instead of dead-ending.
-                self.advancingFor = nil
-                self.isPlaying = false
-                self.position = self.duration
-                self.publishNowPlaying(reloadWidget: true)
+        // Bundle 182: one extendQueue shot used to be the whole
+        // plan; its failure left intent on, isPlaying off, pause
+        // icon showing, Up next empty, and NO timer that could
+        // ever retry (the tick stops when the player pauses).
+        // Now: honest loading state + bounded backoff retries
+        // (5s/15s/45s, independent of the tick), then an honest
+        // stopped state with a play icon. advancingFor stays set
+        // through the chain so completion is reported once and
+        // the safety net cannot double-advance; a user pause
+        // cancels the chain (pause()).
+        isPlaying = false
+        isLoading = true
+        position = duration
+        publishNowPlaying(reloadWidget: true)
+        tailRetryTask?.cancel()
+        tailRetryTask = Task { [weak self] in
+            let delays: [Double] = [0, 5, 15, 45]
+            for (attempt, delay) in delays.enumerated() {
+                if delay > 0 {
+                    try? await Task.sleep(for: .seconds(delay))
+                }
+                guard let self, !Task.isCancelled,
+                      self.playbackIntent, !self.userStopped,
+                      self.current?.videoId == seed else { return }
+                self.tailRetryCount = attempt
+                let added = await self.extendQueue(from: seed)
+                guard !Task.isCancelled, self.playbackIntent,
+                      !self.userStopped,
+                      self.current?.videoId == seed else { return }
+                if added, self.index + 1 < self.queue.count {
+                    self.tailRetryCount = 0
+                    self.advancingFor = nil
+                    self.index += 1
+                    self.loadCurrent(autoplay: true)
+                    return
+                }
+                PlaybackDiag.bump("tail-refill-starved")
+                print("[THEMIS-QUEUE] tail refill starved attempt=\(attempt) seed=\(seed)")
             }
+            guard let self, !Task.isCancelled else { return }
+            // Every honest source came back empty. Stop claiming
+            // playback: play icon, tap play retries refill then
+            // replays (resume()'s ended branch). Never pause
+            // icon over silence again.
+            self.advancingFor = nil
+            self.playbackIntent = false
+            self.isPlaying = false
+            self.isLoading = false
+            self.position = self.duration
+            self.lastError = "Couldn't load more songs — tap play to try again"
+            self.publishNowPlaying(reloadWidget: true)
         }
     }
 
@@ -5870,16 +6196,16 @@ final class Player {
                 }
                 self.tickCounter += 1
                 if self.tickCounter % 4 == 0 { self.savePositionOnly() }
-                if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true); self.saveLastPlayed() }
+                if self.tickCounter % 8 == 0 { self.publishNowPlaying(reloadWidget: true) }
+                if self.tickCounter % 120 == 0 { self.saveLastPlayed() }
                 // Horizon 10 refill at 3 (queue edits can drop
                 // upcoming mid-track): append seeded from current,
                 // throttled, never clears existing upcoming.
-                if self.tickCounter % 40 == 0, self.isRadioQueue,
-                   self.upcomingCount <= 3, let cur = self.current,
-                   let vid = cur.videoId,
-                   self.lastHorizonRefillAt.map({ Date().timeIntervalSince($0) > 30 }) ?? true {
-                    self.lastHorizonRefillAt = Date()
-                    self.topUpRadio(seed: vid, seedTrack: cur)
+                // Bundle 182: every queue kind, not radio only.
+                // An explicit playlist/album tail refills too --
+                // append-never-clear keeps the user's picks ahead.
+                if self.tickCounter % 40 == 0, self.upcomingCount <= 3 {
+                    self.ensureQueueHorizon(reason: "tick")
                 }
             }
         }
@@ -6324,6 +6650,14 @@ final class Player {
             }
             if let preview { known.preview = preview }
             knownAnimated[key] = known
+            // Bundle 182: cap retained animated previews (each
+            // is a decoded 1280px image, ~6.5MB). Unbounded,
+            // a long session held one per album forever.
+            while knownAnimated.count > 8 {
+                guard let victim = knownAnimated.keys.first(
+                    where: { $0 != key }) else { break }
+                knownAnimated.removeValue(forKey: victim)
+            }
         }
         return changed
     }
@@ -7135,6 +7469,12 @@ final class MotionPayloadCache: @unchecked Sendable {
         lock.withLock {
             inFlight[key] = nil
             if let result { cache[key] = (result, Date()) }
+            // Bundle 182: bound the payload cache (was unbounded).
+            while cache.count > 120 {
+                guard let victim = cache.min(
+                    by: { $0.value.at < $1.value.at })?.key else { break }
+                cache.removeValue(forKey: victim)
+            }
         }
         return result
     }

@@ -161,7 +161,7 @@ struct LibraryView: View {
     private var libraryHeader: some View {
         HStack(spacing: 4) {
             Text("Your Library")
-                .font(.themis(22, weight: .bold))
+                .font(.themis(22, weight: .medium))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
             Button { gridMode.toggle() } label: {
@@ -413,8 +413,8 @@ struct LibraryView: View {
         LazyVStack(spacing: 0) {
             libraryRow(title: "Taste match", meta: "Compare with a friend") {
                 RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
-                    .fill(Theme.accent)
-                    .overlay(WebIcon(name: .people, size: 24).foregroundStyle(.black))
+                    .fill(Theme.surfaceHi)
+                    .overlay(WebIcon(name: .people, size: 24).foregroundStyle(Theme.text))
             } action: { showTaste = true }
             libraryRow(title: "Downloads",
                        meta: downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone") {
@@ -458,18 +458,18 @@ struct LibraryView: View {
                                          onPlay: (() -> Void)? = nil,
                                          @ViewBuilder cover: () -> Cover,
                                          action: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button(action: action) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     cover()
                         .frame(width: Theme.libraryCover, height: Theme.libraryCover)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.themis(15, weight: .medium))
+                            .font(.themis(16, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(meta)
-                            .font(.themis(13))
+                            .font(.themis(14))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
@@ -522,12 +522,14 @@ struct LibraryView: View {
                 // a card, not in Settings and not as a pill above the grid.
                 Button { showTaste = true } label: {
                     VStack(alignment: .leading, spacing: 6) {
+                        // Bundle 182: taste tile #242424, white icon
+                        // (was a solid white tile in the grid).
                         RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                            .fill(Theme.accent)
+                            .fill(Theme.surfaceHi)
                             .aspectRatio(1, contentMode: .fit)
                             .overlay(
                                 WebIcon(name: .people, size: 24)
-                                    .foregroundStyle(.black)
+                                    .foregroundStyle(Theme.text)
                             )
                         Text("Taste match")
                             .font(.themis(13, weight: .medium))

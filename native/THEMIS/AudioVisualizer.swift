@@ -45,6 +45,16 @@ final class AudioVisualizer: ObservableObject {
         }
     }
 
+    /// Bundle 182: stop the 20Hz publish timer when the app
+    /// backgrounds / sheds memory. It used to run forever once
+    /// first started, publishing @Published bands in the
+    /// background beside the music. Player restarts it on
+    /// foreground when playback is intended.
+    func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
     /// Publish the latest tap levels (main thread). Smoothing lives
     /// here, not in the audio callback.
     private func tick() {

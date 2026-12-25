@@ -109,6 +109,12 @@ actor MotionCache {
                 let mp4 = payload.square != nil ? payload.mp4 : payload.mp4_tall
                 let cover = MotionCover(hls: hls, poster: poster, mp4: mp4)
                 covers[key] = cover
+                // Bundle 182: bound the release cache (was unbounded).
+                while covers.count > 60 {
+                    guard let victim = covers.keys.first(
+                        where: { $0 != key }) else { break }
+                    covers.removeValue(forKey: victim)
+                }
                 return cover
             }
             guard !Task.isCancelled else { return nil }
@@ -149,6 +155,8 @@ struct MotionVideo: UIViewRepresentable {
         private var endObserver: NSObjectProtocol?
         private var failObserver: NSObjectProtocol?
         private var statusObservation: NSKeyValueObservation?
+        private var backgroundObserver: NSObjectProtocol?
+        private var foregroundObserver: NSObjectProtocol?
 
         func play(_ url: URL, fallback: URL? = nil) {
             // A URL that already failed on this view goes straight to
@@ -164,6 +172,12 @@ struct MotionVideo: UIViewRepresentable {
             loadedURL = target
             fallbackURL = targetFallback
             let item = AVPlayerItem(url: target)
+            // Bundle 182: the square is ~312pt; uncapped HLS
+            // could decode a full-size stream beside the audio
+            // players. Cap decode + bitrate to the display.
+            item.preferredMaximumResolution = CGSize(width: 720, height: 720)
+            item.preferredPeakBitRate = 1_500_000
+            item.preferredForwardBufferDuration = 4
             let player = AVPlayer(playerItem: item)
             player.isMuted = true
             player.actionAtItemEnd = .none
@@ -206,6 +220,22 @@ struct MotionVideo: UIViewRepresentable {
                 }
             }
             player.play()
+            // Bundle 182: a muted cover video must not keep
+            // decoding in the background beside the music --
+            // that footprint is part of the background kill.
+            if backgroundObserver == nil {
+                backgroundObserver = NotificationCenter.default.addObserver(
+                    forName: UIApplication.didEnterBackgroundNotification,
+                    object: nil, queue: .main
+                ) { [weak self] _ in self?.player?.pause() }
+                foregroundObserver = NotificationCenter.default.addObserver(
+                    forName: UIApplication.willEnterForegroundNotification,
+                    object: nil, queue: .main
+                ) { [weak self] _ in
+                    guard let self, self.loadedURL != nil else { return }
+                    self.player?.play()
+                }
+            }
         }
 
         func stop() {
@@ -229,6 +259,8 @@ struct MotionVideo: UIViewRepresentable {
         deinit {
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
             if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+            if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+            if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         }
     }
 }

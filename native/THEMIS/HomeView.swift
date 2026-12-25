@@ -51,7 +51,7 @@ struct HomeView: View {
             .background(Capsule().fill(Color.white.opacity(0.02)))
             .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
             Text("Home")
-                .font(.themis(30, weight: .bold))
+                .font(.themis(32, weight: .bold))
                 .tracking(-2)
                 .foregroundStyle(Theme.text)
             Text("Made from what you actually play.")
@@ -186,11 +186,11 @@ struct HomeView: View {
                     .font(.themis(24, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
-                Text(pendingBlends > 0
-                     ? "\(pendingBlends) invite\(pendingBlends == 1 ? "" : "s") waiting"
-                     : "25 from you, 25 from them, every day")
-                    .font(.themis(13))
-                    .foregroundStyle(Theme.dim)
+                if pendingBlends > 0 {
+                    Text("\(pendingBlends) invite\(pendingBlends == 1 ? "" : "s") waiting")
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.dim)
+                }
             }
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -240,10 +240,6 @@ struct HomeView: View {
                                     .tracking(-0.3)
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
-                                Text("one playlist, both tastes")
-                                    .font(.themis(12))
-                                    .foregroundStyle(Theme.dim)
-                                    .lineLimit(1)
                             }
                         }
                         .frame(width: cardWidth, alignment: .leading)
@@ -278,7 +274,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Pick a mood. Press play.")
-                    .font(.themis(20, weight: .bold))
+                    .font(.themis(22, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                 Text("Songs for each mood")
@@ -575,7 +571,7 @@ struct HomeView: View {
     private func sectionHeader(_ title: String, subtitle: String?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.themis(20, weight: .bold))
+                .font(.themis(22, weight: .bold))
                 .tracking(-0.8)
                 .foregroundStyle(Theme.text)
             Spacer()
@@ -633,7 +629,7 @@ struct HomeView: View {
             // a two-line wrap beside a right-aligned subtitle.
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.themis(20, weight: .bold))
+                    .font(.themis(22, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)

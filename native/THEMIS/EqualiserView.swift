@@ -71,9 +71,6 @@ struct EqualiserView: View {
                     .padding(14)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
 
-                    Text("Saved on this phone. The web player already shapes sound with these bands; on iPhone the gains wire into playback with the audio engine update.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.dim)
                 }
                 .padding(18)
             }

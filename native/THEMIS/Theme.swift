@@ -66,8 +66,11 @@ enum Theme {
     // 20/700, row title 15/500, meta 13/400 #AAA. Icons 24/20/16
     // and 44pt hits unchanged.
     static let margin: CGFloat = 16
-    static let rowHeight: CGFloat = 60
-    static let rowCover: CGFloat = 44
+    // Bundle 182 scale option (Claude row 64/48/12). CONFLICT:
+    // bundle 177 measured Spotify at 60/44 and Excel ordered
+    // scale-down Dec 25. Apply only on his verdict.
+    static let rowHeight: CGFloat = 64
+    static let rowCover: CGFloat = 48
     static let rowCoverRadius: CGFloat = 4
     static let libraryCover: CGFloat = 48
     static let libraryPitch: CGFloat = 64
@@ -212,21 +215,14 @@ extension View {
     /// rejected). Same dark treatment on older iOS / classic mode.
     @ViewBuilder
     func barGlass<S: Shape>(_ shape: S) -> some View {
-        Group {
-            if #available(iOS 26.0, *), Theme.glass {
-                self
-                    .background(shape.fill(Color.black.opacity(0.5)))
-                    .glassEffect(.clear, in: shape)
-            } else if Theme.glass {
-                self
-                    .background(shape.fill(Color.black.opacity(0.5)))
-                    .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
-            } else {
-                self
-                    .background(shape.fill(Theme.surface))
-                    .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
-            }
-        }
+        // Bundle 182 (Claude overlap verdict): the mini player and
+        // tab bar are solid #1a1a1a in every appearance mode. The
+        // dimmed clear glass let list text read through both bars.
+        // Glass stays on control discs (controlGlass) and the top
+        // wash; only the bottom bars go solid, with the hairline.
+        self
+            .background(shape.fill(Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255)))
+            .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 
     /// scrollEdgeEffectHidden is iOS 26-only and the deployment target
@@ -426,7 +422,7 @@ struct TrackRow: View {
             }
             onPlay()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)
                     .frame(width: Theme.rowCover, height: Theme.rowCover)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
@@ -440,11 +436,11 @@ struct TrackRow: View {
                     }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
-                        .font(.themis(15, weight: .medium))
+                        .font(.themis(16, weight: .medium))
                         .foregroundStyle(playing ? Theme.accent : Theme.text)
                         .lineLimit(1)
                     Text("\(kindLabel) • \(track.artist)")
-                        .font(.themis(13))
+                        .font(.themis(14))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                 }
@@ -477,8 +473,8 @@ struct TrackRow: View {
                         .allowsHitTesting(false)
                 } else if showDuration {
                     Text(track.durationMs.flatMap { $0 > 2000 ? Self.clock(Double($0) / 1000) : nil } ?? "")
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(Theme.dim)
+                        .font(.themis(12).monospacedDigit())
+                        .foregroundStyle(Theme.faint)
                         .frame(minWidth: 34, alignment: .trailing)
                         .allowsHitTesting(false)
                 }

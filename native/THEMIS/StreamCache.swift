@@ -132,12 +132,19 @@ final class StreamCache: @unchecked Sendable {
         defer { lock.withLock { inFlight.remove(key) } }
         var request = URLRequest(url: sourceURL)
         request.setValue("bytes=0-", forHTTPHeaderField: "Range")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        // Bundle 182: download to a file, never whole-song Data
+        // in memory beside the playing item (a long track is
+        // 10-20MB held + copied on write, in the background).
+        guard let (tmpURL, response) = try? await URLSession.shared.download(for: request),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode) || http.statusCode == 206,
-              !data.isEmpty else { return }
+              let size = (try? FileManager.default.attributesOfItem(
+                  atPath: tmpURL.path)[.size] as? NSNumber)?.intValue,
+              size > 0 else { return }
         let dest = directory.appendingPathComponent(Self.filename(key))
-        try? data.write(to: dest, options: .atomic)
+        try? FileManager.default.removeItem(at: dest)
+        do { try FileManager.default.moveItem(at: tmpURL, to: dest) }
+        catch { return }
         lock.withLock {
             index[key] = IndexRow(trackId: track.id, lastAccess: Date(),
                                   title: track.title)

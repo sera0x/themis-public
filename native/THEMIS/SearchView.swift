@@ -337,9 +337,6 @@ struct SearchView: View {
                     Text("No matches for “\(nav.query)” yet")
                         .font(.themis(15, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text("Keep typing — matches appear as you type, or tap a suggestion above.")
-                        .font(.themis(13))
-                        .foregroundStyle(Theme.dim)
                 }
             }
         }
@@ -425,7 +422,6 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 16)
                 .id("\(title)-\(track.id)")
-                Divider().overlay(Theme.hairline).padding(.leading, 78)
             }
         }
     }

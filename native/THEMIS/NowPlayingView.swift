@@ -274,7 +274,7 @@ struct NowPlayingView: View {
             Button("Sign in with YouTube") { showYouTubeLogin = true }
             Button("Not now", role: .cancel) { }
         } message: {
-            Text("Signed-in YouTube plays more songs reliably — fewer tracks fail to start.")
+            Text("Fewer songs fail to start.")
         }
         .sheet(isPresented: $showYouTubeLogin) { YouTubeLoginView() }
     }
@@ -338,6 +338,8 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityIdentifier("player-close")
@@ -365,6 +367,8 @@ struct NowPlayingView: View {
                         .foregroundStyle(showQueue ? Theme.accent : .white)
                         .frame(width: 40, height: 40)
                         .npCircle()
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Up next")
@@ -494,8 +498,8 @@ struct NowPlayingView: View {
                 Spacer()
                 Text(knownTotal ? TrackRow.clock(total) : "--:--")
             }
-            .font(.system(size: 13, design: .monospaced))
-            .foregroundStyle(Color.white.opacity(0.58))
+            .font(.themis(12).monospacedDigit())
+            .foregroundStyle(Theme.faint)
             // A stop after the mid-song retries ran out used to leave
             // a dead player with no explanation (lastError was never
             // shown anywhere). Surface it under the times so the
@@ -602,6 +606,8 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Lyrics")
@@ -641,6 +647,8 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .npCircle()
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
             .accessibilityLabel("Share track")
@@ -792,6 +800,11 @@ struct QueueSheet: View {
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("queue-sheet")
+        // Bundle 182: opening Up next with <=3 rows kicks the
+        // horizon refill, so "Nothing up next yet." is a
+        // loading moment, not the final state. Append-only;
+        // rows appear in place when the fetch lands.
+        .onAppear { player.ensureQueueHorizon(reason: "queue-sheet") }
     }
 }
 
@@ -898,17 +911,17 @@ struct LyricsPanel: View {
                                 if translating, let tr = line.translation {
                                     Text(tr)
                                         .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
-                                        .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
+                                        .foregroundStyle(active ? Theme.text : Theme.faint)
                                     Text(line.text)
                                         .font(.themis(15))
-                                        .foregroundStyle(Theme.dim.opacity(0.85))
+                                        .foregroundStyle(Theme.faint)
                                 } else if let words = line.words, !words.isEmpty {
                                     Text(karaokeRealText(words: words, active: active))
                                         .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
                                 } else {
                                     Text(line.text)
                                         .font(.themis(active ? 24 : 18, weight: active ? .bold : .regular))
-                                        .foregroundStyle(active ? Theme.text : Theme.dim.opacity(0.75))
+                                        .foregroundStyle(active ? Theme.text : Theme.faint)
                                 }
                                 if lyricsSettings.meaningsOn, let meaning = line.meaning, expandedMeaning == i {
                                     Text("Meaning")
@@ -942,7 +955,7 @@ struct LyricsPanel: View {
                                 }
                             }
                             .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
-                            .opacity(active ? 1.0 : 0.55)
+                            .opacity(1.0) // bundle 182: faint #8A8A8A carries inactive, no second dim
                             .offset(y: active ? 0 : 2)
                             .animation(.spring(response: 0.5, dampingFraction: 0.85), value: active)
                             .id(i)
@@ -1086,10 +1099,10 @@ struct LyricsPanel: View {
                 part.foregroundColor = Theme.text
                 part.font = .themis(active ? 24 : 18, weight: .bold)
             } else if isSung {
-                part.foregroundColor = Theme.dim.opacity(0.6)
+                part.foregroundColor = Theme.faint
                 part.font = .themis(active ? 24 : 18, weight: active ? .bold : .regular)
             } else {
-                part.foregroundColor = Theme.dim
+                part.foregroundColor = Theme.faint
                 part.font = .themis(active ? 24 : 18, weight: active ? .bold : .regular)
             }
             result.append(part)

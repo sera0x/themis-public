@@ -181,7 +181,7 @@ struct TasteMatchView: View {
             Text("Find your overlap")
                 .font(.system(size: 25, weight: .bold))
                 .foregroundStyle(Theme.text)
-            Text("Send a friend your code. When they open it in THEMIS, you both see the artists and songs you have in common — nothing else from either library.")
+            Text("Send a friend your code.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
@@ -437,7 +437,7 @@ struct CollabJoinView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("A collaborative playlist lets everyone you invite add songs to the same list. Paste the code a friend sent you.")
+                    Text("Paste the code a friend sent you.")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -580,11 +580,6 @@ struct ArtistMixView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Name an artist and THEMIS builds a playlist from their catalogue — the songs are matched to playable recordings and saved straight into your library.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-
                     TextField("Artist name", text: $artist)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
@@ -852,7 +847,7 @@ struct CollabInviteView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Anyone with this code can add songs to \(playlistName). Your other playlists stay private.")
+                    Text("Anyone with this code can add songs to \(playlistName).")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)

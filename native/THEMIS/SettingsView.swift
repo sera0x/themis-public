@@ -318,9 +318,6 @@ struct SettingsView: View {
                 }
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            Text("Glass is the default on iPhone. Classic matches the web player.")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.dim)
         }
     }
 
@@ -391,7 +388,7 @@ struct SettingsView: View {
                             Text("Sign in with YouTube")
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(Theme.text)
-                            Text("Fewer bot-checks, music plays more reliably")
+                            Text("Plays more reliably")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.dim)
                         }
@@ -500,7 +497,7 @@ struct SettingsView: View {
                     Text("Audio quality")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text("High is AAC 128 kbps. Auto drops to data saver on mobile data")
+                    Text("Auto saves data on mobile")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                     Picker("Audio quality", selection: Binding(get: { player.audioQuality }, set: { player.audioQuality = $0 })) {
@@ -683,10 +680,12 @@ struct SettingsView: View {
                     Text(title)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.dim)
-                        .lineLimit(2)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 8)
                 WebIcon(name: .chevron_forward, size: 12)
@@ -770,7 +769,7 @@ struct SettingsView: View {
                 }
                 divider
                 webMusicRow(icon: .close_circle_outline, title: "Reset recommendations",
-                            subtitle: "Forget what the recommender learned, keep your plays") {
+                            subtitle: "") {
                     Task {
                         try? await API.shared.resetRecommendations()
                         notice = "Recommendations reset. Your plays are kept."
@@ -846,9 +845,6 @@ struct SettingsView: View {
                 }
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            Text("Download a song from its ⋯ menu, or tap the download button on a playlist header.")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.dim)
         }
     }
 
