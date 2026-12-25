@@ -373,9 +373,19 @@ struct SearchView: View {
         // single failed fetch on 3G must not leave the page empty for
         // the rest of the session. Retry a few times before giving up.
         for attempt in 0..<3 {
-            if let items = try? await API.shared.genres(), !items.isEmpty {
-                genres = items
-                break
+            do {
+                let items = try await API.shared.genres()
+                if !items.isEmpty {
+                    genres = items
+                    break
+                }
+            } catch {
+                // Build 174: a decode error (or any non-retryable
+                // APIError) will fail identically on retry -- the
+                // payload shape will not change 700ms later -- so
+                // stop instead of burning two more requests.
+                if error is DecodingError { break }
+                if let apiError = error as? APIError, !apiError.isRetryable { break }
             }
             if attempt < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
         }
@@ -468,7 +478,9 @@ struct SearchView: View {
         let seq = searchSeq
         task = Task {
             // One request per pause in typing, not one per keystroke.
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            // Build 174: 180ms -> 300ms debounce (search hardening;
+            // fewer requests per typing pause on slow links).
+            try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             await fetch(trimmed, seq: seq)
         }

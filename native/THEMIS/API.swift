@@ -8,6 +8,13 @@ enum APIError: Error, LocalizedError {
     /// transport/5xx/429 failure -- build 158).
     case message(String, code: Int)
     case transport(String)
+    /// Response arrived but did not decode (build 174). Kept apart
+    /// from .transport: a bad payload shape fails identically on
+    /// every retry, so it must never be retried. Before this, get()
+    /// wrapped DecodingError as .transport (retryable) and
+    /// post()/patch() let it escape raw (callers defaulted it to
+    /// retryable) -- both retried a decode error that could not land.
+    case decoding(String)
 
     /// True only when tapping retry could ever succeed:
     /// transport, 429, or 5xx. A 403 gate rejection retried
@@ -18,6 +25,7 @@ enum APIError: Error, LocalizedError {
         case .status(let code): return code == 429 || code >= 500
         case .message(_, let code): return code == 429 || code >= 500
         case .unauthorized: return false
+        case .decoding: return false
         }
     }
 
@@ -27,6 +35,7 @@ enum APIError: Error, LocalizedError {
         case .status(let code): return "Server returned \(code)"
         case .message(let text, _): return text
         case .transport(let message): return message
+        case .decoding(let message): return message
         }
     }
 }
@@ -522,7 +531,11 @@ final class API: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name.themisPrimaryArtist])
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)
-        return try JSONDecoder().decode(Reply.self, from: data).following
+        do {
+            return try JSONDecoder().decode(Reply.self, from: data).following
+        } catch {
+            throw APIError.decoding("Bad payload from follows/toggle: \(error.localizedDescription)")
+        }
     }
 
     func follows() async throws -> [FollowSummary] {
@@ -1166,7 +1179,11 @@ final class API: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)
-        return try JSONDecoder().decode(T.self, from: data)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding("Bad payload from \(path): \(error.localizedDescription)")
+        }
     }
 
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
@@ -1177,7 +1194,11 @@ final class API: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await perform(request)
         try Self.validate(data: data, response: response)
-        return try JSONDecoder().decode(T.self, from: data)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding("Bad payload from \(path): \(error.localizedDescription)")
+        }
     }
 
     /// Turns the server's `{"detail": "…"}` into something the login screen can
@@ -1220,7 +1241,7 @@ final class API: @unchecked Sendable {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            throw APIError.transport("Bad payload from \(path): \(error.localizedDescription)")
+            throw APIError.decoding("Bad payload from \(path): \(error.localizedDescription)")
         }
     }
 

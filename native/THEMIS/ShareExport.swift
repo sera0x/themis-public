@@ -71,8 +71,6 @@ final class ShareCenter: ObservableObject {
     @Published var lyricsPicker: LyricsPickerData?
     @Published var busy = false
     @Published var notice: String?
-    /// WhatsApp never-Status guard prompt (see shareToWhatsApp).
-    @Published var whatsAppGuardPrompt = false
     /// The colour theme each card is currently wearing. Lyrics default to
     /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
     @Published var lyricsTheme: CardTheme = .ink
@@ -378,57 +376,61 @@ final class ShareCenter: ObservableObject {
         vc.present(sheet, animated: true)
     }
 
-    /// WhatsApp export, never-Status guard.
+    /// WhatsApp export: system share sheet, card image only.
     ///
-    /// Issue (Excel, 2026-12-14 and again 2026-12-19): the old
-    /// document handoff opened WhatsApp's Forward-to picker, but
-    /// that picker also offers My Status. Choosing My Status there
-    /// posted to ALL contacts, ignoring his "My contacts except..."
-    /// exclusions -- the exported status showed no excluded count
-    /// while manual statuses did. WhatsApp gives outside apps no
-    /// way to remove My Status from that picker and no parameter
-    /// to pass the Status audience, so retaining the picker cannot
-    /// guarantee "forward to a chat, never Status".
+    /// Since WhatsApp iOS 25.22.83 the share sheet carries a
+    /// dedicated "My Status" entry (WhatsApp's own share
+    /// extension) that routes the image straight into WhatsApp's
+    /// status editor, instead of the old Forward-to picker.
+    /// That picker is the route that posted to ALL contacts on
+    /// 2026-12-19, ignoring the "My contacts except..."
+    /// exclusions, so it must not be used for Status: no
+    /// .wai / net.whatsapp.image document handoff, and in the
+    /// sheet the user taps "My Status", not "WhatsApp"
+    /// (WhatsApp -> My Status is the old picker again).
     ///
-    /// Guard: never hand the card to WhatsApp directly. Explain,
-    /// save the card to Photos, open WhatsApp, and let the user
-    /// attach it inside a chat or post it from Updates > Add
-    /// status. Posting inside WhatsApp is the route that keeps
-    /// the excluded-contacts audience.
+    /// Image only, deliberately: no text and no link item.
+    /// "My Status" is a photo/video entry; extra items risk
+    /// WhatsApp treating the share as a chat share and hiding
+    /// it. The card itself carries title, artist and the
+    /// THEMIS wordmark. (Copy link stays its own button.)
+    ///
+    /// iOS gives no way to pre-target, reorder or exclude
+    /// another app's extension, and WhatsApp exposes no
+    /// audience parameter, so this cannot force the tap or
+    /// pass the exclusion list. Whether the editor reached
+    /// this way shows and honours the saved Status audience
+    /// is UNPROVEN until the phone test in
+    /// themis-whatsapp-status-route/REPORT.md passes
+    /// (editor audience label + excluded-contact check).
+    /// Do not claim exclusions are safe before that.
+    ///
+    /// Fallback stays small and already on screen: the
+    /// "Save image" target beside this button (and Save to
+    /// Photos inside the sheet) for posting manually from
+    /// Updates > Add status.
     func shareToWhatsApp() {
-        guard preview?.image != nil else { return }
-        whatsAppGuardPrompt = true
-    }
-
-    func confirmWhatsAppManualShare() {
-        guard let image = preview?.image else { return }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                Task { @MainActor in
-                    self.notice = "Allow photo access in Settings to save the card for WhatsApp."
-                }
-                return
-            }
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }) { success, _ in
-                Task { @MainActor in
-                    guard success else {
-                        self.notice = "Could not save the card."
-                        return
-                    }
-                    if let url = URL(string: "whatsapp://app"),
-                       UIApplication.shared.canOpenURL(url) {
-                        self.notice = "Saved to Photos. In WhatsApp, attach it in a chat or tap Updates > Add status."
-                        UIApplication.shared.open(url)
-                    } else {
-                        self.notice = "Saved to Photos. Open WhatsApp and attach it in a chat, or tap Updates > Add status."
-                    }
-                }
-            }
+        guard let image = preview?.image, let vc = topViewController() else { return }
+        if let url = URL(string: "whatsapp://app"),
+           !UIApplication.shared.canOpenURL(url) {
+            notice = "WhatsApp is not installed. Use Save image, then post it from Updates > Add status."
+            return
         }
+        let sheet = UIActivityViewController(
+            activityItems: [image],
+            applicationActivities: nil)
+        // Built-in activities only; third-party extensions
+        // (WhatsApp / My Status included) cannot be excluded.
+        // Save to Photos is kept as the in-sheet fallback.
+        sheet.excludedActivityTypes = [
+            .mail, .message, .assignToContact,
+            .addToReadingList, .markupAsPDF, .print,
+        ]
+        sheet.popoverPresentationController?.sourceView = vc.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+        vc.present(sheet, animated: true)
     }
-
 
     /// Hand the card to Instagram Stories directly (no system share menu).
     func shareToInstagramStories() {
@@ -1217,12 +1219,6 @@ struct SharePreviewView: View {
                 MessageComposer(image: preview.image,
                                 body: preview.track.flatMap { ShareLinks.track($0)?.absoluteString })
             }
-        }
-        .alert("WhatsApp privacy guard", isPresented: $share.whatsAppGuardPrompt) {
-            Button("Cancel", role: .cancel) {}
-            Button("Save & open WhatsApp") { share.confirmWhatsAppManualShare() }
-        } message: {
-            Text("THEMIS won't send this card straight to WhatsApp. Its Forward-to picker also offers My Status, and that route ignores your excluded contacts. Save the card, then attach it in a chat or tap Updates > Add status and pick it. Posting inside WhatsApp keeps your Status audience.")
         }
     }
 
