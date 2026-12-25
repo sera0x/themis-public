@@ -130,14 +130,14 @@ val figtreeFonts = mapOf(
             "88aad0bfccf47bc631abd1351a0c815be98edf58c2c8706f72deb24a531639d6"),
 )
 
-fun ensureFigtreeFonts() {
+fun ensureFigtreeFonts(dir: java.io.File,
+                       fonts: Map<String, Pair<String, String>>) {
     fun sha256(f: java.io.File): String =
         java.security.MessageDigest.getInstance("SHA-256")
             .digest(f.readBytes())
             .joinToString("") { "%02x".format(it) }
-    val dir = layout.projectDirectory.dir("src/main/res/font").asFile
     dir.mkdirs()
-    figtreeFonts.forEach { (name, spec) ->
+    fonts.forEach { (name, spec) ->
         val (url, want) = spec
         val dest = java.io.File(dir, name)
         if (dest.isFile && sha256(dest) == want) return@forEach
@@ -181,11 +181,12 @@ fun ensureFigtreeFonts() {
     }
 }
 
-ensureFigtreeFonts()
+val figtreeDir = layout.projectDirectory.dir("src/main/res/font").asFile
+ensureFigtreeFonts(figtreeDir, figtreeFonts)
 
 val downloadFigtreeFonts by tasks.registering {
     description = "Verify sha256-pinned Figtree TTFs in res/font."
-    doLast { ensureFigtreeFonts() }
+    doLast { ensureFigtreeFonts(figtreeDir, figtreeFonts) }
 }
 tasks.configureEach {
     if (name == "preBuild" ||
