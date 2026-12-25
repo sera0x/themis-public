@@ -2073,6 +2073,12 @@ sealed interface Dest {
     data object QuickActions : Dest
     data object Avatar : Dest
     data object DJ : Dest
+    // Bundle178: Circle room (code = join deep link) + Blend
+    // 25+25 playlist page. Blend(code) above stays the old
+    // taste-compare entry until BLEND_ENABLED flips.
+    data class Circle(val code: String = "") : Dest
+    data class BlendPlaylist(val id: String) : Dest
+    data class BlendInvite(val code: String = "") : Dest
 }
 
 class PlayerUi {
@@ -2913,7 +2919,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // state resets. DJ's own cold entry passes fromDj; DJ
         // next/Switch/set advance seek within the queue and
         // never call playQueue, so they never end it.
-        if (!fromDj) DjSession.endSession()
+        if (!fromDj && ThemisFlags.DJ_ENABLED) DjSession.endSession()
         player.queue = playable
         player.index = startIdx
         // Pin the refill context to THIS queue's artist/seed. An
@@ -3137,6 +3143,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
         queue = player.queue,
         queueIndex = player.index,
+        playerPositionMs = player.position,
+        seekToPositionMs = { ms ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                player.controller?.seekTo(ms.coerceAtLeast(0L))
+            }
+        },
         restoreUpcomingAfterDj = { upcoming ->
             // MediaController is main-thread only; DJ entry calls
             // this after a network fetch resumes off-main
@@ -3178,7 +3190,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // DJ mini-set boundary commentary (root-level so it lands
     // even if the DJ screen was closed after a mid-song entry;
     // disarmed when the pre-DJ queue is restored).
-    DjSetWatcher(
+    if (ThemisFlags.DJ_ENABLED) DjSetWatcher(
         currentVideoId = player.current?.videoId,
         playing = player.playing,
         pause = { player.controller?.pause() },
@@ -3292,6 +3304,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             "playlist" -> if (link.id.isNotBlank())
                 pushDest(Dest.Playlist(link.id, link.name.ifBlank { "Playlist" }))
             "taste" -> pushDest(Dest.Blend(link.id))
+            "circle" -> if (link.id.isNotBlank())
+                pushDest(Dest.Circle(link.id.uppercase()))
+            "blend" -> if (link.id.isNotBlank())
+                pushDest(Dest.BlendInvite(link.id))
             "collab" -> pushDest(Dest.Collab(link.id))
             "album" -> if (link.artist.isNotBlank())
                 pushDest(Dest.Artist(primaryArtistName(link.artist).ifBlank { link.artist }))
@@ -3374,7 +3390,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     onSwitchAccount, onAddAccount) { popDest() }
                 d is Dest.QuickActions -> QuickActionsScreen(actions) { popDest() }
                 d is Dest.Avatar -> AvatarScreen(me, actions) { popDest() }
-                d is Dest.DJ -> DjScreen(actions) { popDest() }
+                d is Dest.DJ && ThemisFlags.DJ_ENABLED ->
+                    DjScreen(actions) { popDest() }
+                d is Dest.Circle -> CircleScreen(actions, d.code,
+                    onBack = { popDest() })
+                d is Dest.BlendPlaylist -> BlendPlaylistScreen(
+                    actions, d.id) { popDest() }
+                d is Dest.BlendInvite -> BlendInviteScreen(
+                    actions, d.code,
+                    onOpenBlend = {
+                        pushDest(Dest.BlendPlaylist(it))
+                    }) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
                 tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
                 tab == "search" -> SearchScreen(actions)
@@ -3587,6 +3613,10 @@ class Actions(
     // DJ cold entry only: playQueue without ending the DJ
     // session it is starting (2026-12-23 explicit-play rule).
     val playQueueFromDj: (List<Track>, Int) -> Unit = { _, _ -> },
+    // Circle sync (bundle179): host position push + guest
+    // drift-seek. Defaults keep preview/test Actions inert.
+    val playerPositionMs: Long = 0L,
+    val seekToPositionMs: (Long) -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -3823,7 +3853,8 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             // switches, Brian talks again, stay on this
             // screen). Hidden until DjSession unlocks, same
             // gate as player pill.
-            if (DjSession.pillUnlocked && onDjSwitch != null) {
+            if (ThemisFlags.DJ_ENABLED && DjSession.pillUnlocked &&
+                onDjSwitch != null) {
                 Box(Modifier.size(36.dp).pressFeedback(0.88f)
                     .clip(CircleShape)
                     .background(Color.White)
@@ -5802,7 +5833,14 @@ fun MoodRow(actions: Actions) {
             // DJ first card (Excel 2026-12-20): C dots morph ring +
             // light bars, silver/white gradient on black, play
             // circle bottom-right, no text on card.
-            item(key = "dj") {
+            // Bundle178: DJ scrapped (flag off, code kept for 179
+            // deletion). Circle takes the first mood-row slot.
+            if (ThemisFlags.CIRCLE_ENABLED) item(key = "circle") {
+                CircleHomeCard(Modifier.width(cardDp)) {
+                    actions.openDest(Dest.Circle())
+                }
+            }
+            if (ThemisFlags.DJ_ENABLED) item(key = "dj") {
                 Column(Modifier.width(cardDp)
                     .clickable { actions.openDest(Dest.DJ) }
                     .testTag("home_dj_button")) {
@@ -5974,6 +6012,16 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             }
         }
         item { MoodRow(actions) }
+        if (ThemisFlags.BLEND_ENABLED) item(key = "blend_shelf") {
+            BlendHomeShelf(
+                onOpenBlend = {
+                    actions.openDest(Dest.BlendPlaylist(it))
+                },
+                onInvite = {
+                    actions.openDest(Dest.BlendInvite())
+                })
+            Spacer(Modifier.height(24.dp))
+        }
         // Chart rows in server order: THEMIS, global, country.
         // Empty charts are already dropped by Api.chartsHome.
         items(charts, key = { it.key }) { row ->
@@ -11210,8 +11258,15 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     }
                 }
                 ParityDivider()
-                ParityNavRow("Blend", "Enter a friend's code, compare taste",
-                    "you_blend") { actions.openDest(Dest.Blend()) }
+                ParityNavRow("Blend",
+                    if (ThemisFlags.BLEND_ENABLED)
+                        "25 from you + 25 from them, daily"
+                    else "Enter a friend's code, compare taste",
+                    "you_blend") {
+                    actions.openDest(
+                        if (ThemisFlags.BLEND_ENABLED)
+                            Dest.BlendInvite() else Dest.Blend())
+                }
                 ParityDivider()
                 ParityNavRow("Collab playlist", "Join with an invite code",
                     "you_collab") { actions.openDest(Dest.Collab()) }
@@ -11398,7 +11453,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("AutoMix", color = Color.White, fontWeight = FontWeight.Medium)
-                        Text("DJ blend into the next song", color = Dim, fontSize = 13.sp)
+                        Text("Blend into the next song", color = Dim, fontSize = 13.sp)
                     }
                     Switch(checked = autoMix, onCheckedChange = {
                         autoMix = it; Api.autoMixOn = it
@@ -11410,6 +11465,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedBorderColor = Color.Transparent),
                         modifier = Modifier.testTag("settings_automix_switch"))
                 }
+                if (ThemisFlags.DJ_ENABLED) {
                 Spacer(Modifier.height(20.dp))
                 // DJ talk amount: commentary before every mini-set
                 // (Normal), every second set (Less), or never (Off).
@@ -11439,6 +11495,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         )
                     }
                 }
+                } // DJ_ENABLED (settings DJ talk)
                 ParityAudioSettings()
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -13111,7 +13168,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     // player. Copied from DjScreen's DJ Switch:
                     // pause under the line, Brian pivot line
                     // talks again, next DJ song, play.
-                    if (DjSession.pillUnlocked) {
+                    if (ThemisFlags.DJ_ENABLED &&
+                        DjSession.pillUnlocked) {
                     Box(Modifier.height(40.dp).pressFeedback(0.92f)
                     .clip(RoundedCornerShape(99.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.35f),

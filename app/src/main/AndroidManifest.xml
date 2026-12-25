@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Opt-in lock-screen cover wallpaper only (Settings, default off). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Visualizer FFT only; requested when the toggle turns on. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application
+        android:label="THEMIS"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.THEMIS"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share deep links: themis://track|artist|playlist|album?… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="themis" android:host="track" />
+                <data android:scheme="themis" android:host="artist" />
+                <data android:scheme="themis" android:host="playlist" />
+                <data android:scheme="themis" android:host="album" />
+                <data android:scheme="themis" android:host="taste" />
+                <data android:scheme="themis" android:host="collab" />
+                <data android:scheme="themis" android:host="circle" />
+                <data android:scheme="themis" android:host="blend" />
+            </intent-filter>
+            <!-- Share links https://themis.dkit.name.ng/s/… autoVerify
+                 stays OFF until a stable release keystore exists (CI
+                 debug keys differ per runner, verification would fail
+                 and links would bypass the app). assetlinks.json is
+                 served; flip autoVerify with the release key. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/s/" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/c/" />
+                <data android:scheme="https"
+                    android:host="themis.dkit.name.ng"
+                    android:pathPrefix="/b/" />
+            </intent-filter>
+            <!-- Google sign-in return: themis://auth?t=<session token> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="themis" android:host="auth" />
+            </intent-filter>
+        </activity>
+        <!-- exported=true is required: AppWidgetService only registers
+             exported widget providers (verified on emulator API29). -->
+        <receiver
+            android:name=".NowPlayingWidget"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_now_playing_info" />
+        </receiver>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="app.themis.player.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <!-- FCM (0.5.3): inert until google-services.json exists;
+             see Push.kt. Default channel = the existing HIGH
+             messages channel, so console-sent notification
+             payloads heads-up like local alerts do. -->
+        <service
+            android:name=".ThemisMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="themis_messages_v2" />
+        <service
+            android:name=".PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
