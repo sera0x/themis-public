@@ -49,11 +49,15 @@ struct OtherProfileView: View {
                         SocialStatLink(title: "Followers", count: p.followersCount,
                                        items: p.followersList,
                                        emptyText: "No followers yet.",
-                                       identifier: "profile-followers")
+                                       identifier: "profile-followers",
+                                       handle: p.handle, isOwn: false,
+                                       profileLoaded: true)
                         SocialStatLink(title: "Following", count: p.followingCount,
                                        items: p.followingList,
                                        emptyText: "Not following anyone yet.",
-                                       identifier: "profile-following")
+                                       identifier: "profile-following",
+                                       handle: p.handle, isOwn: false,
+                                       profileLoaded: true)
                     }
                     HStack(spacing: 12) {
                         Button(state.isEmpty ? (p.isFollowing ? "Following" : "Follow") : state) {
@@ -114,6 +118,12 @@ struct OtherProfileView: View {
             }.padding(16)
         }
         .screenBackground()
+        // Bottom inset for the floating mini-player + tab pill
+        // (190 = scrim/stack height, same as ProfileView /
+        // SocialListView / Home). Without it the last FRIEND
+        // ACTIVITY rows rest under the stack and only show while
+        // scroll-holding the bounce (Excel Dec25).
+        .contentMargins(.bottom, 190, for: .scrollContent)
         .sheet(isPresented: $showReport) {
             ReportSheet(handle: handle) { blocked in
                 if blocked { state = "Blocked" }
@@ -182,28 +192,34 @@ extension OtherProfileView {
 
 /// A tappable Followers/Following count on a profile (yours or someone
 /// else's). Following includes followed artists, so there is no
-/// separate Artists count. With no count yet (profile still loading)
-/// it renders as a plain stat instead of a link to an empty list.
+/// separate Artists count. Always tappable (even before the profile
+/// fetch lands / with only a cached count): the list page refetches
+/// itself, like Android PeopleListScreen, instead of trusting the
+/// snapshot captured at tap time.
 struct SocialStatLink: View {
     let title: String
     let count: Int?
     let items: [SocialListItem]
     let emptyText: String
     let identifier: String
+    /// nil = own profile (/social/me), else that user's handle.
+    let handle: String?
+    let isOwn: Bool
+    /// False while the owning profile fetch is still in flight.
+    let profileLoaded: Bool
 
     var body: some View {
-        if let count {
-            NavigationLink {
-                SocialListView(title: title, items: items, count: count, emptyText: emptyText)
-            } label: {
-                statLabel
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityIdentifier(identifier)
-            .accessibilityLabel("\(title), \(count)")
-        } else {
+        NavigationLink {
+            SocialListView(title: title, seedItems: items,
+                           seedCount: count ?? 0, emptyText: emptyText,
+                           handle: handle, isOwn: isOwn,
+                           seedLoaded: profileLoaded)
+        } label: {
             statLabel
         }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? "\(title), loading")
     }
 
     private var statLabel: some View {
@@ -220,20 +236,71 @@ struct SocialStatLink: View {
 }
 
 /// The list behind a Followers/Following count. People open their
-/// profile; artists (Following only) open the artist page. Items are
-/// empty when the account hides its lists — the count still showed,
-/// so say the list is private instead of claiming nobody is there.
+/// profile; artists (Following only) open the artist page.
+/// Seed items render instantly; the list then refetches its own
+/// profile so an early tap (cached count, profile still loading)
+/// shows a loading state and fills in — never "This list is
+/// private." Private is only for someone else's list after a
+/// successful fetch returned a count with no items (hide_lists);
+/// your own list is never private to you.
 struct SocialListView: View {
     let title: String
-    let items: [SocialListItem]
-    let count: Int
     let emptyText: String
+    let handle: String?
+    let isOwn: Bool
+    @State private var items: [SocialListItem]
+    @State private var count: Int
+    @State private var loading: Bool
+    @State private var fetched: Bool
+    @State private var loadError: String?
+
+    init(title: String, seedItems: [SocialListItem], seedCount: Int,
+         emptyText: String, handle: String?, isOwn: Bool,
+         seedLoaded: Bool) {
+        self.title = title
+        self.emptyText = emptyText
+        self.handle = handle
+        self.isOwn = isOwn
+        _items = State(initialValue: seedItems)
+        _count = State(initialValue: seedCount)
+        // Loading until our own fetch lands if we have nothing to
+        // show yet, or the seed came from an unloaded profile.
+        _loading = State(initialValue: seedItems.isEmpty && (!seedLoaded || seedCount > 0))
+        _fetched = State(initialValue: false)
+    }
+
+    private var isFollowing: Bool { title == "Following" }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
-                if items.isEmpty {
-                    Text(count > 0 ? "This list is private." : emptyText)
+                if items.isEmpty && loading {
+                    HStack(spacing: 10) {
+                        WavyLoader().tint(.white)
+                        Text("Loading \(title.lowercased())…")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 24)
+                    .accessibilityIdentifier("social-list-loading")
+                } else if items.isEmpty, let loadError {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(loadError)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.dim)
+                        Button("Try again") { Task { await load() } }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Theme.surfaceHi, in: Capsule())
+                            .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 24)
+                } else if items.isEmpty {
+                    Text(emptyMessage)
                         .font(.system(size: 15))
                         .foregroundStyle(Theme.dim)
                         .padding(.horizontal, 16)
@@ -251,6 +318,39 @@ struct SocialListView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .pushedDetailChrome()
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private var emptyMessage: String {
+        if count == 0 { return emptyText }
+        // Count with no items after a successful fetch: someone
+        // else hiding their lists. Own list can never be private
+        // to its owner (server can_lists is always true for self),
+        // so own empty+count is a load inconsistency, not privacy.
+        if !isOwn && fetched { return "This list is private." }
+        return "Couldn’t load \(title.lowercased()). Pull to try again."
+    }
+
+    private func load() async {
+        if items.isEmpty { loading = true }
+        loadError = nil
+        do {
+            let profile: SocialProfile
+            if let handle, !handle.isEmpty {
+                profile = try await API.shared.socialUser(handle)
+            } else {
+                profile = try await API.shared.socialMe()
+            }
+            items = isFollowing ? profile.followingList : profile.followersList
+            count = isFollowing ? profile.followingCount : profile.followersCount
+            fetched = true
+        } catch {
+            if items.isEmpty {
+                loadError = "Couldn’t load \(title.lowercased()). Check your connection and try again."
+            }
+        }
+        loading = false
     }
 
     @ViewBuilder

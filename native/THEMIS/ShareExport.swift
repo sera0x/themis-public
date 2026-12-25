@@ -71,6 +71,9 @@ final class ShareCenter: ObservableObject {
     @Published var lyricsPicker: LyricsPickerData?
     @Published var busy = false
     @Published var notice: String?
+    /// Copy-link feedback: icon flips to a check + "Copied" briefly.
+    @Published var linkCopied = false
+    private var copiedReset: Task<Void, Never>?
     /// The colour theme each card is currently wearing. Lyrics default to
     /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
     @Published var lyricsTheme: CardTheme = .ink
@@ -358,9 +361,17 @@ final class ShareCenter: ObservableObject {
     /// back to the YouTube Music search it always used, and always
     /// confirms.
     func copyLink() {
-        guard let track = preview?.track, let link = ShareLinks.track(track) else { return }
+        // Wrapped cards have no track: copy the site link instead of
+        // silently doing nothing (Excel Dec25: tap, no feedback).
+        let link = preview?.track.flatMap { ShareLinks.track($0) } ?? API.base
         UIPasteboard.general.string = link.absoluteString
         notice = "Link copied."
+        linkCopied = true
+        copiedReset?.cancel()
+        copiedReset = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if !Task.isCancelled { self?.linkCopied = false }
+        }
     }
 
     /// Share a playlist: the name as text plus its THEMIS link, through the
@@ -1181,7 +1192,7 @@ struct SharePreviewView: View {
                     // iMessage green — the white brand glyph on top is
                     // the real logo, not a handmade outline.
                     HStack(spacing: 18) {
-                        target("Copy link", .link) { share.copyLink() }
+                        target(share.linkCopied ? "Copied" : "Copy link", share.linkCopied ? .checkmark : .link) { share.copyLink() }
                         target("Save image", .download_outline) { share.savePreviewImage() }
                         brandTarget("WhatsApp", "WhatsAppGlyph",
                                background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),

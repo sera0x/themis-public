@@ -454,8 +454,13 @@ final class THEMISUITests: XCTestCase {
             let listOpened = app.navigationBars["Following"].exists
                 || rows.count > 0
                 || app.staticTexts["Not following anyone yet."].exists
-                || app.staticTexts["This list is private."].exists
+                || app.otherElements["social-list-loading"].exists
             XCTAssertTrue(listOpened,"Tapping Following must open the following list")
+            // Own list is never private to its owner: the empty
+            // snapshot while /social/me loads must show loading,
+            // not the private flash (Dec25).
+            XCTAssertFalse(app.staticTexts["This list is private."].exists,
+                           "Own following list must never say private")
             if rows.count > 0 && rows.element(boundBy: 0).isHittable {
                 rows.element(boundBy: 0).tap(); sleep(3); shot("11d-following-row-open")
             }

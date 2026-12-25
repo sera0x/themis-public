@@ -95,11 +95,15 @@ struct ProfileView: View {
                         SocialStatLink(title: "Followers", count: social?.followersCount ?? Self.cachedCount("followers"),
                                        items: social?.followersList ?? [],
                                        emptyText: "No followers yet.",
-                                       identifier: "profile-followers")
+                                       identifier: "profile-followers",
+                                       handle: nil, isOwn: true,
+                                       profileLoaded: social != nil)
                         SocialStatLink(title: "Following", count: social?.followingCount ?? Self.cachedCount("following"),
                                        items: social?.followingList ?? [],
                                        emptyText: "Not following anyone yet.",
-                                       identifier: "profile-following")
+                                       identifier: "profile-following",
+                                       handle: nil, isOwn: true,
+                                       profileLoaded: social != nil)
                     }.padding(.horizontal,16)
                     HStack(spacing: 10) {
                         // NOT NavigationLink(isActive:): the deprecated
@@ -267,7 +271,10 @@ struct ProfileView: View {
             Task { await gate.refresh() }
         }
         .sheet(isPresented: $showRecap) {
-            RecapView(wrapped: wrapped).sheetMiniPlayer()
+            // No sheet mini-player on Recap/Wrapped (Excel Dec25):
+            // immersive stats sheet, and Recap has no bottom inset,
+            // so the pill covered the last top-artist rows.
+            RecapView(wrapped: wrapped)
         }
     }
 
@@ -281,24 +288,30 @@ struct ProfileView: View {
 
     private func load() async {
         loading = true
+        // Social first/concurrent: following used to wait behind
+        // wrapped+history, so a tap on the cached count opened an
+        // empty snapshot and flashed "This list is private."
         async let w = API.shared.wrapped(days: 1)
         async let h = API.shared.history()
-        wrapped = try? await w
-        history = (try? await h) ?? []
-        // Counts must never sit as dashes: one slow/failed social
-        // fetch used to leave Followers/Following as "—" for the
-        // whole visit. Retry, and keep the last good profile.
-        for attempt in 0..<3 {
-            if let s = try? await API.shared.socialMe() {
-                social = s
-                UserDefaults.standard.set(s.followersCount, forKey: "themis.profileCount.followers")
-                UserDefaults.standard.set(s.followingCount, forKey: "themis.profileCount.following")
-                break
-            }
-            if attempt < 2 { try? await Task.sleep(nanoseconds: 800_000_000) }
+        async let fetchedSocial = Self.fetchSocial()
+        if let s = await fetchedSocial {
+            social = s
+            UserDefaults.standard.set(s.followersCount, forKey: "themis.profileCount.followers")
+            UserDefaults.standard.set(s.followingCount, forKey: "themis.profileCount.following")
         }
         gate.apply(social)
+        wrapped = try? await w
+        history = (try? await h) ?? []
         loading = false
+    }
+
+    private static func fetchSocial() async -> SocialProfile? {
+        // Counts must never sit as dashes: retry, keep last good.
+        for attempt in 0..<3 {
+            if let s = try? await API.shared.socialMe() { return s }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: 800_000_000) }
+        }
+        return nil
     }
 
 }

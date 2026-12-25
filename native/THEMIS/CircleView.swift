@@ -420,6 +420,7 @@ struct CircleView: View {
     @State private var suggestResults: [Track] = []
     @State private var searching = false
     @State private var confirmLeave = false
+    @State private var codeCopied = false
 
     var body: some View {
         ScrollView {
@@ -565,9 +566,11 @@ struct CircleView: View {
                 }
                 Button {
                     UIPasteboard.general.string = room.code
+                    codeCopied = true
                     ToastCenter.shared.show("Code copied")
+                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); codeCopied = false }
                 } label: {
-                    WebIcon(name: .copy_outline, size: 16)
+                    WebIcon(name: codeCopied ? .checkmark : .copy_outline, size: 16)
                         .foregroundStyle(Theme.text)
                         .frame(width: 40, height: 40)
                         .background(Circle().fill(Theme.surfaceHi))

@@ -152,6 +152,7 @@ struct BlendView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmLeave = false
+    @State private var inviteCopied = false
     /// Set after an accept so the new Blend opens in place.
     @State private var openedId: String?
 
@@ -438,9 +439,11 @@ struct BlendView: View {
                     .accessibilityIdentifier("blend-invite-share")
                     Button {
                         UIPasteboard.general.string = inviteURL.absoluteString
+                        inviteCopied = true
                         ToastCenter.shared.show("Invite link copied")
+                        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); inviteCopied = false }
                     } label: {
-                        WebIcon(name: .copy_outline, size: 16)
+                        WebIcon(name: inviteCopied ? .checkmark : .copy_outline, size: 16)
                             .foregroundStyle(Theme.text)
                             .frame(width: 46, height: 46)
                             .background(Circle().fill(Theme.surfaceHi))

@@ -136,6 +136,7 @@ struct TasteMatchView: View {
     @State private var busy = false
     @State private var notice: String?
     @State private var noticeGood = true
+    @State private var linkCopied = false
 
     var body: some View {
         // No NavigationStack of its own: pushed from Profile it
@@ -199,11 +200,13 @@ struct TasteMatchView: View {
                     Spacer()
                     Button {
                         UIPasteboard.general.string = link.url
+                        linkCopied = true
                         flash("Link copied. Send it to a friend.", good: true)
+                        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); linkCopied = false }
                     } label: {
                         HStack(spacing: 6) {
-                            WebIcon(name: .copy_outline, size: 12)
-                            Text("Copy link")
+                            WebIcon(name: linkCopied ? .checkmark : .copy_outline, size: 12)
+                            Text(linkCopied ? "Copied" : "Copy link")
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundStyle(Theme.text)
