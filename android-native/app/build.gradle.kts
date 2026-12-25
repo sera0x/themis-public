@@ -1,3 +1,8 @@
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -112,9 +117,9 @@ dependencies {
 // hash is kept, so local/offline builds with the fonts in place
 // never touch the network.
 //
-// Proof runs 51810157692 + 51832656634 died in Build APKs in ~13s
-// (configuration stage, before compile) after this fetch was wired
-// as a task with an eager tasks.named("preBuild") lookup. So: fetch
+// Proof 51810157692 died in Build APKs in ~13s: script compile
+// error, `java` resolved to the java-plugin accessor shadowing
+// java.* packages (hence the imports at the top). So: fetch
 // at configuration time (fonts guaranteed present before any
 // resource task is even planned), and wire the verifier task
 // lazily with configureEach -- no eager task lookup anywhere.
@@ -130,24 +135,24 @@ val figtreeFonts = mapOf(
             "88aad0bfccf47bc631abd1351a0c815be98edf58c2c8706f72deb24a531639d6"),
 )
 
-fun ensureFigtreeFonts(dir: java.io.File,
+fun ensureFigtreeFonts(dir: File,
                        fonts: Map<String, Pair<String, String>>) {
-    fun sha256(f: java.io.File): String =
-        java.security.MessageDigest.getInstance("SHA-256")
+    fun sha256(f: File): String =
+        MessageDigest.getInstance("SHA-256")
             .digest(f.readBytes())
             .joinToString("") { "%02x".format(it) }
     dir.mkdirs()
     fonts.forEach { (name, spec) ->
         val (url, want) = spec
-        val dest = java.io.File(dir, name)
+        val dest = File(dir, name)
         if (dest.isFile && sha256(dest) == want) return@forEach
-        val tmp = java.io.File(dir, "$name.tmp")
+        val tmp = File(dir, "$name.tmp")
         var lastError: Exception? = null
         var fetched = false
         for (attempt in 1..5) {
             try {
-                val conn = java.net.URL(url).openConnection()
-                    as java.net.HttpURLConnection
+                val conn = URL(url).openConnection()
+                    as HttpURLConnection
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 30_000
                 conn.setRequestProperty("User-Agent", "THEMIS-CI")
