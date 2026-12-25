@@ -5,12 +5,13 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
   groupSortPosition: top
+  preGenCommand: python3 -m pip install --quiet --break-system-packages fonttools && python3 scripts/fetch_figtree.py && ls -l THEMIS/Figtree-Regular.ttf THEMIS/Figtree-Medium.ttf THEMIS/Figtree-Bold.ttf
 
 settings:
   base:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.17"
-    CURRENT_PROJECT_VERSION: "179"
+    CURRENT_PROJECT_VERSION: "180"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEVELOPMENT_TEAM: ""
 
