@@ -2557,6 +2557,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
      *  coherent-only/short now, so a short/empty radio falls back
      *  to artistRadio again with a lean exclude list. */
     fun maybeRefillQueue(forceSeed: Track? = null) {
+        // Bundle 184: Circle guest = host queue only, no refill/
+        // FlowMix on this phone (guest queue diverged from room).
+        if (CircleSession.room?.let { !it.isHost } == true) return
         // A local import never seeds catalogue refill.
         if (LocalImports.isLocal(forceSeed?.videoId) ||
             LocalImports.isLocal(player.contextSeedVideoId)) return
