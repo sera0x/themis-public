@@ -27,18 +27,26 @@ private struct LossyBlendRow<T: Decodable>: Decodable {
 
 private extension KeyedDecodingContainer {
     /// Int that also accepts a JSON double (72.0) or numeric string.
+    /// decodeIfPresent already returns an optional and try? wraps
+    /// it in another, so flatten explicitly -- the double-optional
+    /// shorthand form failed CI (build184, BlendView optional).
     func blendInt(forKey key: Key) -> Int? {
-        if let v = try? decodeIfPresent(Int.self, forKey: key),
-           let v { return v }
-        if let v = try? decodeIfPresent(Double.self, forKey: key),
-           let v { return Int(v.rounded()) }
-        if let v = try? decodeIfPresent(String.self, forKey: key),
-           let v { return Int(v) }
+        if let v: Int = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil {
+            return v
+        }
+        if let v: Double = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil {
+            return Int(v.rounded())
+        }
+        if let v: String = (try? decodeIfPresent(String.self, forKey: key)) ?? nil {
+            return Int(v)
+        }
         return nil
     }
     func blendRows<T: Decodable>(forKey key: Key) -> [T] {
-        ((try? decodeIfPresent([LossyBlendRow<T>].self, forKey: key))
-            ?? nil)?.compactMap { $0.value } ?? []
+        let rows: [LossyBlendRow<T>]? =
+            (try? decodeIfPresent([LossyBlendRow<T>].self, forKey: key)) ?? nil
+        guard let rows else { return [] }
+        return rows.compactMap { $0.value }
     }
 }
 
@@ -126,7 +134,9 @@ struct BlendDetail: Decodable {
         partner = try c.decode(BlendPartner.self, forKey: .partner)
         matchPercent = c.blendInt(forKey: .matchPercent)
         matchDelta = c.blendInt(forKey: .matchDelta)
-        generatedFor = (try? c.decodeIfPresent(String.self, forKey: .generatedFor)) ?? nil
+        let generated: String? =
+            (try? c.decodeIfPresent(String.self, forKey: .generatedFor)) ?? nil
+        generatedFor = generated
         tracks = c.blendRows(forKey: .tracks)
     }
 
