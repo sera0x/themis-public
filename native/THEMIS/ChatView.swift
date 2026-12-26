@@ -472,6 +472,30 @@ struct ChatView: View {
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
+                // Bundle 184 (Excel): notifications bell right in
+                // the Inbox header -- it was buried on You/Profile.
+                NavigationLink { NotificationsView() } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "bell")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.surface, in: Circle())
+                        if badges.totalBadge > 0 {
+                            Text(badges.badgeText)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(Color.white, in: Capsule())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                    .contentShape(Circle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityLabel("Notifications")
+                .accessibilityIdentifier("inbox_bell")
             }
             .padding(.horizontal, 16)
             .padding(.top, 54)
