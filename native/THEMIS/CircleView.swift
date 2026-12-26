@@ -202,6 +202,7 @@ final class CircleStore {
         let wasHost = isHost
         disconnect()
         self.room = nil
+        Player.shared.circleGuestMode = false
         resolveFailed = false
         try? await API.shared.circleLeave(code: room.code)
         ToastCenter.shared.show(wasHost ? "Circle ended" : "Left the Circle")
@@ -209,6 +210,7 @@ final class CircleStore {
 
     private func adopt(_ room: CircleRoom) {
         self.room = room
+        Player.shared.circleGuestMode = !isHost
         resolveFailed = false
         startEvents(code: room.code)
         if isHost { startHostSync() }
@@ -223,6 +225,7 @@ final class CircleStore {
     private func roomEnded() {
         disconnect()
         room = nil
+        Player.shared.circleGuestMode = false
         resolveFailed = false
         // The current track keeps playing locally; only the
         // sync stops. Say so plainly.

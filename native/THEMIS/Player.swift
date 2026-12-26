@@ -50,6 +50,12 @@ final class Player {
     /// instantly (knob waited for an unrelated redraw, same class
     /// as playbackRateVersion). SettingsView reads this in body.
     private(set) var settingsVersion = 0
+    /// Bundle 184: in a Circle as GUEST, the queue is the host's
+    /// only -- no horizon refill, no FlowMix/radio top-up on this
+    /// phone (guest queue diverged from the room). Set by
+    /// CircleStore on adopt/leave/ended. Host refills as normal
+    /// and posts the queue; guest tail waits for host state.
+    var circleGuestMode = false
 
     var crossfadeSeconds: Double {
         get {
@@ -1818,6 +1824,7 @@ final class Player {
     /// was permanent silence. Metadata fetch only; never loads
     /// audio, never moves index, never clears upcoming.
     func ensureQueueHorizon(reason: String) {
+        guard !circleGuestMode else { return }
         guard let cur = current, let vid = cur.videoId,
               upcomingCount <= 3 else { return }
         guard !extending || isExtendingStale else { return }
@@ -1851,6 +1858,7 @@ final class Player {
     /// Like/full-listen entry point: top up the tail seeded from
     /// the track playing now.
     func topUpFromCurrent(reason: String) {
+        guard !circleGuestMode else { return }
         guard let cur = current, let vid = cur.videoId else { return }
         print("[THEMIS-QUEUE] topup trigger=\(reason) seed=\(cur.displayTitle) — \(cur.displayArtist)")
         if reason == "like" {
@@ -1990,6 +1998,7 @@ final class Player {
     /// track. Only when every fallback is empty does the caller stop.
     @discardableResult
     private func extendQueue(from seed: String) async -> Bool {
+        guard !circleGuestMode else { return false }
         let entryGeneration = queueContextGeneration
         if extending {
             // A top-up is already in flight for this song; wait for it
