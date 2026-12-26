@@ -294,3 +294,18 @@ fun circleDriftSeekMs(
     return if (kotlin.math.abs(localPositionMs - expected) > 2_500L)
         expected else null
 }
+
+/** Honest failure text (2026-12-26: a server 422 hid behind a
+ *  generic message). Rate limit says wait, sign-in says sign in,
+ *  server detail (ApiException message) is shown as-is. */
+fun circleErrorText(e: Throwable, fallback: String): String {
+    val api = e as? ApiException ?: return fallback
+    return when {
+        api.code == 429 ->
+            "You have started a lot of Circles. Wait a bit, then try again."
+        api.code == 401 -> "Sign in again, then start your Circle."
+        !api.message.isNullOrBlank() &&
+            !api.message!!.startsWith("Server returned") -> api.message!!
+        else -> "$fallback (server ${api.code})"
+    }
+}

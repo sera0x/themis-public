@@ -209,7 +209,8 @@ fun CircleScreen(
             runCatching {
                 Api.circleCreate(actions.currentTrack, actions.queue)
             }.onSuccess { applyRoom(it) }
-                .onFailure { notice = "Could not start a Circle." }
+                .onFailure { notice = circleErrorText(it,
+                    "Could not start a Circle. Try again.") }
             busy = false
         }
     }
@@ -220,7 +221,10 @@ fun CircleScreen(
             runCatching { Api.circleJoin(code) }
                 .onSuccess { applyRoom(it) }
                 .onFailure {
-                    notice = "No Circle with that code, or it ended."
+                    notice = if ((it as? ApiException)?.code == 404)
+                        "No Circle with that code, or it ended."
+                    else circleErrorText(it,
+                        "Could not join that Circle. Check the code.")
                 }
             busy = false
         }
@@ -463,9 +467,13 @@ fun BlendHomeShelf(
 ) {
     var blends by remember { mutableStateOf<List<BlendSummary>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        // A failed load is not "No Blends yet" (2026-12-26: every
+        // Blend load 422ed server-side and this shelf lied empty).
         runCatching { Api.blendList() }
             .onSuccess { blends = it }
+            .onFailure { failed = true }
         loaded = true
     }
     if (!loaded) return
@@ -483,7 +491,8 @@ fun BlendHomeShelf(
         }
         Spacer(Modifier.height(12.dp))
         if (blends.isEmpty()) {
-            Text("No Blends yet.",
+            Text(if (failed) "Could not load your Blends."
+                 else "No Blends yet.",
                 color = CDim, fontSize = 14.sp,
                 modifier = Modifier.testTag("blend_shelf_empty"))
         }
@@ -535,10 +544,18 @@ fun BlendPlaylistScreen(
     var detail by remember { mutableStateOf<BlendDetail?>(null) }
     var error by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
-    LaunchedEffect(blendId) {
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(blendId, reload) {
+        error = ""
         runCatching { Api.blendDetail(blendId) }
             .onSuccess { detail = it }
-            .onFailure { error = "Could not load this Blend." }
+            .onFailure {
+                // Keep the server status/detail visible; a generic
+                // line hid the 2026-12-26 422 cause on both apps.
+                val why = it.message?.take(160).orEmpty()
+                error = if (why.isBlank()) "Could not load this Blend."
+                        else "Could not load this Blend. $why"
+            }
     }
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("blend_playlist_screen")) {
@@ -549,8 +566,14 @@ fun BlendPlaylistScreen(
         Column(Modifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)) {
             when {
-                error.isNotBlank() ->
+                error.isNotBlank() -> {
                     Text(error, color = CDim, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    PillBtn("Try again", active = true,
+                        modifier = Modifier.testTag("blend_retry")) {
+                        reload++
+                    }
+                }
                 detail == null ->
                     Text("Loading…", color = CDim, fontSize = 14.sp)
                 else -> {

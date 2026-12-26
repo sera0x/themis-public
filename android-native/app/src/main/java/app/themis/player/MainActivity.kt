@@ -3537,7 +3537,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         pushDest(Dest.BlendPlaylist(it))
                     }) { popDest() }
                 tab == "home" -> HomeScreen(me, actions)
-                tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me)
+                tab == "discover" -> DiscoverScreen(actions, player, social, socialRevealed, me,
+                    covered = showPlayer)
                 tab == "search" -> SearchScreen(actions)
                 tab == "library" -> LibraryScreen(actions)
                 tab == "inbox" && socialRevealed -> key(chatProofDemo) {
@@ -6392,7 +6393,8 @@ private fun DiscoverVideoLayer(resolved: OnDeviceResolver.Resolved,
 
 @Composable
 fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
-                   socialRevealed: Boolean, me: JSONObject) {
+                   socialRevealed: Boolean, me: JSONObject,
+                   covered: Boolean = false) {
     val ctx = LocalContext.current
     var songs by remember { mutableStateOf<List<Track>>(emptyList()) }
     var notes by remember { mutableStateOf<List<FriendNote>>(emptyList()) }
@@ -6410,10 +6412,15 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         scope.launch {
             var lastError: Throwable? = null
             for (section in listOf("discover", "discover", "home")) {
+                // Bundle 183 slow load: 8s cap per attempt.
+                // Api read timeout is 90s, so three serial
+                // attempts could spin for minutes.
                 val r = runCatching {
-                    Api.get("feed", mapOf(
-                        "user_id" to actions.userId, "section" to section, "k" to "30",
-                    )).optJSONArray("items").tracks()
+                    withTimeoutOrNull(8_000) {
+                        Api.get("feed", mapOf(
+                            "user_id" to actions.userId, "section" to section, "k" to "30",
+                        )).optJSONArray("items").tracks()
+                    } ?: throw java.io.IOException("discover feed timeout")
                 }
                 if (r.isSuccess && r.getOrThrow().isNotEmpty()) {
                     songs = r.getOrThrow(); lastError = null; break
@@ -6470,6 +6477,11 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     // Actions is rebuilt every recomposition; effects/dispose
     // must read the LATEST player state, not a stale capture.
     val latestActions by rememberUpdatedState(actions)
+    // Bundle 183: the full player overlays Discover without
+    // disposing it, so dispose alone cannot stop the preview
+    // (and the per-page settle delay is not cancelled by the
+    // cover either -- it would start under the player).
+    val latestCovered by rememberUpdatedState(covered)
     fun stopPreview(resumePrevious: Boolean) {
         preview.stop(); preview.clearMediaItems()
         previewId = null
@@ -6513,6 +6525,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     fun startPreview(t: Track) {
         val previewVid = t.videoId
         Api.logProof("discover preview start vid=$previewVid")
+        // Never start under the full-player cover (bundle 183).
+        if (latestCovered) return
         if (previewVid.isNullOrBlank() || previewVid == previewId) return
         if (!snapTaken) {
             snapTaken = true
@@ -6554,6 +6568,22 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         videoResolved = r; videoFor = previewVid
                     }
                 }
+            }
+        }
+    }
+
+    // Cover/uncover (bundle 183): covering stops the preview
+    // and resumes the paused song; closing the player back
+    // onto Discover restarts the settled page's preview
+    // after the same settle debounce.
+    LaunchedEffect(covered) {
+        if (covered) {
+            stopPreview(resumePrevious = true)
+        } else if (pages.isNotEmpty()) {
+            delay(400)
+            if (!latestCovered) {
+                pages.getOrNull(pagerState.settledPage)
+                    ?.let { startPreview(it) }
             }
         }
     }
@@ -7240,25 +7270,30 @@ fun libraryAlbums(tracks: List<Track>): List<LibraryAlbum> {
     }
 }
 
-/** Library filter chip (0.5.25 token): 32 high, radius 8, #242424
- *  idle, white fill / black text selected. */
+/** Library tab segment (bundle183): one of four equal-weight
+ *  segments in the stacked toggle row -- 36 high, radius 8,
+ *  #242424 idle, white fill / black text selected, no outline.
+ *  Caller supplies Modifier.weight(1f) so all four tabs are
+ *  always visible in the one fixed row (no scroll). */
 @Composable
 fun LibraryChip(label: String, selected: Boolean, tag: String,
+                modifier: Modifier = Modifier,
                 onClick: () -> Unit) {
     Box(
-        Modifier.defaultMinSize(minHeight = 48.dp)
-            .buttonSemantics(label, selected = selected)
+        modifier.buttonSemantics(label, selected = selected)
             .clickable { onClick() }.testTag(tag),
         Alignment.Center,
     ) {
         Box(
-            Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().height(36.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (selected) Color.White else CardRaised)
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 4.dp),
             Alignment.Center,
         ) {
-            Text(label,
-                style = MaterialTheme.typography.titleSmall,
+            Text(label, fontSize = 13.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = if (selected) Color.Black else Color.White)
         }
     }
@@ -7303,14 +7338,20 @@ fun LibraryScreen(actions: Actions) {
     var error by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
-    // 0.5.25 Library: Playlists / Albums / Artists chips, one +
-    // menu, list/grid toggle persisted across launches.
+    // Bundle183 Library: Playlists / Albums / Liked / Artists in
+    // one stacked toggle row, one + menu, list/grid toggle
+    // persisted across launches.
     val ctx = LocalContext.current
     var section by remember { mutableStateOf("playlists") }
     var grid by remember { mutableStateOf(
         ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
             .getBoolean("library_grid", false)) }
     var albums by remember { mutableStateOf<List<LibraryAlbum>>(emptyList()) }
+    // Liked tab tracks, newest first (Api.likedTracks reverses).
+    var likedTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    // The liked fetch lands after `loading` clears, so the empty
+    // state waits for it instead of flashing "nothing liked".
+    var likedLoaded by remember { mutableStateOf(false) }
     var showPlusMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -7341,10 +7382,17 @@ fun LibraryScreen(actions: Actions) {
             // never the library (same rule as Home charts).
             runCatching { Api.get("smart").optJSONArray("lists").smartLists() }
                 .onSuccess { smartLists = it }
-            // Albums chip: grouped from liked tracks (iOS parity).
-            // Additive too: a failure empties the chip, never Library.
+            // Albums + Liked tabs share this one liked-tracks fetch
+            // (albums grouped from it, iOS parity). Additive too: a
+            // failure empties those tabs, never Library.
             runCatching { Api.likedTracks() }
-                .onSuccess { albums = libraryAlbums(it) }
+                .onSuccess {
+                    likedTracks = it
+                    likedCount = it.size
+                    albums = libraryAlbums(it)
+                    likedLoaded = true
+                }
+                .onFailure { likedLoaded = true }
         }
     }
     LaunchedEffect(Unit) { load() }
@@ -7419,15 +7467,6 @@ fun LibraryScreen(actions: Actions) {
             "${downloadRecords.size} paused or failed"
         else -> "Songs saved on this phone"
     }
-    fun openLiked() {
-        scope.launch {
-            runCatching { Api.likedTracks() }
-                .onSuccess { actions.openDest(Dest.TrackList(
-                    "Liked Songs", it, searchable = true)) }
-                .onFailure { actions.toast("Could not load liked songs") }
-        }
-    }
-
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -7491,36 +7530,38 @@ fun LibraryScreen(actions: Actions) {
             }
         }
         item {
+            // Bundle183: all four tabs in one fixed stacked toggle
+            // row (#1a1a1a container r10, equal-weight segments),
+            // matching iOS -- nothing scrolls off-screen.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Card)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 LibraryChip("Playlists", section == "playlists",
-                    "library_chip_playlists") { section = "playlists" }
+                    "library_chip_playlists",
+                    Modifier.weight(1f)) { section = "playlists" }
                 LibraryChip("Albums", section == "albums",
-                    "library_chip_albums") { section = "albums" }
+                    "library_chip_albums",
+                    Modifier.weight(1f)) { section = "albums" }
+                LibraryChip("Liked", section == "liked",
+                    "library_chip_liked",
+                    Modifier.weight(1f)) { section = "liked" }
                 LibraryChip("Artists", section == "artists",
-                    "library_chip_artists") { section = "artists" }
+                    "library_chip_artists",
+                    Modifier.weight(1f)) { section = "artists" }
             }
         }
         item { LoadingOrError(loading, error) { load() } }
         if (section == "playlists") {
-            // Playlists only: liked, downloads, smart mixes and
-            // own/shared playlists. Albums and artists have their
-            // own chips and never mix in here.
+            // Playlists only: downloads, smart mixes and own/shared
+            // playlists. Albums, liked and artists have their own
+            // tabs and never mix in here (bundle183: the Liked tab
+            // replaced the Liked Songs row/card that lived here).
             if (!grid) {
-                item {
-                    LibraryListRow("Liked Songs", "$likedCount songs",
-                        tag = "library_liked", onOpen = { openLiked() }) {
-                        Box(Modifier.size(48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White), Alignment.Center) {
-                            Icon(KubaiIcons.HeartFilled, null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(24.dp))
-                        }
-                    }
-                }
                 item {
                     LibraryListRow("Downloads", downloadsSub,
                         tag = "library_downloads",
@@ -7566,24 +7607,6 @@ fun LibraryScreen(actions: Actions) {
                     Row(Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f).clickable { openLiked() }
-                            .testTag("library_liked")) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White), Alignment.Center) {
-                                Icon(KubaiIcons.HeartFilled, null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(44.dp))
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text("Liked Songs", color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text("$likedCount songs", color = Dim,
-                                fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
                         Column(Modifier.weight(1f)
                             .clickable { actions.openDest(Dest.Downloads) }
                             .testTag("library_downloads")) {
@@ -7603,6 +7626,9 @@ fun LibraryScreen(actions: Actions) {
                                 fontSize = 13.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                         }
+                        // Liked card left this row (own tab now);
+                        // Downloads keeps its half-row card size.
+                        Spacer(Modifier.weight(1f))
                     }
                 }
                 items(smartLists.chunked(2)) { pair ->
@@ -7698,6 +7724,24 @@ fun LibraryScreen(actions: Actions) {
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+            }
+        }
+        if (section == "liked") {
+            // Liked tracks inline, newest first; tap plays the
+            // liked queue from that song (same order as shown).
+            if (likedLoaded && likedTracks.isEmpty()) {
+                item {
+                    Text("Nothing liked yet. Tap the heart on any " +
+                        "song and it lands here.",
+                        color = Dim, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp,
+                            vertical = 24.dp)
+                            .testTag("library_liked_empty"))
+                }
+            }
+            itemsIndexed(likedTracks) { i, t ->
+                TrackRow(t, actions,
+                    onClick = { actions.playQueue(likedTracks, i) })
             }
         }
         if (section == "artists") {
