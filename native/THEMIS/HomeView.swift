@@ -22,6 +22,8 @@ struct HomeView: View {
     /// onAppear fires again on every re-render, so without this the
     /// same card would log an impression per scroll.
     @State private var loggedImpressions: Set<String> = []
+    /// Bundle185 top-row filter chips (Excel Dec 26).
+    @State private var homeFilter = "All"
 
     private func logImpression(shelf: Shelf, track: Track, position: Int) {
         let key = "\(shelf.id):\(track.id)"
@@ -34,32 +36,39 @@ struct HomeView: View {
     /// This lives on the shared Navigation now, so the floating top bar
     /// knows a detail is open and shows a back button, not the gear.
 
-    // Web .hero at phone width: the "Personal radio" kicker pill, the
-    // big title, the subtitle — and no ledger (the web hides .ledger
-    // below 860px, so it never shows on a phone).
+    // Bundle185 (Excel Dec 26 17:38, "Spotify dont look like
+    // this"): no PERSONAL RADIO pill, no giant Home title, no
+    // "Made from what you actually play." Top row = avatar +
+    // THEMIS filter chips All/Music/Blend/Circle (no Podcasts/
+    // Audiobooks/Premium/Wrapped/green); content starts right
+    // below. Avatar -> You (Settings lives there).
     private var heroSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(Theme.accent).frame(width: 5, height: 5)
-                Text("PERSONAL RADIO")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .tracking(1.3)
-                    .foregroundStyle(Theme.dim)
+        HStack(spacing: 10) {
+            Button { nav.tab = .you } label: {
+                AvatarCircle(
+                    picture: session.me?.picture,
+                    initial: String((session.me?.displayName ?? "?")
+                        .prefix(1)).uppercased())
+                    .frame(width: 36, height: 36)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            // Bundle 185 glass audit: Theme.surface follows
-            // Appearance (white 0.07 Glass / #1a1a1a Classic);
-            // was white 0.02 in both modes.
-            .background(Capsule().fill(Theme.surface))
-            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
-            Text("Home")
-                .font(.themis(28, weight: .bold))
-                .tracking(-2)
-                .foregroundStyle(Theme.text)
-            Text("Made from what you actually play.")
-                .font(.themis(15))
-                .foregroundStyle(Theme.dim)
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("home-avatar")
+            .accessibilityLabel("Your profile and settings")
+            ForEach(["All", "Music", "Blend", "Circle"], id: \.self) { chip in
+                Button { homeFilter = chip } label: {
+                    Text(chip)
+                        .font(.themis(13.5, weight: homeFilter == chip ? .bold : .medium))
+                        .foregroundStyle(homeFilter == chip ? Theme.bg : Theme.text)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Capsule().fill(
+                            homeFilter == chip ? Color.white : Theme.surfaceHi))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-chip-\(chip.lowercased())")
+            }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, Theme.shelfMargin)
     }
@@ -93,8 +102,6 @@ struct HomeView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityIdentifier("home-dj-button")
                 .accessibilityLabel("DJ, your personal DJ")
-                CoverPlayButton(busy: false) { nav.showDJ = true }
-                    .padding(8)
             }
             Button { nav.showDJ = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -152,8 +159,6 @@ struct HomeView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityIdentifier("home-circle-button")
                 .accessibilityLabel("Circle, listen together")
-                CoverPlayButton(busy: false) { nav.showCircle = true }
-                    .padding(8)
             }
             Button { nav.showCircle = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -268,6 +273,46 @@ struct HomeView: View {
         }
     }
 
+
+    /// Real covers for a mood card: distinct shelf/chart track
+    /// art, offset per mood so cards differ; 2x2 collage when
+    /// four covers exist, single cover below that, plain surface
+    /// + initial only before Home data lands (never a pattern).
+    @ViewBuilder
+    private func moodArt(moodIndex: Int, mood: Mood) -> some View {
+        let pool = (shelves.flatMap { $0.items }
+                    + trending.items.map { $0.track })
+            .filter { $0.artURL(size: 320) != nil }
+        let start = pool.isEmpty ? 0 : (moodIndex * 4) % pool.count
+        let rotated = Array(pool[start...]) + Array(pool[..<start])
+        var seen = Set<String>()
+        let covers = rotated.filter { seen.insert($0.id).inserted }
+            .prefix(4)
+        if covers.count >= 4 {
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    Artwork(url: covers[0].artURL(size: 320),
+                            fallbacks: covers[0].artFallbacks)
+                    Artwork(url: covers[1].artURL(size: 320),
+                            fallbacks: covers[1].artFallbacks)
+                }
+                HStack(spacing: 2) {
+                    Artwork(url: covers[2].artURL(size: 320),
+                            fallbacks: covers[2].artFallbacks)
+                    Artwork(url: covers[3].artURL(size: 320),
+                            fallbacks: covers[3].artFallbacks)
+                }
+            }
+        } else if let first = covers.first {
+            Artwork(url: first.artURL(size: 640),
+                    fallbacks: first.artFallbacks,
+                    placeholderInitial: mood.name, placeholderSize: 44)
+        } else {
+            Artwork(url: nil, placeholderInitial: mood.name,
+                    placeholderSize: 44)
+        }
+    }
+
     /// "Pick a mood. Press play." -- six mood cards under the hero.
     /// Each mood keeps one curated cover style / stock pair / pattern
     /// (the mockups' assignment), so the row shows the whole cover
@@ -295,22 +340,27 @@ struct HomeView: View {
                     } else if FeatureFlags.djEnabled {
                         djCard
                     }
-                    ForEach(Mood.all) { mood in
+                    ForEach(Array(Mood.all.enumerated()), id: \.element.id) { moodIndex, mood in
                         VStack(alignment: .leading, spacing: 8) {
-                            ZStack(alignment: .bottomTrailing) {
-                                Button { playMood(mood) } label: {
-                                    PlaylistCoverView(seed: mood.key,
-                                                      kind: mood.kind,
-                                                      pattern: mood.pattern,
-                                                      pairIndex: mood.pairIndex)
-                                        .frame(width: moodCardWidth, height: moodCardWidth)
-                                }
-                                .buttonStyle(PlainHit())
-                                CoverPlayButton(busy: loadingMoodKey == mood.key) {
-                                    playMood(mood)
-                                }
-                                .padding(8)
+                            Button { playMood(mood) } label: {
+                                // Bundle185: real cover art collage
+                                // from loaded shelves/charts, never a
+                                // generated pattern, no white play
+                                // overlay; labels below the art.
+                                moodArt(moodIndex: moodIndex, mood: mood)
+                                    .frame(width: moodCardWidth, height: moodCardWidth)
+                                    .clipShape(RoundedRectangle(
+                                        cornerRadius: Theme.artRadius,
+                                        style: .continuous))
+                                    .overlay {
+                                        if loadingMoodKey == mood.key {
+                                            ProgressView()
+                                                .tint(.white)
+                                        }
+                                    }
                             }
+                            .buttonStyle(PlainHit())
+                            .accessibilityIdentifier("home-mood-\(mood.key)")
                             Button { playMood(mood) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(mood.name)
@@ -414,13 +464,22 @@ struct HomeView: View {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
                         heroSection
-                        moodSection
-                        if FeatureFlags.blendEnabled {
+                        if homeFilter == "All" || homeFilter == "Music" {
+                            moodSection
+                        }
+                        if homeFilter == "Circle" {
+                            // Circle chip: the Circle entry alone,
+                            // full row, no mood shelf around it.
+                            HStack(spacing: Theme.shelfGap) { circleCard }
+                                .padding(.horizontal, Theme.shelfMargin)
+                        }
+                        if FeatureFlags.blendEnabled
+                            && (homeFilter == "All" || homeFilter == "Blend") {
                             blendsSection
                         }
                         // The three chart rows, in order. Each hides
                         // when its chart is empty.
-                        if !trending.items.isEmpty {
+                        if (homeFilter == "All" || homeFilter == "Music") && !trending.items.isEmpty {
                             chartSection(
                                 title: "Trending now on THEMIS",
                                 subtitle: "Last 24 hours · on THEMIS",
@@ -428,7 +487,7 @@ struct HomeView: View {
                                 identifier: "home-trending-row",
                                 cardPrefix: "home-trending")
                         }
-                        if !trending.globalItems.isEmpty {
+                        if (homeFilter == "All" || homeFilter == "Music") && !trending.globalItems.isEmpty {
                             chartSection(
                                 title: "Trending now",
                                 subtitle: "Around the world",
@@ -436,7 +495,7 @@ struct HomeView: View {
                                 identifier: "home-global-row",
                                 cardPrefix: "home-global")
                         }
-                        if !trending.countryItems.isEmpty {
+                        if (homeFilter == "All" || homeFilter == "Music") && !trending.countryItems.isEmpty {
                             chartSection(
                                 title: trending.countryTitle
                                     ?? trending.countryName.map { "Top \($0) hits" }
@@ -446,10 +505,10 @@ struct HomeView: View {
                                 identifier: "home-country-row",
                                 cardPrefix: "home-country")
                         }
-                        if let featureShelf {
+                        if homeFilter == "All" || homeFilter == "Music", let featureShelf {
                             featureCard(featureShelf)
                         }
-                        ForEach(Array(sections.enumerated()), id: \.offset) { _, rawSection in
+                        ForEach(homeFilter == "All" || homeFilter == "Music" ? Array(sections.enumerated()) : [], id: \.offset) { _, rawSection in
                             // The feature shelf already rendered
                             // full-width above; never twice.
                             let section = rawSection.filter { $0.id != featureShelf?.id }
@@ -492,7 +551,7 @@ struct HomeView: View {
             // the next few "More from <artist>" shelves instead of
             // ending the page (see homeEndlessTrigger below).
             .homeEndlessTrigger { await loadMore() }
-            .contentMargins(.top, 100, for: .scrollContent)
+            .contentMargins(.top, 12, for: .scrollContent)
             .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the

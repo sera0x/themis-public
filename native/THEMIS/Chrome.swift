@@ -123,24 +123,10 @@ struct GlassTopBar: View {
                 // while pushed -- opacity 0 never hid the glass.)
                 Spacer(minLength: 0)
             } else if nav.tab == .home {
-                Button {
-                    searchFocused = false
-                    nav.showSettings = true
-                } label: {
-                    WebIcon(name: .settings_outline, size: 24)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        // Bundle 185 glass audit: controlGlass, not
-                        // liquidGlass -- the white 0.18 fill washed
-                        // the white gear out over light content and
-                        // Classic got a double stroke. Glass: black
-                        // 0.45 + clear glass; Classic: flat #242424.
-                        .controlGlass(Circle())
-                        .modifier(PrismWarpGlass(shape: Circle(), wash: false))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PlainHit())
-                .accessibilityLabel("Settings")
+                // Bundle185 (Excel Dec 26): Home carries its own
+                // top row (avatar + All/Music/Blend/Circle chips)
+                // in the scroll content; no floating gear/avatar
+                // duplicate. Settings via avatar -> You.
                 Spacer(minLength: 0)
             } else {
                 // No settings gear here: it lives on Home alone.
@@ -170,6 +156,9 @@ struct GlassTopBar: View {
                 }
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Cancel search")
+            } else if nav.tab == .home {
+                // Home top row owns the avatar (see HomeView).
+                Spacer(minLength: 0)
             } else {
                 // The avatar goes to your profile. It used to open
                 // Settings -- the same action as the gear beside
@@ -266,7 +255,7 @@ struct GlassTopBar: View {
 /// re-shown or tab-switched bar started the dance again. ImageStore is the
 /// app's own memory+disk cache, and a failed refresh now leaves the last good
 /// picture in place instead of blanking it.
-private struct AvatarCircle: View {
+struct AvatarCircle: View {
     let picture: String?
     let initial: String
     @State private var image: UIImage?
