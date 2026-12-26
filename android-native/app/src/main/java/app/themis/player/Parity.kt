@@ -1070,6 +1070,14 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     var themeIdx by remember { mutableIntStateOf(0) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var exportBusy by remember { mutableStateOf(false) }
+    // Save-image feedback, same shape as copy link: tick + "Saved" 2s.
+    var imageSaved by remember { mutableStateOf(false) }
+    LaunchedEffect(imageSaved) {
+        if (imageSaved) {
+            kotlinx.coroutines.delay(2000)
+            imageSaved = false
+        }
+    }
 
     // Lyrics rows consult real availability (iPhone
     // LyricsAvailability): unknown = shown disabled "Checking for
@@ -1151,6 +1159,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 runCatching { saveCardToPictures(ctx, bmp) }
                     .getOrDefault(false)
             }
+            if (ok) imageSaved = true
             actions.toast(if (ok) "Saved to Pictures/THEMIS"
                 else "Could not save image")
         }
@@ -1588,9 +1597,21 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                                 }
                                 .testTag("save_$kind"),
                                 Alignment.Center) {
-                                Text("Save", color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium)
+                                Row(verticalAlignment =
+                                        Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(6.dp)) {
+                                    if (imageSaved) {
+                                        androidx.compose.material3.Icon(
+                                            KubaiIcons.Check, null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp))
+                                    }
+                                    Text(if (imageSaved) "Saved" else "Save",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium)
+                                }
                             }
                             Box(Modifier.weight(1f).height(50.dp)
                                 .clip(RoundedCornerShape(14.dp))
