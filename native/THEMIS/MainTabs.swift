@@ -631,13 +631,24 @@ struct MiniPlayer: View {
             // wherever you are: song switches, Brian talks again,
             // no screen opens. Absent before any DJ use.
             // Bundle 178: in a Circle, the miniplayer carries
-            // a "Circle · N" chip; tap reopens the room (leave
+            // a rings + count chip; tap reopens the room (leave
             // lives there). Replaces the DJ wave's slot.
             if circle.room != nil {
                 Button { Haptics.light(); nav.showCircle = true } label: {
-                    HStack(spacing: 5) {
-                        WebIcon(name: .people, size: 13)
-                        Text("Circle · \(circle.memberCount)")
+                    HStack(spacing: 6) {
+                        // Bundle 184 (Excel Dec 26): rings + count
+                        // only, no "Circle" text / people mark --
+                        // same overlapping rings as the Home card.
+                        ZStack {
+                            Circle().stroke(Color.black, lineWidth: 1.5)
+                                .frame(width: 14, height: 14)
+                                .offset(x: -4)
+                            Circle().stroke(Color.black.opacity(0.45), lineWidth: 1.5)
+                                .frame(width: 14, height: 14)
+                                .offset(x: 4)
+                        }
+                        .frame(width: 22, height: 14)
+                        Text("\(circle.memberCount)")
                             .font(.themis(12, weight: .bold))
                             .lineLimit(1)
                     }
