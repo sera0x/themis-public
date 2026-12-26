@@ -26,10 +26,13 @@ import java.util.UUID
  * nothing (no partial file, no record):
  *
  *  1. Picker only offers the exact audio MIME types below
- *     (never audio/*, never */*).
+ *     (never an audio wildcard, never a star wildcard).
+ *     NOTE: Kotlin block comments nest, so a wildcard MIME
+ *     written literally in this comment opens a nested comment
+ *     and the file ends unclosed (build183/184 CI failure).
  *  2. Display-name extension in [LocalAudioValidator.ALLOWED_EXTENSIONS].
  *  3. ContentResolver MIME in the exact expected set for that
- *     extension (null / octet-stream / video/* all reject).
+ *     extension (null / octet-stream / video wildcard reject).
  *  4. Size 8KB..100MB, fits free space with headroom, batch <= 50.
  *     The 100MB cap is re-enforced DURING the copy; the reported
  *     size is never trusted.

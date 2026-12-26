@@ -12698,7 +12698,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
     var localBusy by remember { mutableStateOf(false) }
     val localScope = rememberCoroutineScope()
     // Audio only: the picker is offered the exact audio MIME
-    // types, never audio/* and never */*. Every picked file is
+    // types, never a wildcard. Every picked file is
     // then validated in full before it imports (LocalImport.kt).
     val localPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()) { uris ->
