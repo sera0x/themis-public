@@ -653,6 +653,10 @@ final class Player {
     private var loadGeneration = 0
     private var coldOwnerTask: Task<Void, Never>?
     private var coldResolveTask: Task<Void, Never>?
+    /// Bundle 184: true only while a phone-first resolve for the
+    /// current track is actually in flight (coldResolveTask stays
+    /// non-nil after completion, so it cannot prove that).
+    private var coldResolveInFlight = false
     private var coldWatchTask: Task<Void, Never>?
     private var coldRecoverTask: Task<Void, Never>?
     private var coldDeadlineAt: Date?
@@ -1441,7 +1445,7 @@ final class Player {
         if coldResolveTask != nil || coldWatchTask != nil || coldRecoverTask != nil {
             PlaybackDiag.bump("cold-cancelled-loser")
         }
-        coldResolveTask?.cancel(); coldResolveTask = nil
+        coldResolveTask?.cancel(); coldResolveTask = nil; coldResolveInFlight = false
         coldWatchTask?.cancel(); coldWatchTask = nil
         coldRecoverTask?.cancel(); coldRecoverTask = nil
         if !exceptOwner {
@@ -1816,6 +1820,22 @@ final class Player {
         lastHorizonAttemptAt = Date()
         print("[THEMIS-QUEUE] horizon refill reason=\(reason) upcoming=\(upcomingCount) seed=\(cur.displayTitle) — \(cur.displayArtist)")
         topUpRadio(seed: vid, seedTrack: cur)
+        // Bundle 184: paused cold restore has no tick to retry a
+        // failed/empty refill, so the queue reopened empty and
+        // Next hit the tail error. Bounded backoff while the
+        // same track is current and upcoming is still empty.
+        if upcomingCount == 0, reason != "restore-retry" {
+            let seedId = cur.id
+            Task { @MainActor [weak self] in
+                for delay in [6.0, 15.0, 45.0] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard let self, self.current?.id == seedId,
+                          self.upcomingCount == 0 else { return }
+                    self.lastHorizonAttemptAt = nil
+                    self.ensureQueueHorizon(reason: "restore-retry")
+                }
+            }
+        }
     }
 
     /// Like/full-listen entry point: top up the tail seeded from
@@ -1967,7 +1987,7 @@ final class Player {
             // after the old 3s wait used to make Next give up and pause
             // while the queue refilled a second later). A stale flag
             // does not wait at all: claimExtending below resets it.
-            for _ in 0..<40 where extending && !isExtendingStale {
+            for _ in 0..<100 where extending && !isExtendingStale {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
@@ -2211,6 +2231,15 @@ final class Player {
         // nothing is loaded at all, restore the last played song first.
         userStopped = false
         guard player.currentItem != nil else {
+            // Bundle 184: cold preload resolve still in flight --
+            // join it (intent flags make it play on landing, see
+            // startPhoneFirst) instead of loadCurrent cancelling
+            // it and restarting the resolve from zero.
+            if current != nil, coldResolveInFlight {
+                isLoading = true
+                publishNowPlaying(reloadWidget: true)
+                return
+            }
             if current != nil {
                 // The player item was dropped (e.g. after a failure):
                 // reload from the queue, resuming from the paused
@@ -2233,6 +2262,14 @@ final class Player {
         // stopped on after its mid-song retries ran out (lastError
         // set, item wedged but not .failed): tapping play must reload
         // the track (fresh resolve) instead of playing the dead item.
+        // Bundle 184: "Couldn't load more songs" is a QUEUE
+        // refill failure, not a dead current item. Treating it
+        // as item failure reloaded the current track (fresh
+        // resolve) instead of just playing the preloaded item.
+        if lastError == "Couldn't load more songs — tap play to try again" {
+            lastError = nil
+            ensureQueueHorizon(reason: "resume-queue-retry")
+        }
         if player.currentItem?.status == .failed || lastError != nil {
             // The last attempt failed: retry the resolve from scratch,
             // resuming from the paused position instead of 0.
@@ -3000,7 +3037,17 @@ final class Player {
         isLoading = true
         Task { [weak self] in
             guard let self else { return }
-            await self.extendQueue(from: seed)
+            // Bundle 184: a horizon refill already in flight
+            // (restore/load) made extendQueue return false and
+            // Next errored "Couldn't load more songs" while the
+            // refill landed seconds later (Surplus then played).
+            // Retry until a row lands or ~30s pass.
+            for _ in 0..<3 {
+                await self.extendQueue(from: seed)
+                if self.index + 1 < self.queue.count { break }
+                guard self.playbackIntent, !self.userStopped else { break }
+                try? await Task.sleep(for: .seconds(2))
+            }
             // Paused while the refill was in flight: that pause wins.
             guard self.playbackIntent, !self.userStopped else {
                 self.isLoading = false
@@ -4225,29 +4272,43 @@ final class Player {
         // the device resolve has actually failed; if that one
         // /audio attempt 502/503s, handleFailure device-resolves
         // again at once and otherwise skips with a toast.
+        coldResolveInFlight = true
         coldResolveTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.coldResolveInFlight = false }
             // Resolve budget shares the 35s cold deadline: leave
             // room for the item to start (or the owner to skip).
             let budget = max(5, min(20, (self.coldRemaining ?? 22) - 2))
             let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
             guard generation == self.loadGeneration,
-                  self.current?.id == track.id, !self.userStopped else { return }
+                  self.current?.id == track.id else { return }
+            // Bundle 184 (Excel Dec 26 cold start): the old
+            // !userStopped guard killed this completion for the
+            // paused cold-restore preload (restore sets
+            // userStopped=true), so NO item ever installed on
+            // phone-first and the first play tap paid a fresh
+            // resolve from zero -- current song would not play,
+            // Next (fresh load) would. Install always; decide
+            // play/paused at landing time, so a play tap during
+            // the preload resolve also takes effect on landing.
+            let wantPlay = (autoplay || self.playbackIntent) && !self.userStopped
             if let direct {
                 if self.player.timeControlStatus == .playing {
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                     return
                 }
-                self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
-                self.watchDirect(track: track, autoplay: autoplay, proxy: proxy,
+                self.setCurrentItem(url: direct.url, track: track, autoplay: wantPlay, headers: direct.headers)
+                self.watchDirect(track: track, autoplay: wantPlay, proxy: proxy,
                                  generation: generation)
             } else if let proxy {
                 PlaybackDiag.bump("resolve-failed-use-proxy")
-                self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
-            } else {
+                self.setCurrentItem(url: proxy, track: track, autoplay: wantPlay)
+            } else if wantPlay {
                 self.suggestYouTubeSignIn()
                 self.failFastSkip(failedId: track.id, error: nil)
             }
+            // Paused preload with no route: stay paused, no item;
+            // the play tap reloads (resume nil-item branch).
         }
     }
 
@@ -4625,7 +4686,7 @@ final class Player {
             if limit > 0, target >= limit - 2 {
                 self.pendingRestorePosition = nil
                 self.pendingRestoreTrackId = nil
-                self.beginPlaybackAfterInstall(autoplay: autoplay)
+                self.beginPlaybackAfterInstall(autoplay: autoplay || (self.playbackIntent && !self.userStopped))
                 return
             }
             if item.status != .readyToPlay {
@@ -4633,7 +4694,7 @@ final class Player {
                 PlaybackDiag.note("resume seek deadline: item not ready in 10s, playing anyway")
                 self.pendingRestorePosition = nil
                 self.pendingRestoreTrackId = nil
-                self.beginPlaybackAfterInstall(autoplay: autoplay)
+                self.beginPlaybackAfterInstall(autoplay: autoplay || (self.playbackIntent && !self.userStopped))
                 return
             }
             let landed: Bool = await withCheckedContinuation { cont in
@@ -4656,7 +4717,7 @@ final class Player {
                 PlaybackDiag.set("resume-ms",
                                  Int(Date().timeIntervalSince(started) * 1000))
             }
-            self.beginPlaybackAfterInstall(autoplay: autoplay)
+            self.beginPlaybackAfterInstall(autoplay: autoplay || (self.playbackIntent && !self.userStopped))
         }
     }
 

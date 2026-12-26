@@ -619,6 +619,16 @@ struct TrackRow: View {
         let total = Int(seconds.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+
+    /// Playlist-length total, approximate: "18h 43m", never the
+    /// track clock's unbounded minutes ("1123:40", Excel Dec 26).
+    static func approxDuration(_ seconds: Int) -> String {
+        let h = seconds / 3600
+        let m = (seconds % 3600) / 60
+        if h > 0 { return m > 0 ? "\(h)h \(m)m" : "\(h)h" }
+        if m > 0 { return "\(m)m" }
+        return clock(Double(seconds))
+    }
 }
 
 /// Readable B/W toggle (build 162, AI-look audit): white track +

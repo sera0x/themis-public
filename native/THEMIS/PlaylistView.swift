@@ -232,7 +232,7 @@ struct PlaylistView: View {
                     // Liked Songs instead of a page that was still coming.
                     Text(loading && tracks.isEmpty
                          ? "Loading songs…"
-                         : "\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.clock(Double(totalSeconds)))" : ""))
+                         : "\(tracks.count) songs" + (totalSeconds > 0 ? " · \(TrackRow.approxDuration(totalSeconds))" : ""))
                         .font(.themis(13))
                         .foregroundStyle(Theme.dim)
                     if collabCode != nil {
