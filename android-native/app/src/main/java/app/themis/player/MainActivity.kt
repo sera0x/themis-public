@@ -6218,7 +6218,7 @@ fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
 fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions) {
     val first = shelf.items.firstOrNull() ?: return
     val bg = deepTint(rememberCoverColor(first.art(480)))
-    Column(Modifier.padding(horizontal = 18.dp, bottom = 24.dp)
+    Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 24.dp)
         .clip(RoundedCornerShape(9.dp)).background(bg)
         .clickable { actions.playQueue(shelf.items, 0) }
         .padding(16.dp)
@@ -6325,7 +6325,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 // actually play." Top row = avatar + THEMIS
                 // chips All/Music/Blend/Circle; content starts
                 // right below. Avatar -> You (Settings there).
-                Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    .testTag("home_title"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
@@ -6403,7 +6404,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             val cardDp = shelfCardDp(
                 androidx.compose.ui.platform.LocalConfiguration.current
                     .screenWidthDp).dp
-            Row(Modifier.padding(horizontal = 18.dp, bottom = 24.dp)) {
+            Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 24.dp)) {
                 CircleHomeCard(Modifier.width(cardDp)) {
                     actions.openDest(Dest.Circle())
                 }
