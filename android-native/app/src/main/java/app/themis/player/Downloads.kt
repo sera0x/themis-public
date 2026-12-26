@@ -163,6 +163,8 @@ object Downloads {
     /** Queue one song. Already done/queued/downloading is a no-op;
      *  paused/error re-queues (resume keeps the partial file). */
     fun enqueue(track: Track): Boolean {
+        // Imported local files are already on this phone.
+        if (LocalImports.isLocal(track.videoId)) return false
         if (!initialized || !track.playable) return false
         val key = track.videoId ?: return false
         synchronized(lock) {

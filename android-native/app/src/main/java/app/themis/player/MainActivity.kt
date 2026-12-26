@@ -1254,6 +1254,9 @@ class MainActivity : ComponentActivity() {
         // Offline downloads: load records, repair from disk, resume
         // anything queued/downloading when the process last died.
         Downloads.init(this)
+        // Imported local audio: load records, drop any whose
+        // file is gone.
+        LocalImports.init(this)
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
@@ -2165,17 +2168,24 @@ class PlayerUi {
 
 fun mediaItemOf(t: Track): MediaItem = MediaItem.Builder()
     .setMediaId(t.videoId ?: t.id)
-    // Downloaded songs play from disk (offline); everything else
-    // streams through the server proxy as before.
-    .setUri(Downloads.localFile(t.videoId)?.let { Uri.fromFile(it) }
-        ?: Uri.parse(Api.audioUrl(t.videoId ?: "")))
+    // Imported local files first, then downloaded songs from
+    // disk (offline); everything else streams as before. A
+    // local: id must never reach the server audio URL.
+    .setUri(LocalImports.localFile(t.videoId)?.let { Uri.fromFile(it) }
+        ?: Downloads.localFile(t.videoId)?.let { Uri.fromFile(it) }
+        // A local song whose file is gone errors locally; its
+        // id still never goes to the server.
+        ?: if (LocalImports.isLocal(t.videoId))
+            Uri.parse("file:///dev/null")
+        else Uri.parse(Api.audioUrl(t.videoId ?: "")))
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.displayArtist).setAlbumTitle(t.album)
             // 1280 for lockscreen/full art; PlaybackService's
             // authenticated BitmapLoader fetches it with the session
             // cookie (default loader 401'd on /artwork).
-            .setArtworkUri(t.art(1280)?.let { Uri.parse(it) })
+            .setArtworkUri((LocalImports.coverUri(t.videoId)
+                ?: t.art(1280))?.let { Uri.parse(it) })
             .setIsBrowsable(false).setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setExtras(Bundle().apply { putString("track_json", t.toJson().toString()) })
@@ -2533,6 +2543,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
      *  coherent-only/short now, so a short/empty radio falls back
      *  to artistRadio again with a lean exclude list. */
     fun maybeRefillQueue(forceSeed: Track? = null) {
+        // A local import never seeds catalogue refill.
+        if (LocalImports.isLocal(forceSeed?.videoId) ||
+            LocalImports.isLocal(player.contextSeedVideoId)) return
         if (player.refillInFlight) return
         if (forceSeed == null && !player.refillEnabled) return
         if (player.index < 0 || player.queue.isEmpty()) return
@@ -3019,10 +3032,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // explicit context (artist page Play/Radio) wins; otherwise
         // the seed track's artist, else the queue's dominant artist.
         player.queueGeneration++
-        player.refillEnabled = appendFlow
+        val seedTrack = playable[startIdx]
+        // Local queue = the imported list itself; refill stays
+        // off so playback never jumps from a file on this phone
+        // to catalogue songs unasked.
+        player.refillEnabled = appendFlow &&
+            !LocalImports.isLocal(seedTrack.videoId)
         player.lastRefillEmptyAt = 0L
         player.lastRefillEmptyIndex = -1
-        val seedTrack = playable[startIdx]
         player.contextSeedVideoId = seedTrack.videoId
         player.contextArtist = when {
             isUsableArtistName(contextArtist) -> cleanArtistName(contextArtist)
@@ -3051,7 +3068,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         player.pendingHookMs = startPositionMs
         player.hookAppliedFor = ""
         playable.getOrNull(startIdx)?.videoId
-            ?.takeUnless { Downloads.isDownloaded(it) }
+            ?.takeUnless { Downloads.isDownloaded(it) ||
+                LocalImports.isLocal(it) }
             ?.let { Api.prepare(it) }
         // Explicit-tap claim (0.5.21): registered before the item
         // swap so the service tells this tap from an auto-advance;
@@ -3069,13 +3087,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         c.play()
         c.prepare()
         playable.getOrNull(startIdx + 1)?.videoId
-            ?.takeUnless { Downloads.isDownloaded(it) }
+            ?.takeUnless { Downloads.isDownloaded(it) ||
+                LocalImports.isLocal(it) }
             ?.let { Api.prepare(it) }
         Api.logProof("playQueue n=${playable.size} start=$startIdx id=${playable[startIdx].videoId}")
         // No immediate generic append after a chosen list (that tail
         // was the unrelated jump). Refill fires only when upcoming
         // runs low, artist-context first -- see maybeRefillQueue.
-        if (appendFlow) maybeRefillQueue()
+        if (player.refillEnabled) maybeRefillQueue()
     }
 
     // Catalogue duration missing on the playing track (stream would
@@ -3084,6 +3103,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     LaunchedEffect(player.current?.videoId, player.index) {
         val cur = player.current ?: return@LaunchedEffect
         val vid = cur.videoId ?: return@LaunchedEffect
+        // Local duration was measured from the file on import;
+        // there is no catalogue row to confirm against.
+        if (LocalImports.isLocal(vid)) return@LaunchedEffect
         // Duration confirm on every track start: re-read the
         // catalogue row (tracks/{id}), identity-checked by video
         // id, search fallback, one retry when still missing. The
@@ -3119,6 +3141,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 
     fun toggleLike(t: Track) {
         val vid = t.videoId ?: return
+        if (LocalImports.isLocal(vid)) {
+            toast = "Imported songs stay on this phone"
+            return
+        }
         val was = vid in likedIds
         likedIds = if (was) likedIds - vid else likedIds + vid
         scope.launch {
@@ -3950,7 +3976,8 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+            Cover(LocalImports.coverUri(t.videoId)
+            ?: Downloads.coverUri(t.videoId) ?: t.art(240),
                 Modifier.size(44.dp), radius = 8, desc = t.title,
                 trimBars = true,
                 fallbacks = t.artFallbacks())
@@ -4149,7 +4176,8 @@ fun TrackRow(
                 modifier = Modifier.width(28.dp)
                     .testTag("track_rank_$rank"))
         }
-        Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+        Cover(LocalImports.coverUri(t.videoId)
+            ?: Downloads.coverUri(t.videoId) ?: t.art(240),
             Modifier.size(48.dp), radius = 8, desc = t.title,
             trimBars = true,
             fallbacks = t.artFallbacks())
@@ -4221,6 +4249,7 @@ fun TrackRow(
                     onClick = { menu = false; actions.playNext(t) })
                 DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
                     onClick = { menu = false; actions.addToQueue(t) })
+                if (!LocalImports.isLocal(t.videoId)) {
                 DropdownMenuItem(text = { Text("Add to playlist", color = Color.White) },
                     onClick = { menu = false; addToPlaylist = true })
                 DownloadMenuItem(t, download, actions) { menu = false }
@@ -4241,6 +4270,7 @@ fun TrackRow(
                     copyLink(ctx, ShareLinks.track(t))
                     actions.toast("Link copied.")
                 })
+                }
             }
         }
     }
@@ -7008,7 +7038,7 @@ fun SearchScreen(actions: Actions) {
     }
     LaunchedEffect(query) {
         if (query.length < 2) { suggestions = emptyList(); return@LaunchedEffect }
-        delay(300)
+        delay(180)
         runCatching { Api.suggest(query) }.onSuccess { suggestions = it }
     }
 
@@ -7440,6 +7470,12 @@ fun LibraryScreen(actions: Actions) {
                             onClick = { showPlusMenu = false; showCreate = true })
                         DropdownMenuItem(
                             text = { Text("Import playlist", color = Color.White) },
+                            onClick = {
+                                showPlusMenu = false
+                                actions.openDest(Dest.Import)
+                            })
+                        DropdownMenuItem(
+                            text = { Text("Import from phone", color = Color.White) },
                             onClick = {
                                 showPlusMenu = false
                                 actions.openDest(Dest.Import)
@@ -8165,7 +8201,8 @@ fun DownloadRow(
             .testTag("download_row_${rec.key}"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover(Downloads.coverUri(t.videoId) ?: t.art(240),
+            Cover(LocalImports.coverUri(t.videoId)
+            ?: Downloads.coverUri(t.videoId) ?: t.art(240),
                 Modifier.size(48.dp), radius = 8, desc = t.title)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -12559,6 +12596,28 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
 
 @Composable
 fun ImportScreen(actions: Actions, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val localRecords by LocalImports.records.collectAsState()
+    var localStatus by remember { mutableStateOf("") }
+    var localBusy by remember { mutableStateOf(false) }
+    val localScope = rememberCoroutineScope()
+    // Audio only: the picker is offered the exact audio MIME
+    // types, never audio/* and never */*. Every picked file is
+    // then validated in full before it imports (LocalImport.kt).
+    val localPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || localBusy) return@rememberLauncherForActivityResult
+        localBusy = true
+        localStatus = "Importing…"
+        localScope.launch {
+            val summary = runCatching {
+                LocalImports.importUris(ctx, uris)
+            }.getOrNull()
+            localBusy = false
+            localStatus = summary?.statusLine()
+                ?: "Import failed. Try again."
+        }
+    }
     var link by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -12591,7 +12650,59 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
-        item { ScreenTitle("Import music", "Spotify, Apple Music, Deezer, YouTube Music links", onBack) }
+        item { ScreenTitle("Import music", "From this phone, or a playlist link", onBack) }
+        item { SectionHeader("From this phone") }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Button(
+                    onClick = {
+                        if (!localBusy) localPicker.launch(
+                            LocalAudioValidator.PICKER_MIME_TYPES
+                                .copyOf())
+                    },
+                    enabled = !localBusy,
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                        .testTag("local_import_button"),
+                ) { Text("Choose audio files") }
+                if (localStatus.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(localStatus, color = Dim)
+                }
+                if (localBusy) {
+                    Spacer(Modifier.height(12.dp))
+                    WavyLoader()
+                }
+            }
+        }
+        if (localRecords.isEmpty()) {
+            item {
+                Text("No songs from this phone yet.", color = Dim,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 12.dp))
+            }
+        } else {
+            item {
+                Column(Modifier.testTag("local_import_list")) {
+                    val localTracks = localRecords
+                        .map { LocalImports.trackOf(it) }
+                    localTracks.forEachIndexed { i, t ->
+                        Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                TrackRow(t, actions, onClick = {
+                                    actions.playQueue(localTracks, i)
+                                })
+                            }
+                            TextButton(onClick = {
+                                LocalImports.remove(t.videoId ?: "")
+                                localStatus = "Removed ${t.title}."
+                            }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        }
+        item { SectionHeader("From a link") }
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 OutlinedTextField(
@@ -12711,14 +12822,17 @@ private fun MotionArtLayer(track: Track, onReady: () -> Unit,
         MotionArtState.memory.isNoArt(
             key, System.currentTimeMillis())
     }
+    // Imported local songs show their own art only; there is
+    // no server motion art to fetch for them.
+    val isLocal = LocalImports.isLocal(track.videoId)
     LaunchedEffect(key) {
-        if (knownNoArt) {
+        if (knownNoArt || isLocal) {
             PlaybackDiag.animStill++
             PlaybackDiag.save(ctx)
             onStill()
         }
     }
-    if (knownNoArt) return
+    if (knownNoArt || isLocal) return
     val exo = remember(key) {
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
@@ -13451,6 +13565,7 @@ object LyricsCache {
 
     suspend fun load(track: Track): Entry? {
         val vid = track.videoId?.takeIf { it.isNotBlank() } ?: return null
+        if (LocalImports.isLocal(vid)) return null
         cache[vid]?.let { return it }
         // Another caller (preload) is already fetching: wait for it
         // instead of firing a duplicate request.
@@ -13505,6 +13620,7 @@ object LyricsCache {
     suspend fun loadMeanings(track: Track): List<String?> {
         val vid = track.videoId?.takeIf { it.isNotBlank() }
             ?: return emptyList()
+        if (LocalImports.isLocal(vid)) return emptyList()
         val cached = cache[vid] ?: load(track) ?: return emptyList()
         if (cached.meanings.any { it != null })
             return cached.meanings

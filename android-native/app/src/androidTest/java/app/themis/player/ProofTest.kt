@@ -1054,4 +1054,29 @@ class ProofTest {
         Api.quality = before
         println("PROOF_BALANCED_DONE chip=$chip")
     }
+
+    @Test
+    fun test06LocalImportScreen() {
+        // Bundle183: Library + -> Import from phone lands on the
+        // Import screen with the local-audio section first.
+        Thread.sleep(3000)
+        runCatching { compose.onNodeWithText("Close").performClick() }
+        Thread.sleep(1000)
+        assertTrue("home not reached", waitTag("home_title", 60_000))
+        compose.onNodeWithTag("tab_library").performClick()
+        Thread.sleep(3000)
+        assertTrue("library + missing", waitTag("library_plus", 30_000))
+        compose.onNodeWithTag("library_plus").performClick()
+        Thread.sleep(1500)
+        shot("20a-library-plus-menu")
+        clickText("Import from phone")
+        val shown = waitTag("local_import_button", 30_000)
+        Thread.sleep(1500)
+        shot("20-local-import")
+        println("PROOF_LOCAL_IMPORT shown=$shown")
+        assertTrue("local import button missing", shown)
+        compose.onNodeWithTag("local_import_button")
+            .assertIsDisplayed()
+        println("PROOF_LOCAL_IMPORT_DONE")
+    }
 }

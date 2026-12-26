@@ -249,8 +249,13 @@ data class Track(
     val omvVideoId: String? = null,
 ) {
     // Junk rows (0:01 clips/shorts) are never playable songs.
+    // Imported local files are the one exception: validated on
+    // import (audio-only, 1s..4h), so a short local song plays
+    // while the catalogue 15s floor stays exactly as it was.
     val playable get() = !videoId.isNullOrBlank() &&
-        (durationMs == null || durationMs >= 15_000)
+        if (LocalImports.isLocal(videoId))
+            (durationMs ?: 0) >= 1_000
+        else (durationMs == null || durationMs >= 15_000)
 
     /** Artist as shown everywhere (search, player, queue, artist
      *  page): " - Topic"/VEVO channel suffixes stripped centrally,
@@ -355,13 +360,15 @@ data class Track(
                         // playback into a 0-2s loop; below-floor =
                         // unknown, never truth.
                         (if (v in 1..999) v * 1000 else v)
-                            .takeIf { it >= 15_000 }
+                            .takeIf { it >= if (LocalImports
+                                .isLocal(vid)) 1_000 else 15_000 }
                     }
                     o.has("duration_s") && !o.isNull("duration_s") -> {
                         val v = o.optDouble("duration_s")
                         // Some sources send ms in duration_s.
                         (if (v > 10_000) v else v * 1000).toLong()
-                            .takeIf { it >= 15_000 }
+                            .takeIf { it >= if (LocalImports
+                                .isLocal(vid)) 1_000 else 15_000 }
                     }
                     else -> null
                 },
@@ -984,6 +991,8 @@ object Api {
 
     fun mediaUrl(path: String?): String? {
         if (path.isNullOrBlank() || path.startsWith("preset:")) return null
+        // Imported local cover art lives on this phone only.
+        if (path.startsWith("file://")) return path
         // Any raw YouTube thumbnail (playlist/artist covers included)
         // goes through the square-trimming /artwork endpoint.
         Regex("""i\.ytimg\.com/vi/([A-Za-z0-9_-]{6,64})/""").find(path)?.let {
@@ -1144,8 +1153,10 @@ object Api {
     /** Awaited resolve warm: true when the server accepted the
      *  prepare (stream resolvable), false on error/timeout. Discover
      *  Play uses this so a tap visibly resolves before playing. */
-    suspend fun prepareAwait(videoId: String): Boolean =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun prepareAwait(videoId: String): Boolean {
+        // Local imports never touch the server.
+        if (LocalImports.isLocal(videoId)) return true
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
                     .url("$BASE/audio/prepare?video_id=${enc(videoId)}&kind=m4a")
@@ -1153,8 +1164,10 @@ object Api {
                 client.newCall(req).execute().use { it.isSuccessful }
             }.getOrDefault(false)
         }
+    }
 
     fun prepare(videoId: String) {
+        if (LocalImports.isLocal(videoId)) return
         val req = Request.Builder()
             .url("$BASE/audio/prepare?video_id=${enc(videoId)}&kind=m4a").build()
         client.newCall(req).enqueue(object : Callback {
@@ -1170,6 +1183,7 @@ object Api {
      *  non-audio and failed the download on the first try. Fire and
      *  forget; the download itself is the proof. */
     fun prepareDownload(videoId: String) {
+        if (LocalImports.isLocal(videoId)) return
         val req = Request.Builder()
             .url("$BASE/audio/prepare?video_id=${enc(videoId)}" +
                 "&kind=m4a&download=1").build()
@@ -1182,6 +1196,8 @@ object Api {
     fun event(track: Track, type: String, msPlayed: Long,
               source: String? = null) {
         val vid = track.videoId ?: return
+        // Local listening is not catalogue taste; never report it.
+        if (LocalImports.isLocal(vid)) return
         val body = JSONObject().apply {
             put("track_id", track.id); put("video_id", vid)
             put("event_type", type); put("ms_played", msPlayed)
@@ -1384,7 +1400,8 @@ object Api {
         get("artist", mapOf("name" to primaryArtistName(name)))
 
     suspend fun search(q: String): JSONObject =
-        get("search", mapOf("q" to q, "k" to "30", "similar" to "12"))
+        get("search", mapOf("q" to q, "k" to "30",
+            "similar" to "12", "live" to "0"))
 
     /** One track's current catalogue metadata (duration confirm):
      *  the server row wins over a cached queue row. */
@@ -1409,6 +1426,7 @@ object Api {
         get("likes").optJSONArray("items").tracks().reversed()
 
     suspend fun toggleLike(track: Track): Boolean {
+        if (LocalImports.isLocal(track.videoId)) return false
         val body = JSONObject().apply {
             put("video_id", track.videoId ?: ""); put("title", track.title)
             put("artist", track.displayArtist)

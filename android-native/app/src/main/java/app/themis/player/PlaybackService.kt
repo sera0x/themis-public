@@ -343,6 +343,7 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(provider)
         OnDeviceResolver.init(this)
         Downloads.init(this)
+        LocalImports.init(this)
         // DefaultDataSource wraps OkHttp: http(s) keeps the session
         // cookie jar, file/content URIs (downloads, proof queue) work too.
         // Device-first: /audio?video_id=… items resolve on-device
@@ -975,6 +976,16 @@ private class ThemisBitmapLoader(
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val key = uri.toString()
+        // Imported local art is a file on this phone, not a URL
+        // OkHttp can fetch.
+        if (uri.scheme == "file") {
+            return com.google.common.util.concurrent.Futures
+                .immediateFuture(
+                    runCatching {
+                        uri.path?.let { BitmapFactory.decodeFile(it) }
+                    }.getOrNull()?.let { square1280(it) }
+                        ?: fallback())
+        }
         cache.get(key)?.let {
             return com.google.common.util.concurrent.Futures
                 .immediateFuture(it)
