@@ -46,7 +46,7 @@ data class CircleRoom(
     val suggestions: List<CircleSuggestion>,
     val likedByMe: Boolean,
 ) {
-    val shareUrl: String get() = "$BASE/c/$code"
+    val shareUrl: String get() = "${ShareLinks.SHARE_BASE}/c/$code"
 
     companion object {
         fun from(o: JSONObject): CircleRoom {
@@ -125,7 +125,8 @@ data class BlendSummary(
                 o.optInt("match_delta") else null,
             trackCount = o.optInt("track_count", 0),
             pending = o.optBoolean("pending"),
-            inviteUrl = o.optString("invite_url").ifBlank { null },
+            inviteUrl = o.optString("invite_url").ifBlank { null }
+                ?.replace("https://themis.dkit.name.ng", ShareLinks.SHARE_BASE),
         )
     }
 }

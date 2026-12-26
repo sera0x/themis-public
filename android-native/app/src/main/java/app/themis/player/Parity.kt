@@ -1410,7 +1410,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         exportKind = "story"
                     }
                     TrackRow(KubaiIcons.Share2, "Copy link",
-                        "themis.dkit.name.ng/s/track",
+                        "playthemis.xyz/s/track",
                         "share_copy_link") {
                         copyLink(ctx, ShareLinks.track(track))
                         actions.toast("Link copied.")
