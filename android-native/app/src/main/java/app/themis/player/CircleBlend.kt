@@ -16,10 +16,12 @@ package app.themis.player
 // landed, host pushes state 2s, guest drift-seeks >2.5s.
 // Server deployed live; phone-proven: 0 (2-phone gate owed).
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -76,8 +81,8 @@ private val CHairline = Color(0xFF242424)
 fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.clickable { onClick() }.testTag("home_circle_button")) {
         Box(
-            Modifier.fillMaxWidth().height(148.dp)
-                .clip(RoundedCornerShape(16.dp))
+            Modifier.fillMaxWidth().aspectRatio(1f)
+                .clip(RoundedCornerShape(6.dp))
                 .background(Brush.verticalGradient(listOf(
                     Color(0xFF242424), Color(0xFF121212)))),
         ) {
@@ -96,12 +101,8 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
                     modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Circle", color = Color.White, maxLines = 1,
-            fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            overflow = TextOverflow.Ellipsis)
-        Text("listen together, live", color = CDim, fontSize = 13.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        CardTextStack(type = "Room", title = "Circle",
+            sub = "listen together, live")
     }
 }
 
@@ -469,6 +470,33 @@ fun CircleScreen(
     }
 }
 
+/** Blend logo, option C "Merging bars" (Excel pick
+ *  2026-12-26): white playlist rows + grey rows meeting at
+ *  a centre dot -- two lists becoming one. Vector shapes,
+ *  no image asset; readable at 16/24/48dp. Circle rings
+ *  are a different mark and stay untouched. */
+@Composable
+fun BlendMark(size: androidx.compose.ui.unit.Dp = 24.dp) {
+    Canvas(Modifier.size(size).testTag("blend_mark")) {
+        val s = minOf(this.size.width, this.size.height)
+        val rows = listOf(0.22f, 0.42f, 0.62f, 0.82f)
+        val gaps = listOf(0.16f, 0.07f, 0.07f, 0.16f)
+        val h = maxOf(1.2f, s * 0.075f)
+        rows.forEachIndexed { i, y ->
+            val yy = s * y - h / 2
+            val gap = s * gaps[i]
+            val w = s * 0.40f - gap / 2
+            drawRoundRect(Color.White, Offset(s * 0.10f, yy),
+                Size(w, h), CornerRadius(h / 2, h / 2))
+            drawRoundRect(Color(0xFFA7A7A7),
+                Offset(s / 2 + gap / 2, yy),
+                Size(w, h), CornerRadius(h / 2, h / 2))
+        }
+        drawCircle(Color.White, radius = s * 0.055f,
+            center = Offset(s / 2, s / 2))
+    }
+}
+
 // ---------------------------------------------------------------- blend
 
 /** Your Blends shelf (mock A). Renders nothing while loading or
@@ -491,12 +519,13 @@ fun BlendHomeShelf(
         loaded = true
     }
     if (!loaded) return
-    Column(Modifier.padding(horizontal = 16.dp)
+    Column(Modifier.padding(horizontal = 18.dp)
         .testTag("blend_shelf")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Your Blends", color = Color.White, fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold)
+                Text("Your Blends", color = Color.White, fontSize = 22.sp,
+                    lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp)
             }
             PillBtn("Invite", compact = true,
                 modifier = Modifier.testTag("blend_shelf_invite")) {
@@ -519,10 +548,10 @@ fun BlendHomeShelf(
                     .testTag("blend_card_${b.id}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(48.dp).clip(CircleShape)
+                Box(Modifier.size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(CCardRaised), Alignment.Center) {
-                    Text(b.partnerName.take(1).uppercase(),
-                        color = Color.White, fontWeight = FontWeight.Bold)
+                    BlendMark(28.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -595,6 +624,8 @@ fun BlendPlaylistScreen(
                     Column(Modifier.clip(RoundedCornerShape(16.dp))
                         .background(CCard).padding(18.dp)
                         .testTag("blend_match_card")) {
+                        BlendMark(32.dp)
+                        Spacer(Modifier.height(10.dp))
                         if (d.summary.matchPercent != null) {
                             Row(verticalAlignment =
                                 Alignment.CenterVertically) {
@@ -705,6 +736,8 @@ fun BlendInviteScreen(
         ScreenTitle("Blend", onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)) {
+            BlendMark(40.dp)
+            Spacer(Modifier.height(16.dp))
             ParityCodeField(handle, "Friend's @handle",
                 "blend_invite_handle") { handle = it }
             Spacer(Modifier.height(12.dp))

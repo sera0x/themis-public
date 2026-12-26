@@ -23,7 +23,14 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-const val BASE = "https://themis.dkit.name.ng"
+// Bundle185: playthemis.xyz is the primary API host, the old
+// dkit host stays as fallback (same server). Every BASE template
+// (artwork, audio, motion art, updater APK, Google auth) moves to
+// the primary; Api.get/post/patch retry once on the fallback.
+const val BASE = "https://playthemis.xyz"
+const val FALLBACK_BASE = "https://themis.dkit.name.ng"
+const val PRIMARY_HOST = "playthemis.xyz"
+const val FALLBACK_HOST = "themis.dkit.name.ng"
 
 /** Central artist-name cleanup: YouTube channel names leak into the
  *  catalogue as "datfootdive - Topic" / "X - VEVO" / "XVEVO". Strip
@@ -348,7 +355,13 @@ data class Track(
                 artist = cleanArtistName(
                     o.optString("artist").ifBlank { o.optString("artist_name") })
                     .ifBlank { "Unknown Artist" },
-                album = o.optString("album").ifBlank { null },
+                // Album metadata under any of the payload keys
+                // in use; Library Albums groups liked tracks by
+                // this, so a missed key empties that tab.
+                album = o.optString("album")
+                    .ifBlank { o.optString("album_name") }
+                    .ifBlank { o.optString("album_title") }
+                    .ifBlank { null },
                 durationMs = when {
                     o.has("duration_ms") && !o.isNull("duration_ms") -> {
                         val v = o.optLong("duration_ms")
@@ -815,7 +828,42 @@ data class RecItem(
 class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     private val cookies = mutableListOf<Cookie>()
 
-    init { load() }
+    init { load(); mirrorSession() }
+
+    // Bundle185 session migration: the session cookie was issued
+    // host-only for themis.dkit.name.ng, so a bare BASE swap would
+    // send no cookie to playthemis.xyz and silently log the user
+    // out. The token itself is host-agnostic (same server), so the
+    // jar mirrors themis_session onto BOTH hosts: whichever host
+    // issued or refreshed it, the other host carries the same
+    // value and expiry. No re-login, no token change.
+    @Synchronized
+    private fun mirrorSession(preferHost: String? = null) {
+        // Source of truth: the host that just set the cookie, else
+        // the copy with the latest expiry. Never let a stale
+        // fallback copy overwrite a fresh primary refresh.
+        val live = cookies.filter {
+            it.name == "themis_session" && it.value.isNotBlank() &&
+                it.expiresAt > System.currentTimeMillis() }
+        val src = live.firstOrNull { it.domain == preferHost }
+            ?: live.maxByOrNull { it.expiresAt } ?: return
+        var changed = false
+        for (host in listOf(PRIMARY_HOST, FALLBACK_HOST)) {
+            val existing = cookies.firstOrNull {
+                it.name == "themis_session" && it.domain == host }
+            if (existing?.value != src.value) {
+                cookies.removeAll {
+                    it.name == "themis_session" && it.domain == host }
+                cookies += Cookie.Builder()
+                    .name("themis_session").value(src.value)
+                    .hostOnlyDomain(host).path("/")
+                    .expiresAt(src.expiresAt)
+                    .secure().httpOnly().build()
+                changed = true
+            }
+        }
+        if (changed) persist()
+    }
 
     @Synchronized
     private fun load() {
@@ -859,7 +907,17 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
             cookies.removeAll { it.name == c.name && it.domain == c.domain && it.path == c.path }
             if (c.expiresAt > System.currentTimeMillis()) cookies += c
         }
-        persist()
+        // A session refresh (or logout expiry) on one host must
+        // reach the other, or the fallback would resurrect a
+        // stale token. Expired session = drop both copies.
+        val session = newCookies.firstOrNull { it.name == "themis_session" }
+        if (session != null &&
+            session.expiresAt <= System.currentTimeMillis()) {
+            cookies.removeAll { it.name == "themis_session" }
+            persist()
+        } else {
+            persist(); mirrorSession(url.host)
+        }
     }
 
     @Synchronized
@@ -878,11 +936,15 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     @Synchronized
     fun adoptToken(token: String) {
         cookies.removeAll { it.name == "themis_session" }
-        cookies += Cookie.Builder()
-            .name("themis_session").value(token.trim('"'))
-            .hostOnlyDomain("themis.dkit.name.ng").path("/")
-            .expiresAt(System.currentTimeMillis() + 30L * 24 * 3600 * 1000)
-            .secure().httpOnly().build()
+        // Both hosts from the start (bundle185): Google/native
+        // sign-in lands on the primary, fallback stays signed in.
+        for (host in listOf(PRIMARY_HOST, FALLBACK_HOST)) {
+            cookies += Cookie.Builder()
+                .name("themis_session").value(token.trim('"'))
+                .hostOnlyDomain(host).path("/")
+                .expiresAt(System.currentTimeMillis() + 30L * 24 * 3600 * 1000)
+                .secure().httpOnly().build()
+        }
         persist()
     }
 
@@ -1068,9 +1130,33 @@ object Api {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun url(path: String, query: Map<String, String> = emptyMap()): String {
-        if (query.isEmpty()) return "$BASE/$path"
-        return "$BASE/$path?" + query.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+    private fun url(path: String, query: Map<String, String> = emptyMap(),
+                    base: String = BASE): String {
+        if (query.isEmpty()) return "$base/$path"
+        return "$base/$path?" + query.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+    }
+
+    // Bundle185 host fallback: primary playthemis.xyz first; on a
+    // network failure or gateway 502-504, retry the same request
+    // once on themis.dkit.name.ng. Writes (post/patch) only fall
+    // back on gateway codes, never on IOException, so a request
+    // that may already have reached the server is not replayed.
+    // A 401 from the primary is real (session mirrored to both
+    // hosts) and never falls back.
+    private fun execute(build: (String) -> Request, path: String,
+                        write: Boolean): JSONObject {
+        try {
+            return client.newCall(build(BASE)).execute()
+                .use { parse(it, path) }
+        } catch (e: ApiException) {
+            if (e.decode || e.code !in 502..504) throw e
+            return client.newCall(build(FALLBACK_BASE)).execute()
+                .use { parse(it, path) }
+        } catch (e: IOException) {
+            if (write) throw e
+            return client.newCall(build(FALLBACK_BASE)).execute()
+                .use { parse(it, path) }
+        }
     }
 
     private fun parse(resp: Response, path: String): JSONObject {
@@ -1099,11 +1185,10 @@ object Api {
 
     suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
-            fun once(): JSONObject {
-                val req = Request.Builder().url(url(path, query))
+            fun once(): JSONObject = execute({ base ->
+                Request.Builder().url(url(path, query, base))
                     .header("Accept", "application/json").build()
-                return client.newCall(req).execute().use { parse(it, path) }
-            }
+            }, path, write = false)
             try {
                 once()
             } catch (e: ApiException) {
@@ -1121,18 +1206,20 @@ object Api {
 
     suspend fun post(path: String, body: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url(path))
-                .header("Accept", "application/json")
-                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-            client.newCall(req).execute().use { parse(it, path) }
+            execute({ base ->
+                Request.Builder().url(url(path, base = base))
+                    .header("Accept", "application/json")
+                    .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            }, path, write = true)
         }
 
     suspend fun patch(path: String, body: JSONObject): JSONObject =
         withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url(path))
-                .header("Accept", "application/json")
-                .patch(body.toString().toRequestBody("application/json".toMediaType())).build()
-            client.newCall(req).execute().use { parse(it, path) }
+            execute({ base ->
+                Request.Builder().url(url(path, base = base))
+                    .header("Accept", "application/json")
+                    .patch(body.toString().toRequestBody("application/json".toMediaType())).build()
+            }, path, write = true)
         }
 
     /** Legacy username/password form (POST /login). Sets the session
@@ -1141,12 +1228,18 @@ object Api {
         withContext(Dispatchers.IO) {
             val noFollow = client.newBuilder()
                 .followRedirects(false).followSslRedirects(false).build()
-            val form = FormBody.Builder()
-                .add("username", username).add("password", password).build()
-            val req = Request.Builder().url("$BASE/login").post(form).build()
-            noFollow.newCall(req).execute().use { resp ->
-                resp.code in 300..399 && hasSession()
+            fun attempt(base: String): Boolean {
+                val form = FormBody.Builder()
+                    .add("username", username).add("password", password).build()
+                val req = Request.Builder().url("$base/login").post(form).build()
+                return noFollow.newCall(req).execute().use { resp ->
+                    resp.code in 300..399 && hasSession()
+                }
             }
+            // Primary first, dkit fallback only when the primary
+            // cannot be reached at all (bundle185).
+            runCatching { attempt(BASE) }
+                .getOrElse { attempt(FALLBACK_BASE) }
         }
 
     /** Resolve-only warm for the next track (iOS prepare()). Fire and forget. */

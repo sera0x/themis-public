@@ -40,7 +40,9 @@
                 <data android:scheme="themis" android:host="circle" />
                 <data android:scheme="themis" android:host="blend" />
             </intent-filter>
-            <!-- Share links https://themis.dkit.name.ng/s/… autoVerify
+            <!-- Share links https://playthemis.xyz/s/… (bundle185
+                 primary) and https://themis.dkit.name.ng/s/… (kept
+                 for links already shared) autoVerify
                  stays OFF until a stable release keystore exists (CI
                  debug keys differ per runner, verification would fail
                  and links would bypass the app). assetlinks.json is
@@ -49,6 +51,15 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                    android:host="playthemis.xyz"
+                    android:pathPrefix="/s/" />
+                <data android:scheme="https"
+                    android:host="playthemis.xyz"
+                    android:pathPrefix="/c/" />
+                <data android:scheme="https"
+                    android:host="playthemis.xyz"
+                    android:pathPrefix="/b/" />
                 <data android:scheme="https"
                     android:host="themis.dkit.name.ng"
                     android:pathPrefix="/s/" />

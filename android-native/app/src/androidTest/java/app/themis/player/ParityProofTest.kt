@@ -106,11 +106,11 @@ class ParityProofTest {
         Thread.sleep(2000)
         shot("29-avatar-before")
 
-        // Avatar after: the upload screen (picker itself is a system
-        // UI; upload path is code-proven, not emulator-proven).
-        if (scrollToAndClick("you_avatar")) {
-            waitTag("avatar_screen", 15_000); Thread.sleep(1000)
-            shot("29b-avatar-after")
+        // Bundle 185: avatar edit only in Settings; Edit opens the
+        // Photo Library / Files / Camera popup.
+        if (scrollToAndClick("settings_avatar_edit")) {
+            waitTag("avatar_source_library", 15_000); Thread.sleep(1000)
+            shot("29b-avatar-source-popup")
             back()
         }
         if (scrollToAndClick("you_privacy")) {

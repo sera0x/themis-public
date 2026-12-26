@@ -1843,12 +1843,12 @@ private fun saveCardToPictures(ctx: Context, bmp: Bitmap): Boolean {
 
 // ---------------------------------------------------------------- avatar
 
-/** Avatar upload: photo picker, centre-crop square, compress,
- *  POST profile/avatar (iPhone ProfileView). Uploaded photo wins
- *  over any Google picture because the server returns it as
- *  `picture` and we also cache it locally per account. */
+/** Bundle 185: profile image editable ONLY in Settings.
+ *  Edit opens a popup: Photo Library, Files, or Camera (native
+ *  pickers, no CAMERA permission for the intent). Centre-crop
+ *  square, 512px JPEG, POST profile/avatar (auth, own account). */
 @Composable
-fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
+fun SettingsAvatarEdit(me: JSONObject, actions: Actions) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val username = me.optString("username")
@@ -1858,14 +1858,19 @@ fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
                 .getString("avatar_url_$username", null)
                 ?: Api.mediaUrl(me.optString("picture").ifBlank { null }))
     }
+    var preview by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    var showSource by remember { mutableStateOf(false) }
+
+    fun upload(uri: Uri) {
+        if (busy) return
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val prepared = withContext(Dispatchers.IO) {
                 runCatching {
+                    val type = ctx.contentResolver.getType(uri)
+                    require(type == null || type.startsWith("image/")) {
+                        "not an image" }
                     val raw = ctx.contentResolver.openInputStream(uri)
                         ?.use { BitmapFactory.decodeStream(it) }
                         ?: error("unreadable")
@@ -1877,19 +1882,21 @@ fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
                         cropped, 512, 512, true)
                     val out = ByteArrayOutputStream()
                     scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                    Base64.encodeToString(out.toByteArray(),
-                        Base64.NO_WRAP)
+                    require(out.size() <= 2_000_000) { "too large" }
+                    scaled to Base64.encodeToString(
+                        out.toByteArray(), Base64.NO_WRAP)
                 }
             }
-            val encoded = result.getOrNull()
-            if (encoded == null) {
+            val pair = prepared.getOrNull()
+            if (pair == null) {
                 busy = false
                 actions.toast("Could not read that photo")
                 return@launch
             }
+            preview = pair.first
             runCatching {
                 Api.post("profile/avatar",
-                    JSONObject().put("image", encoded))
+                    JSONObject().put("image", pair.second))
             }.onSuccess { o ->
                 val url = Api.mediaUrl(
                     o.optString("picture").ifBlank { null })
@@ -1900,39 +1907,112 @@ fun AvatarScreen(me: JSONObject, actions: Actions, onBack: () -> Unit) {
                         Context.MODE_PRIVATE).edit()
                         .putString("avatar_url_$username", url).apply()
                 }
-                actions.toast("Profile photo updated")
-            }.onFailure { actions.toast("Upload failed — try again") }
+                actions.toast("Saved. Profile photo updated")
+            }.onFailure {
+                preview = null
+                actions.toast("Could not save that photo. Try again")
+            }
             busy = false
         }
     }
-    Column(Modifier.fillMaxSize().testTag("avatar_screen")) {
-        ScreenTitle("Profile photo", "Shown on your profile and notes",
-            onBack)
-        Column(Modifier.padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(16.dp))
-            if (pic != null) {
-                Cover(pic, Modifier.size(160.dp).testTag("avatar_current"),
-                    radius = 99, desc = username)
-            } else {
-                Box(Modifier.size(160.dp).clip(CircleShape)
-                    .background(PHighlight).testTag("avatar_current"),
-                    Alignment.Center) {
+
+    val library = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) upload(uri)
+    }
+    val files = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) upload(uri)
+    }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()) { ok ->
+        val uri = cameraUri
+        if (ok && uri != null) upload(uri)
+    }
+
+    if (showSource) {
+        AlertDialog(
+            onDismissRequest = { showSource = false },
+            title = { Text("Profile photo") },
+            text = {
+                Column {
+                    Text("Choose where the photo comes from.",
+                        color = PDim, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        showSource = false
+                        library.launch(PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }, modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("avatar_source_library")) {
+                        Text("Photo Library", color = Color.White)
+                    }
+                    TextButton(onClick = {
+                        showSource = false
+                        files.launch(arrayOf("image/*"))
+                    }, modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("avatar_source_files")) {
+                        Text("Files", color = Color.White)
+                    }
+                    TextButton(onClick = {
+                        showSource = false
+                        val dir = java.io.File(ctx.cacheDir, "share")
+                            .apply { mkdirs() }
+                        val file = java.io.File(dir, "avatar-camera.jpg")
+                        val uri = FileProvider.getUriForFile(ctx,
+                            ctx.packageName + ".fileprovider", file)
+                        cameraUri = uri
+                        camera.launch(uri)
+                    }, modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("avatar_source_camera")) {
+                        Text("Camera", color = Color.White)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSource = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(56.dp)) {
+            val bmp = preview
+            when {
+                bmp != null -> Image(bmp.asImageBitmap(), "Profile photo",
+                    Modifier.size(56.dp).clip(CircleShape)
+                        .testTag("settings_avatar_pic"))
+                pic != null -> Cover(pic, Modifier.size(56.dp)
+                    .testTag("settings_avatar_pic"), radius = 99,
+                    desc = username)
+                else -> Box(Modifier.size(56.dp).clip(CircleShape)
+                    .background(PHighlight)
+                    .testTag("settings_avatar_pic"), Alignment.Center) {
                     Text(username.take(1).uppercase().ifBlank { "T" },
-                        color = Color.White, fontSize = 56.sp,
+                        color = Color.White, fontSize = 22.sp,
                         fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(Modifier.height(28.dp))
-            PillBtn(if (busy) "Uploading…" else "Choose photo",
-                active = true,
-                modifier = Modifier.fillMaxWidth().testTag("avatar_choose")) {
-                if (!busy) picker.launch(PickVisualMediaRequest(
-                    ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Your photo replaces any Google picture.",
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Profile photo", color = Color.White, fontSize = 16.sp,
+                fontWeight = FontWeight.Medium)
+            Text(if (busy) "Saving…" else "Shown on your profile and notes",
                 color = PDim, fontSize = 13.sp)
+        }
+        TextButton(onClick = { if (!busy) showSource = true },
+            modifier = Modifier.heightIn(min = 48.dp)
+                .testTag("settings_avatar_edit")) {
+            Text(if (busy) "Saving…" else "Edit", color = Color.White,
+                fontWeight = FontWeight.SemiBold)
         }
     }
 }
