@@ -74,6 +74,9 @@ final class ShareCenter: ObservableObject {
     /// Copy-link feedback: icon flips to a check + "Copied" briefly.
     @Published var linkCopied = false
     private var copiedReset: Task<Void, Never>?
+    /// Save-image feedback, same shape as copy link: check + "Saved".
+    @Published var imageSaved = false
+    private var savedReset: Task<Void, Never>?
     /// The colour theme each card is currently wearing. Lyrics default to
     /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
     @Published var lyricsTheme: CardTheme = .ink
@@ -475,6 +478,8 @@ final class ShareCenter: ObservableObject {
     /// From the preview page: write the card to Photos.
     func savePreviewImage() {
         guard let image = preview?.image else { return }
+        imageSaved = false
+        savedReset?.cancel()
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 Task { @MainActor in
@@ -487,6 +492,14 @@ final class ShareCenter: ObservableObject {
             }) { success, _ in
                 Task { @MainActor in
                     self.notice = success ? "Saved to Photos." : "Could not save."
+                    if success {
+                        self.imageSaved = true
+                        self.savedReset?.cancel()
+                        self.savedReset = Task { [weak self] in
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            if !Task.isCancelled { self?.imageSaved = false }
+                        }
+                    }
                 }
             }
         }
@@ -1193,7 +1206,7 @@ struct SharePreviewView: View {
                     // the real logo, not a handmade outline.
                     HStack(spacing: 18) {
                         target(share.linkCopied ? "Copied" : "Copy link", share.linkCopied ? .checkmark : .link) { share.copyLink() }
-                        target("Save image", .download_outline) { share.savePreviewImage() }
+                        target(share.imageSaved ? "Saved" : "Save image", share.imageSaved ? .checkmark : .download_outline) { share.savePreviewImage() }
                         brandTarget("WhatsApp", "WhatsAppGlyph",
                                background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),
                                foreground: .white) { share.shareToWhatsApp() }
