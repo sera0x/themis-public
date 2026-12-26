@@ -467,13 +467,13 @@ struct ChatView: View {
 
     private var inbox: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Inbox")
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                Spacer(minLength: 0)
-                // Bundle 184 (Excel): notifications bell right in
-                // the Inbox header -- it was buried on You/Profile.
+            HStack(spacing: 12) {
+                // Bundle 185 (Excel): bell top-LEFT, title beside
+                // it. Bundle 184 put the bell top-right; the
+                // HStack keeps bell/badge and title from ever
+                // overlapping (badge sits on the bell's own
+                // top-trailing corner, title starts after the
+                // 44pt bell + 12pt spacing and truncates first).
                 NavigationLink { NotificationsView() } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "bell")
@@ -496,6 +496,11 @@ struct ChatView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Notifications")
                 .accessibilityIdentifier("inbox_bell")
+                Text("Inbox")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
             .padding(.top, 54)
@@ -524,8 +529,11 @@ struct ChatView: View {
                 .scrollIndicators(.hidden)
             }
         }
-        // The floating tab pill (and mini player) overlay the bottom.
-        .padding(.bottom, player.hasTrack ? 140 : 80)
+        // The docked tab bar (56) + gap (8) + mini player (56)
+        // overlay the bottom: 120pt with a track, 56 without.
+        // 125/65 keep the old 5/9pt clearances (was 140/80 over
+        // the floating pill stack).
+        .padding(.bottom, player.hasTrack ? 125 : 65)
         .screenBackground()
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)

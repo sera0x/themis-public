@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 /// Account and app settings. The name here is the one the app shows; the
 /// sign-in identity (email or username) is fixed by however you signed up.
@@ -29,6 +31,15 @@ struct SettingsView: View {
     @State private var countryNotice: String?
     @State private var showArtist = false
     @State private var diagRefresh = 0
+    // Bundle 185: profile image editable only here in Settings.
+    @State private var showAvatarSource = false
+    @State private var showAvatarLibrary = false
+    @State private var showAvatarFiles = false
+    @State private var showAvatarCamera = false
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var avatarBusy = false
+    @State private var avatarNotice: String?
+    @State private var avatarPreview: UIImage?
     @FocusState private var nameFocused: Bool
 
     var onLibraryChanged: () -> Void = {}
@@ -83,6 +94,53 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $showImport) {
                 ImportPlaylistsView { onLibraryChanged() }
             }
+            .confirmationDialog("Profile photo", isPresented: $showAvatarSource,
+                                titleVisibility: .visible) {
+                Button("Photo Library") { showAvatarLibrary = true }
+                Button("Files") { showAvatarFiles = true }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Camera") { showAvatarCamera = true }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Choose where the photo comes from.")
+            }
+            .photosPicker(isPresented: $showAvatarLibrary, selection: $avatarItem,
+                          matching: .images)
+            .onChange(of: avatarItem) { _, item in
+                guard let item else { return }
+                Task {
+                    defer { avatarItem = nil }
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        await uploadAvatar(image)
+                    } else {
+                        avatarNotice = "Could not read that photo."
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showAvatarFiles,
+                          allowedContentTypes: [.image]) { result in
+                switch result {
+                case .success(let url):
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url),
+                       let image = UIImage(data: data) {
+                        Task { await uploadAvatar(image) }
+                    } else {
+                        avatarNotice = "Could not read that file. Pick an image."
+                    }
+                case .failure:
+                    avatarNotice = "Could not open that file."
+                }
+            }
+            .sheet(isPresented: $showAvatarCamera) {
+                AvatarCameraPicker { image in
+                    if let image { Task { await uploadAvatar(image) } }
+                }
+                .ignoresSafeArea()
+            }
         }
         .sheet(isPresented: $showJoin) {
             CollabJoinView { _ in onLibraryChanged() }
@@ -103,9 +161,13 @@ struct SettingsView: View {
 
     private var identity: some View {
         HStack(spacing: 14) {
-            ZStack {
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
                 Circle().fill(Theme.surfaceHi)
-                if let picture = me?.picture, let url = URL(string: picture), !picture.isEmpty {
+                if let avatarPreview {
+                    Image(uiImage: avatarPreview).resizable().scaledToFill()
+                        .clipShape(Circle())
+                } else if let picture = me?.picture, let url = URL(string: picture), !picture.isEmpty {
                     AsyncImage(url: url) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
@@ -115,8 +177,27 @@ struct SettingsView: View {
                 } else {
                     initial
                 }
+                if avatarBusy {
+                    WavyLoader().tint(.white)
+                        .frame(width: 62, height: 62)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
+                }
+                }
+                .frame(width: 62, height: 62)
+                Button { showAvatarSource = true } label: {
+                    Text("Edit")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.bg)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .frame(minWidth: 48, minHeight: 48, alignment: .bottomTrailing)
+                .buttonStyle(PlainHit())
+                .disabled(avatarBusy)
+                .offset(x: 10, y: 6)
+                .accessibilityIdentifier("settings-avatar-edit")
+                .accessibilityLabel("Edit profile photo")
             }
-            .frame(width: 62, height: 62)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(me?.displayName ?? "")
@@ -129,6 +210,47 @@ struct SettingsView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let avatarNotice {
+                Text(avatarNotice)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.dim)
+                    .accessibilityIdentifier("settings-avatar-notice")
+            }
+        }
+    }
+
+    /// Centre-crop square, shrink to 512, upload to the existing
+    /// POST profile/avatar (auth, own account server-side).
+    private func uploadAvatar(_ image: UIImage) async {
+        guard !avatarBusy else { return }
+        let side = min(image.size.width, image.size.height)
+        guard side > 0 else { avatarNotice = "Could not read that photo."; return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let square = UIGraphicsImageRenderer(
+            size: CGSize(width: 512, height: 512), format: format).image { _ in
+            image.draw(in: CGRect(x: -(image.size.width - side) / side * 256,
+                                  y: -(image.size.height - side) / side * 256,
+                                  width: image.size.width / side * 512,
+                                  height: image.size.height / side * 512))
+        }
+        guard let jpeg = square.jpegData(compressionQuality: 0.85),
+              jpeg.count <= 2_000_000 else {
+            avatarNotice = "That photo is too large."
+            return
+        }
+        avatarPreview = square
+        avatarBusy = true
+        avatarNotice = nil
+        defer { avatarBusy = false }
+        do {
+            _ = try await API.shared.uploadAvatar(image: jpeg)
+            await session.refreshMe()
+            avatarNotice = "Saved."
+            ToastCenter.shared.show("Profile picture updated.")
+        } catch {
+            avatarPreview = nil
+            avatarNotice = "Could not save that photo. Try again."
         }
     }
 
@@ -192,8 +314,26 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Privacy")
             NavigationLink { PrivacySettingsView() } label: {
-                Text("Privacy").foregroundStyle(Theme.text)
-            }.padding(.horizontal, 14).padding(.vertical, 10)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Privacy")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("Visibility, messages and blocked people")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer(minLength: 8)
+                    WebIcon(name: .chevron_forward, size: 14)
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .accessibilityIdentifier("settings-privacy")
             sectionTitle("Account")
             VStack(spacing: 0) {
                 infoRow("Email", me?.email.isEmpty == false ? (me?.email ?? "") : "Not added")
@@ -340,12 +480,14 @@ struct SettingsView: View {
                     .id(diagRefresh)
                 HStack(spacing: 16) {
                     Button("Refresh") { diagRefresh += 1 }
+                        .frame(minHeight: 48)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text)
                     Button("Reset counters") {
                         PlaybackDiag.reset()
                         diagRefresh += 1
                     }
+                    .frame(minHeight: 48)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 }
@@ -385,6 +527,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 58)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             } else {
                 Button { showYouTubeLogin = true } label: {
                     HStack(spacing: 12) {
@@ -734,7 +877,7 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 46)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -935,5 +1078,41 @@ struct SettingsView: View {
         let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         return build.isEmpty ? short : "\(short) (\(build))"
+    }
+}
+
+
+/// Native camera for the Settings avatar edit (bundle 185).
+/// allowsEditing gives the square crop; no custom cropper.
+private struct AvatarCameraPicker: UIViewControllerRepresentable {
+    var onPick: (UIImage?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.allowsEditing = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate,
+                             UINavigationControllerDelegate {
+        let parent: AvatarCameraPicker
+        init(_ parent: AvatarCameraPicker) { self.parent = parent }
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            let image = (info[.editedImage] ?? info[.originalImage]) as? UIImage
+            parent.dismiss()
+            parent.onPick(image)
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+            parent.onPick(nil)
+        }
     }
 }

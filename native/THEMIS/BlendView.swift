@@ -230,6 +230,8 @@ struct BlendView: View {
 
     private var header: some View {
         HStack(alignment: .top) {
+            BlendMark(size: 28)
+                .padding(.top, 4)
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail.map { "You + \($0.partner.label)" } ?? "Blend")
                     .font(.themis(28, weight: .bold))
@@ -589,8 +591,46 @@ struct BlendView: View {
     }
 }
 
-/// 2x2 cover mosaic for a Blend card; letter tile when the
-/// server sent no covers yet (new Blend, still learning).
+/// Blend logo, option C "Merging bars" (Excel pick
+/// 2026-12-26): white playlist rows + grey rows meeting at
+/// a centre dot -- two lists becoming one. Vector shapes,
+/// no image asset; readable at 16/24/48. Circle rings are
+/// a different mark and stay untouched.
+struct BlendMark: View {
+    var size: CGFloat = 24
+    var left: Color = .white
+    var right: Color = Color(red: 0.65, green: 0.65, blue: 0.65)
+
+    var body: some View {
+        Canvas { ctx, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height)
+            let rows: [CGFloat] = [0.22, 0.42, 0.62, 0.82]
+            let gaps: [CGFloat] = [0.16, 0.07, 0.07, 0.16]
+            let h = max(1.2, s * 0.075)
+            for (i, y) in rows.enumerated() {
+                let yy = s * y - h / 2
+                let gap = s * gaps[i]
+                let leftRect = CGRect(x: s * 0.10, y: yy,
+                                      width: s * 0.40 - gap / 2, height: h)
+                let rightRect = CGRect(x: s / 2 + gap / 2, y: yy,
+                                       width: s * 0.40 - gap / 2, height: h)
+                ctx.fill(Path(roundedRect: leftRect, cornerRadius: h / 2),
+                         with: .color(left))
+                ctx.fill(Path(roundedRect: rightRect, cornerRadius: h / 2),
+                         with: .color(right))
+            }
+            let r = s * 0.055
+            ctx.fill(Path(ellipseIn: CGRect(x: s / 2 - r, y: s / 2 - r,
+                                            width: r * 2, height: r * 2)),
+                     with: .color(left))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 2x2 cover mosaic for a Blend card; BlendMark tile when
+/// the server sent no covers yet (new Blend, still learning).
 struct BlendCoverMosaic: View {
     let tracks: [Track]
     var size: CGFloat = 56
@@ -601,8 +641,7 @@ struct BlendCoverMosaic: View {
             if covers.isEmpty {
                 ZStack {
                     Theme.surfaceHi
-                    WebIcon(name: .people, size: size * 0.4)
-                        .foregroundStyle(Theme.dim)
+                    BlendMark(size: size * 0.55)
                 }
             } else if covers.count == 1, let only = covers.first {
                 Artwork(url: only.artURL(size: 320),

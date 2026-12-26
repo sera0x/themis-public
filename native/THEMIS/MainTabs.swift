@@ -112,8 +112,10 @@ struct MainTabs: View {
                            alignment: .top)
             }
 
-            // The web's bottom is a floating glass capsule tab bar with the
-            // mini player sitting directly on top of it (8px gap).
+            // Bundle 185: the tab bar is DOCKED to the bottom edge
+            // (full width, background through the safe area); the
+            // mini player still floats as a rounded card directly
+            // above it with the same 8pt gap as the old pill stack.
             // Bottom scrim: history/list rows used to bleed through
             // the glass mini-player + tab pill and read as overlap.
             // Fade content out behind the stack instead.
@@ -124,7 +126,10 @@ struct MainTabs: View {
                 // the whole scrim is touch-transparent.
                 LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
                                startPoint: .top, endPoint: .bottom)
-                    .frame(height: 190)
+                    // 175 = dock stack top (120 above safe area
+                    // + 34 safe) + 21 fade above it, as the old
+                    // 190 was over the floating stack (169 + 21).
+                    .frame(height: 175)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .bottom)
                     .ignoresSafeArea(edges: .bottom)
@@ -138,6 +143,7 @@ struct MainTabs: View {
                 // (composer), so it hides there like the mini player.
                 if !nav.chatPushed, downloads.pillVisible {
                     DownloadQueuePill { showDownloads = true }
+                        .padding(.horizontal, 12)
                 }
                 // Mini-player everywhere except inbox/chat thread
                 // (Excel: only inbox hides it), Discover included.
@@ -145,16 +151,19 @@ struct MainTabs: View {
                 // under the composer and floated over the keyboard.
                 if player.hasTrack && !showNowPlaying && !nav.chatPushed {
                     MiniPlayer(namespace: playerNamespace) { showNowPlaying = true }
+                        .padding(.horizontal, 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 // A chat thread owns the bottom (composer + send);
-                // the tab pill returns when the thread pops.
+                // the docked tab bar returns when the thread pops.
+                // No horizontal/bottom padding on the stack: the
+                // tab bar spans the full width and its background
+                // runs through the safe area to the bottom edge;
+                // the floating pieces carry their own 12pt margins.
                 if !nav.chatPushed {
                     CustomTabBar()
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 15)
             // The margins, the gap and the padding around the bar are
             // transparent, so a tap there used to fall through to the list
             // underneath and switch to whatever track was below it. A clear
@@ -187,11 +196,14 @@ struct MainTabs: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Theme.surfaceHi, in: Capsule())
+                    // Bundle 185 glass audit: floating pill, so
+                    // barGlass like the toast -- surfaceHi was
+                    // in-flow translucent with no blur/glass.
+                    .barGlass(Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                 }
                 .buttonStyle(PlainHit())
-                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 215 : 150)
+                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 200 : 135)
             }
 
             // The confirmation toast: "Added to X", "Downloaded", ...
@@ -211,13 +223,16 @@ struct MainTabs: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                // iOS glass pill, not a solid dark Android toast: blur
-                // material, a hairline border, a soft shadow.
-                .liquidGlass(Capsule())
+                // iOS glass pill, not a solid dark Android toast.
+                // Bundle 185 glass audit: barGlass (dark tint
+                // 0.78 + clear glass / material, flat #1a1a1a in
+                // Classic) -- liquidGlass's white 0.18 fill had
+                // no blur on any iOS and washed white text out
+                // over light content.
+                .barGlass(Capsule())
                 .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
-                .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 215 : 150)
+                .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 200 : 135)
                 .allowsHitTesting(false)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
@@ -568,6 +583,10 @@ struct MiniPlayer: View {
     /// Bundle 178: observed so the Circle chip appears/leaves
     /// with the room, not on the next player re-render.
     @State private var circle = CircleStore.shared
+    /// Bundle 185: deep tint from the current cover
+    /// (UIImage.deepTintColor), nil until art loads / on
+    /// failure -- then the bar keeps solid #1a1a1a.
+    @State private var coverTint: Color?
     var namespace: Namespace.ID
     var onOpen: () -> Void
 
@@ -602,7 +621,7 @@ struct MiniPlayer: View {
                     .matchedGeometryEffect(id: "playerArt", in: namespace)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.current?.title ?? "")
-                        .font(.themis(13.5, weight: .bold))
+                        .font(.themis(15.5, weight: .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         // (1.17dk) Legibility over a light card scrolling
@@ -610,8 +629,8 @@ struct MiniPlayer: View {
                         // opaque fill. The bar itself is clear glass now.
                         .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                     Text(player.current?.artist ?? "")
-                        .font(.themis(12))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .font(.themis(13.5))
+                        .foregroundStyle(Color.white.opacity(0.75))
                         .lineLimit(1)
                         .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
                 }
@@ -718,11 +737,33 @@ struct MiniPlayer: View {
             .accessibilityLabel("Next")
         }
         .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity).frame(height: 56)
-        // (dt/150) Dimmed bar glass: the ds clear glass left the mini
-        // player's text washed out over content. barGlass is a dark
-        // translucent fill under clear glass — readable, still glass.
-        .barGlass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .frame(maxWidth: .infinity).frame(height: Theme.dockMiniHeight)
+        // Bundle 185: deep tint from the current cover
+        // (mock #601010 from a red cover), radius 10, hairline
+        // kept. Falls back to #1a1a1a when no tint has loaded.
+        // Circle rings/count chip and the transport are
+        // untouched. Glass audit (same bundle): the tint goes
+        // through barGlass at 0.86 opacity in Glass mode --
+        // dimmed glass over the bottom scrim, list text still
+        // cannot read through (bundle 182 verdict) -- and
+        // stays solid in Classic.
+        .barGlass(RoundedRectangle(cornerRadius: 10, style: .continuous),
+                  tint: coverTint
+                      ?? Color(red: 0x1A / 255, green: 0x1A / 255,
+                               blue: 0x1A / 255),
+                  glassOpacity: 0.86)
+        .animation(.easeInOut(duration: 0.35), value: coverTint)
+        .task(id: player.current?.id) {
+            coverTint = nil
+            guard let track = player.current else { return }
+            if let image = await ImageStore.shared.firstImage(
+                candidates: [track.artURL(size: 240)]
+                    + track.artFallbacks),
+               !Task.isCancelled,
+               player.current?.id == track.id {
+                coverTint = image.deepTintColor
+            }
+        }
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // A horizontal swipe on the bar changes the song: left for
         // next, right for previous. Simultaneous, so it never
@@ -797,33 +838,56 @@ struct SheetMiniPlayer: ViewModifier {
 }
 extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer()) } }
 
-/// The web's floating glass capsule tab bar: left/right 12px, bottom 15px
-/// above the safe area, 26px radius, glass. No pill behind the active tab —
-/// the active tab is the accent colour with its filled icon, the rest are
-/// outline icons (iOS 26's system tab bar draws a pill; the web has none).
+/// Bundle 185 (Excel Dec 26): DOCKED tab bar -- full width, no
+/// side/bottom floating gaps, square corners, background running
+/// through the bottom safe area to the physical edge (the safe
+/// inset is padding INSIDE the bar: 56pt of bar above the safe
+/// area, 90pt physical with the 34pt home-indicator inset).
+/// Glass appearance = translucent material + dark tint; Classic
+/// = solid #1a1a1a. The moving selection bubble/lens stays GONE
+/// (removed earlier in 185): selected is a filled icon + white
+/// bold label, unselected an outline icon + grey label, nothing
+/// slides between tabs. The mini player floats 8pt above it.
 struct CustomTabBar: View {
     @State private var nav = Navigation.shared
     @State private var gate = SocialGate.shared
     @State private var badges = MessageBadges.shared
-    @Namespace private var lens
-
-    /// Water-drop state: the tab the lens just left, which way it is
-    /// travelling, and the trail's live stretch/opacity. A new tap
-    /// restarts the drop, so rapid taps just re-fire it instead of
-    /// queuing trails.
-    @State private var trailTab: Navigation.Tab?
-    @State private var trailTowardRight = true
-    @State private var trailScale: CGFloat = 1
-    @State private var trailOpacity = 0.0
-    @State private var headStretch: CGFloat = 1
 
     var body: some View {
         row
-            .padding(4)
-            // (dt/150) Same dimmed bar glass as the mini player.
-            .barGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), wash: false))
-            .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity)
+            .frame(height: Theme.dockTabHeight)
+            .background {
+                // Docked fill: extends through the safe area to
+                // the physical bottom edge, full width, square.
+                ZStack {
+                    if Theme.glass {
+                        // Same recipe as barGlass (185 glass
+                        // audit): material + #1a1a1a at 0.78, so
+                        // labels read and list text does not.
+                        Rectangle().fill(.ultraThinMaterial)
+                        Rectangle().fill(Color(red: 0x1A / 255,
+                                               green: 0x1A / 255,
+                                               blue: 0x1A / 255)
+                            .opacity(0.78))
+                    } else {
+                        Rectangle().fill(Color(red: 0x1A / 255,
+                                               green: 0x1A / 255,
+                                               blue: 0x1A / 255))
+                    }
+                }
+                .ignoresSafeArea(edges: .bottom)
+                // Claim taps in the safe-area strip too, so they
+                // cannot fall through to the list underneath.
+                .contentShape(Rectangle())
+                .onTapGesture {}
+            }
+            .overlay(alignment: .top) {
+                Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            }
     }
 
     private var row: some View {
@@ -832,54 +896,12 @@ struct CustomTabBar: View {
             tab(.discover, "Discover", filled: .compass, outline: .compass_outline)
             tab(.search, "Search", filled: .search, outline: .search)
             tab(.library, "Library", filled: .library, outline: .library_outline)
-            // Inbox joins the pill only once revealed: followed someone
+            // Inbox joins the bar only once revealed: followed someone
             // new, or received a first incoming message. Hidden before.
             if gate.revealed {
                 tab(.inbox, "Inbox", filled: .chatbubble_outline, outline: .chatbubble_outline)
             }
             tab(.you, "You", filled: .person, outline: .person_outline)
-        }
-    }
-
-    /// The selection lens: a translucent capsule that slides between
-    /// tabs (matchedGeometryEffect), like a water drop -- it stretches
-    /// briefly mid-flight and leaves a fading stream behind on the tab
-    /// it left (trailShape). It used to be a nested glassEffect, but a
-    /// glass lens over the black page rendered as a solid dark oval and
-    /// the container composited it above the tab icon, hiding Search
-    /// entirely. A plain translucent pill cannot do that: it is a
-    /// background, so the icon is always on top of it.
-    private var lensShape: some View {
-        Capsule()
-            .fill(Color.white.opacity(0.14))
-            .matchedGeometryEffect(id: "tabLens", in: lens)
-            .modifier(PrismWarpGlass(shape: Capsule()))
-            // The head stretches briefly mid-flight, like a drop
-            // elongating as it slides; headStretch eases back to 1.
-            .scaleEffect(x: headStretch, y: 1)
-    }
-
-    /// The stream the drop leaves behind: a capsule on the departed
-    /// tab that stretches toward the new tab (anchored on the far
-    /// side, so it grows in the direction of travel) and fades to
-    /// nothing. It never takes touches.
-    private var trailShape: some View {
-        Capsule()
-            .fill(Color.white.opacity(0.10))
-            .scaleEffect(x: trailScale, anchor: trailTowardRight ? .leading : .trailing)
-            .opacity(trailOpacity)
-            .allowsHitTesting(false)
-    }
-
-    /// Tab order, left to right, for the trail direction.
-    private func index(of tab: Navigation.Tab) -> Int {
-        switch tab {
-        case .home: return 0
-        case .discover: return 1
-        case .search: return 2
-        case .library: return 3
-        case .inbox: return 4
-        case .you: return 5
         }
     }
 
@@ -892,27 +914,7 @@ struct CustomTabBar: View {
                 nav.searchPath = NavigationPath()
             }
             if !active {
-                // Water drop: leave a fading stream behind on the tab
-                // being left, and stretch the head briefly mid-flight.
-                // The slide itself is still the matchedGeometryEffect
-                // spring below -- this only adds the stretch + trail.
-                let from = nav.tab
-                trailTab = from
-                trailTowardRight = index(of: tab) > index(of: from)
-                trailScale = 1
-                trailOpacity = 0.45
-                headStretch = 1.18
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) { nav.tab = tab }
-                withAnimation(.easeOut(duration: 0.35)) {
-                    trailScale = 1.6
-                    trailOpacity = 0
-                }
-                withAnimation(.easeOut(duration: 0.3).delay(0.12)) { headStretch = 1 }
-                Task {
-                    try? await Task.sleep(for: .seconds(0.4))
-                    trailTab = nil
-                    trailScale = 1
-                }
+                nav.tab = tab
             }
         } label: {
             VStack(spacing: 3) {
@@ -933,14 +935,11 @@ struct CustomTabBar: View {
                         }
                     }
                 Text(label)
-                    .font(.themis(10.5, weight: .medium))
+                    .font(.themis(11.5,
+                                  weight: active ? .bold : .medium))
             }
-            .foregroundStyle(active ? Theme.accent : Theme.dim)
+            .foregroundStyle(active ? Color.white : Theme.faint)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background {
-                if active { lensShape }
-                if trailTab == tab { trailShape }
-            }
         }
         .buttonStyle(PlainHit())
         .accessibilityIdentifier("tab-\(label.lowercased())")

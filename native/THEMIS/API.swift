@@ -61,10 +61,18 @@ struct EmailVerifyResult: Decodable {
 final class API: @unchecked Sendable {
     static let shared = API()
 
-    /// The dkit domain, not the bare IP: the Google sign-in web flow and the
-    /// OAuth callback go through this host, and it is the same server (port
-    /// 8000 through the Cloudflare tunnel) as the sslip link.
-    static let base = URL(string: "https://themis.dkit.name.ng")!
+    /// Bundle 185: playthemis.xyz is the primary API host (live
+    /// Dec 26, same server through Cloudflare); the dkit host is
+    /// the fallback perform() retries on when the primary cannot
+    /// be reached (see perform). Share/download links already
+    /// canonicalised on playthemis in bundle 184.
+    static let base = URL(string: "https://playthemis.xyz")!
+    static let fallbackBase = URL(string: "https://themis.dkit.name.ng")!
+    /// Google sign-in stays on the dkit host for now: the OAuth
+    /// callback was registered there, and flipping the auth host
+    /// before the playthemis callback is proven registered would
+    /// break sign-in. Flip only with server-side proof.
+    static let authBase = fallbackBase
 
     private let session: URLSession
     private let backgroundSession: URLSession
@@ -201,7 +209,7 @@ final class API: @unchecked Sendable {
     /// The URL to open for Google sign-in. `native=1` makes the callback return
     /// to `themis://auth?t=…` instead of setting a browser-only cookie.
     nonisolated static func googleAuthURL() -> URL? {
-        var components = URLComponents(url: base.appendingPathComponent("auth/google"),
+        var components = URLComponents(url: authBase.appendingPathComponent("auth/google"),
                                        resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "native", value: "1")]
         return components?.url
@@ -210,17 +218,26 @@ final class API: @unchecked Sendable {
     /// Pop a session that arrived as a URL token (Google sign-in) into the
     /// shared cookie jar, so every later request and AVPlayer see it.
     static func adoptSession(token: String) {
-        guard let host = base.host else { return }
-        let props: [HTTPCookiePropertyKey: Any] = [
-            .name: "themis_session",
-            .value: token,
-            .domain: host,
-            .path: "/",
-            .secure: "TRUE",
-            .expires: Date().addingTimeInterval(60 * 60 * 24 * 30),
-        ]
-        guard let cookie = HTTPCookie(properties: props) else { return }
-        HTTPCookieStorage.shared.setCookie(cookie)
+        // Bundle 185 session migration: plant the SAME token
+        // under BOTH hosts. The token itself is host-independent
+        // (server-signed; perform() also attaches it manually),
+        // so an existing dkit-era login keeps working on
+        // playthemis with no re-login, and a fallback retry to
+        // dkit carries it too. Session.restore() already calls
+        // this on every launch with the stored token.
+        for host in [base.host, fallbackBase.host].compactMap({ $0 }) {
+            let props: [HTTPCookiePropertyKey: Any] = [
+                .name: "themis_session",
+                .value: token,
+                .domain: host,
+                .path: "/",
+                .secure: "TRUE",
+                .expires: Date().addingTimeInterval(60 * 60 * 24 * 30),
+            ]
+            if let cookie = HTTPCookie(properties: props) {
+                HTTPCookieStorage.shared.setCookie(cookie)
+            }
+        }
     }
 
     // MARK: - Calls
@@ -456,7 +473,12 @@ final class API: @unchecked Sendable {
     nonisolated static func mediaURL(_ path: String?) -> URL? {
         guard let path, !path.isEmpty, !path.hasPrefix("preset:") else { return nil }
         if path.hasPrefix("http://") || path.hasPrefix("https://") {
-            return URL(string: path)
+            // Server rows minted before bundle 185 carry absolute
+            // dkit URLs; present them on the primary host (same
+            // server, ImageStore falls back if it cannot load).
+            return URL(string: path.replacingOccurrences(
+                of: "https://themis.dkit.name.ng",
+                with: "https://playthemis.xyz"))
         }
         return URL(string: path, relativeTo: base)?.absoluteURL
     }
@@ -1376,16 +1398,73 @@ final class API: @unchecked Sendable {
         // URLSession only sends cookies matching the request host --
         // a token minted under an older host (sslip/IP era) opened
         // the tabs and played via ?t= while /me went out cookieless
-        // and 401ed, leaving a blank profile.
+        // and 401ed, leaving a blank profile. This is also what
+        // makes the bundle 185 host switch session-safe: the
+        // token rides every request whichever host serves it.
         if request.value(forHTTPHeaderField: "Cookie") == nil,
            let token = Self.sessionToken() {
             request.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
         }
         do {
-            return try await session.data(for: request)
+            let result = try await session.data(for: request)
+            // Bundle 185 fallback: a gateway error from the
+            // primary host on a read retries once on dkit. Writes
+            // never retry on an HTTP response (the server may
+            // have applied them), and 401 never retries -- a dead
+            // token is dead on both hosts, no silent re-login
+            // loop and no masking a real sign-out.
+            let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            if [502, 503, 504].contains(status),
+               Self.isRead(request),
+               let retry = Self.fallbackRequest(request) {
+                return try await session.data(for: retry)
+            }
+            return result
+        } catch let error as URLError {
+            // Never-reached-the-server failures (DNS, connect,
+            // TLS) retry once on the fallback host for reads AND
+            // writes: nothing was applied, so no double-post.
+            // Timeout / connection-lost stay unretried for writes
+            // (the request may have landed); reads retry those too.
+            let neverReached: [URLError.Code] = [
+                .cannotFindHost, .dnsLookupFailed,
+                .cannotConnectToHost, .secureConnectionFailed,
+            ]
+            let readOnly: [URLError.Code] = [
+                .timedOut, .networkConnectionLost,
+            ]
+            if neverReached.contains(error.code)
+                || (Self.isRead(request) && readOnly.contains(error.code)),
+               let retry = Self.fallbackRequest(request) {
+                do {
+                    return try await session.data(for: retry)
+                } catch {
+                    throw APIError.transport(error.localizedDescription)
+                }
+            }
+            throw APIError.transport(error.localizedDescription)
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
+    }
+
+    private static func isRead(_ request: URLRequest) -> Bool {
+        ["GET", "HEAD"].contains(request.httpMethod ?? "GET")
+    }
+
+    /// The same request on the fallback host, or nil when the
+    /// request is not on the primary host (already fallback, or
+    /// some other host entirely -- never rewrite those).
+    private static func fallbackRequest(_ request: URLRequest) -> URLRequest? {
+        guard let url = request.url, url.host == base.host,
+              var components = URLComponents(url: url,
+                                             resolvingAgainstBaseURL: false)
+        else { return nil }
+        components.host = fallbackBase.host
+        guard let fallbackURL = components.url else { return nil }
+        var retry = request
+        retry.url = fallbackURL
+        return retry
     }
 }
 

@@ -91,10 +91,14 @@ struct SkeletonShelf: View {
         VStack(alignment: .leading, spacing: 12) {
             SkeletonBlock(width: 148, height: 16)
                 .padding(.horizontal, 18)
-            HStack(spacing: 14) {
+            // Bundle 185: skeleton matches the full-row shelf
+            // density so Home does not jump when shelves land.
+            HStack(spacing: Theme.shelfGap) {
                 ForEach(0..<3, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 8) {
-                        SkeletonBlock(width: 148, height: 148, radius: Theme.radius,
+                        SkeletonBlock(width: Theme.shelfCardWidth,
+                                      height: Theme.shelfCardWidth,
+                                      radius: Theme.artRadius,
                                       fill: Theme.surfaceHi)
                         SkeletonBlock(width: 112, height: 11)
                         SkeletonBlock(width: 74, height: 10)

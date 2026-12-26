@@ -264,26 +264,10 @@ final class TrendingStore {
     }
 }
 
-/// The white "Trending now #n" badge. White accent on black text, no
-/// border -- the same treatment as the inbox badge.
-struct TrendingBadge: View {
-    let rank: Int
-
-    var body: some View {
-        Text("Trending now #\(rank)")
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(Color.black)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.white))
-            .accessibilityIdentifier("discover-trending-badge")
-            .accessibilityLabel("Trending now, number \(rank)")
-    }
-}
-
-/// One card in the Home "Trending now" row: square cover, white rank
-/// badge, delta arrow when the server sent one, title and artist
-/// underneath -- the TrackCard shape, with the chart furniture on top.
+/// One card in the Home "Trending now" row: square cover, clean
+/// (bundle 185: no #rank / delta pill drawn on the art -- Excel
+/// Dec 26), label stack underneath like every other shelf card.
+/// Rank/delta stay in the accessibility label only.
 struct TrendingCard: View {
     let item: TrendingItem
     var width: CGFloat = 148
@@ -294,15 +278,6 @@ struct TrendingCard: View {
     /// the tap visibly did something.
     var resolving: Bool = false
     var onPlay: () -> Void
-
-    /// "↑3" / "↓2" when the song moved; "—" when it held its place;
-    /// nothing at all for a new entry (delta absent).
-    private var deltaText: String? {
-        guard let delta = item.delta else { return nil }
-        if delta > 0 { return "↑\(delta)" }
-        if delta < 0 { return "↓\(abs(delta))" }
-        return "—"
-    }
 
     private var deltaLabel: String? {
         guard let delta = item.delta else { return nil }
@@ -315,28 +290,10 @@ struct TrendingCard: View {
         let track = item.track
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topLeading) {
+                ZStack {
                     Artwork(url: track.artURL(size: 640), fallbacks: track.artFallbacks)
                         .frame(width: width, height: width)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    HStack(alignment: .top) {
-                        Text("#\(item.rank)")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.white))
-                        Spacer()
-                        if let deltaText {
-                            Text(deltaText)
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
-                        }
-                    }
-                    .padding(8)
                     if resolving {
                         ZStack {
                             Color.black.opacity(0.45)
@@ -347,14 +304,20 @@ struct TrendingCard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                 }
-                Text(track.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                Text(track.artist)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.dim)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Song")
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.shelfGrey)
+                        .lineLimit(1)
+                    Text(track.title)
+                        .font(.themis(16, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    Text(track.artist)
+                        .font(.themis(13.5))
+                        .foregroundStyle(Theme.shelfGrey)
+                        .lineLimit(2)
+                }
             }
             .frame(width: width, alignment: .leading)
             .contentShape(Rectangle())

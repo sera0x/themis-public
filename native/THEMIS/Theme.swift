@@ -66,6 +66,39 @@ enum Theme {
     // 20/700, row title 15/500, meta 13/400 #AAA. Icons 24/20/16
     // and 44pt hits unchanged.
     static let margin: CGFloat = 16
+    // Bundle 185 (Excel Dec 26, "Copy Spotify closer"): Home shelf
+    // density from the clean-cards mock (414pt reference): 18pt
+    // margin, 159pt card, 16pt gap, third card peeking ~46pt.
+    // Card scales with screen width so the peek survives on a
+    // 390pt phone (~150pt card, ~41pt peek) and a 430pt one
+    // (~165pt card, ~47pt peek). Shelf grey is the mock's
+    // #A7A7A7; `dim` (#AAA) stays for rows elsewhere.
+    static let shelfMargin: CGFloat = 18
+    static let shelfGap: CGFloat = 16
+    static let shelfGrey = Color(red: 0xA7 / 255, green: 0xA7 / 255, blue: 0xA7 / 255)
+    static var shelfCardWidth: CGFloat {
+        UIScreen.main.bounds.width * 159 / 414
+    }
+    // Bundle 185 docked bottom (Excel Dec 26: tab bar docked to
+    // the bottom edge like Spotify, mini player still floating
+    // just above it). Heights are measured ABOVE the bottom safe
+    // area: the tab bar's background extends through the safe
+    // area to the physical bottom edge (56 + 34 home-indicator
+    // inset = 90pt physical on Face ID phones), so labels sit
+    // above the home indicator with the inset inside the bar.
+    // Stack top above the safe area = 56 + 8 + 56 = 120 (the old
+    // floating pill stack was 15 + 56 + 8 + 56 = 135), so every
+    // content bottom inset drops exactly 15 and keeps its old
+    // clearance over the stack.
+    static let dockTabHeight: CGFloat = 56
+    static let dockMiniHeight: CGFloat = 56
+    static let dockGap: CGFloat = 8
+    /// Main-tab scroll inset (was 190): clears mini + tab and,
+    /// within 3pt as before, the 50pt download pill above them.
+    static let dockContentInset: CGFloat = 175
+    /// Pushed-page (artist/playlist/shelf) inset (was 160):
+    /// 25pt clearance over the mini player's top, as before.
+    static let dockPageInset: CGFloat = 145
     // Bundle 182 scale option (Claude row 64/48/12). CONFLICT:
     // bundle 177 measured Spotify at 60/44 and Excel ordered
     // scale-down Dec 25. Apply only on his verdict.
@@ -149,28 +182,38 @@ extension View {
     /// still applies when Glass is ON, so it reads as glass, not as a
     /// solid disc.
     @ViewBuilder
-    func controlGlass<S: Shape>(_ shape: S) -> some View {
+    func controlGlass<S: Shape>(_ shape: S, glassOpacity: Double = 0.45) -> some View {
         Group {
             if #available(iOS 26.0, *), Theme.glass {
                 self
-                    .background(shape.fill(Color.black.opacity(0.45)))
+                    .background(shape.fill(Color.black.opacity(glassOpacity)))
                     .glassEffect(.clear, in: shape)
-            } else {
+            } else if Theme.glass {
+                // Older iOS glass: translucent dark fill, no
+                // material -- these discs come in rows (player
+                // extraRow) and stacked blurs are the perf cap.
+                // The 0.25 stroke below carries the glass edge.
                 self
-                    .background(shape.fill(Color.black.opacity(0.45)))
+                    .background(shape.fill(Color.black.opacity(glassOpacity)))
+            } else {
+                // Classic is flat, discs included (bundle 185
+                // glass audit): solid #242424, white glyph on
+                // top reads on light and dark art alike.
+                self
+                    .background(shape.fill(Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)))
             }
         }
         .overlay(shape.stroke(Color.white.opacity(0.25), lineWidth: 1))
     }
 
-    /// Real iOS 26 Liquid Glass. The old "glass mode" was just a dark
-    /// translucent fill on a dark background, which is why it looked
-    /// identical to classic — no refraction, no specular edge, only a
-    /// hairline and a rounder corner. On iOS 26 in glass mode this uses
-    /// the system's glass material, so glass finally reads as glass.
-    /// On older iOS, or in classic mode, it falls back to the material
-    /// + tint + hairline that was already there (glass) or the flat
-    /// surface (classic).
+    /// Light frosted fill, now only the in-flow login card
+    /// (bundle 185 glass audit moved every floating surface to
+    /// barGlass/controlGlass: this white 0.18 body has no blur
+    /// on older iOS and washes white text out over light
+    /// content). In-flow over the screen wash there is nothing
+    /// behind the card to blur, so the fill + clear glass on
+    /// iOS 26 / hairline on older iOS is the whole treatment;
+    /// Classic is the flat surface.
     @ViewBuilder
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
         Group {
@@ -205,24 +248,55 @@ extension View {
         // tapping). The glass is clear; the system does the prism.
     }
 
-    /// Dimmer glass for the bottom bars only (1.17dp, retuned dt/150):
-    /// the mini player and the tab bar sit over content, and the clear
-    /// glass (ds) left their text washed out — too glossy, too
-    /// see-through. The full player uses controlGlass and is untouched.
-    /// (dt/150) Dark translucent fill (black 0.5) under clear glass:
-    /// dimmed glass, readable text. Not a solid black pill (the dj black
-    /// pill was rejected) and not clear glass (the ds clear glass was
-    /// rejected). Same dark treatment on older iOS / classic mode.
+    /// Floating chrome that sits over scrolling content: the tab
+    /// bar, mini player, toast/download/offline pills, and (via
+    /// fieldGlass) the search field. It follows Appearance
+    /// (bundle 185, Excel Dec 26 on build 184: "Search bar isnt
+    /// glass?" -- the field shared bundle 182's solid-everywhere
+    /// bottom-bar fill, so Glass and Classic looked identical).
+    ///
+    /// Glass is dimmed glass, never a bare window: bundle 182's
+    /// readability verdict stands, list text must not read
+    /// through. iOS 26: the dark tint at `glassOpacity` under
+    /// clear glassEffect (edge refraction/prism, tint carries
+    /// contrast). Older iOS: one ultraThinMaterial (the blur)
+    /// under the same tint -- one material per surface, never
+    /// stacked. Classic: flat solid (`classicFill`, default the
+    /// tint itself) with the hairline, no blur, no refraction.
+    /// The top/bottom scrims behind the bars dim what is behind
+    /// them further, so these opacities are the floor, not the
+    /// whole contrast story.
     @ViewBuilder
-    func barGlass<S: Shape>(_ shape: S) -> some View {
-        // Bundle 182 (Claude overlap verdict): the mini player and
-        // tab bar are solid #1a1a1a in every appearance mode. The
-        // dimmed clear glass let list text read through both bars.
-        // Glass stays on control discs (controlGlass) and the top
-        // wash; only the bottom bars go solid, with the hairline.
-        self
-            .background(shape.fill(Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255)))
-            .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+    func barGlass<S: Shape>(_ shape: S,
+                            tint: Color = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255),
+                            glassOpacity: Double = 0.78,
+                            classicFill: Color? = nil) -> some View {
+        Group {
+            if #available(iOS 26.0, *), Theme.glass {
+                self
+                    .background(shape.fill(tint.opacity(glassOpacity)))
+                    .glassEffect(.clear, in: shape)
+            } else if Theme.glass {
+                self
+                    .background(shape.fill(tint.opacity(glassOpacity)))
+                    .background(shape.fill(Material.ultraThinMaterial))
+            } else {
+                self
+                    .background(shape.fill(classicFill ?? tint))
+            }
+        }
+        .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    /// The search field: lighter than the bottom bars (the web
+    /// --glass token, #1a1a1a at 0.62) because TopScrim already
+    /// dims the content behind it and the typed text is white;
+    /// Classic is flat #242424 so the field still stands off
+    /// the #121212 ground.
+    func fieldGlass<S: Shape>(_ shape: S) -> some View {
+        barGlass(shape,
+                 glassOpacity: 0.62,
+                 classicFill: Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255))
     }
 
     /// scrollEdgeEffectHidden is iOS 26-only and the deployment target
@@ -272,14 +346,27 @@ struct TrackCard: View {
                 Artwork(url: track.artURL(size: 320), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle, placeholderSize: 44)
                     .frame(width: width, height: width)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
-                Text(track.title)
-                    .font(.themis(13, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                Text(track.artist)
-                    .font(.themis(12))
-                    .foregroundStyle(Theme.dim)
-                    .lineLimit(1)
+                // Bundle 185 label stack below clean art (no pill
+                // or rank drawn on the cover): type 13 grey ->
+                // title 16/700 white -> artist 13.5 grey, each
+                // up to 2 lines. Same Single/Song rule as
+                // TrackRow: a release named after the song is a
+                // Single.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.album?.lowercased() == track.title.lowercased()
+                         && !(track.album?.isEmpty ?? true) ? "Single" : "Song")
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.shelfGrey)
+                        .lineLimit(1)
+                    Text(track.title)
+                        .font(.themis(16, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    Text(track.artist)
+                        .font(.themis(13.5))
+                        .foregroundStyle(Theme.shelfGrey)
+                        .lineLimit(2)
+                }
             }
             .frame(width: width, alignment: .leading)
             .contentShape(Rectangle())

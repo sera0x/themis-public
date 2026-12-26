@@ -98,7 +98,7 @@ struct SearchView: View {
             // frame does not resize when the keyboard goes: no jump.
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 190, for: .scrollContent)
+            .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             // Search lives in the floating glass bar, so the tab is only the
             // results list. Nothing repeats the field or eats a nav bar.
             .onChange(of: nav.query) { _, newValue in schedule(newValue) }
@@ -660,7 +660,7 @@ struct GenreStationView: View {
         }
         .screenBackground()
         .contentMargins(.top, 58, for: .scrollContent)
-        .contentMargins(.bottom, 190, for: .scrollContent)
+        .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
         .navigationBarTitleDisplayMode(.inline)
         // No forced toolbar visibility: iOS 26 renders a second bar/back (build 124 audit).
         .pushedDetailChrome()

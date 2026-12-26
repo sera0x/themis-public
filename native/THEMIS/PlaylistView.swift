@@ -137,11 +137,11 @@ struct PlaylistView: View {
                         }
                     }
                 }
-                // The floating mini player (56) + gap (8) + tab bar
-                // (~56) + bottom padding (15) cover about 135pt; 90pt of
+                // The floating mini player (56) + gap (8) + docked
+                // tab bar (56 above the safe area) cover 120pt; 90pt of
                 // bottom padding left the last tracks hidden behind them.
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 160)
+                .padding(.bottom, Theme.dockPageInset)
             }
             .scrollIndicators(.hidden)
         }

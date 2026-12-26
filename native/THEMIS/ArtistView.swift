@@ -232,7 +232,7 @@ struct ArtistView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 220)
+            .padding(.bottom, 205) // was 220 over the floating pill stack; docked stack is 15 lower
         }
         .scrollIndicators(.hidden)
         .screenBackground()
@@ -806,7 +806,7 @@ struct ReleaseView: View {
                     .padding(.top, 18)
                 }
             }
-            .padding(.bottom, 160)
+            .padding(.bottom, Theme.dockPageInset)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
@@ -836,7 +836,7 @@ struct ArtistLikedView: View {
                         player.play(tracks, startAt: offset, artist: name); showNowPlaying = true
                     }.padding(.horizontal, 16)
                 }
-            }.padding(.bottom, 160)
+            }.padding(.bottom, Theme.dockPageInset)
         }
         .scrollIndicators(.hidden).screenBackground()
         .navigationTitle("Liked Songs").navigationBarTitleDisplayMode(.inline)

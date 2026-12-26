@@ -360,9 +360,11 @@ struct DownloadQueuePill: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .liquidGlass(Capsule())
+            // Bundle 185 glass audit: barGlass like the toast
+            // (dark tint + clear glass / material; flat
+            // #1a1a1a Classic), not liquidGlass's white fill.
+            .barGlass(Capsule())
             .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
-            .overlay { if !Theme.glass { Capsule().stroke(.white.opacity(0.15), lineWidth: 0.5) } }
             .shadow(color: .black.opacity(0.3), radius: 12, y: 4)
             .offset(dragOffset)
             .opacity(1 - min(abs(dragOffset.width) + max(dragOffset.height, 0), 120) / 160)

@@ -28,6 +28,16 @@ struct LibraryView: View {
     @State private var smartCoverFallback: [String: URL] = [:]
     @State private var smartOpened: SmartList?
     @State private var albums: [AlbumSummary] = []
+    /// Bundle 185 (Excel, build184 "No albums yet"): albums load
+    /// state is explicit. Before, one silent try? chain in
+    /// loadExtras() ran once on appear; any failure (or the fetch
+    /// still being in flight) left albums == [] and the tab
+    /// claimed "No albums yet" forever -- pull-to-refresh and
+    /// library changes never refetched albums. Loading / failed /
+    /// genuinely-empty are now three different screens, and a
+    /// failed or never-run load retries when the tab opens.
+    @State private var albumsState: AlbumsState = .idle
+    enum AlbumsState { case idle, loading, loaded, failed }
     @State private var openedAlbum: Release?
     /// Card whose queue is being fetched after its play disc was
     /// tapped ("playlist:<id>" / "smart:<key>"), so the disc spins
@@ -70,15 +80,19 @@ struct LibraryView: View {
                 .padding(.vertical, 8).padding(.bottom, 76)
             }
             .screenBackground()
-            .refreshable { await load() }
+            .refreshable { await load(); await loadAlbums() }
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 190, for: .scrollContent)
+            .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.
             .navigationDestination(item: $opened) { playlist in
-                PlaylistView(playlistId: playlist.id, fallbackName: playlist.name)
+                // Liked opened from the list row keeps isLiked
+                // (newest-first order + liked header), same as
+                // the grid hero's NavigationLink.
+                PlaylistView(playlistId: playlist.id, fallbackName: playlist.name,
+                             isLiked: playlist.id == payload?.liked?.id)
             }
             .navigationDestination(item: $openedAlbum) { release in
                 ReleaseView(release: release, artistTracks: [])
@@ -151,7 +165,16 @@ struct LibraryView: View {
         .task { if payload == nil { await load() } }
         .task { await loadExtras() }
         .onChange(of: nav.libraryVersion) { _, _ in
-            Task { await load() }
+            // Likes changed: albums derive from liked songs, so
+            // they refetch with the library (build184 never did).
+            Task { await load(); await loadAlbums() }
+        }
+        .onChange(of: section) { _, newSection in
+            // Opening Albums retries a load that failed or never
+            // ran, instead of showing a stale empty claim.
+            if newSection == .albums, albumsState == .idle || albumsState == .failed {
+                Task { await loadAlbums() }
+            }
         }
     }
 
@@ -164,7 +187,11 @@ struct LibraryView: View {
                 .font(.themis(22, weight: .medium))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
-            Button { gridMode.toggle() } label: {
+            // Bundle 185: ONE remembered gridMode drives all four
+            // tabs (Playlists/Albums/Liked/Artists). Build184 only
+            // Playlists read it -- on Artists the icon flipped and
+            // the rows stayed a list.
+            Button { withAnimation(.easeInOut(duration: 0.18)) { gridMode.toggle() } } label: {
                 WebIcon(name: gridMode ? .list : .albums, size: 24)
                     .foregroundStyle(Theme.dim)
                     .frame(width: 44, height: 44)
@@ -235,15 +262,94 @@ struct LibraryView: View {
     // MARK: - Stage 4 sections
 
 
+    /// Albums derive from liked songs (no saved-albums endpoint or
+    /// LibraryPayload field exists server-side for the client;
+    /// liking an album likes its songs). Empty is only claimed
+    /// after a successful load, and says WHY plus what to do.
+    @ViewBuilder
     private var albumsSection: some View {
+        if albums.isEmpty {
+            switch albumsState {
+            case .idle, .loading:
+                if gridMode {
+                    SkeletonGrid(count: 6)
+                } else {
+                    SkeletonTracks(count: 6)
+                }
+            case .failed:
+                ErrorNote(message: "Your albums could not be loaded. Check your connection and try again.") {
+                    Task { await loadAlbums() }
+                }
+            case .loaded:
+                if (payload?.liked?.count ?? 0) > 0 {
+                    // Liked songs exist but none carry an album
+                    // name, so there is nothing honest to group.
+                    emptyWithAction(
+                        "No album names on your liked songs yet",
+                        detail: "Albums here are grouped from the album on each liked song. Your liked songs are safe in Liked.",
+                        actionTitle: "Open Liked songs"
+                    ) { section = .liked }
+                } else {
+                    emptyWithAction(
+                        "No albums yet",
+                        detail: "Like songs and their albums will show up here.",
+                        actionTitle: "Open Liked songs"
+                    ) { section = .liked }
+                }
+            }
+        } else if gridMode {
+            albumGrid(title: "Albums", albums: albums.filter(\.isAlbum))
+            albumGrid(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+        } else {
+            albumList(title: "Albums", albums: albums.filter(\.isAlbum))
+            albumList(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+        }
+    }
+
+    /// List-mode albums: same 48pt-cover / 64pt-pitch row as the
+    /// Playlists list, cover + name + artist + liked-song count.
+    private func albumList(title: String, albums: [AlbumSummary]) -> some View {
         Group {
-            if albums.isEmpty {
-                empty("No albums yet")
-            } else {
-                albumGrid(title: "Albums", albums: albums.filter(\.isAlbum))
-                albumGrid(title: "Singles & EPs", albums: albums.filter { !$0.isAlbum })
+            if !albums.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(.themis(18, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, Theme.margin)
+                    LazyVStack(spacing: 0) {
+                        ForEach(albums) { album in
+                            libraryRow(title: album.name,
+                                       meta: "\(album.artist) · \(album.tracks.count) liked song\(album.tracks.count == 1 ? "" : "s")") {
+                                Artwork(url: album.cover)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
+                            } action: { openedAlbum = album.release }
+                        }
+                    }
+                    .padding(.horizontal, Theme.margin)
+                }
             }
         }
+    }
+
+    private func emptyWithAction(_ title: String, detail: String,
+                                 actionTitle: String,
+                                 action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.themis(16, weight: .medium))
+                .foregroundStyle(Theme.text)
+            Text(detail)
+                .font(.themis(13))
+                .foregroundStyle(Theme.dim)
+            Button(actionTitle, action: action)
+                .font(.themis(13, weight: .bold))
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 24)
     }
 
     private func albumGrid(title: String, albums: [AlbumSummary]) -> some View {
@@ -295,9 +401,39 @@ struct LibraryView: View {
                 }
             }
         }
-        if let lib = try? await API.shared.library(), let liked = lib.liked,
-           let detail = try? await API.shared.playlist(id: liked.id) {
+        await loadAlbums()
+    }
+
+    /// Bundle 185: albums = liked songs grouped by album name
+    /// (GET /library for the liked playlist id, then
+    /// GET /playlists/<liked-id> for its tracks). Reuses the
+    /// already-loaded payload instead of refetching /library --
+    /// one less request that can silently kill the tab -- and a
+    /// failure lands in .failed (retry on tab open / pull /
+    /// Try again), never in a fake "No albums yet". Albums
+    /// already on screen survive a failed refresh.
+    private func loadAlbums() async {
+        guard albumsState != .loading else { return }
+        albumsState = .loading
+        do {
+            let liked: PlaylistSummary?
+            if let payload {
+                liked = payload.liked
+            } else {
+                let lib = try await API.shared.library()
+                payload = lib
+                liked = lib.liked
+            }
+            guard let liked else {
+                albums = []
+                albumsState = .loaded
+                return
+            }
+            let detail = try await API.shared.playlist(id: liked.id)
             albums = AlbumSummary.group(detail.items)
+            albumsState = .loaded
+        } catch {
+            albumsState = .failed
         }
     }
 
@@ -404,11 +540,16 @@ struct LibraryView: View {
     }
 
     /// Grid (3 columns) or list (cover 48, 64pt pitch), remembered
-    /// via @AppStorage. Loading/error keep the grid branch, which
-    /// owns the skeleton and the always-usable Downloads tile.
+    /// via @AppStorage. Offline/error keep the grid branch, which
+    /// owns the always-usable Downloads tile.
     @ViewBuilder
     private var playlistsContent: some View {
-        if gridMode || loading || error != nil {
+        if loading, !gridMode, !connectivity.isOffline {
+            // List mode loads as a list skeleton, not a grid flash.
+            // (Offline/error keep the grid branch: it owns the
+            // always-usable Downloads tile.)
+            SkeletonTracks(count: 6)
+        } else if gridMode || loading || error != nil {
             playlistsGrid
         } else {
             playlistsList
@@ -601,22 +742,44 @@ struct LibraryView: View {
         }
     }
 
+    /// Bundle 185: Liked honors the toggle too -- grid keeps the
+    /// hero card, list renders the same row shape as Playlists
+    /// list (heart plate, name, count, play). One collection, two
+    /// honest renderings; the toggle is never a dead icon.
     @ViewBuilder
     private var likedSection: some View {
         if let liked = payload?.liked {
-            NavigationLink {
-                PlaylistView(playlistId: liked.id, fallbackName: liked.name, isLiked: true)
-            } label: {
-                LikedHero(playlist: liked)
-            }
-            .buttonStyle(PlainHit())
-            .overlay(alignment: .trailing) {
-                CoverPlayButton(busy: playingCard == "playlist:\(liked.id)") {
-                    playPlaylist(liked, newestFirst: true)
+            if gridMode {
+                NavigationLink {
+                    PlaylistView(playlistId: liked.id, fallbackName: liked.name, isLiked: true)
+                } label: {
+                    LikedHero(playlist: liked)
                 }
-                .padding(.trailing, 46)
+                .buttonStyle(PlainHit())
+                .overlay(alignment: .trailing) {
+                    CoverPlayButton(busy: playingCard == "playlist:\(liked.id)") {
+                        playPlaylist(liked, newestFirst: true)
+                    }
+                    .padding(.trailing, 46)
+                }
+                .padding(.horizontal, Theme.margin)
+            } else {
+                LazyVStack(spacing: 0) {
+                    libraryRow(title: liked.name,
+                               meta: "\(liked.count) song\(liked.count == 1 ? "" : "s")",
+                               onPlay: { playPlaylist(liked, newestFirst: true) }) {
+                        RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
+                            .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .overlay(WebIcon(name: .heart, size: 20).foregroundStyle(Theme.bg))
+                    } action: {
+                        // libraryRow is button-driven (no NavigationLink);
+                        // reuse the playlist destination the grid uses.
+                        opened = liked
+                    }
+                }
+                .padding(.horizontal, Theme.margin)
             }
-            .padding(.horizontal, Theme.margin)
         } else if loading {
             SkeletonBlock(height: 108, radius: Theme.cardRadius, fill: Theme.surface)
                 .padding(.horizontal, Theme.margin)
@@ -626,11 +789,43 @@ struct LibraryView: View {
         }
     }
 
+    /// Bundle 185 (Excel, build184): Artists honors the toggle.
+    /// Grid = 3 columns of round art + name + "Artist"; list =
+    /// the rows below. Build184 always rendered the list, so the
+    /// toggle icon flipped and nothing moved.
     @ViewBuilder
     private var artistsSection: some View {
         let follows = payload?.follows ?? []
         if follows.isEmpty {
             empty("No followed artists")
+        } else if gridMode {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(follows, id: \.name) { follow in
+                    NavigationLink {
+                        ArtistView(name: follow.name)
+                    } label: {
+                        VStack(spacing: 6) {
+                            GeometryReader { geo in
+                                FollowAvatar(name: follow.name, image: follow.image,
+                                             size: geo.size.width)
+                            }
+                            .aspectRatio(1, contentMode: .fit)
+                            Text(follow.name)
+                                .font(.themis(13, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text("Artist")
+                                .font(.themis(12))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                }
+            }
+            .padding(.horizontal, Theme.margin)
         } else {
             VStack(spacing: 0) {
                 ForEach(follows, id: \.name) { follow in
@@ -685,11 +880,13 @@ struct LibraryView: View {
 private struct FollowAvatar: View {
     let name: String
     let image: String
+    /// 40pt in list rows; full column width in the Artists grid.
+    var size: CGFloat = 40
 
     var body: some View {
         if let url = URL(string: image), !image.isEmpty {
             Artwork(url: url)
-            .frame(width: 40, height: 40)
+            .frame(width: size, height: size)
             .clipShape(Circle())
         } else {
             letter
@@ -699,10 +896,10 @@ private struct FollowAvatar: View {
     private var letter: some View {
         Circle()
             .fill(Theme.surfaceHi)
-            .frame(width: 40, height: 40)
+            .frame(width: size, height: size)
             .overlay(
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.themis(16, weight: .bold))
+                    .font(.themis(max(16, size * 0.4), weight: .bold))
                     .foregroundStyle(Theme.text)
             )
     }
@@ -822,14 +1019,21 @@ struct AlbumSummary: Identifiable {
         var order: [String] = []
         var byAlbum: [String: [Track]] = [:]
         for track in tracks {
-            let album = (track.album ?? "").trimmingCharacters(in: .whitespaces)
+            let album = (track.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !album.isEmpty else { continue }
-            if byAlbum[album] == nil { order.append(album) }
-            byAlbum[album, default: []].append(track)
+            // Bundle 185: key on album + artist (case-folded), so
+            // same-named albums by different artists never merge
+            // into one card credited to whoever came first, and
+            // casing variants of one album stay one card. Display
+            // name/artist come from the first track in the group.
+            let key = album.lowercased() + "\u{1}" + track.artist.lowercased()
+            if byAlbum[key] == nil { order.append(key) }
+            byAlbum[key, default: []].append(track)
         }
-        return order.compactMap { name in
-            guard let list = byAlbum[name], !list.isEmpty else { return nil }
-            return AlbumSummary(name: name, artist: list[0].artist, cover: list[0].artURL(size: 320), tracks: list)
+        return order.compactMap { key in
+            guard let list = byAlbum[key], let first = list.first else { return nil }
+            let name = (first.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return AlbumSummary(name: name, artist: first.artist, cover: first.artURL(size: 320), tracks: list)
         }
     }
 }

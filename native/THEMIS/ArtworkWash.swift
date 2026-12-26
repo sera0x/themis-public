@@ -29,6 +29,40 @@ extension UIImage {
         let scale = lift > 0 ? min(1.6, 0.52 / max(0.001, (r + g + b) / 3)) : 1
         return Color(red: min(1, r * scale), green: min(1, g * scale), blue: min(1, b * scale))
     }
+
+    /// Bundle 185: a DEEP version of the cover colour for solid
+    /// surfaces that carry white text (miniplayer, Made-for-you
+    /// feature card). Unlike averageColor (lifted for a wash),
+    /// this caps the brightest channel at 0.36 so white 13.5pt+
+    /// text stays readable on any cover, and floors it at 0.16
+    /// so a near-black cover still tints instead of vanishing
+    /// into the #121212 page. Hue is the cover's own; nothing
+    /// is invented.
+    var deepTintColor: Color? {
+        guard let input = CIImage(image: self) else { return nil }
+        let filter = CIFilter(name: "CIAreaAverage", parameters: [
+            kCIInputImageKey: input,
+            kCIInputExtentKey: CIVector(cgRect: input.extent),
+        ])
+        guard let output = filter?.outputImage else { return nil }
+        var bitmap = [UInt8](repeating: 0, count: 4)
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        context.render(output,
+                       toBitmap: &bitmap,
+                       rowBytes: 4,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBA8,
+                       colorSpace: CGColorSpaceCreateDeviceRGB())
+        var r = Double(bitmap[0]) / 255
+        var g = Double(bitmap[1]) / 255
+        var b = Double(bitmap[2]) / 255
+        let peak = max(r, max(g, b))
+        guard peak > 0.01 else { return nil }
+        let target = min(0.36, max(0.16, peak))
+        let scale = target / peak
+        r *= scale; g *= scale; b *= scale
+        return Color(red: r, green: g, blue: b)
+    }
 }
 
 /// Vertical wash of cover colour into the black ground. It is the only place
@@ -71,16 +105,27 @@ struct HeroArtwork: View {
     var size: CGFloat
     @Binding var color: Color?
 
+    /// Bundle 185 instant art: synchronous cache hit (row 240
+    /// included via fallbacks) -- never letter placeholder
+    /// when the row cover was already on screen.
+    private var displayImage: UIImage? {
+        if let loaded { return loaded }
+        for candidate in [url] + fallbacks {
+            if let hit = ImageStore.shared.cachedImage(for: candidate) { return hit }
+        }
+        return nil
+    }
+
     var body: some View {
         ZStack {
             Theme.surfaceHi
-            if loaded == nil, let placeholderInitial,
+            if displayImage == nil, let placeholderInitial,
                let letter = placeholderInitial.trimmingCharacters(in: .whitespaces).first {
                 Text(String(letter).uppercased())
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.35))
             }
-            if let image = loaded {
+            if let image = displayImage {
                 // Day 1: fill the square (center-crop), the way Apple
                 // Music and Spotify do. scaledToFit letterboxed wide
                 // YouTube thumbnails with dark bands top and bottom
@@ -102,7 +147,7 @@ struct HeroArtwork: View {
             // previous cover (or its wash colour) on screen while
             // the new art loads, or after it fails.
             loaded = nil
-            color = nil
+            color = displayImage?.averageColor
             // Race candidates: a slow 768 primary must not hold
             // the square blank while the 480/CDN fallback sits
             // untried behind its 4s deadline.

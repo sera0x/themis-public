@@ -8,7 +8,10 @@ import UIKit
 /// The THEMIS server, shared by the app and the widget. The widget
 /// target cannot see API.swift, so the base URL lives here.
 enum ThemisServer {
-    static let baseURL = URL(string: "https://themis.dkit.name.ng")!
+    // Bundle 185: playthemis.xyz primary (widget /nowplaying
+    // included). No fallback here -- the widget fetch is
+    // best-effort beside the keychain snapshot.
+    static let baseURL = URL(string: "https://playthemis.xyz")!
 }
 
 /// The shared keychain channel between the app and the widget.

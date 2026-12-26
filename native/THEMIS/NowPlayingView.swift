@@ -1068,7 +1068,9 @@ struct LyricsPanel: View {
                         .foregroundStyle(Theme.dim)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Theme.bg.opacity(0.85), in: Capsule())
+                // Bundle 185 glass audit: floating over lyrics,
+                // so barGlass; was bg 0.85 in both modes.
+                .barGlass(Capsule())
                 .padding(8)
             }
         }

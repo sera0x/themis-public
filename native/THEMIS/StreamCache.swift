@@ -116,10 +116,12 @@ final class StreamCache: @unchecked Sendable {
     /// Fire and forget: playback never waits on it, and a failed fetch
     /// just means the next play streams again. Skips when already
     /// cached or already fetching.
-    func store(track: Track, sourceURL: URL) async {
+    func store(track: Track, sourceURL: URL,
+               headers: [String: String]? = nil,
+               qualityOverride: String? = nil) async {
         guard let videoId = track.videoId, !videoId.isEmpty else { return }
-        let quality = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)?
-            .queryItems?.first { $0.name == "quality" }?.value == "low" ? "low" : "high"
+        let quality = qualityOverride ?? (URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "quality" }?.value == "low" ? "low" : "high")
         let key = Self.key(videoId, quality: quality)
         let already: Bool = lock.withLock {
             if fileIfExists(key) != nil || inFlight.contains(key) {
@@ -131,6 +133,9 @@ final class StreamCache: @unchecked Sendable {
         guard !already else { return }
         defer { lock.withLock { inFlight.remove(key) } }
         var request = URLRequest(url: sourceURL)
+        // Bundle 185: direct googlevideo URLs need the resolver
+        // headers or the CDN 403s the cache fetch.
+        headers?.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.setValue("bytes=0-", forHTTPHeaderField: "Range")
         // Bundle 182: download to a file, never whole-song Data
         // in memory beside the playing item (a long track is

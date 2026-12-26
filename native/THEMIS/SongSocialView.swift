@@ -153,6 +153,7 @@ struct BlendButton: View {
             } label: {
                 HStack(spacing: 8) {
                     if busy { WavyLoader() }
+                    BlendMark(size: 20, left: Theme.bg, right: Theme.dim)
                     Text("Make our Blend")
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.bg)
                 }

@@ -296,6 +296,19 @@ final class ImageStore: @unchecked Sendable {
                 fetched = try? await session.data(from: fetchURL)
             }
         }
+        // Bundle 185: cover art on the primary host falls back
+        // to the dkit host once (same /artwork route), so a
+        // playthemis outage does not blank every shelf. The
+        // image still caches under the original URL.
+        if fetched == nil || !((fetched!.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true),
+           url.host == API.base.host,
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.host = API.fallbackBase.host
+            if let fallback = components.url {
+                fetchURL = fallback
+                fetched = try? await session.data(from: fetchURL)
+            }
+        }
         guard let (data, response) = fetched,
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let raw = Self.downsampled(data) else { return nil }
@@ -352,7 +365,17 @@ final class ImageStore: @unchecked Sendable {
         // (du/155) v2: pre-v2 entries were saved square-cropped by
         // squareTrimmed, and the cropped edges are unrecoverable from the
         // file. Bump the version so they re-download full-frame once.
-        let raw = "v5:" + url.absoluteString // v5 (build 162): grey-bar trim widened; re-trim cached covers once
+        // Bundle 185: THEMIS-host covers key by path+query only,
+        // so the playthemis switch does not orphan the whole
+        // disk cache and re-download every cover on mobile data.
+        let themisHosts = ["playthemis.xyz", "themis.dkit.name.ng"]
+        let raw: String
+        if let host = url.host, themisHosts.contains(host) {
+            raw = "v5:themis:" + url.path
+                + (url.query.map { "?" + $0 } ?? "")
+        } else {
+            raw = "v5:" + url.absoluteString // v5 (build 162): grey-bar trim widened; re-trim cached covers once
+        }
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in raw.utf8 {
             hash ^= UInt64(byte)

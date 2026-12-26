@@ -118,12 +118,12 @@ struct OtherProfileView: View {
             }.padding(16)
         }
         .screenBackground()
-        // Bottom inset for the floating mini-player + tab pill
-        // (190 = scrim/stack height, same as ProfileView /
+        // Bottom inset for the floating mini-player + docked tab
+        // bar (175 = Theme.dockContentInset, same as ProfileView /
         // SocialListView / Home). Without it the last FRIEND
         // ACTIVITY rows rest under the stack and only show while
         // scroll-holding the bounce (Excel Dec25).
-        .contentMargins(.bottom, 190, for: .scrollContent)
+        .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
         .sheet(isPresented: $showReport) {
             ReportSheet(handle: handle) { blocked in
                 if blocked { state = "Blocked" }
@@ -314,7 +314,7 @@ struct SocialListView: View {
             .padding(.vertical, 12)
         }
         .screenBackground()
-        .contentMargins(.bottom, 190, for: .scrollContent)
+        .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .pushedDetailChrome()

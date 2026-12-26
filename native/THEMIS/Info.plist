@@ -52,7 +52,9 @@
 		<false/>
 	</dict>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Pick a photo to use as a playlist cover.</string>
+	<string>Pick a photo for your profile picture or a playlist cover.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo for your profile picture.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save the artwork and lyrics cards you share.</string>
 	<key>LSApplicationQueriesSchemes</key>

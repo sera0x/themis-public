@@ -681,6 +681,12 @@ final class Player {
     // of racing the winner and installing paused/stale (the 90s
     // pause+play-instant symptom, themis-cold-start REPORT).
     private var loadGeneration = 0
+    /// Bundle 185 switch fix: which track's item is actually
+    /// installed on `player`. UI current != installed during a
+    /// resolve; guards must compare this, never bare playing
+    /// state (old audio resumed under a new title discarded
+    /// the new track's resolve -- DeMarco/Otherside Dec 26).
+    private var installedTrackId: String?
     private var coldOwnerTask: Task<Void, Never>?
     private var coldResolveTask: Task<Void, Never>?
     /// Bundle 184: true only while a phone-first resolve for the
@@ -1063,7 +1069,11 @@ final class Player {
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Bundle 185 cold resume: false = start on first playable
+        // buffer instead of waiting for a comfortable buffer (the
+        // comment above was the intent; code said true). Stall
+        // handling below covers a thin buffer.
+        player.automaticallyWaitsToMinimizeStalling = false
         // Opening THEMIS alone must not steal audio: activating a
         // nonmixable .playback session interrupts whatever is
         // sounding, even before anything here plays. Configure
@@ -1699,7 +1709,8 @@ final class Player {
                 if !self.djDucked, self.fadeTask == nil {
                     self.player.volume = self.exactVolume
                 }
-                if active, self.player.rate == 0 {
+                if active, self.player.rate == 0,
+                   self.installedTrackId == self.current?.id {
                     self.resetStallClock()
                     self.player.play()
                     self.isPlaying = self.player.timeControlStatus == .playing
@@ -2280,6 +2291,19 @@ final class Player {
         // on the proxy fast path instead of swallowing the tap; when
         // nothing is loaded at all, restore the last played song first.
         userStopped = false
+        // Bundle 185: an installed item for a DIFFERENT track
+        // (resolve still in flight for the tapped song) must
+        // never be played by a resume tap -- that was old audio
+        // under the new title. Join the resolve / reload.
+        if let cur = current, installedTrackId != cur.id {
+            if coldResolveInFlight {
+                isLoading = true
+                publishNowPlaying(reloadWidget: true)
+                return
+            }
+            loadCurrent(autoplay: true)
+            return
+        }
         guard player.currentItem != nil else {
             // Bundle 184: cold preload resolve still in flight --
             // join it (intent flags make it play on landing, see
@@ -2407,15 +2431,10 @@ final class Player {
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
         activateSession()
-        // Bundle 182: cold-restore preload deferred animated
-        // art + lyrics; the explicit play tap starts them now.
-        if let cur = current, deferredExtrasTrackId != cur.id {
-            deferredExtrasTrackId = cur.id
-            loadAnimatedArtwork(for: cur)
-            loadTimedLyrics(for: cur)
-        }
-        ensureQueueHorizon(reason: "resume")
-        AudioVisualizer.shared.startTimer()
+        // Bundle 185: PLAY FIRST. Artwork/lyrics/horizon/visualizer
+        // used to start before player.play() and compete with the
+        // first byte on cold resume; they now run after play(),
+        // delayed past the first seconds of audio (below).
         // Exact manual/loudness volume (the old loudnessFactor
         // here silently dropped a manual volume), still ducked
         // if a DJ line is talking over the resume.
@@ -2424,6 +2443,20 @@ final class Player {
         isPlaying = player.timeControlStatus == .playing
         isLoading = !isPlaying
         publishNowPlaying(reloadWidget: true)
+        // Deferred extras, after audio has had first claim.
+        let resumeTrack = current
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self, self.current?.id == resumeTrack?.id,
+                  self.playbackIntent, !self.userStopped else { return }
+            if let cur = resumeTrack, self.deferredExtrasTrackId != cur.id {
+                self.deferredExtrasTrackId = cur.id
+                self.loadAnimatedArtwork(for: cur)
+                self.loadTimedLyrics(for: cur)
+            }
+            self.ensureQueueHorizon(reason: "resume")
+            AudioVisualizer.shared.startTimer()
+        }
     }
 
     /// Called when the app comes back to the foreground. This only resumes
@@ -2626,6 +2659,9 @@ final class Player {
         // was away, and a stale lastAdvanceAt would fire a false
         // mid-song retry on the first tick back.
         resetStallClock()
+        // Bundle 185: never resurrect an item that is not the
+        // current track (switch resolve in flight).
+        guard installedTrackId == current?.id else { return }
         player.volume = targetVolume
         player.play()
         isPlaying = player.timeControlStatus == .playing
@@ -2684,7 +2720,7 @@ final class Player {
     /// preview -- Discover leaving must never kill a note/recap
     /// preview, and a stale Discover stop must never kill a
     /// preview another surface started after it.
-    enum PreviewOwner { case discover, recap, note }
+    enum PreviewOwner { case discover, recap, note, home }
     private var previewOwner: PreviewOwner?
     private var previewPlayer: AVPlayer?
     private var previewToken = 0
@@ -3913,12 +3949,39 @@ final class Player {
         // both players up front makes the guard pass and the old song stop.
         player.pause()
         idlePlayer.pause()
+        // Bundle 185 switch fix (DeMarco kept playing under
+        // Otherside): pausing left the OLD item installed while
+        // the new track resolved. Any watchdog/remote/resume
+        // play() then resurrected old audio under the new title,
+        // and the resolve completion saw .playing and discarded
+        // the new track. Clear both items now: nothing old can
+        // sound, resume() joins the in-flight resolve instead.
+        player.replaceCurrentItem(with: nil)
+        idlePlayer.replaceCurrentItem(with: nil)
+        installedTrackId = nil
+        prebufferedVid = nil
+        isPlaying = false
         // LOCKSCREEN ART: drop the previous track's cover and animation
         // now, so the lock screen never shows the wrong song's sleeve
         // under the new title while the new cover loads on 3G. The new
         // cover replaces it when loadArtwork finishes.
         lastArtwork = nil
         lastArtworkTrackId = nil
+        // Bundle 185 instant art: seed from any cached size of
+        // THIS track's cover (row 240 / fallback 480 / thumb)
+        // synchronously, so player/miniplayer/lockscreen never
+        // show the letter placeholder when row art was on
+        // screen. HD upgrade lands via loadArtwork below.
+        if let cur = current {
+            for candidate in [cur.artURL(size: 240), cur.artURL(size: 480),
+                              cur.artURL(size: 768)] + cur.artFallbacks {
+                if let hit = ImageStore.shared.cachedImage(for: candidate) {
+                    lastArtwork = hit
+                    lastArtworkTrackId = cur.id
+                    break
+                }
+            }
+        }
         // Build 172: same album = same animated asset. Keeping the
         // known objects installed across the track change is what
         // makes the lock screen deterministic per album instead of
@@ -4064,10 +4127,26 @@ final class Player {
             // on arrival (the Flo Milli symptom). A proxy URL has no
             // expire param and is always reusable.
             if let cachedURL = cachedPlayURL, cachedPlayVideoId == videoId,
-               Self.urlHasFreshExpiry(cachedURL) {
+               Self.urlHasFreshExpiry(cachedURL, minMinutes: 10) {
+                let cachedHeaders = cachedPlayHeaders
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
-                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay)
+                cachedPlayHeaders = nil
+                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
+                               headers: cachedHeaders)
+                if cachedHeaders != nil {
+                    scheduleStreamCache(track: track, url: cachedURL,
+                                        headers: cachedHeaders, quality: quality)
+                } else if PlaybackRoute.phoneFirst {
+                    // Bundle 185: cached item is the PROXY (legacy
+                    // save / direct expired). Race a phone resolve
+                    // behind the paused preload; if it lands before
+                    // audio is playing, swap to direct at the same
+                    // position. Tap no longer waits on VPS first byte.
+                    raceDirectBehindPreload(videoId: videoId, track: track,
+                                            quality: quality,
+                                            generation: generation)
+                }
                 // Build 156: no timed proxy fallback behind a cached
                 // URL. If it fails, handleFailure device-resolves
                 // direct at once, else skips with a toast -- never
@@ -4077,6 +4156,8 @@ final class Player {
                 // once -- no on-device resolve gap between tracks.
                 prefetchedURLs.removeValue(forKey: videoId)
                 setCurrentItem(url: cached.url, track: track, autoplay: autoplay, headers: cached.headers)
+                scheduleStreamCache(track: track, url: cached.url,
+                                    headers: cached.headers, quality: quality)
             } else {
                 // PROXY-FIRST (1.17de): the server proxy URL is ready at
                 // once (first byte ~2s even cold) while the on-device
@@ -4105,8 +4186,9 @@ final class Player {
                         // item at all) and the direct URL is now in hand:
                         // swap it in instead of waiting for the failure
                         // path to re-resolve from scratch.
-                        if (self.player.currentItem == nil || self.player.currentItem?.status == .failed),
-                           self.player.timeControlStatus != .playing, !self.userStopped {
+                        if (self.player.currentItem == nil || self.player.currentItem?.status == .failed
+                            || self.installedTrackId != trackId),
+                           !self.userStopped {
                             self.setCurrentItem(url: direct.url, track: track, autoplay: autoplay, headers: direct.headers)
                         }
                     }
@@ -4344,11 +4426,18 @@ final class Player {
             // the preload resolve also takes effect on landing.
             let wantPlay = (autoplay || self.playbackIntent) && !self.userStopped
             if let direct {
-                if self.player.timeControlStatus == .playing {
+                // Bundle 185: only skip install when THIS track's
+                // item is already playing (proxy won). Bare
+                // .playing discarded the tapped track when old
+                // audio was sounding under its title.
+                if self.installedTrackId == track.id,
+                   self.player.timeControlStatus == .playing {
                     self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                     return
                 }
                 self.setCurrentItem(url: direct.url, track: track, autoplay: wantPlay, headers: direct.headers)
+                self.scheduleStreamCache(track: track, url: direct.url,
+                                         headers: direct.headers, quality: quality)
                 self.watchDirect(track: track, autoplay: wantPlay, proxy: proxy,
                                  generation: generation)
             } else if let proxy {
@@ -4434,6 +4523,12 @@ final class Player {
     /// 10s, 2026-12-21 16:01), YouTube bot-checked the VPS IP,
     /// and the track actually playing 502'd in a loop.
     private func prepareNextTwo() {
+        // Bundle 185 instant art: prefetch next covers (row +
+        // hero sizes) so a skip/tap seeds from cache, no letter.
+        ImageStore.shared.prefetch(
+            (1...3).compactMap { off in
+                index + off < queue.count ? queue[index + off] : nil
+            }.flatMap { [$0.artURL(size: 240), $0.artURL(size: 768)] })
         for offset in 1...2 {
             let i = index + offset
             guard i < queue.count, let vid = queue[i].videoId,
@@ -4630,6 +4725,57 @@ final class Player {
         }
     }
 
+    /// Bundle 185: cache the current track's file to disk after
+    /// audio has first claim (15s in, still current), so the NEXT
+    /// cold start plays from disk. Phone-first tracks were never
+    /// stream-cached before (only proxy route stored), so every
+    /// cold resume re-streamed. Identity stamp = track title.
+    private func scheduleStreamCache(track: Track, url: URL,
+                                     headers: [String: String]?,
+                                     quality: String) {
+        streamCacheTask?.cancel()
+        streamCacheTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard let self, !Task.isCancelled,
+                  self.current?.id == track.id else { return }
+            await StreamCache.shared.store(track: track, sourceURL: url,
+                                           headers: headers,
+                                           qualityOverride: quality)
+        }
+    }
+
+    /// Bundle 185: phone-resolve behind a proxy preload item and
+    /// swap to direct if it lands before playback starts.
+    private func raceDirectBehindPreload(videoId: String, track: Track,
+                                         quality: String, generation: Int) {
+        coldResolveInFlight = true
+        coldResolveTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.coldResolveInFlight = false }
+            guard let direct = await OnDeviceResolver.resolve(
+                videoId: videoId, quality: quality, budget: 20,
+                title: track.title, artist: track.artist,
+                durationSec: (track.durationMs ?? 0) / 1000) else { return }
+            guard generation == self.loadGeneration,
+                  self.current?.id == track.id else { return }
+            self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+            // Swap only if audio has not started; preserve position.
+            guard self.player.timeControlStatus != .playing,
+                  !self.isConfirmedPlaying else { return }
+            let pos = self.position
+            if pos > 1 {
+                self.pendingRestorePosition = pos
+                self.pendingRestoreTrackId = track.id
+            }
+            let wantPlay = self.playbackIntent && !self.userStopped
+            PlaybackDiag.bump("cold-direct-swap")
+            self.setCurrentItem(url: direct.url, track: track,
+                                autoplay: wantPlay, headers: direct.headers)
+            self.scheduleStreamCache(track: track, url: direct.url,
+                                     headers: direct.headers, quality: quality)
+        }
+    }
+
     /// Sets the AVPlayerItem for the current track and starts it when asked.
     /// Called synchronously for a downloaded file, and from the resolve Task
     /// for a remote URL (on-device direct link, else the server proxy).
@@ -4649,7 +4795,16 @@ final class Player {
         }
         // The web starts the next song as soon as it can play; waiting for
         // 10s of buffer first is the silence gap between tracks.
-        item.preferredForwardBufferDuration = 10
+        // Bundle 185: paused cold-restore preload buffers 30s so
+        // the play tap sounds at once; normal loads keep 10s.
+        item.preferredForwardBufferDuration =
+            (pendingRestorePosition != nil && !autoplay) ? 30 : 10
+        if let headers, url.host?.contains("googlevideo") == true {
+            lastDirectURL = url
+            lastDirectHeaders = headers
+            lastDirectVideoId = track.videoId
+            lastDirectTitle = track.title
+        }
         // Pitch-preserving speed, and the visualizer tap on every item.
         item.audioTimePitchAlgorithm = .timeDomain
         // Audio effects (Sing / reverb / crossfeed) plus the visualizer
@@ -4662,6 +4817,7 @@ final class Player {
         player.defaultRate = Float(playbackRate)
         player.volume = 1
         player.replaceCurrentItem(with: item)
+        installedTrackId = track.id
         // REPEAT-ONE FIX (1.17de): skippedTrackId is sticky -- next() /
         // previous() set it and only advanceAfterEnd's repeat-one branch
         // cleared it (while also returning without replaying), so once
@@ -4855,6 +5011,11 @@ final class Player {
     /// and no token lookup at launch.
     private static let savedPlayURLKey = "themis.savedPlayURL"
     private static let savedPlayVideoIdKey = "themis.savedPlayVideoId"
+    // Bundle 185: direct (phone-resolved) URL + headers + resolved
+    // title, so cold resume skips BOTH the phone resolve and the
+    // server proxy first-byte. Identity re-checked on restore.
+    private static let savedPlayHeadersKey = "themis.savedPlayHeaders"
+    private static let savedPlayTitleKey = "themis.savedPlayTitle"
     /// Day 1: googlevideo URLs carry an `expire` unix timestamp and
     /// die hours after they are minted. A saved URL is only reusable
     /// when 60+ minutes remain; a proxy URL (no expire param) is
@@ -4871,6 +5032,13 @@ final class Player {
     /// loadCurrent whose video id matches it.
     private var cachedPlayURL: URL?
     private var cachedPlayVideoId: String?
+    private var cachedPlayHeaders: [String: String]?
+    /// Last direct item installed (for saveLastPlayed persistence).
+    private var lastDirectURL: URL?
+    private var lastDirectHeaders: [String: String]?
+    private var lastDirectVideoId: String?
+    private var lastDirectTitle: String = ""
+    private var streamCacheTask: Task<Void, Never>?
     /// A position saved from the last session, waiting for the item to
     /// load before it can be sought to. Applied in setCurrentItem.
     private var pendingRestorePosition: Double?
@@ -4944,10 +5112,29 @@ final class Player {
         // session token exists: audioURL without a token builds a
         // token-less URL the server 401s, and that would be worse than
         // re-resolving.
-        if let vid = current?.videoId, API.sessionToken() != nil,
+        // Bundle 185: prefer the DIRECT phone-resolved URL (fresh
+        // expiry >10min) over the proxy URL. The proxy was the
+        // cold-resume wait: tap -> tunnel -> VPS yt-dlp -> first
+        // byte, on a loaded 1-CPU box. Direct URL belongs to this
+        // phone's IP and starts from Google CDN at once.
+        if let vid = current?.videoId, let direct = lastDirectURL,
+           lastDirectVideoId == vid,
+           Self.urlHasFreshExpiry(direct, minMinutes: 10) {
+            d.set(direct.absoluteString, forKey: Self.savedPlayURLKey)
+            d.set(vid, forKey: Self.savedPlayVideoIdKey)
+            d.set(lastDirectTitle, forKey: Self.savedPlayTitleKey)
+            if let h = lastDirectHeaders,
+               let hd = try? JSONEncoder().encode(h) {
+                d.set(hd, forKey: Self.savedPlayHeadersKey)
+            } else {
+                d.removeObject(forKey: Self.savedPlayHeadersKey)
+            }
+        } else if let vid = current?.videoId, API.sessionToken() != nil,
            let url = API.audioURL(videoId: vid, quality: isDataSaver ? "low" : "high") {
             d.set(url.absoluteString, forKey: Self.savedPlayURLKey)
             d.set(vid, forKey: Self.savedPlayVideoIdKey)
+            d.removeObject(forKey: Self.savedPlayHeadersKey)
+            d.removeObject(forKey: Self.savedPlayTitleKey)
         }
     }
 
@@ -5033,9 +5220,19 @@ final class Player {
            UserDefaults.standard.string(forKey: Self.savedPlayVideoIdKey) == vid,
            let urlString = UserDefaults.standard.string(forKey: Self.savedPlayURLKey),
            let url = URL(string: urlString),
-           Self.urlHasFreshExpiry(url) {
+           Self.urlHasFreshExpiry(url, minMinutes: 10),
+           // Wrong-audio gate on the persisted direct URL too.
+           OnDeviceResolver.identityAccept(
+               resolvedTitle: UserDefaults.standard.string(
+                   forKey: Self.savedPlayTitleKey) ?? "",
+               title: queue[index].title) {
             cachedPlayURL = url
             cachedPlayVideoId = vid
+            if let hd = UserDefaults.standard.data(
+                   forKey: Self.savedPlayHeadersKey) {
+                cachedPlayHeaders = try? JSONDecoder().decode(
+                    [String: String].self, from: hd)
+            }
         }
         // Build 156: no prepare for the restored current track --
         // prepare is next-2 only, and loadCurrent hits the route
@@ -6625,6 +6822,18 @@ final class Player {
     func loadArtwork(for track: Track) {
         artworkToken += 1
         let token = artworkToken
+        // Bundle 185 instant art: synchronous cached seed (any
+        // size) before the async HD fetch.
+        if lastArtworkTrackId != track.id {
+            for candidate in [track.artURL(size: 240), track.artURL(size: 480),
+                              track.artURL(size: 768)] + track.artFallbacks {
+                if let hit = ImageStore.shared.cachedImage(for: candidate) {
+                    lastArtwork = hit
+                    lastArtworkTrackId = track.id
+                    break
+                }
+            }
+        }
         Task { [weak self] in
             var image: UIImage?
             // A VEVO upload playing must not carry VEVO art. If a

@@ -298,8 +298,11 @@ struct Track: Identifiable, Codable, Hashable {
             for pre in ["ytm:", "yt:"] where vid.hasPrefix(pre) {
                 vid = String(vid.dropFirst(pre.count)); break
             }
-            // Small server sleeve before the raw CDN frame: square
-            // real art, fast even when the 1280/768 primary is slow.
+            // Bundle 185 instant art: row size first -- the 240
+            // cover already on screen is a cache hit, so hero/
+            // miniplayer seed instantly instead of letter tile
+            // while 768 downloads. Then 480, then CDN frame.
+            list.append(artURL(size: 240))
             list.append(API.artURL(videoId: vid, size: 480))
             list.append(URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"))
         }

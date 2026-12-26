@@ -130,9 +130,13 @@ struct GlassTopBar: View {
                     WebIcon(name: .settings_outline, size: 24)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .liquidGlass(Circle())
+                        // Bundle 185 glass audit: controlGlass, not
+                        // liquidGlass -- the white 0.18 fill washed
+                        // the white gear out over light content and
+                        // Classic got a double stroke. Glass: black
+                        // 0.45 + clear glass; Classic: flat #242424.
+                        .controlGlass(Circle())
                         .modifier(PrismWarpGlass(shape: Circle(), wash: false))
-                        .overlay { if !Theme.glass { Circle().stroke(Color.white.opacity(0.35), lineWidth: 1) } }
                         .contentShape(Circle())
                 }
                 .buttonStyle(PlainHit())
@@ -229,7 +233,12 @@ struct GlassTopBar: View {
         // Build 162: field radius 12, not a full pill (audit).
         // One magnifier only -- iOS never had the duplicate
         // white-circle search button Android had.
-        .barGlass(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
+        // Bundle 185 (Excel: "Search bar isnt glass?"): the
+        // field follows Appearance via fieldGlass -- Glass is
+        // #1a1a1a 0.62 under clear glass / material, Classic
+        // flat #242424. It no longer shares the bottom bars'
+        // solid fill.
+        .fieldGlass(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
         .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous), wash: false))
         .contentShape(RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
         .onTapGesture {

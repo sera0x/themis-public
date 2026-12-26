@@ -48,27 +48,28 @@ struct HomeView: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(Color.white.opacity(0.02)))
+            // Bundle 185 glass audit: Theme.surface follows
+            // Appearance (white 0.07 Glass / #1a1a1a Classic);
+            // was white 0.02 in both modes.
+            .background(Capsule().fill(Theme.surface))
             .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
             Text("Home")
-                .font(.themis(32, weight: .bold))
+                .font(.themis(28, weight: .bold))
                 .tracking(-2)
                 .foregroundStyle(Theme.text)
             Text("Made from what you actually play.")
                 .font(.themis(15))
                 .foregroundStyle(Theme.dim)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Theme.shelfMargin)
     }
 
-    // Bundle 177 shelf card: 34% / max 140pt (was 43% / 184pt).
-    private var cardWidth: CGFloat { min((UIScreen.main.bounds.width - 32) * 0.34, 140) }
-
-    /// Mood/DJ row card: square, clamp(112, 30% of screen, 140)
-    /// so the next card always peeks on any phone width.
-    private var moodCardWidth: CGFloat {
-        min(max(UIScreen.main.bounds.width * 0.30, 112), 140)
-    }
+    // Bundle 185 (Excel Dec 26 "Copy Spotify closer"): full-row
+    // density -- 2 cards + third peeking (159pt at 414pt wide,
+    // scaled; see Theme.shelfCardWidth). Mood/Circle/Blend rows
+    // use the same card so every Home row is full.
+    private var cardWidth: CGFloat { Theme.shelfCardWidth }
+    private var moodCardWidth: CGFloat { Theme.shelfCardWidth }
 
     /// DJ entry (Excel approved 2026-12-20): FIRST card in the
     /// Pick a mood row, same square card + labels below as the
@@ -98,12 +99,12 @@ struct HomeView: View {
             Button { nav.showDJ = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("DJ")
-                        .font(.themis(13, weight: .medium))
+                        .font(.themis(16, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("your personal DJ")
-                        .font(.themis(12))
-                        .foregroundStyle(Theme.dim)
+                        .font(.themis(13.5))
+                        .foregroundStyle(Theme.shelfGrey)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,14 +158,14 @@ struct HomeView: View {
             Button { nav.showCircle = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Circle")
-                        .font(.themis(14, weight: .bold))
+                        .font(.themis(16, weight: .bold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text(circle.room == nil
                          ? "listen together"
                          : "in a Circle · \(circle.memberCount)")
-                        .font(.themis(12))
-                        .foregroundStyle(Theme.dim)
+                        .font(.themis(13.5))
+                        .foregroundStyle(Theme.shelfGrey)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -183,7 +184,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your Blends")
-                    .font(.themis(24, weight: .bold))
+                    .font(.themis(22, weight: .bold))
                     .tracking(-0.8)
                     .foregroundStyle(Theme.text)
                 if pendingBlends > 0 {
@@ -192,9 +193,9 @@ struct HomeView: View {
                         .foregroundStyle(Theme.dim)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Theme.shelfMargin)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 13) {
+                HStack(spacing: Theme.shelfGap) {
                     ForEach(blends) { blend in
                         Button {
                             nav.blendId = blend.id
@@ -204,14 +205,18 @@ struct HomeView: View {
                                 BlendCoverMosaic(tracks: blend.coverTracks,
                                                  size: cardWidth)
                                 VStack(alignment: .leading, spacing: 2) {
+                                    Text("Blend")
+                                        .font(.themis(13))
+                                        .foregroundStyle(Theme.shelfGrey)
+                                        .lineLimit(1)
                                     Text("You + \(blend.partner.label)")
-                                        .font(.themis(15, weight: .bold))
+                                        .font(.themis(16, weight: .bold))
                                         .tracking(-0.3)
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(blend.matchLine)
-                                        .font(.themis(12))
-                                        .foregroundStyle(Theme.dim)
+                                        .font(.themis(13.5))
+                                        .foregroundStyle(Theme.shelfGrey)
                                         .lineLimit(1)
                                 }
                             }
@@ -228,15 +233,14 @@ struct HomeView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ZStack {
                                 Theme.surfaceHi
-                                WebIcon(name: .person_add, size: 40)
-                                    .foregroundStyle(Theme.text)
+                                BlendMark(size: cardWidth * 0.5)
                             }
                             .frame(width: cardWidth, height: cardWidth)
                             .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius,
                                                         style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Blend with a friend")
-                                    .font(.themis(15, weight: .bold))
+                                    .font(.themis(16, weight: .bold))
                                     .tracking(-0.3)
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
@@ -248,7 +252,7 @@ struct HomeView: View {
                     .buttonStyle(PlainHit())
                     .accessibilityIdentifier("home-blend-invite")
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
         .accessibilityIdentifier("home-blends-row")
@@ -281,9 +285,9 @@ struct HomeView: View {
                     .font(.themis(13))
                     .foregroundStyle(Theme.dim)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Theme.shelfMargin)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: Theme.shelfGap) {
                     // Bundle 178: Circle takes the DJ slot.
                     // DJ card only returns if the flag flips back.
                     if FeatureFlags.circleEnabled {
@@ -310,12 +314,12 @@ struct HomeView: View {
                             Button { playMood(mood) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(mood.name)
-                                        .font(.themis(13, weight: .medium))
+                                        .font(.themis(16, weight: .bold))
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(mood.sub)
-                                        .font(.themis(12))
-                                        .foregroundStyle(Theme.dim)
+                                        .font(.themis(13.5))
+                                        .foregroundStyle(Theme.shelfGrey)
                                         .lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -326,7 +330,7 @@ struct HomeView: View {
                         .frame(width: moodCardWidth, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
         .accessibilityIdentifier("home-mood-row")
@@ -366,6 +370,17 @@ struct HomeView: View {
             }
         }
         return out
+    }
+
+    /// Bundle 185 Made-for-you feature card: the first daily/top
+    /// mix shelf renders once, full-width, instead of as a row
+    /// card (see featureCard). Nil when the server sent no mix --
+    /// no card is invented.
+    private var featureShelf: Shelf? {
+        shelves.first {
+            ($0.kind == "daily_mix" || $0.kind == "top_mix")
+                && !$0.items.isEmpty
+        }
     }
 
     private func isCardKind(_ shelf: Shelf) -> Bool {
@@ -431,7 +446,13 @@ struct HomeView: View {
                                 identifier: "home-country-row",
                                 cardPrefix: "home-country")
                         }
-                        ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                        if let featureShelf {
+                            featureCard(featureShelf)
+                        }
+                        ForEach(Array(sections.enumerated()), id: \.offset) { _, rawSection in
+                            // The feature shelf already rendered
+                            // full-width above; never twice.
+                            let section = rawSection.filter { $0.id != featureShelf?.id }
                             if let first = section.first {
                                 if first.kind == "artist_row" {
                                     artistRowSection(first)
@@ -472,7 +493,7 @@ struct HomeView: View {
             // ending the page (see homeEndlessTrigger below).
             .homeEndlessTrigger { await loadMore() }
             .contentMargins(.top, 100, for: .scrollContent)
-            .contentMargins(.bottom, 190, for: .scrollContent)
+            .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the
             // brand.
@@ -490,6 +511,9 @@ struct HomeView: View {
         // a slow or missing chart must not delay Home.
         .task { await trending.refresh() }
         .task { await loadBlends() }
+        // A Home feature-card preview must not keep playing
+        // under another tab (owner-scoped, bundle 183 rule).
+        .onDisappear { player.stopSongPreview(owner: .home) }
     }
 
     private var skeleton: some View {
@@ -581,7 +605,50 @@ struct HomeView: View {
                     .foregroundStyle(Theme.dim)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Theme.shelfMargin)
+    }
+
+    /// Bundle 185 artist-led header (mock: round avatar +
+    /// "For fans of" / artist name), used only where the shelf
+    /// data actually carries an artist. Avatar is that shelf's
+    /// first cover -- no artist image field exists on Shelf.
+    @ViewBuilder
+    private func shelfHeader(_ title: String, subtitle: String?,
+                             artist: String?, artTrack: Track?) -> some View {
+        if let artist, !artist.isEmpty {
+            HStack(spacing: 12) {
+                Artwork(url: artTrack?.artURL(size: 160),
+                        fallbacks: artTrack?.artFallbacks ?? [],
+                        placeholderInitial: artist, placeholderSize: 16)
+                    .frame(width: 38, height: 38)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("For fans of")
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.shelfGrey)
+                    Text(artist)
+                        .font(.themis(20, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.shelfMargin)
+        } else {
+            sectionHeader(title, subtitle: subtitle)
+        }
+    }
+
+    /// Bundle 185 Made-for-you feature card: full-width, deep
+    /// colour derived from its own cover (UIImage.deepTintColor),
+    /// white text, Preview pill (real best-part preview of the
+    /// first song, owner .home), add-to-queue +, white play
+    /// circle. Tapping art/title opens the shelf page.
+    private func featureCard(_ shelf: Shelf) -> some View {
+        MadeForYouCard(shelf: shelf) {
+            nav.homePath.append(shelf.id)
+        }
+        .padding(.horizontal, Theme.shelfMargin)
     }
 
     /// The plain track row: Jump Back In, More like X, New for you.
@@ -589,7 +656,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(shelf.title, subtitle: shelf.subtitle)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: Theme.shelfGap) {
                     ForEach(Array(shelf.items.enumerated()), id: \.element.id) { offset, track in
                         TrackCard(track: track, width: cardWidth) {
                             if shelf.id == "jump_back_in" {
@@ -609,7 +676,7 @@ struct HomeView: View {
                         .onAppear { logImpression(shelf: shelf, track: track, position: offset) }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
     }
@@ -639,9 +706,9 @@ struct HomeView: View {
                         .foregroundStyle(Theme.dim)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Theme.shelfMargin)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: Theme.shelfGap) {
                     ForEach(items) { item in
                         TrendingCard(item: item, width: cardWidth,
                                      identifierPrefix: cardPrefix,
@@ -650,7 +717,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
         .accessibilityIdentifier(identifier)
@@ -693,9 +760,11 @@ struct HomeView: View {
     /// just from tapping a card.
     private func cardSection(header: String, subtitle: String?, shelves: [Shelf]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(header, subtitle: subtitle)
+            shelfHeader(header, subtitle: subtitle,
+                        artist: shelves.first?.artist,
+                        artTrack: shelves.first?.items.first)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: Theme.shelfGap) {
                     ForEach(shelves) { shelf in
                         MixCard(shelf: shelf, width: cardWidth) {
                             if !shelf.items.isEmpty {
@@ -704,7 +773,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
     }
@@ -715,15 +784,15 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(shelf.title, subtitle: shelf.subtitle)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
+                HStack(spacing: Theme.shelfGap) {
                     ForEach(Array((shelf.artists ?? []).enumerated()), id: \.offset) { _, artist in
-                        ArtistCircle(artist: artist) {
+                        ArtistCircle(artist: artist, width: cardWidth) {
                             nav.tab = .search
                             nav.searchPath.append(SearchRoute(artist: artist.name))
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.shelfMargin)
             }
         }
     }
@@ -824,7 +893,7 @@ struct ShelfDetailView: View {
                 }
                 .padding(.top, 8)
             }
-            .padding(.bottom, 160)
+            .padding(.bottom, Theme.dockPageInset)
         }
         .screenBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -834,50 +903,58 @@ struct ShelfDetailView: View {
 }
 
 /// One big card for a mix / This Is / Radio / Album shelf.
+/// Bundle 185: art is clean -- no MIX / ALBUM / ESSENTIALS /
+/// RADIO pill drawn on the cover (Excel Dec 26). The type moves
+/// below the art: type 13 grey -> title 16/700 -> artists or
+/// subtitle 13.5 grey, up to 2 lines.
 private struct MixCard: View {
     let shelf: Shelf
     var width: CGFloat = 148
     var onPlay: () -> Void
 
-    private var badge: String? {
-        switch shelf.kind {
-        case "this_is": return "ESSENTIALS"
-        case "radio": return "RADIO"
-        case "daily_mix": return "MIX"
-        case "top_mix": return "MIX"
-        case "album": return "ALBUM"
-        default: return nil
+    private var typeLabel: String {
+        shelf.kind == "album" ? "Album" : "Playlist"
+    }
+
+    /// Artists line: the shelf subtitle when the server sent one,
+    /// else similar artists, else the first distinct track
+    /// artists -- real names only, never invented.
+    private var artistsLine: String? {
+        if let subtitle = shelf.subtitle, !subtitle.isEmpty {
+            return subtitle
         }
+        if let similar = shelf.similarArtists, !similar.isEmpty {
+            return similar.prefix(3).joined(separator: ", ")
+        }
+        var seen: [String] = []
+        for track in shelf.items where !seen.contains(track.artist) {
+            seen.append(track.artist)
+            if seen.count == 3 { break }
+        }
+        return seen.isEmpty ? nil : seen.joined(separator: ", ")
     }
 
     var body: some View {
         Button(action: onPlay) {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    Artwork(url: shelf.items.first?.artURL(size: 640), fallbacks: shelf.items.first?.artFallbacks ?? [], placeholderInitial: shelf.title, placeholderSize: 44)
-                        .frame(width: width, height: width)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
-                    if let badge {
-                        Text(badge)
-                            .font(.themis(10, weight: .bold))
-                            .tracking(0.8)
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.black.opacity(0.55)))
-                            .padding(8)
-                    }
-                }
-                Text(shelf.title)
-                    .font(.themis(14, weight: .medium))
-                    .tracking(-0.3)
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(2)
-                if let subtitle = shelf.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.themis(12))
-                        .foregroundStyle(Theme.dim)
+                Artwork(url: shelf.items.first?.artURL(size: 640), fallbacks: shelf.items.first?.artFallbacks ?? [], placeholderInitial: shelf.title, placeholderSize: 44)
+                    .frame(width: width, height: width)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(typeLabel)
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.shelfGrey)
+                        .lineLimit(1)
+                    Text(shelf.title)
+                        .font(.themis(16, weight: .bold))
+                        .foregroundStyle(Theme.text)
                         .lineLimit(2)
+                    if let artistsLine {
+                        Text(artistsLine)
+                            .font(.themis(13.5))
+                            .foregroundStyle(Theme.shelfGrey)
+                            .lineLimit(2)
+                    }
                 }
             }
             .frame(width: width, alignment: .leading)
@@ -887,26 +964,151 @@ private struct MixCard: View {
     }
 }
 
+/// Bundle 185 Made-for-you feature card (see HomeView.featureCard).
+/// Owns its tint state: deep colour from the first cover, loaded
+/// through ImageStore so it shares the shelf art cache.
+private struct MadeForYouCard: View {
+    let shelf: Shelf
+    var onOpen: () -> Void
+    @State private var player = Player.shared
+    @State private var tint: Color?
+
+    private var first: Track? { shelf.items.first }
+    private var previewing: Bool {
+        first != nil && player.previewTrackId == first?.id
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onOpen) {
+                HStack(spacing: 14) {
+                    Artwork(url: first?.artURL(size: 320),
+                            fallbacks: first?.artFallbacks ?? [],
+                            placeholderInitial: shelf.title,
+                            placeholderSize: 28)
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius,
+                                                    style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(shelf.subtitle?.isEmpty == false
+                             ? shelf.subtitle! : "Made for you")
+                            .font(.themis(13.5))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                            .lineLimit(1)
+                        Text(shelf.title)
+                            .font(.themis(16, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("home-feature-open")
+            if let first {
+                Text("\(first.title) · \(first.artist)")
+                    .font(.themis(13.5))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+            HStack(spacing: 14) {
+                if let first {
+                    Button {
+                        if previewing {
+                            player.stopSongPreview(owner: .home)
+                        } else {
+                            player.startSongPreview(track: first,
+                                                    owner: .home)
+                        }
+                    } label: {
+                        Text(previewing ? "Stop preview" : "Preview")
+                            .font(.themis(12.5, weight: .medium))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .overlay(Capsule().stroke(
+                                Color.white.opacity(0.55), lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityIdentifier("home-feature-preview")
+                    Button {
+                        player.addToQueue(first)
+                        ToastCenter.shared.show("Added to queue.")
+                    } label: {
+                        WebIcon(name: .add, size: 22)
+                            .foregroundStyle(Color.white)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainHit())
+                    .accessibilityLabel("Add \(first.title) to queue")
+                }
+                Spacer(minLength: 0)
+                Button {
+                    player.stopSongPreview(owner: .home)
+                    player.play(shelf.items, startAt: 0,
+                                artist: shelf.artist)
+                } label: {
+                    ZStack {
+                        Circle().fill(Color.white)
+                        WebIcon(name: .play24, size: 22)
+                            .foregroundStyle(Color.black)
+                    }
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-feature-play")
+                .accessibilityLabel("Play \(shelf.title)")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tint ?? Theme.surfaceHi))
+        .animation(.easeInOut(duration: 0.35), value: tint)
+        .task(id: first?.id) {
+            tint = nil
+            if let image = await ImageStore.shared.firstImage(
+                candidates: [first?.artURL(size: 320)]
+                    + (first?.artFallbacks ?? [])),
+               !Task.isCancelled {
+                tint = image.deepTintColor
+            }
+        }
+    }
+}
+
 /// One circular artist avatar for the "Your favorite artists" row.
 private struct ArtistCircle: View {
     let artist: ShelfArtist
+    var width: CGFloat = Theme.shelfCardWidth
     var onTap: () -> Void
 
     var body: some View {
         Button(action: onTap) {
             VStack(spacing: 8) {
+                // Bundle 185: favorite artists at full shelf
+                // density, round art (mock 159pt round).
                 Artwork(
                     url: artist.videoId.flatMap { API.artURL(videoId: $0, size: 320) },
                     fallbacks: []
                 )
-                .frame(width: 80, height: 80)
+                .frame(width: width, height: width)
                 .clipShape(Circle())
                 Text(artist.name)
-                    .font(.themis(13, weight: .medium))
+                    .font(.themis(16, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
+                Text("Artist")
+                    .font(.themis(13))
+                    .foregroundStyle(Theme.shelfGrey)
+                    .lineLimit(1)
             }
-            .frame(width: 92)
+            .frame(width: width)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainHit())
@@ -932,7 +1134,7 @@ struct ErrorNote: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Theme.shelfMargin)
     }
 }
 

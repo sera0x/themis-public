@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 
 /// Your profile, the way the web does it: avatar, Recap card, stats
 /// (Followers/Following counts open their lists; Following includes
@@ -14,9 +13,6 @@ struct ProfileView: View {
     @Bindable private var nav = Navigation.shared
     @State private var showRecap = false
     @State private var loading = true
-    @State private var avatarItem: PhotosPickerItem?
-    @State private var avatarBusy = false
-    @State private var avatarNotice: String?
 
     static func cachedCount(_ key: String) -> Int? {
         let v = UserDefaults.standard.integer(forKey: "themis.profileCount.\(key)")
@@ -35,47 +31,18 @@ struct ProfileView: View {
                             .transition(.opacity)
                     }
                     HStack(spacing: 14) {
-                        // Tap the avatar to change your profile picture.
-                        PhotosPicker(selection: $avatarItem, matching: .images) {
-                            ZStack {
-                                Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
-                                if let pic = session.me?.picture, !pic.isEmpty,
-                                   let url = API.mediaURL(pic) {
-                                    Artwork(url: url)
-                                    .frame(width: 64, height: 64)
-                                    .clipShape(Circle())
-                                } else {
-                                    Text(initial)
-                                        .font(.system(size: 26, weight: .bold))
-                                        .foregroundStyle(Theme.text)
-                                }
-                                if avatarBusy {
-                                    WavyLoader()
-                                        .tint(.white)
-                                        .frame(width: 64, height: 64)
-                                        .background(Circle().fill(Color.black.opacity(0.4)))
-                                }
-                            }
-                        }
-                        .buttonStyle(PlainHit())
-                        .disabled(avatarBusy)
-                        .onChange(of: avatarItem) { _, item in
-                            guard let item else { return }
-                            avatarBusy = true
-                            Task {
-                                defer { avatarBusy = false; avatarItem = nil }
-                                do {
-                                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                                        avatarNotice = "Could not read that photo."
-                                        return
-                                    }
-                                    _ = try await API.shared.uploadAvatar(image: data)
-                                    await session.refreshMe()
-                                    avatarNotice = "Profile picture updated."
-                                    ToastCenter.shared.show("Profile picture updated.")
-                                } catch {
-                                    avatarNotice = error.localizedDescription
-                                }
+                        // Bundle 185: avatar edit lives only in Settings.
+                        ZStack {
+                            Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
+                            if let pic = session.me?.picture, !pic.isEmpty,
+                               let url = API.mediaURL(pic) {
+                                Artwork(url: url)
+                                .frame(width: 64, height: 64)
+                                .clipShape(Circle())
+                            } else {
+                                Text(initial)
+                                    .font(.system(size: 26, weight: .bold))
+                                    .foregroundStyle(Theme.text)
                             }
                         }
                         VStack(alignment: .leading, spacing: 2) {
@@ -160,7 +127,12 @@ struct ProfileView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // Bundle 185 glass audit: gradient sheen is
+                        // Glass only; Classic is flat #1a1a1a.
+                        .background(LinearGradient(colors: Theme.glass
+                            ? [Color.white.opacity(0.09), Color.white.opacity(0.02)]
+                            : [Theme.surface, Theme.surface],
+                            startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
                     .buttonStyle(PlainHit())
@@ -257,7 +229,7 @@ struct ProfileView: View {
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
-            .contentMargins(.bottom, 190, for: .scrollContent)
+            .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar) // root bar stays (hidden root = double bar on pushes, b124-128)
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.

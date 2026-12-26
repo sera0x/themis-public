@@ -42,11 +42,12 @@ struct DiscoverView: View {
     @State private var trending = TrendingStore.shared
     @State private var downloads = DownloadStore.shared
 
-    /// Bottom inset clearing the MainTabs dock (tab pill + miniplayer
-    /// + download pill), measured from the physical screen bottom
-    /// (this page ignores the safe area): 34 home-indicator safe
-    /// area + 15 dock bottom padding + 56 tab pill (48 row + 4+4)
-    /// + 4 clearance, so the text stack / rail sit just above the
+    /// Bottom inset clearing the MainTabs dock (docked tab bar +
+    /// miniplayer + download pill), measured from the physical
+    /// screen bottom (this page ignores the safe area): 34
+    /// home-indicator safe area inside the bar + 56 docked tab
+    /// bar above it + 4 clearance, so the text stack / rail sit
+    /// just above the
     /// topmost dock element. Build 133 used 12 clearance, 135
     /// used 8, and the stack still floated too high over the
     /// miniplayer (Excel: bring it down a bit more); the
@@ -54,7 +55,7 @@ struct DiscoverView: View {
     /// so its term is 8 spacing + 50 — same 4 clearance in every
     /// state, never behind the dock.
     private var dockInset: CGFloat {
-        var inset: CGFloat = 34 + 15 + 56 + 4
+        var inset: CGFloat = 34 + 56 + 4
         if player.hasTrack { inset += 8 + 56 }
         if downloads.pillVisible { inset += 8 + 50 }
         return inset
@@ -197,15 +198,17 @@ struct DiscoverView: View {
                         // even where the artwork itself is near-white
                         // (LUCKI ft. Babyface Ray case).
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.black.opacity(0.62), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                        // Bundle 185 glass audit: controlGlass at
+                        // the same black 0.62 this pill already
+                        // needed over near-white art, now + clear
+                        // glass in Glass mode and flat #242424 in
+                        // Classic; was black 0.62 in both modes.
+                        .controlGlass(Capsule(), glassOpacity: 0.62)
                         .shadow(color: .black.opacity(0.6), radius: 10, x: 0, y: 3)
                     }
-                    // Trending now #n, only when this song is on the
-                    // chart. White badge, black text, no border.
-                    if let rank = trending.rank(for: track) {
-                        TrendingBadge(rank: rank)
-                    }
+                    // Bundle 185: no "Trending now #n" pill on the
+                    // art (Excel Dec 26, clean art). Chart rank
+                    // lives on Home's row order, not drawn here.
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                         .shadow(color: .black.opacity(0.75), radius: 12, x: 0, y: 2)
                     if player.previewTrackId == track.id {
