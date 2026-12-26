@@ -46,7 +46,11 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Bundle 184: track Player settings changes so toggles
+        // move instantly (computed UserDefaults reads are not
+        // @Observable-tracked; see Player.settingsVersion).
+        let _ = player.settingsVersion
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     identity

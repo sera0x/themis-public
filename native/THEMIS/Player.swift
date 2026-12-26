@@ -44,6 +44,12 @@ final class Player {
     private var timeObserverPlayer: AVPlayer?
     private var isCrossfading = false
     private var crossfadeTask: Task<Void, Never>?
+    /// Bundle 184: bumped by every Settings setter below. Those
+    /// settings are computed UserDefaults reads, so @Observable
+    /// never saw them change and Settings toggles did not move
+    /// instantly (knob waited for an unrelated redraw, same class
+    /// as playbackRateVersion). SettingsView reads this in body.
+    private(set) var settingsVersion = 0
 
     var crossfadeSeconds: Double {
         get {
@@ -56,7 +62,7 @@ final class Player {
             }
             return UserDefaults.standard.double(forKey: "themis.crossfade")
         }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.crossfade"); settingsVersion += 1 }
     }
     /// AutoMix DJ transition (SimpMusic math in AutoMix.swift):
     /// long beat-quantised blend, tempo ramp, DJ filter sweep.
@@ -71,7 +77,7 @@ final class Player {
             }
             return true
         }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.autoMix") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.autoMix"); settingsVersion += 1 }
     }
     private(set) var autoMixMeta: [String: AutoMix.Meta] = [:]
     private var autoMixMetaWanted: Set<String> = []
@@ -108,6 +114,10 @@ final class Player {
     /// else the plain crossfade setting. Never more than half
     /// the track (SimpMusic: tracks under 20s do not crossfade).
     func effectiveFadeSeconds(audioEnd: Double) -> Double {
+        // Bundle 184 crossfade verify: explicit Crossfade Off in
+        // Settings was ignored while AutoMix was on (default), so
+        // tracks still blended 15-45s. Off means off.
+        if crossfadeSeconds <= 0 { return 0 }
         if autoMixOn {
             if audioEnd < 20 { return 0 }
             return min(autoMixFadeSeconds, audioEnd / 2)
@@ -117,12 +127,12 @@ final class Player {
 
     var normaliseOn: Bool {
         get { UserDefaults.standard.object(forKey: "themis.normalise") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.normalise") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.normalise"); settingsVersion += 1 }
     }
     var lowDataOn: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.lowData") }
         set {
-            UserDefaults.standard.set(newValue, forKey: "themis.lowData")
+            UserDefaults.standard.set(newValue, forKey: "themis.lowData"); settingsVersion += 1
             NotificationCenter.default.post(name: .themisLowDataChanged, object: nil)
         }
     }
@@ -133,7 +143,7 @@ final class Player {
     /// Off by default; a choice in Settings -> Playback.
     var flowMixOn: Bool {
         get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? false }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.flowMix") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.flowMix"); settingsVersion += 1 }
     }
 
     /// True once the player has run out of the user's queue and is
@@ -173,7 +183,7 @@ final class Player {
         }
         set {
             let old = UserDefaults.standard.integer(forKey: "themis.audioQuality")
-            UserDefaults.standard.set(newValue, forKey: "themis.audioQuality")
+            UserDefaults.standard.set(newValue, forKey: "themis.audioQuality"); settingsVersion += 1
             // (1.17dp) Turning Data saver off must start motion on the
             // track already playing, not only on the next one.
             if old != newValue {
@@ -187,7 +197,7 @@ final class Player {
     /// Settings -> Playback, never forced on.
     var visualizerOn: Bool {
         get { UserDefaults.standard.bool(forKey: "themis.visualizer") }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.visualizer") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.visualizer"); settingsVersion += 1 }
     }
 
     /// Accent follows the cover (the mod's): the player's accent colour
@@ -201,7 +211,7 @@ final class Player {
             if UserDefaults.standard.object(forKey: "themis.followArtworkColors") == nil { return true }
             return UserDefaults.standard.bool(forKey: "themis.followArtworkColors")
         }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.followArtworkColors") }
+        set { UserDefaults.standard.set(newValue, forKey: "themis.followArtworkColors"); settingsVersion += 1 }
     }
 
     /// Playback speed, 0.5-2x. Pitch is preserved (timeDomain), so a

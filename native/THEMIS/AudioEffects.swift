@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import Observation
 
 /// Audio effects for THEMIS, via MTAudioProcessingTap -- the ONLY way to
 /// touch AVPlayer samples in real time. The tap is attached to the item's
@@ -62,6 +63,7 @@ final class LiveAudio {
     var hpfCutoffHz: Float = AutoMix.hpfEndHz
 }
 
+@Observable
 final class AudioEffects {
     static let shared = AudioEffects()
     var settings = AudioEffectSettings.load() {
