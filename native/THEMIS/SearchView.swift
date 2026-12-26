@@ -474,9 +474,9 @@ struct SearchView: View {
         let seq = searchSeq
         task = Task {
             // One request per pause in typing, not one per keystroke.
-            // Build 174: 180ms -> 300ms debounce (search hardening;
-            // fewer requests per typing pause on slow links).
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            // Search-speed: back to 180ms debounce (was 300ms since
+            // build 174; server live=0 + YT race keep results fast).
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
             await fetch(trimmed, seq: seq)
         }

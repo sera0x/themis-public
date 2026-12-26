@@ -965,6 +965,7 @@ final class API: @unchecked Sendable {
                 URLQueryItem(name: "q", value: query),
                 URLQueryItem(name: "k", value: "30"),
                 URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+                URLQueryItem(name: "live", value: "0"),
             ], timeout: timeout)
         }
         // Day 1 YouTube search: the local catalogue is ~16k tracks, so a
@@ -977,8 +978,10 @@ final class API: @unchecked Sendable {
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "k", value: "30"),
             URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+            URLQueryItem(name: "live", value: "0"),
         ])
-        async let yt = OnDeviceResolver.search(query: query, limit: 10)
+        // Task, not async let, so the 700ms race below can cancel it.
+        let ytTask = Task { await OnDeviceResolver.search(query: query, limit: 10) }
         let payload: SearchPayload
         do { payload = try await local } catch {
             try? await Task.sleep(nanoseconds: 800_000_000)
@@ -986,9 +989,30 @@ final class API: @unchecked Sendable {
                 URLQueryItem(name: "q", value: query),
                 URLQueryItem(name: "k", value: "30"),
                 URLQueryItem(name: "similar", value: similar ? "12" : "0"),
+                URLQueryItem(name: "live", value: "0"),
             ])
         }
-        let ytResults = await yt
+        // Search-speed: local results must paint without waiting on
+        // YouTube. Give YT 700ms to merge in when local already
+        // answered; only await it fully when local found nothing.
+        // Cancelling ytTask aborts its URLSession call, so the
+        // task group cannot stall on the 12s YT cap.
+        let ytResults: [Track]
+        if payload.results.isEmpty {
+            ytResults = await ytTask.value
+        } else {
+            ytResults = await withTaskGroup(of: [Track]?.self) { group in
+                group.addTask { await ytTask.value }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                ytTask.cancel()
+                return first ?? []
+            }
+        }
         guard !ytResults.isEmpty else { return payload }
         let haveIds = Set(payload.results.compactMap { $0.videoId })
         let fresh = ytResults.filter { t in
