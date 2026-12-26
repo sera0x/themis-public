@@ -476,7 +476,7 @@ struct ChatView: View {
                 // the Inbox header -- it was buried on You/Profile.
                 NavigationLink { NotificationsView() } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "bell")
+                        Image(systemName: "bell.fill")
                             .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(Theme.text)
                             .frame(width: 44, height: 44)
