@@ -10311,7 +10311,32 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
     }
 
     Column(Modifier.fillMaxSize().background(Color.Black).testTag("inbox_screen")) {
-        Box(Modifier.testTag("inbox_title")) { ScreenTitle("Inbox") }
+        // Bundle 184 (Excel): notifications bell right in the
+        // Inbox header -- it was buried in Settings/You.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).testTag("inbox_title")) {
+                ScreenTitle("Inbox")
+            }
+            Box(Modifier.padding(end = 16.dp)) {
+                SolidCircleButton(KubaiIcons.Bell, "Notifications",
+                    size = 44, iconSize = 20,
+                    modifier = Modifier.testTag("inbox_bell")) {
+                    actions.openDest(Dest.Notifications)
+                }
+                if (NotificationCentre.extraBadge > 0) {
+                    Text(
+                        if (NotificationCentre.extraBadge > 99) "99+"
+                        else "${NotificationCentre.extraBadge}",
+                        color = Color.Black, fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .offset(x = 4.dp, y = (-4).dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 5.dp, vertical = 2.dp))
+                }
+            }
+        }
         NotesTray(notes, loading, social, actions = actions,
             onNoteClick = { openThread(it) }) { loadNotes() }
         Spacer(Modifier.height(8.dp))
