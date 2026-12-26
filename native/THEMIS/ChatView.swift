@@ -1152,6 +1152,9 @@ struct ChatThreadView: View {
         }
         .sheet(isPresented: $showSongPicker) {
             ChatSongPicker(handle: handle, name: name) { track in
+                // Bundle 184: sending clears the quote composer too.
+                draft = ""
+                withAnimation { replyingTo = nil }
                 // Instant card; the 2.5s poll swaps in server truth.
                 let card = ChatMessage(
                     from: me?.handle ?? session.me?.username ?? "you",
@@ -1273,7 +1276,17 @@ struct ChatThreadView: View {
                     .background(Theme.surfaceHi, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                     .accessibilityIdentifier("chat_composer")
                 Button {
-                    Task { await send() }
+                    // Bundle 184: capture + clear the composer
+                    // (draft AND quote bar) synchronously on tap,
+                    // not inside the async send Task -- the quote
+                    // reply composer stayed up after sending.
+                    let text = draft.trimmingCharacters(
+                        in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    let reply = replyingTo
+                    draft = ""
+                    withAnimation { replyingTo = nil }
+                    Task { await send(text: text, reply: reply) }
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 18, weight: .bold))
@@ -1344,12 +1357,7 @@ struct ChatThreadView: View {
         return f.string(from: Date())
     }
 
-    private func send() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let reply = replyingTo
-        draft = ""
-        replyingTo = nil
+    private func send(text: String, reply: ChatMessage?) async {
         // Instant bubble: your message shows the moment you tap
         // send, not after POST + full reload + socialMe.
         let optimistic = ChatMessage(
