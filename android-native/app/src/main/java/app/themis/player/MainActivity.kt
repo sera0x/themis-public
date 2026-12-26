@@ -2211,6 +2211,20 @@ fun fmtTime(ms: Long): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
+/** Playlist-length total, approximate: "18h 43m", never the track
+ *  clock's unbounded minutes ("1123:40", Excel Dec 26). */
+fun fmtApproxDuration(ms: Long): String {
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        m > 0 -> "${m}m"
+        else -> fmtTime(ms)
+    }
+}
+
 @Composable
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                openInboxSignal: Int = 0, chatProofDemo: Boolean = false,
@@ -8377,7 +8391,14 @@ fun TrackListScreen(title: String, tracks: List<Track>, actions: Actions,
     var query by remember(title) { mutableStateOf("") }
     val shown = if (searchable) tracks.filterLiked(query) else tracks
     LazyColumn(Modifier.fillMaxSize().imePadding()) {
-        item { ScreenTitle(title, "${tracks.size} songs", onBack) }
+        item {
+            val totalMs = tracks.sumOf {
+                if ((it.durationMs ?: 0) > 2000) it.durationMs ?: 0 else 0
+            }
+            ScreenTitle(title, "${tracks.size} songs" +
+                if (totalMs > 0) " \u00b7 ${fmtApproxDuration(totalMs)}" else "",
+                onBack)
+        }
         if (searchable) item { LikedSearchBar(query) { query = it } }
         item { PlayAllRow(tracks, actions) }
         item {
