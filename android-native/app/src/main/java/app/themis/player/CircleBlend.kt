@@ -6,7 +6,8 @@ package app.themis.player
 // black C #121212/#1A1A1A/#242424, text #FFF/#AAA/#8A8A8A,
 // weights 400/500/700, margin 16-20, radius 16 cards, PillBtn,
 // ScreenTitle, TrackRow, ParityCodeField, Kubai icons only.
-// Android keeps its OWN B/W design (no iPhone clone, no glass).
+// Android keeps its OWN B/W design (no iPhone clone;
+// Glass/Classic Appearance from Appearance.kt).
 //
 // Wiring (patches/03-wiring-circle-blend.patch):
 //   Dest.Circle(code) / Dest.BlendPlaylist(id) + routes,
@@ -94,12 +95,6 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
             Box(Modifier.align(Alignment.Center)
                 .padding(start = 34.dp).size(64.dp)
                 .border(2.dp, CFaint, CircleShape))
-            Box(Modifier.align(Alignment.BottomEnd)
-                .padding(10.dp).size(38.dp).clip(CircleShape)
-                .background(Color.White), Alignment.Center) {
-                Icon(KubaiIcons.Play, "Open Circle", tint = Color.Black,
-                    modifier = Modifier.size(20.dp))
-            }
         }
         CardTextStack(type = "Room", title = "Circle",
             sub = "listen together, live")
@@ -111,7 +106,9 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
 @Composable
 fun CircleChip(memberCount: Int, onLeave: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(99.dp)).background(CCardRaised)
+        Modifier.clip(RoundedCornerShape(99.dp))
+            .themisSurface(RoundedCornerShape(99.dp), CCardRaised,
+                alpha = 0.72f, lighten = 0.14f)
             .clickable { onLeave() }
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("mini_circle_chip"),
@@ -534,10 +531,31 @@ fun BlendHomeShelf(
         }
         Spacer(Modifier.height(12.dp))
         if (blends.isEmpty()) {
-            Text(if (failed) "Could not load your Blends."
-                 else "No Blends yet.",
-                color = CDim, fontSize = 14.sp,
-                modifier = Modifier.testTag("blend_shelf_empty"))
+            // Bundle185: empty state is the Blend C mark invite
+            // card, never a person-add icon or bare text.
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(CCard)
+                    .clickable { onInvite() }
+                    .padding(16.dp)
+                    .testTag("blend_shelf_empty"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CCardRaised), Alignment.Center) {
+                    BlendMark(28.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Blend with a friend", color = Color.White,
+                        fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(if (failed) "Could not load your Blends."
+                         else "No Blends yet. Make your first one.",
+                        color = CDim, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
         }
         blends.forEach { b ->
             Row(

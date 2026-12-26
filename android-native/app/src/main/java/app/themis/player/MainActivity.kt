@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Handler
 import android.media.AudioManager
 import androidx.media3.datasource.HttpDataSource
@@ -36,6 +37,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -185,7 +187,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -1101,8 +1102,9 @@ fun Eyebrow(text: String, color: Color = Dim, overArt: Boolean = false) {
             if (overArt) ArtTextStyle else TextStyle.Default))
 }
 
-/** Solid highlight circle button: white when active, charcoal otherwise.
- *  No glass, no black border. */
+/** Highlight circle button: ToggleOn when active, charcoal
+ *  otherwise -- Glass translucent, Classic solid, no black
+ *  border. Floating chrome over content/art. */
 @Composable
 fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       size: Int = 52, iconSize: Int = 24,
@@ -1114,8 +1116,9 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
         contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(size.dp).clip(CircleShape)
-                .background(if (active) ToggleOn
-                    else Highlight.copy(alpha = 0.94f)),
+                .then(if (active) Modifier.background(ToggleOn)
+                    else Modifier.themisSurface(CircleShape,
+                        Highlight, alpha = 0.78f, lighten = 0.10f)),
             contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Color.White,
                 modifier = Modifier.size(iconSize.dp))
@@ -3326,6 +3329,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             pushDest(Dest.Artist(primaryArtistName(it).ifBlank { it.trim() }))
         },
         openDest = { pushDest(it) },
+        openYou = { tab = "you"; destStack = emptyList() },
         toggleLike = { toggleLike(it) },
         likedIds = likedIds,
         playNext = { playNext(it) },
@@ -3884,6 +3888,8 @@ class Actions(
     val seekToPositionMs: (Long) -> Unit = {},
     // Inbox entry from You (tabs stay at five).
     val openInbox: () -> Unit = {},
+    // Bundle185: Home avatar -> You (Settings lives there).
+    val openYou: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -6076,7 +6082,7 @@ private val Moods = listOf(
  *  button) fetches GET /mood/{key} {name, items:[tracks]} and plays
  *  the queue from the top. Fetched track art then fills the card. */
 @Composable
-fun MoodRow(actions: Actions) {
+fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
     val scope = rememberCoroutineScope()
     var loadingKey by remember { mutableStateOf<String?>(null) }
     var artByKey by remember { mutableStateOf<Map<String, List<String?>>>(emptyMap()) }
@@ -6137,30 +6143,61 @@ fun MoodRow(actions: Actions) {
                             Color(0xFF1B1B1F), Color(0xFF121212),
                             Color(0xFF3A3A40), Color(0xFFE8E8EC))))) {
                         DjCardArt(Modifier.fillMaxSize())
-                        Box(Modifier.align(Alignment.BottomEnd)
-                            .padding(10.dp).size(38.dp).clip(CircleShape)
-                            .background(Color.White), Alignment.Center) {
-                            Icon(KubaiIcons.Play, "Open DJ",
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp))
-                        }
                     }
                     CardTextStack(type = "Playlist", title = "DJ",
                         sub = "your personal DJ")
                 }
             }
-            items(Moods, key = { it.key }) { mood ->
+            itemsIndexed(Moods, key = { _, it -> it.key }) { moodIndex, mood ->
                 Column(Modifier.width(cardDp).clickable { play(mood) }
                     .testTag("mood_${mood.key}")) {
-                    PlaylistCover(
-                        seed = "mood:${mood.key}", name = mood.name,
-                        modifier = Modifier.size(cardDp), radius = cardRadius,
-                        artUrls = artByKey[mood.key].orEmpty(),
-                        forcedLook = mood.look,
-                        onPlay = { play(mood) }, playSize = 38,
-                        playTag = "mood_play_${mood.key}",
-                        loading = loadingKey == mood.key,
-                    )
+                    // Bundle185 (Excel Dec 26): real cover art
+                    // collage from loaded shelves, never a
+                    // generated pattern, no white play overlay;
+                    // labels below the art.
+                    val fetched = artByKey[mood.key].orEmpty()
+                    val pool = (fetched + artPool)
+                        .filterNotNull().filter { it.isNotBlank() }
+                        .distinct()
+                    val start = if (pool.isEmpty()) 0
+                        else (moodIndex * 4) % pool.size
+                    val covers = (pool.drop(start) + pool.take(start))
+                        .take(4)
+                    Box(Modifier.size(cardDp)
+                        .clip(RoundedCornerShape(cardRadius.dp))
+                        .background(Card)) {
+                        if (covers.size >= 4) {
+                            Column(Modifier.fillMaxSize()) {
+                                Row(Modifier.weight(1f)) {
+                                    Cover(covers[0], Modifier.weight(1f)
+                                        .fillMaxHeight(), radius = 0,
+                                        border = false)
+                                    Cover(covers[1], Modifier.weight(1f)
+                                        .fillMaxHeight(), radius = 0,
+                                        border = false)
+                                }
+                                Row(Modifier.weight(1f)) {
+                                    Cover(covers[2], Modifier.weight(1f)
+                                        .fillMaxHeight(), radius = 0,
+                                        border = false)
+                                    Cover(covers[3], Modifier.weight(1f)
+                                        .fillMaxHeight(), radius = 0,
+                                        border = false)
+                                }
+                            }
+                        } else if (covers.isNotEmpty()) {
+                            Cover(covers[0], Modifier.fillMaxSize(),
+                                radius = cardRadius, desc = mood.name,
+                                border = false,
+                                fallbacks = covers.drop(1))
+                        }
+                        if (loadingKey == mood.key) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.align(Alignment.Center)
+                                    .size(28.dp))
+                        }
+                    }
                     CardTextStack(type = "Playlist", title = mood.name,
                         sub = mood.sub)
                 }
@@ -6235,6 +6272,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     var loadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val name = me.optString("display_name").ifBlank { me.optString("username") }
+    // Bundle185 top-row filter chips (Excel Dec 26).
+    var homeFilter by remember { mutableStateOf("All") }
     val wash = rememberCoverColor(
         shelves.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.art(240))
 
@@ -6280,26 +6319,43 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             // Palette wash header: ambient cover colour fading into Bg.
             Box(Modifier.fillMaxWidth()
                 .onSizeChanged { headerH = it.height }) {
-                Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.weight(1f))
-                        val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                // Bundle185 (Excel Dec 26 17:38, "Spotify dont
+                // look like this"): no PERSONAL RADIO pill, no
+                // giant Home title, no "Made from what you
+                // actually play." Top row = avatar + THEMIS
+                // chips All/Music/Blend/Circle; content starts
+                // right below. Avatar -> You (Settings there).
+                Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                    Box(Modifier.size(36.dp).clip(CircleShape)
+                        .background(Highlight)
+                        .clickable { actions.openYou() }
+                        .testTag("home_avatar"), Alignment.Center) {
                         if (pic != null) {
-                            Cover(pic, Modifier.size(40.dp), radius = 99)
+                            Cover(pic, Modifier.fillMaxSize(), radius = 99)
                         } else {
-                            Box(Modifier.size(40.dp).clip(CircleShape)
-                                .background(Highlight), Alignment.Center) {
-                                Text(name.take(1).uppercase().ifBlank { "T" },
-                                    color = Color.White, fontWeight = FontWeight.Bold)
-                            }
+                            Text(name.take(1).uppercase().ifBlank { "T" },
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold)
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Text("Home", color = Color.White, fontSize = 28.sp, lineHeight = 32.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
-                        modifier = Modifier.testTag("home_title"))
-                    Text("Made from what you actually play.",
-                        color = ShelfGrey, fontSize = 13.5.sp)
+                    listOf("All", "Music", "Blend", "Circle").forEach { chip ->
+                        val selected = homeFilter == chip
+                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(if (selected) Color.White else Card)
+                            .clickable { homeFilter = chip }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .testTag("home_chip_${chip.lowercase()}")) {
+                            Text(chip,
+                                color = if (selected) Bg else Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (selected)
+                                    FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -6307,7 +6363,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             item { ShelfSkeleton(); ShelfSkeleton() }
         }
         item { LoadingOrError(false, if (shelves.isEmpty()) error else "") { load() } }
-        if (quick.isNotEmpty()) {
+        if (quick.isNotEmpty() && (homeFilter == "All" || homeFilter == "Music")) {
             item {
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -6338,8 +6394,22 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 Spacer(Modifier.height(14.dp))
             }
         }
-        item { MoodRow(actions) }
-        if (ThemisFlags.BLEND_ENABLED) item(key = "blend_shelf") {
+        if (homeFilter == "All" || homeFilter == "Music") item {
+            MoodRow(actions, artPool = shelves.flatMap { it.items }
+                .distinctBy { it.videoId }.map { it.art(480) })
+        }
+        if (homeFilter == "Circle") item {
+            // Circle chip: the Circle entry alone, full row.
+            val cardDp = shelfCardDp(
+                androidx.compose.ui.platform.LocalConfiguration.current
+                    .screenWidthDp).dp
+            Row(Modifier.padding(horizontal = 18.dp, bottom = 24.dp)) {
+                CircleHomeCard(Modifier.width(cardDp)) {
+                    actions.openDest(Dest.Circle())
+                }
+            }
+        }
+        if (ThemisFlags.BLEND_ENABLED && (homeFilter == "All" || homeFilter == "Blend")) item(key = "blend_shelf") {
             BlendHomeShelf(
                 onOpenBlend = {
                     actions.openDest(Dest.BlendPlaylist(it))
@@ -6351,10 +6421,10 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         }
         // Chart rows in server order: THEMIS, global, country.
         // Empty charts are already dropped by Api.chartsHome.
-        items(charts, key = { it.key }) { row ->
+        items(if (homeFilter == "All" || homeFilter == "Music") charts else emptyList(), key = { it.key }) { row ->
             ChartRowSection(row, actions)
         }
-        itemsIndexed(shelves, key = { _, shelf -> shelf.id }) { _, shelf ->
+        itemsIndexed(if (homeFilter == "All" || homeFilter == "Music") shelves else emptyList(), key = { _, shelf -> shelf.id }) { _, shelf ->
             val cardDp = shelfCardDp(
                 androidx.compose.ui.platform.LocalConfiguration.current
                     .screenWidthDp).dp
@@ -6489,6 +6559,23 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
 
 /** Discover video gate: setting on, not app Data saver
  *  (quality=low), not system Data Saver (restrict-background). */
+/**
+ * Motion-art gate (Excel Dec 26): animated setting on, not app
+ * Data saver, not system Data Saver, not Battery Saver. Blocked
+ * = still cover, no /motion-art.mp4 request, so no server
+ * conversion is triggered. Cached files are not played either.
+ */
+private fun motionArtAllowed(ctx: Context): Boolean {
+    if (!Api.animatedArt || Api.quality == "low") return false
+    val pm = ctx.getSystemService(PowerManager::class.java)
+    if (pm != null && pm.isPowerSaveMode) return false
+    val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    if (cm != null && cm.restrictBackgroundStatus ==
+        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
+        return false
+    return true
+}
+
 private fun discoverVideoAllowed(ctx: Context): Boolean {
     if (!Api.discoverVideo || Api.quality == "low") return false
     val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -9100,7 +9187,10 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                             }
                         }
                         DropdownMenu(expanded = coverMenu,
-                            onDismissRequest = { coverMenu = false }) {
+                            onDismissRequest = { coverMenu = false },
+                            containerColor = ThemisAppearance
+                                .sheetFill(CardRaised),
+                            shape = RoundedCornerShape(16.dp)) {
                             DropdownMenuItem(
                                 text = { Text("Upload photo", color = Color.White) },
                                 onClick = {
@@ -11588,7 +11678,10 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                             .testTag("song_card_burst"))
                 }
                 DropdownMenu(expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false }) {
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = ThemisAppearance
+                        .sheetFill(CardRaised),
+                    shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(
                         text = { Text("Reply") },
                         onClick = { menuOpen = false; onReply(msg) })
@@ -12090,6 +12183,39 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 .padding(18.dp)) {
                 SettingsAvatarEdit(me, actions)
                 Spacer(Modifier.height(18.dp))
+                // Appearance (bundle185, iOS parity): Glass =
+                // translucent search bar, tab bar, miniplayer,
+                // composer, chips and sheets; Classic = solid.
+                // Android keeps its own B/W design either way.
+                Text("Appearance", color = Color.White,
+                    fontWeight = FontWeight.Medium)
+                Text("Glass is translucent. Classic is solid.",
+                    color = Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((glass, label) in listOf(
+                        true to "Glass", false to "Classic")) {
+                        FilterChip(
+                            selected = ThemisAppearance.glass == glass,
+                            onClick = {
+                                ThemisAppearance.set(ctx, glass)
+                            },
+                            modifier = Modifier.testTag(
+                                "settings_appearance_" +
+                                    label.lowercase()),
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ToggleOn,
+                                selectedLabelColor = Color.White,
+                                containerColor = ThemisAppearance.fill(
+                                    Highlight, alpha = 0.66f,
+                                    lighten = 0.18f),
+                                labelColor = Color.White),
+                            border = null,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
                 Text("Audio quality", color = Color.White, fontWeight = FontWeight.Medium)
                 Text("Balanced uses about half the data of High",
                     color = Dim, fontSize = 13.sp)
@@ -12108,8 +12234,9 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ToggleOn,
                                 selectedLabelColor = Color.White,
-                                containerColor = ThemisAppearance.fill(Highlight,
-                                alpha = 0.66f, lighten = 0.18f),
+                                containerColor = ThemisAppearance.fill(
+                                    Highlight, alpha = 0.66f,
+                                    lighten = 0.18f),
                                 labelColor = Color.White),
                             border = null,
                         )
@@ -12192,8 +12319,9 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ToggleOn,
                                 selectedLabelColor = Color.White,
-                                containerColor = ThemisAppearance.fill(Highlight,
-                                alpha = 0.66f, lighten = 0.18f),
+                                containerColor = ThemisAppearance.fill(
+                                    Highlight, alpha = 0.66f,
+                                    lighten = 0.18f),
                                 labelColor = Color.White),
                             border = null,
                         )
@@ -12238,8 +12366,9 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ToggleOn,
                                 selectedLabelColor = Color.White,
-                                containerColor = ThemisAppearance.fill(Highlight,
-                                alpha = 0.66f, lighten = 0.18f),
+                                containerColor = ThemisAppearance.fill(
+                                    Highlight, alpha = 0.66f,
+                                    lighten = 0.18f),
                                 labelColor = Color.White),
                             border = null,
                             modifier = Modifier.testTag("settings_dj_talk_$mode"),
@@ -13739,7 +13868,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 .clip(RoundedCornerShape(8.dp)).background(Card)
                                 .testTag("np_art"),
                         ) {
-                            if (Api.animatedArt && !motionFailed) {
+                            if (motionArtAllowed(LocalContext.current) && !motionFailed) {
                                 // Square asset in the square stage,
                                 // centre-crop fill (ZOOM) like the
                                 // Discover video layer: a portrait-
@@ -14078,7 +14207,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         // cover as the square stage (cache-hit
                         // second layer), never a still downgrade
                         // of a cover that is animating below.
-                        if (Api.animatedArt && !motionFailed) {
+                        if (motionArtAllowed(LocalContext.current) && !motionFailed) {
                             MotionArtLayer(track,
                                 onReady = { motionReady = true },
                                 onStill = { })
