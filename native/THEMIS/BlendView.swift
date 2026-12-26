@@ -14,6 +14,34 @@ import UIKit
 // taste vectors; nil means either side has under 10 signals
 // and the page says "still learning" instead of a fake number.
 
+/// One bad row must never kill the whole Blend list (2026-12-26:
+/// every Blend load failed and the screen only said so; a single
+/// malformed track/partner would have done the same). Lossy rows
+/// decode to nil and are dropped, the rest still render.
+private struct LossyBlendRow<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// Int that also accepts a JSON double (72.0) or numeric string.
+    func blendInt(forKey key: Key) -> Int? {
+        if let v = try? decodeIfPresent(Int.self, forKey: key),
+           let v { return v }
+        if let v = try? decodeIfPresent(Double.self, forKey: key),
+           let v { return Int(v.rounded()) }
+        if let v = try? decodeIfPresent(String.self, forKey: key),
+           let v { return Int(v) }
+        return nil
+    }
+    func blendRows<T: Decodable>(forKey key: Key) -> [T] {
+        ((try? decodeIfPresent([LossyBlendRow<T>].self, forKey: key))
+            ?? nil)?.compactMap { $0.value } ?? []
+    }
+}
+
 struct BlendPartner: Decodable, Hashable {
     let username: String
     let displayName: String?
@@ -48,10 +76,10 @@ struct BlendSummary: Decodable, Identifiable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         partner = try c.decode(BlendPartner.self, forKey: .partner)
-        matchPercent = try c.decodeIfPresent(Int.self, forKey: .matchPercent)
-        matchDelta = try c.decodeIfPresent(Int.self, forKey: .matchDelta)
-        trackCount = try c.decodeIfPresent(Int.self, forKey: .trackCount) ?? 0
-        coverTracks = try c.decodeIfPresent([Track].self, forKey: .coverTracks) ?? []
+        matchPercent = c.blendInt(forKey: .matchPercent)
+        matchDelta = c.blendInt(forKey: .matchDelta)
+        trackCount = c.blendInt(forKey: .trackCount) ?? 0
+        coverTracks = c.blendRows(forKey: .coverTracks)
     }
 
     var matchLine: String {
@@ -96,10 +124,10 @@ struct BlendDetail: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         partner = try c.decode(BlendPartner.self, forKey: .partner)
-        matchPercent = try c.decodeIfPresent(Int.self, forKey: .matchPercent)
-        matchDelta = try c.decodeIfPresent(Int.self, forKey: .matchDelta)
-        generatedFor = try c.decodeIfPresent(String.self, forKey: .generatedFor)
-        tracks = try c.decodeIfPresent([BlendTrack].self, forKey: .tracks) ?? []
+        matchPercent = c.blendInt(forKey: .matchPercent)
+        matchDelta = c.blendInt(forKey: .matchDelta)
+        generatedFor = (try? c.decodeIfPresent(String.self, forKey: .generatedFor)) ?? nil
+        tracks = c.blendRows(forKey: .tracks)
     }
 
     var fromYou: Int { tracks.filter { $0.source == "you" || $0.source == "both" }.count }
@@ -127,8 +155,8 @@ struct BlendListPayload: Decodable {
     let pending: [BlendPendingInvite]
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        blends = try c.decodeIfPresent([BlendSummary].self, forKey: .blends) ?? []
-        pending = try c.decodeIfPresent([BlendPendingInvite].self, forKey: .pending) ?? []
+        blends = c.blendRows(forKey: .blends)
+        pending = c.blendRows(forKey: .pending)
     }
     enum CodingKeys: String, CodingKey { case blends, pending }
 }
@@ -494,8 +522,16 @@ struct BlendView: View {
             }
         } catch APIError.unauthorized {
             Session.shared.signOut()
+        } catch let apiError as APIError {
+            // Honest error: keep the server status/detail visible
+            // (2026-12-26 every load 422ed behind a generic line,
+            // which hid the cause). ErrorNote already offers retry.
+            let detail = apiError.errorDescription ?? ""
+            self.error = detail.isEmpty
+                ? "Could not load your Blends."
+                : "Could not load your Blends. \(detail)"
         } catch {
-            self.error = "Could not load your Blends."
+            self.error = "Could not load your Blends. \(error.localizedDescription)"
         }
     }
 

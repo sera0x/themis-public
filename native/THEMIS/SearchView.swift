@@ -291,10 +291,6 @@ struct SearchView: View {
                             Text("Browse genres")
                                 .font(.themis(15, weight: .bold))
                                 .foregroundStyle(Theme.text)
-                            Spacer()
-                            Text("\(genres.count) genres")
-                                .font(.themis(15))
-                                .foregroundStyle(Theme.dim)
                         }
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                             ForEach(genres, id: \.genre) { item in

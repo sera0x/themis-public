@@ -2592,6 +2592,13 @@ final class Player {
     /// -- stops the preview and resumes the previous track
     /// exactly where it was. Queue, index, radio context and
     /// saved last-played are never touched.
+    /// Who owns the running preview. Bundle 183: a leave path
+    /// (tab switch, Now Playing overlay) stops ONLY its own
+    /// preview -- Discover leaving must never kill a note/recap
+    /// preview, and a stale Discover stop must never kill a
+    /// preview another surface started after it.
+    enum PreviewOwner { case discover, recap, note }
+    private var previewOwner: PreviewOwner?
     private var previewPlayer: AVPlayer?
     private var previewToken = 0
     private var previewWasPlaying = false
@@ -2609,7 +2616,8 @@ final class Player {
     /// Discover video layer seeks to the same offset (build 144).
     private(set) var previewStartSeconds: Double = 0
 
-    func startRecapPreview(track: Track) {
+    func startRecapPreview(track: Track,
+                           owner: PreviewOwner = .recap) {
         // A preview already running is replaced, never stacked
         // (Discover swipe chain). Its resume snapshot is CARRIED
         // over, not discarded: the previous track is paused by
@@ -2630,6 +2638,7 @@ final class Player {
         }
         previewToken += 1
         let token = previewToken
+        previewOwner = owner
         previewHeld = false
         previewTrackId = track.id
         previewWasPlaying = carriedWasPlaying || isPlaying || player.rate > 0
@@ -2646,27 +2655,47 @@ final class Player {
         let quality = isDataSaver ? "low" : "high"
         Task { @MainActor [weak self] in
             guard let self, self.previewToken == token else { return }
-            let start = await self.recapHookStart(track: track, videoId: videoId)
-            guard self.previewToken == token else { return }
-            self.previewStartSeconds = start
+            // Bundle 183 (slow Discover preview): the hook-start
+            // meta fetch (up to its 2s cap) used to run SERIALLY
+            // before the stream resolve even began, so a preview
+            // could take meta + resolve + buffer before any
+            // sound -- long enough to land after the listener
+            // had already left. Hook and resolve now run in
+            // parallel; install waits for both, token-checked
+            // after every await so a leave during either one
+            // still cancels the play.
+            let hookTask = Task { @MainActor [weak self] in
+                await self?.recapHookStart(track: track,
+                                           videoId: videoId) ?? 0
+            }
             // Same route order as loadCurrent: local file, a
             // fresh prefetched URL, phone-first resolve with the
             // proxy as safety net, else the proxy. The safety net
-            // is 6s, not loadCurrent's 10s: the whole slideshow
-            // is ~24s, so a slow resolve must not eat half of it.
+            // is 3.5s, not loadCurrent's 10s: a Discover swipe
+            // preview that takes longer reads as broken, and the
+            // whole Recap slideshow is only ~24s.
             if let local = DownloadStore.shared.localURL(for: track)
                 ?? StreamCache.shared.localURL(for: track, wantHigh: !self.isDataSaver) {
+                let start = await hookTask.value
+                guard self.previewToken == token else { return }
+                self.previewStartSeconds = start
                 self.installRecapPreview(url: local, headers: nil, start: start, token: token)
                 return
             }
             if let cached = self.prefetchedURLs[videoId],
                Self.urlHasFreshExpiry(cached.url) {
+                let start = await hookTask.value
+                guard self.previewToken == token else { return }
+                self.previewStartSeconds = start
                 self.installRecapPreview(url: cached.url, headers: cached.headers,
                                          start: start, token: token)
                 return
             }
             let proxy = API.audioURL(videoId: videoId, quality: quality)
             guard PlaybackRoute.phoneFirst else {
+                let start = await hookTask.value
+                guard self.previewToken == token else { return }
+                self.previewStartSeconds = start
                 if let proxy {
                     self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
                 }
@@ -2676,9 +2705,12 @@ final class Player {
             let installed = Installed()
             if let proxy {
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
                     guard let self, self.previewToken == token, !installed.done else { return }
+                    let start = await hookTask.value
+                    guard self.previewToken == token, !installed.done else { return }
                     installed.done = true
+                    self.previewStartSeconds = start
                     self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
                 }
             }
@@ -2686,11 +2718,17 @@ final class Player {
                 // Remember it for the real queue either way.
                 self.prefetchedURLs[videoId] = (direct.url, direct.headers)
                 guard self.previewToken == token, !installed.done else { return }
+                let start = await hookTask.value
+                guard self.previewToken == token, !installed.done else { return }
                 installed.done = true
+                self.previewStartSeconds = start
                 self.installRecapPreview(url: direct.url, headers: direct.headers,
                                          start: start, token: token)
             } else if let proxy, !installed.done {
+                let start = await hookTask.value
+                guard self.previewToken == token, !installed.done else { return }
                 installed.done = true
+                self.previewStartSeconds = start
                 self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
             }
         }
@@ -2801,8 +2839,15 @@ final class Player {
     /// Resumes only when the queue still holds the track that
     /// was paused -- if something else started meanwhile, that
     /// choice wins and nothing is restarted under it.
-    func stopRecapPreview(resumePrevious: Bool = true) {
+    func stopRecapPreview(resumePrevious: Bool = true,
+                          owner: PreviewOwner? = nil) {
+        // Owner-scoped stop (bundle 183): Discover leaving
+        // stops only a Discover preview. A note/recap preview
+        // started after Discover was left is not Discover's
+        // to kill, and its resume snapshot stays intact.
+        if let owner, previewOwner != owner { return }
         previewToken += 1
+        previewOwner = nil
         previewPlayer?.pause()
         previewPlayer?.replaceCurrentItem(with: nil)
         previewPlayer = nil
@@ -2832,9 +2877,14 @@ final class Player {
     /// Runs on its own AVPlayer from the hook; the current song
     /// is paused (never replaced) and resumes on stop, and the
     /// queue / index / radio context are never touched.
-    func startSongPreview(track: Track) { startRecapPreview(track: track) }
+    func startSongPreview(track: Track,
+                          owner: PreviewOwner = .note) {
+        startRecapPreview(track: track, owner: owner)
+    }
     func setSongPreviewHeld(_ held: Bool) { setRecapPreviewHeld(held) }
-    func stopSongPreview() { stopRecapPreview() }
+    func stopSongPreview(owner: PreviewOwner? = nil) {
+        stopRecapPreview(owner: owner)
+    }
 
     func toggleShuffle() {
         isShuffled.toggle()

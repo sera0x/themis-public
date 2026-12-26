@@ -28,6 +28,12 @@ final class Navigation {
     var showCircle = false
     var showBlend = false
     var blendId: String?
+    /// Bundle 183: the full player is covering Discover.
+    /// Covering stops the preview and closing back onto
+    /// Discover restarts the settled page's; the view never
+    /// disappeared under the overlay, so onAppear/onDisappear
+    /// alone can do neither.
+    var discoverCovered = false
     /// Build 163 (Excel): the fullscreen-player DJ pill is NOT
     /// always-on. It appears only after DJ has been used this
     /// app session (home DJ card -> DJ talks -> DJ screen

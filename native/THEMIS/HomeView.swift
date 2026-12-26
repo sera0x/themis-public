@@ -121,28 +121,28 @@ struct HomeView: View {
 
     /// Circle entry (bundle 178, Excel Dec 25 scrap DJ): takes
     /// the DJ card's exact slot -- first card in the mood row,
-    /// same square + labels. Black C surface, people mark,
-    /// no new accent colour. While in a room the subtitle
-    /// says so and the card reopens the room.
+    /// same square + labels. Own black C shade gradient
+    /// (#242424 -> #121212) with overlapping rings only, same
+    /// as Android CircleHomeCard -- no people mark (Excel
+    /// Dec 26), no new accent colour. While in a room the
+    /// subtitle says so and the card reopens the room.
     private var circleCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
                 Button { nav.showCircle = true } label: {
                     ZStack {
-                        Theme.surfaceHi
+                        LinearGradient(colors: [Theme.surfaceHi, Theme.bg],
+                                       startPoint: .top, endPoint: .bottom)
                         Circle()
-                            .stroke(Color.white.opacity(0.35), lineWidth: 1.5)
+                            .stroke(Color.white, lineWidth: 2)
                             .frame(width: moodCardWidth * 0.52,
                                    height: moodCardWidth * 0.52)
                             .offset(x: -moodCardWidth * 0.10, y: -moodCardWidth * 0.06)
                         Circle()
-                            .stroke(Color.white.opacity(0.20), lineWidth: 1.5)
+                            .stroke(Theme.faint, lineWidth: 2)
                             .frame(width: moodCardWidth * 0.52,
                                    height: moodCardWidth * 0.52)
                             .offset(x: moodCardWidth * 0.10, y: -moodCardWidth * 0.06)
-                        WebIcon(name: .people, size: moodCardWidth * 0.30)
-                            .foregroundStyle(Theme.text)
-                            .offset(y: -moodCardWidth * 0.06)
                     }
                     .frame(width: moodCardWidth, height: moodCardWidth)
                     .clipShape(RoundedRectangle(cornerRadius: moodCardWidth * 0.14,

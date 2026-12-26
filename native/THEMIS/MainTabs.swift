@@ -403,7 +403,23 @@ struct MainTabs: View {
                 if nav.tab == .inbox, badges.unread > 0 { await badges.markRead() }
             }
         }
+        .onChange(of: showNowPlaying) { _, showing in
+            // Bundle 183: the full player covers Discover
+            // without disappearing it -- signal the cover so
+            // its preview stops (prior song resumes) instead
+            // of sounding under the player, and restarts the
+            // settled page when the player closes back onto it.
+            nav.discoverCovered = showing && nav.tab == .discover
+        }
         .onChange(of: nav.tab) { _, tab in
+            // Belt and braces (bundle 183): leaving Discover
+            // stops a Discover-owned preview here too, even if
+            // DiscoverView's own leave path was missed. Owner-
+            // scoped, so a note/recap preview is untouched.
+            if tab != .discover {
+                player.stopSongPreview(owner: .discover)
+                nav.discoverCovered = false
+            }
             Task {
                 await gate.refresh()
                 if tab == .inbox {

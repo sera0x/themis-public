@@ -141,7 +141,31 @@ final class CircleStore {
             // guests land mid-track instead of on an empty room.
             await postHostState(force: true)
         } catch {
-            self.error = "Could not start a Circle. Try again."
+            self.error = Self.circleErrorText(
+                error, fallback: "Could not start a Circle. Try again.")
+        }
+    }
+
+    /// Honest failure text (2026-12-26: a server 422 hid behind a
+    /// generic "Try again" and nobody could tell why). Rate limit
+    /// says wait, sign-in says sign in, server detail is shown.
+    static func circleErrorText(_ error: Error, fallback: String) -> String {
+        guard let api = error as? APIError else { return fallback }
+        switch api {
+        case .unauthorized:
+            return "Sign in again, then start your Circle."
+        case .message(let text, let code):
+            if code == 429 {
+                return "You have started a lot of Circles. Wait a bit, then try again."
+            }
+            return text.isEmpty ? fallback : text
+        case .status(let code):
+            if code == 429 {
+                return "You have started a lot of Circles. Wait a bit, then try again."
+            }
+            return "\(fallback) (server \(code))"
+        case .transport(let text), .decoding(let text):
+            return text.isEmpty ? fallback : text
         }
     }
 
@@ -160,7 +184,13 @@ final class CircleStore {
             adopt(joined)
             applyGuestState(joined, joining: true)
         } catch {
-            self.error = "Could not join that Circle. Check the code."
+            if case APIError.message(_, let code) = error, code == 404 {
+                self.error = "No Circle with that code, or it ended."
+            } else {
+                self.error = Self.circleErrorText(
+                    error,
+                    fallback: "Could not join that Circle. Check the code.")
+            }
         }
     }
 
@@ -475,11 +505,10 @@ struct CircleView: View {
             Button {
                 Task { await store.create() }
             } label: {
-                HStack(spacing: 8) {
-                    WebIcon(name: .people, size: 18)
-                    Text(store.connecting ? "Starting..." : "Start a Circle")
-                        .font(.themis(16, weight: .bold))
-                }
+                // Text only, like Android's Start Circle PillBtn:
+                // no people mark (Excel Dec 26).
+                Text(store.connecting ? "Starting..." : "Start a Circle")
+                    .font(.themis(16, weight: .bold))
                 .foregroundStyle(Color.black)
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)

@@ -199,31 +199,37 @@ struct LibraryView: View {
         .padding(.horizontal, Theme.margin)
     }
 
-    /// Chips: 32pt tall, r8, #242424, no border; selected is
-    /// white on black text (bundle 176 tokens).
+    /// Bundle 183: all four tabs in ONE fixed stacked toggle row
+    /// (no horizontal scroll, nothing off-screen): #1a1a1a container
+    /// r10, equal-width 36pt segments r8 on #242424, selected white
+    /// fill / black text, no outline. 13pt labels fit iPhone width
+    /// (Playlists is the longest at ~63pt in an ~81pt segment).
     private var sectionChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Section.allCases, id: \.self) { item in
-                    Button { section = item } label: {
-                        Text(item.rawValue)
-                            .font(.themis(13, weight: .medium))
-                            .foregroundStyle(section == item ? Color.black : Theme.text)
-                            .padding(.horizontal, 12)
-                            .frame(height: Theme.chipHeight)
-                            .background(section == item ? Color.white : Theme.surfaceHi,
-                                        in: RoundedRectangle(cornerRadius: Theme.chipRadius, style: .continuous))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PlainHit())
-                    .accessibilityAddTraits(section == item ? .isSelected : [])
+        HStack(spacing: 4) {
+            ForEach(Section.allCases, id: \.self) { item in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { section = item }
+                } label: {
+                    Text(item.rawValue)
+                        .font(.themis(13, weight: .medium))
+                        .foregroundStyle(section == item ? Color.black : Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(section == item ? Color.white : Theme.surfaceHi,
+                                    in: RoundedRectangle(cornerRadius: Theme.chipRadius, style: .continuous))
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("library_chip_\(item.rawValue.lowercased())")
+                .accessibilityAddTraits(section == item ? .isSelected : [])
             }
-            .padding(.horizontal, Theme.margin)
-            // 44pt hit height around the 32pt chip.
-            .frame(minHeight: 44)
         }
+        .padding(4)
+        .background(Theme.surface,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, Theme.margin)
     }
 
     // MARK: - Stage 4 sections
@@ -414,7 +420,12 @@ struct LibraryView: View {
             libraryRow(title: "Taste match", meta: "Compare with a friend") {
                 RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
                     .fill(Theme.surfaceHi)
-                    .overlay(WebIcon(name: .people, size: 24).foregroundStyle(Theme.text))
+                    .overlay(ZStack {
+                                Circle().stroke(Color.white, lineWidth: 2)
+                                    .frame(width: 26, height: 26).offset(x: -8)
+                                Circle().stroke(Theme.faint, lineWidth: 2)
+                                    .frame(width: 26, height: 26).offset(x: 8)
+                            })
             } action: { showTaste = true }
             libraryRow(title: "Downloads",
                        meta: downloads.downloaded.isEmpty ? "Songs for offline" : "\(downloads.downloaded.count) song\(downloads.downloaded.count == 1 ? "" : "s") on this iPhone") {
@@ -527,10 +538,12 @@ struct LibraryView: View {
                         RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                             .fill(Theme.surfaceHi)
                             .aspectRatio(1, contentMode: .fit)
-                            .overlay(
-                                WebIcon(name: .people, size: 24)
-                                    .foregroundStyle(Theme.text)
-                            )
+                            .overlay(ZStack {
+                                Circle().stroke(Color.white, lineWidth: 2)
+                                    .frame(width: 26, height: 26).offset(x: -8)
+                                Circle().stroke(Theme.faint, lineWidth: 2)
+                                    .frame(width: 26, height: 26).offset(x: 8)
+                            })
                         Text("Taste match")
                             .font(.themis(13, weight: .medium))
                             .foregroundStyle(Theme.text)
@@ -722,7 +735,7 @@ struct PlaylistTile: View {
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(alignment: .topTrailing) {
                         if playlist.collab {
-                            WebIcon(name: .people, size: 10)
+                            WebIcon(name: .link, size: 10)
                                 .foregroundStyle(.white)
                                 .padding(6)
                                 .background(.black.opacity(0.55), in: Circle())

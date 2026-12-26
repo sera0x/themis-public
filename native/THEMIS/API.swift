@@ -864,8 +864,10 @@ final class API: @unchecked Sendable {
         _ = try await perform(request)
     }
 
-    func feed(userId: String, section: String, k: Int = 30) async throws -> [Track] {
-        let payload = try await feedPayload(userId: userId, section: section, k: k)
+    func feed(userId: String, section: String, k: Int = 30,
+              timeout: TimeInterval? = nil) async throws -> [Track] {
+        let payload = try await feedPayload(userId: userId, section: section, k: k,
+                                            timeout: timeout)
         return payload.items.filter { $0.isPlayable }
     }
 
@@ -882,12 +884,13 @@ final class API: @unchecked Sendable {
 
     /// Same feed, whole payload: DJ entry fallback when
     /// /dj/feed is unavailable (old server / empty pools).
-    func feedPayload(userId: String, section: String, k: Int = 30) async throws -> FeedPayload {
+    func feedPayload(userId: String, section: String, k: Int = 30,
+                     timeout: TimeInterval? = nil) async throws -> FeedPayload {
         try await get("feed", query: [
             URLQueryItem(name: "user_id", value: userId),
             URLQueryItem(name: "section", value: section),
             URLQueryItem(name: "k", value: String(k)),
-        ])
+        ], timeout: timeout)
     }
 
     /// GET /trending?limit=20: the fallback THEMIS chart (Home row

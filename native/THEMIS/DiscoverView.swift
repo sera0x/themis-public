@@ -10,6 +10,22 @@ import AVFoundation
 struct DiscoverView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
+    @State private var nav = Navigation.shared
+    @State private var actions = ActionCenter.shared
+    /// Bundle 183 (orphan preview): Discover is only allowed
+    /// to START a preview while it is the visible surface.
+    /// onDisappear alone was not enough -- it does not fire
+    /// when a sheet/overlay covers Discover, and a feed load
+    /// finishing after a tab switch scheduled a preview onto
+    /// whatever tab the listener had moved to, with nothing
+    /// left to stop it. Every leave path flips isVisible off
+    /// and bumps generation; every async completion checks
+    /// both before it may make a sound.
+    @State private var isVisible = false
+    @State private var generation = 0
+    /// Fresh feed fetched (or fetching) this session: the
+    /// cached paint refreshes once, not on every tab visit.
+    @State private var didRefresh = false
     @State private var feed: [Track] = []
     @State private var loading = true
     @State private var error: String?
@@ -68,7 +84,11 @@ struct DiscoverView: View {
                     .contentMargins(0, for: .scrollContent)
                     .ignoresSafeArea()
                     .onChange(of: currentId) { _, id in
-                        guard let id, let track = feed.first(where: { $0.id == id }) else { return }
+                        // Scroll momentum can settle a page after
+                        // the tab switch: never preview from
+                        // off-screen (bundle 183).
+                        guard isVisible, let id,
+                              let track = feed.first(where: { $0.id == id }) else { return }
                         Task { await loadBubbles(track) }
                         schedulePreview(track)
                     }
@@ -97,21 +117,41 @@ struct DiscoverView: View {
         // Full-screen pages: geo must be screen height, not safe-area
         // height, or the next cover peeks under the dock.
         .ignoresSafeArea()
-        .onAppear {
-            if feed.isEmpty, loadTask == nil { loadTask = Task { await load(); loadTask = nil } }
-            else if let id = currentId,
-                    let track = feed.first(where: { $0.id == id }) {
-                schedulePreview(track)
-            }
-            Task { await trending.refresh() }
+        .onAppear { enter() }
+        .onDisappear { leave() }
+        // Leave paths onDisappear cannot see (bundle 183):
+        // the tab switch itself (this view stays alive in the
+        // TabView, so onChange still fires off-screen), the
+        // Circle/Blend/DJ overlays, and the artist sheet --
+        // none of them disappear Discover, so a resolving
+        // preview used to start, and keep playing, underneath
+        // them. Returning re-enters and restarts the settled
+        // page's preview.
+        .onChange(of: nav.tab) { _, tab in
+            if tab == .discover { enter() } else { leave() }
         }
-        .onDisappear {
-            // Leaving Discover hands playback back: preview stops,
-            // the paused current song resumes where it left off.
-            previewTask?.cancel(); previewTask = nil
-            videoTask?.cancel(); videoTask = nil
-            videoFor = nil; videoResolved = nil
-            player.stopSongPreview()
+        .onChange(of: nav.showCircle) { _, showing in
+            if showing { leave() } else if nav.tab == .discover { enter() }
+        }
+        .onChange(of: nav.showBlend) { _, showing in
+            if showing { leave() } else if nav.tab == .discover { enter() }
+        }
+        .onChange(of: nav.showDJ) { _, showing in
+            if showing { leave() } else if nav.tab == .discover { enter() }
+        }
+        .onChange(of: actions.artist) { _, artist in
+            if artist != nil { leave() }
+            else if nav.tab == .discover { enter() }
+        }
+        .onChange(of: nav.showSettings) { _, showing in
+            if showing { leave() }
+            else if nav.tab == .discover { enter() }
+        }
+        // Full player covering Discover (MainTabs sets this):
+        // leave under it, re-enter when it closes back here.
+        .onChange(of: nav.discoverCovered) { _, covered in
+            if covered { leave() }
+            else if nav.tab == .discover { enter() }
         }
     }
 
@@ -244,18 +284,76 @@ struct DiscoverView: View {
             $0.kind == "like" && seen.insert($0.handle).inserted
         }
     }
+    /// Discover became the visible surface. Idempotent: tab
+    /// change + onAppear can both fire for one arrival.
+    private func enter() {
+        guard nav.tab == .discover, !nav.discoverCovered,
+              !nav.showCircle, !nav.showBlend, !nav.showDJ,
+              !nav.showSettings, actions.artist == nil else { return }
+        if isVisible { return }
+        isVisible = true
+        generation += 1
+        // Paint first (bundle 183 slow load): last session's
+        // feed renders instantly, the fresh fetch runs behind
+        // it and only replaces the cache -- never the pages
+        // under the listener's finger.
+        if feed.isEmpty, let cached = Self.cachedFeed() {
+            feed = cached
+            if currentId == nil { currentId = cached.first?.id }
+            loading = false
+        }
+        if loadTask == nil, !didRefresh {
+            didRefresh = true
+            loadTask = Task { await load(); loadTask = nil }
+        }
+        if let id = currentId,
+           let track = feed.first(where: { $0.id == id }) {
+            schedulePreview(track)
+        }
+        Task { await trending.refresh() }
+    }
+
+    /// Discover stopped being the visible surface, by ANY
+    /// path. Hands playback back: a resolving preview is
+    /// cancelled before it can start, a playing one stops,
+    /// and the paused current song resumes where it left
+    /// off. Idempotent -- tab change and onDisappear can
+    /// both fire for one departure; the second is a no-op
+    /// and must not resume anything twice.
+    private func leave() {
+        guard isVisible else {
+            // Still stop a Discover preview if one somehow
+            // outlived its leave (owner-scoped: a note/recap
+            // preview is never touched).
+            player.stopSongPreview(owner: .discover)
+            return
+        }
+        isVisible = false
+        generation += 1
+        previewTask?.cancel(); previewTask = nil
+        videoTask?.cancel(); videoTask = nil
+        videoFor = nil; videoResolved = nil
+        player.stopSongPreview(owner: .discover)
+    }
+
     /// Settle-debounced autoplay preview: a fast swipe-through
     /// must not fire a resolve per page, and the preview never
     /// replaces the queue — Player pauses the current song and
-    /// resumes it on stop (leaving Discover).
+    /// resumes it on stop (leaving Discover). Bundle 183: the
+    /// debounce captures the visibility generation, so a
+    /// leave during the wait (or a leave-and-return) can
+    /// never start this page's preview off-screen.
     private func schedulePreview(_ track: Track) {
+        guard isVisible else { return }
+        let gen = generation
         previewTask?.cancel()
         videoTask?.cancel()
         videoFor = nil; videoResolved = nil
         previewTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled, currentId == track.id else { return }
-            player.startSongPreview(track: track)
+            guard !Task.isCancelled, isVisible,
+                  generation == gen, currentId == track.id else { return }
+            player.startSongPreview(track: track, owner: .discover)
             scheduleVideo(track)
         }
     }
@@ -265,14 +363,16 @@ struct DiscoverView: View {
     /// entirely in Low Data / Data saver (motionGate) or when the
     /// setting is off. Any failure = cover, silently.
     private func scheduleVideo(_ track: Track) {
-        guard AnimatedArt.shared.discoverVideo,
+        guard isVisible, AnimatedArt.shared.discoverVideo,
               !player.motionGate.blocked,
               let target = track.omvVideoId ?? track.videoId,
               !target.isEmpty else { return }
+        let gen = generation
         videoTask = Task {
             let resolved = await OnDeviceResolver
                 .resolveVideoLow(videoId: target)
-            guard !Task.isCancelled, currentId == track.id,
+            guard !Task.isCancelled, isVisible,
+                  generation == gen, currentId == track.id,
                   let resolved else { return }
             videoResolved = resolved
             videoFor = track.id
@@ -285,30 +385,82 @@ struct DiscoverView: View {
         previewTask?.cancel(); previewTask = nil
         videoTask?.cancel(); videoTask = nil
         videoFor = nil; videoResolved = nil
+        // Bundle 183: actually stop the preview, not just its
+        // schedule -- the same-track toggle path never went
+        // through play(), so a playing/resolving preview kept
+        // sounding over the pause/resume it was meant to hand
+        // over to. No resume: explicit play owns playback.
+        player.stopRecapPreview(resumePrevious: false)
         if player.current?.id == track.id {
             if player.isPlaying { player.pause() } else { player.resume() }
         } else {
             player.playSingle(track, startAt: 0, artist: track.artist)
         }
     }
+    /// Last session's feed, for instant first paint. Capped
+    /// age: week-old recommendations are worse than a spinner.
+    private static let feedCacheKey = "discoverFeedCacheV1"
+    private static let feedCacheDateKey = "discoverFeedCacheV1Date"
+    private static func cachedFeed() -> [Track]? {
+        let defaults = UserDefaults.standard
+        let saved = defaults.double(forKey: feedCacheDateKey)
+        guard saved > 0,
+              Date().timeIntervalSince1970 - saved < 7 * 24 * 3600,
+              let data = defaults.data(forKey: feedCacheKey),
+              let tracks = try? JSONDecoder().decode([Track].self,
+                                                     from: data),
+              !tracks.isEmpty else { return nil }
+        return tracks.filter { $0.isPlayable }
+    }
+    private static func cacheFeed(_ tracks: [Track]) {
+        guard let data = try? JSONEncoder().encode(tracks) else { return }
+        UserDefaults.standard.set(data, forKey: feedCacheKey)
+        UserDefaults.standard.set(Date().timeIntervalSince1970,
+                                  forKey: feedCacheDateKey)
+    }
+
     private func load() async {
+        // Spinner only when there is nothing to paint. With a
+        // cached feed on screen this fetch is background-only.
         loading = feed.isEmpty
         error = nil
         for attempt in 0..<3 {
             do {
-                feed = try await API.shared.feed(userId: session.userId, section: "discover")
-                if currentId == nil { currentId = feed.first?.id }
-                if let first = feed.first {
-                    Task { await loadBubbles(first) }
-                    schedulePreview(first)
+                // Bundle 183 slow load: 8s cap per attempt.
+                // The session default is 30s (waitsForConnectivity),
+                // so three attempts could spin for ~93s.
+                let fresh = try await API.shared.feed(
+                    userId: session.userId, section: "discover",
+                    timeout: 8)
+                Self.cacheFeed(fresh)
+                if feed.isEmpty {
+                    feed = fresh
+                    if currentId == nil { currentId = fresh.first?.id }
+                    // The orphan-preview root cause: this used
+                    // to schedule unconditionally, so a slow
+                    // load finishing after the listener left
+                    // Discover started a preview on the new tab
+                    // with nothing left to stop it. Only a
+                    // visible Discover may schedule, and only
+                    // for the page actually settled on.
+                    if isVisible, let id = currentId,
+                       let track = feed.first(where: { $0.id == id }) {
+                        Task { await loadBubbles(track) }
+                        schedulePreview(track)
+                    }
                 }
+                // Cached pages already painted stay put; the
+                // fresh feed is next session's instant paint.
                 error = nil; break
             } catch {
                 if attempt == 2, feed.isEmpty { self.error = error.localizedDescription }
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 800_000_000)
             }
         }
         loading = false
+        // Nothing painted and nothing fetched: let the next
+        // entry retry instead of latching the error screen.
+        if feed.isEmpty { didRefresh = false }
     }
 }
 
