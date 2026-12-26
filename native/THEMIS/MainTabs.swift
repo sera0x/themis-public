@@ -482,7 +482,7 @@ struct DeepPlaylistRef: Identifiable {
 
 extension MainTabs {
     /// Share deep links, both forms:
-    ///   https://themis.dkit.name.ng/s/track?title=&artist=&v=
+    ///   https://playthemis.xyz/s/track?title=&artist=&v= (dkit host still parsed)
     ///   themis://track?title=&artist=&v=   (landing Open button)
     /// and /s/artist, /s/playlist, /s/album likewise. Returns true when
     /// the URL was a share link (handled or deliberately ignored).
@@ -494,7 +494,8 @@ extension MainTabs {
         if url.scheme == "themis" {
             kind = url.host
             pathId = String(url.path.dropFirst())
-        } else if url.scheme == "https", url.host == "themis.dkit.name.ng",
+        } else if url.scheme == "https",
+                  url.host == "playthemis.xyz" || url.host == "themis.dkit.name.ng",
                   url.path.hasPrefix("/s/") {
             let rest = String(url.path.dropFirst(3))
             let parts = rest.split(separator: "/", maxSplits: 1)

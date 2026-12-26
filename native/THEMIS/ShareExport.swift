@@ -8,7 +8,9 @@ import MessageUI
 /// ?playlist=<playlist id> (app.js `sharedItemDeepLink`), and the taste link
 /// comes from the server. One place, so the domain lives in API.base alone.
 enum ShareLinks {
-    /// Canonical share links: https://themis.dkit.name.ng/s/<kind>?…
+    /// Canonical share links: https://playthemis.xyz/s/<kind>?…
+    /// (bundle 184, Excel: share/poster links carry the public
+    /// domain, not dkit; API base stays dkit, parsers accept both)
     /// The server landing shows the song/artist/playlist/album with
     /// Open in THEMIS (themis://<kind>?…), Play on web and Get the app.
     /// The app parses both the https and themis:// forms (MainTabs
@@ -17,8 +19,15 @@ enum ShareLinks {
     /// applinks entitlement, which sideload signing does not have yet;
     /// do not add the entitlement until paid signing lands (it can
     /// break sideload installs). The AASA file is already served.
+    static let base = "https://playthemis.xyz"
+    /// Server-generated share URLs (taste/blend/collab) still
+    /// arrive on the dkit host; present them on playthemis.
+    static func publicURL(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "https://themis.dkit.name.ng",
+                                 with: base)
+    }
     private static func link(_ kind: String, _ items: [URLQueryItem]) -> URL? {
-        var c = URLComponents(string: "\(API.base.absoluteString)/s/\(kind)")
+        var c = URLComponents(string: "\(base)/s/\(kind)")
         c?.queryItems = items.filter { !($0.value ?? "").isEmpty }
         return c?.url
     }
@@ -35,7 +44,7 @@ enum ShareLinks {
         }
         if vid.count >= 6,
            vid.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) {
-            return URL(string: "\(API.base.absoluteString)/s/track/\(vid)")
+            return URL(string: "\(base)/s/track/\(vid)")
         }
         return link("track", [URLQueryItem(name: "title", value: track.title),
                               URLQueryItem(name: "artist", value: track.artist)])
@@ -187,7 +196,7 @@ final class ShareCenter: ObservableObject {
                        withAttributes: [.font: UIFont.systemFont(ofSize: 44, weight: .medium), .foregroundColor: UIColor(white: 0.65, alpha: 1)])
             ("THEMIS" as NSString).draw(at: CGPoint(x: 90, y: 1740),
                        withAttributes: [.font: UIFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: UIColor.white, .kern: 17])
-            ("themis.dkit.name.ng" as NSString).draw(at: CGPoint(x: 90, y: 1800),
+            ("playthemis.xyz" as NSString).draw(at: CGPoint(x: 90, y: 1800),
                        withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .regular), .foregroundColor: UIColor(white: 0.55, alpha: 1)])
         }
     }

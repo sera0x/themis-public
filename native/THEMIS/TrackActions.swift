@@ -273,7 +273,7 @@ struct TrackActionSheet: View {
                     row(.image_outline, "Share story card", nil) {
                         share.shareStory(track: track)
                     }
-                    row(.link, "Copy link", "themis.dkit.name.ng/s/track") {
+                    row(.link, "Copy link", "playthemis.xyz/s/track") {
                         if let link = ShareLinks.track(track) {
                             UIPasteboard.general.string = link.absoluteString
                             ToastCenter.shared.show("Link copied.")

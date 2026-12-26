@@ -199,7 +199,7 @@ struct TasteMatchView: View {
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Button {
-                        UIPasteboard.general.string = link.url
+                        UIPasteboard.general.string = ShareLinks.publicURL(link.url)
                         linkCopied = true
                         flash("Link copied. Send it to a friend.", good: true)
                         Task { try? await Task.sleep(nanoseconds: 2_000_000_000); linkCopied = false }
@@ -216,7 +216,7 @@ struct TasteMatchView: View {
                     }
                     .buttonStyle(PlainHit())
                 }
-                Text(link.url)
+                Text(ShareLinks.publicURL(link.url))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(Theme.dim)
                     .lineLimit(1)
@@ -863,7 +863,7 @@ struct CollabInviteView: View {
                                 .tracking(3)
                                 .foregroundStyle(Theme.text)
                             Button {
-                                UIPasteboard.general.string = "\(API.base.absoluteString)/collab?c=\(code)"
+                                UIPasteboard.general.string = "\(ShareLinks.base)/collab?c=\(code)"
                                 notice = "Invite copied. Send it to a friend."
                             } label: {
                                 Text("Copy invite link")

@@ -85,7 +85,7 @@ struct CircleRoom: Decodable {
     }
 
     var shareURL: URL? {
-        URL(string: "https://themis.dkit.name.ng/c/\(code)")
+        URL(string: "https://playthemis.xyz/c/\(code)")
     }
 }
 

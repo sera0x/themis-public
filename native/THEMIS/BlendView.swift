@@ -541,7 +541,7 @@ struct BlendView: View {
         defer { busy = false }
         do {
             let invite = try await API.shared.blendInvite()
-            inviteURL = URL(string: invite.url)
+            inviteURL = URL(string: ShareLinks.publicURL(invite.url))
             if inviteURL == nil {
                 ToastCenter.shared.show("Could not make an invite link.")
             }
