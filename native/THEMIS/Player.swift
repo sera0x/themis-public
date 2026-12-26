@@ -56,6 +56,20 @@ final class Player {
     /// CircleStore on adopt/leave/ended. Host refills as normal
     /// and posts the queue; guest tail waits for host state.
     var circleGuestMode = false
+    /// Bundle 184: approved Circle suggestions are one-off.
+    /// While one plays, refill/reseed must NOT adopt its genre:
+    /// seed from the host track/context pinned at approve time,
+    /// so the queue returns to the previous host genre after it.
+    private var circleSuggestionIds: Set<String> = []
+    private var circlePinnedSeed: Track?
+    func playNextCircleSuggestion(_ track: Track) {
+        if circlePinnedSeed == nil { circlePinnedSeed = current }
+        circleSuggestionIds.insert(track.id)
+        playNext(track)
+    }
+    private var currentIsCircleSuggestion: Bool {
+        current.map { circleSuggestionIds.contains($0.id) } ?? false
+    }
 
     var crossfadeSeconds: Double {
         get {
@@ -1731,6 +1745,8 @@ final class Player {
         // not the recommender's: it never re-seeds.
         isRadioQueue = false
         radioSeedId = nil
+        circleSuggestionIds = []
+        circlePinnedSeed = nil
         // An artist shelf hands its artist along, and the queue then keeps
         // topping up from that artist's world. Any other play clears it.
         // Cleaned (" - Topic"/VEVO off) and Unknown means no context.
@@ -1836,7 +1852,12 @@ final class Player {
            Date().timeIntervalSince(last) < 15 { return }
         lastHorizonAttemptAt = Date()
         print("[THEMIS-QUEUE] horizon refill reason=\(reason) upcoming=\(upcomingCount) seed=\(cur.displayTitle) — \(cur.displayArtist)")
-        topUpRadio(seed: vid, seedTrack: cur)
+        if currentIsCircleSuggestion, let pinned = circlePinnedSeed,
+           let pinnedVid = pinned.videoId {
+            topUpRadio(seed: pinnedVid, seedTrack: pinned)
+        } else {
+            topUpRadio(seed: vid, seedTrack: cur)
+        }
         // Bundle 184: paused cold restore has no tick to retry a
         // failed/empty refill, so the queue reopened empty and
         // Next hit the tail error. Bounded backoff while the
@@ -1864,7 +1885,13 @@ final class Player {
         if reason == "like" {
             sessionPositiveArtists[cur.displayArtist.lowercased(), default: 0] += 1
         }
-        topUpRadio(seed: vid, seedTrack: cur, allowBeyondHorizon: true)
+        if currentIsCircleSuggestion, let pinned = circlePinnedSeed,
+           let pinnedVid = pinned.videoId {
+            topUpRadio(seed: pinnedVid, seedTrack: pinned,
+                       allowBeyondHorizon: true)
+        } else {
+            topUpRadio(seed: vid, seedTrack: cur, allowBeyondHorizon: true)
+        }
     }
 
     private func topUpRadio(seed: String, seedTrack: Track? = nil, allowBeyondHorizon: Bool = false, attempt: Int = 0, generation entryGeneration: Int? = nil) {
@@ -1997,8 +2024,12 @@ final class Player {
     /// last track's artist radio, then to radio from an earlier queue
     /// track. Only when every fallback is empty does the caller stop.
     @discardableResult
-    private func extendQueue(from seed: String) async -> Bool {
+    private func extendQueue(from seedIn: String) async -> Bool {
         guard !circleGuestMode else { return false }
+        // Approved suggestion at the tail: extend from the pinned
+        // previous host context, never the suggestion's genre.
+        let seed = (currentIsCircleSuggestion
+            ? circlePinnedSeed?.videoId : nil) ?? seedIn
         let entryGeneration = queueContextGeneration
         if extending {
             // A top-up is already in flight for this song; wait for it
@@ -4219,6 +4250,7 @@ final class Player {
         // replace what is coming next with fresh recommendations from
         // THIS song. Playlists, albums and artist radio are untouched.
         if isRadioQueue, let track = current, track.id != radioSeedId,
+           !circleSuggestionIds.contains(track.id),
            let videoId = track.videoId {
             radioSeedId = track.id
             pruneStaleUpcoming(seed: track)

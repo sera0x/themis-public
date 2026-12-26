@@ -254,7 +254,7 @@ final class CircleStore {
                 // Approved songs join the host queue right after
                 // the current track; the next host state post
                 // carries the new queue to every guest.
-                Player.shared.playNext(suggestion.track)
+                Player.shared.playNextCircleSuggestion(suggestion.track)
                 await postHostState(force: true)
             }
         } catch {
