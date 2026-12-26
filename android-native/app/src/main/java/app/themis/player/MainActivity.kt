@@ -10136,6 +10136,9 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
 
     fun sendSong(track: Track) {
         val handle = openHandle ?: return
+        // Bundle 184: sending clears the quote composer too
+        // (text send already cleared draft + replyingTo).
+        draft = ""; replyingTo = null
         val optimistic = ChatMessage(
             from = me, text = "", ts = java.time.Instant.now().toString(),
             to = handle,
