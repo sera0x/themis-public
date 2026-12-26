@@ -614,6 +614,36 @@ object KubaiIcons {
             },
         )
     }
+    val BellFilled: ImageVector by lazy {
+        kubai("kubai-bell", 2f, true,
+            false to {
+                moveTo(6f, 10f)
+                curveTo(6f, 6.686f, 8.686f, 4f, 12f, 4f)
+                lineTo(12f, 4f)
+                curveTo(15.314f, 4f, 18f, 6.686f, 18f, 10f)
+                lineTo(18f, 15f)
+                lineTo(6f, 15f)
+                close()
+            },
+            false to {
+                moveTo(4f, 15f)
+                lineTo(20f, 15f)
+            },
+            true to {
+                moveTo(10f, 18.6f)
+                curveTo(10f, 18.529f, 10f, 18.293f, 10.146f, 18.146f)
+                curveTo(10.293f, 18f, 10.528f, 18f, 10.6f, 18f)
+                lineTo(13.4f, 18f)
+                curveTo(13.472f, 18f, 13.707f, 18f, 13.854f, 18.146f)
+                curveTo(14f, 18.293f, 14f, 18.529f, 14f, 18.6f)
+                lineTo(14f, 19f)
+                curveTo(14f, 20.105f, 13.105f, 21f, 12f, 21f)
+                lineTo(12f, 21f)
+                curveTo(10.895f, 21f, 10f, 20.105f, 10f, 19f)
+                close()
+            },
+        )
+    }
     val ChevronLeft: ImageVector by lazy {
         kubai("kubai-chevron-left", 2f, false,
             false to {

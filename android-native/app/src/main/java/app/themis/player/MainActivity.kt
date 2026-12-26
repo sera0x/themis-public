@@ -10318,7 +10318,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                 ScreenTitle("Inbox")
             }
             Box(Modifier.padding(end = 16.dp)) {
-                SolidCircleButton(KubaiIcons.Bell, "Notifications",
+                SolidCircleButton(KubaiIcons.BellFilled, "Notifications",
                     size = 44, iconSize = 20,
                     modifier = Modifier.testTag("inbox_bell")) {
                     actions.openDest(Dest.Notifications)
