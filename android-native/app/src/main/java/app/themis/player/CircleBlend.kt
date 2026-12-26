@@ -105,7 +105,7 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Miniplayer chip while in a room: "Circle · 3", tap = leave.
+/** Miniplayer chip while in a room: rings + count, tap = leave.
  *  Caller shows it only when CircleSession.room != null. */
 @Composable
 fun CircleChip(memberCount: Int, onLeave: () -> Unit) {
@@ -116,10 +116,16 @@ fun CircleChip(memberCount: Int, onLeave: () -> Unit) {
             .testTag("mini_circle_chip"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape)
-            .background(Color.White))
+        // Bundle 184 (Excel Dec 26): rings + count only, no
+        // "Circle" text -- same overlapping rings as home card.
+        Box(Modifier.width(22.dp).height(14.dp)) {
+            Box(Modifier.align(Alignment.CenterStart).size(14.dp)
+                .border(1.5.dp, Color.White, CircleShape))
+            Box(Modifier.align(Alignment.CenterEnd).size(14.dp)
+                .border(1.5.dp, CFaint, CircleShape))
+        }
         Spacer(Modifier.width(6.dp))
-        Text("Circle · $memberCount", color = Color.White,
+        Text("$memberCount", color = Color.White,
             fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
