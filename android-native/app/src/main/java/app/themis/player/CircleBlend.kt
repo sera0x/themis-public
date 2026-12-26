@@ -388,7 +388,15 @@ fun CircleScreen(
                                         runCatching {
                                             Api.circleApprove(
                                                 r.code, s.id, true)
-                                        }.onSuccess { applyRoom(it) }
+                                        }.onSuccess {
+                                            // Bundle 184: approved
+                                            // suggestion plays next as a
+                                            // one-off; refill context
+                                            // stays pinned to the
+                                            // previous host genre.
+                                            actions.playNext(s.track)
+                                            applyRoom(it)
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
