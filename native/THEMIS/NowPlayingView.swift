@@ -407,14 +407,21 @@ struct NowPlayingView: View {
     // bar and the titles — not pushed up against the top bar.
     private var stage: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 0)
             if showLyrics || vSize == .compact {
                 // Web keeps lyrics inside the player sheet (np-lyrics),
                 // not in a separate popup: the cover swaps for the words.
+                // Bundle189 (Excel screenshot): the lyrics block was a
+                // square pinned in the top half with empty space above
+                // and the title far below. It now fills the whole
+                // stage down to the title, so the line playing now
+                // sits centred in the thumb zone and the lines around
+                // it fill the space. The player is a dock exception
+                // (it is the player); no dock is added here.
                 LyricsPanel(track: track)
-                    .frame(height: artSize)
+                    .frame(maxHeight: .infinity)
                     .transition(.opacity)
             } else {
+                Spacer(minLength: 0)
                 // (1.17dn) Animated tracks show the SHORT square too,
                 // with the motion inside it (motionActive). The
                 // square carries its own videocam badge.
@@ -423,8 +430,8 @@ struct NowPlayingView: View {
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
                     .gesture(stageDrag)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
         .frame(maxHeight: .infinity)
     }
@@ -647,8 +654,19 @@ struct NowPlayingView: View {
             // the only player route into that menu now. The
             // share preview overlay above renders share.preview
             // over the player, so no menu needs to close first.
+            // Bundle189: on the lyrics page this same bottom-row
+            // (thumb-zone) share button shares LYRICS instead --
+            // tap it, pick up to 6 lines, Continue lands on the
+            // full-bleed lyrics poster share sheet with the
+            // usual targets. It used to open the song poster
+            // even over the lyrics, and ShareCenter.shareLyrics
+            // (picker + poster) had no caller at all. Off the
+            // lyrics page it is the song share as before.
             Button {
-                if let track { share.shareArtwork(track: track) }
+                if let track {
+                    if showLyrics { share.shareLyrics(track: track) }
+                    else { share.shareArtwork(track: track) }
+                }
             } label: {
                 WebIcon(name: .share24, size: 24)
                     .foregroundStyle(.white)
@@ -658,7 +676,8 @@ struct NowPlayingView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(PlainHit())
-            .accessibilityLabel("Share track")
+            .accessibilityLabel(showLyrics ? "Share lyrics" : "Share track")
+            .accessibilityIdentifier(showLyrics ? "player-share-lyrics" : "player-share")
         }
         .padding(.top, 8)
     }
@@ -1051,8 +1070,7 @@ struct LyricsPanel: View {
                             .padding(.top, 4)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 12)
+                .padding(.vertical, 20)
             }
             .onChange(of: reloadGeneration) { _, _ in
                 if let i = lines.lastIndex(where: { $0.start <= player.position }) {

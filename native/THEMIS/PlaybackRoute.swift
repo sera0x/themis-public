@@ -36,7 +36,7 @@ enum PlaybackDiag {
     private static let counters = ["phone-first-start", "resolve-ok", "resolve-fail",
                                    "direct-ok", "direct-fail", "resolve-failed-use-proxy",
                                    // build 169 resolve diag
-                                   "won-vision", "won-remixpo", "won-tvsimply", "won-vr",
+                                   "won-vision", "won-remixpo", "won-tvsimply", "won-vr", "won-tvembed",
                                    "won-remixsigned", "signed-attempted", "signed-won",
                                    "signed-refused", "ciphered", "visitor-rotated",
                                    // build 170 cipher/n + alt-copy diag
@@ -99,7 +99,7 @@ enum PlaybackDiag {
         direct played \(n("direct-ok")) failed \(n("direct-fail")) | proxy after failed resolve \(n("resolve-failed-use-proxy"))
         VR: \(d.string(forKey: "pb.resolve.VR") ?? "-")
         VISION: \(d.string(forKey: "pb.resolve.VISION") ?? "-")
-        tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) REMIXSIGNED \(n("won-remixsigned"))
+        tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) TVEMBED \(n("won-tvembed")) REMIXSIGNED \(n("won-remixsigned"))
         signed attempted \(n("signed-attempted")) won \(n("signed-won")) refused \(n("signed-refused")) | ciphered \(n("ciphered")) | visitor rotated \(n("visitor-rotated")) | last resolve \(n("resolve-ms-last")) ms
         REMIXSIGNED: \(d.string(forKey: "pb.resolve.REMIXSIGNED") ?? "-")
         POT: \(d.string(forKey: "pb.resolve.POT") ?? "-") | mint ok \(n("pot-mint-ok")) fail \(n("pot-mint-fail")) breaker-skip \(n("pot-breaker-skip")) | negcache-hit \(n("negcache-hit")) signed-breaker-skip \(n("signed-breaker-skip"))

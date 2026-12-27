@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WebKit
 
 /// PO token via BotGuard in a hidden WKWebView — the SimpMusic/NewPipe
@@ -29,8 +30,15 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private var cache: [String: (token: String, expires: Date)] = [:]
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<String?, Never>?
-    /// Serializes mints: the in-flight mint task, if any.
-    private var mintInFlight: Task<String?, Never>?
+    /// Serializes mints: the in-flight mint, if any. The box
+    /// lets a waiting caller share the result (same key) or
+    /// give up at its OWN deadline -- bundle 189: the old
+    /// `await running.value` wait was unbounded, so a 12 s
+    /// background prewarm mint could hold a foreground
+    /// REMIXPO/signed stage hostage past the whole resolve
+    /// budget, and the waiter then minted AGAIN from zero.
+    final class MintBox { var result: String?? = nil }
+    private var mintInFlight: (key: String, box: MintBox)?
     private var mintFailureStreak = 0
     private var breakerUntil = Date.distantPast
 
@@ -62,23 +70,33 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             PlaybackDiag.noteResolve("POT", "mint skipped: breaker open after \(mintFailureStreak) failures")
             return nil
         }
-        // Serialize: wait for any in-flight mint (its result may
-        // be exactly this key), then re-check cache/breaker.
+        // Serialize, bounded by THIS caller's deadline: share
+        // an in-flight mint for the same key (success or
+        // failure -- never remint it in the same call), wait
+        // out a different key only while time remains, then
+        // mint with what is left, not a fresh timeout.
+        let callerDeadline = Date().addingTimeInterval(timeout)
         while let running = mintInFlight {
-            _ = await running.value
+            while running.box.result == nil, Date() < callerDeadline {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            guard let shared = running.box.result else {
+                PlaybackDiag.noteResolve("POT", "mint wait exceeded caller deadline")
+                return nil
+            }
+            if running.key == key { return shared }
             if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) {
                 return hit.token
             }
             if breakerUntil > Date() { return nil }
+            if callerDeadline.timeIntervalSinceNow < 1 { return nil }
         }
-        let deadline = Date().addingTimeInterval(timeout)
-        let task = Task<String?, Never> { @MainActor in
-            await self.mint(identifier: identifier, clientName: clientName,
-                            clientVersion: clientVersion,
-                            visitorData: visitorData, deadline: deadline)
-        }
-        mintInFlight = task
-        let minted = await task.value
+        let box = MintBox()
+        mintInFlight = (key, box)
+        let minted = await mint(identifier: identifier, clientName: clientName,
+                                clientVersion: clientVersion,
+                                visitorData: visitorData, deadline: callerDeadline)
+        box.result = minted
         mintInFlight = nil
         if let minted {
             cache[key] = (minted, Date().addingTimeInterval(6 * 3600))
@@ -96,6 +114,9 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         return nil
     }
 
+    /// Drop cached tokens (visitor rotation: a session token
+    /// bound to the old visitor id must never ride a request
+    /// carrying the new one).
     func clear() { cache.removeAll() }
 
     private func mint(identifier: String, clientName: String, clientVersion: String,
@@ -185,10 +206,24 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private func runBotGuard(jsURL: String, globalName: String, program: String, identifier: String, deadline: Date) async -> String? {
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "themisBg")
-        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 438, height: 800), configuration: config)
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         wv.alpha = 0
+        wv.isUserInteractionEnabled = false
+        wv.customUserAgent = Self.safariUA
         wv.navigationDelegate = self
         webView = wv
+        // Bundle 189: attach to the key window. An off-window
+        // WKWebView is throttled/suspended by iOS (JS timers
+        // and the BotGuard snapshot callback may never fire),
+        // which reads exactly like the 188 mint still failing
+        // on the phone while att/get works from the VM.
+        // Alpha 0 + no interaction: invisible, never tappable,
+        // removed on completion/timeout below.
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        window?.addSubview(wv)
         // Bundle 188 ROOT CAUSE: build187 double-escaped the
         // program string interpolation below, so the BotGuard
         // program was never injected -- the JS threw, the catch
@@ -218,7 +253,12 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             Task { @MainActor in
                 let wait = max(0.5, min(12, deadline.timeIntervalSinceNow))
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                if let c = self.continuation { self.continuation = nil; c.resume(returning: nil) }
+                if let c = self.continuation {
+                    self.continuation = nil
+                    self.webView?.removeFromSuperview()
+                    self.webView = nil
+                    c.resume(returning: nil)
+                }
             }
         }
     }
@@ -242,6 +282,8 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         }
         if let c = continuation {
             continuation = nil
+            webView?.removeFromSuperview()
+            webView = nil
             let ok = value?.isEmpty == false && value?.hasPrefix("ERR:") == false
             c.resume(returning: ok ? value : nil)
         }
@@ -249,11 +291,21 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         PlaybackDiag.noteResolve("POT", "botguard page failed: \(error.localizedDescription)")
-        if let c = continuation { continuation = nil; c.resume(returning: nil) }
+        if let c = continuation {
+            continuation = nil
+            webView?.removeFromSuperview()
+            webView = nil
+            c.resume(returning: nil)
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         PlaybackDiag.noteResolve("POT", "botguard page failed: \(error.localizedDescription)")
-        if let c = continuation { continuation = nil; c.resume(returning: nil) }
+        if let c = continuation {
+            continuation = nil
+            webView?.removeFromSuperview()
+            webView = nil
+            c.resume(returning: nil)
+        }
     }
 }

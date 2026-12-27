@@ -4527,7 +4527,13 @@ final class Player {
                   generation == self.loadGeneration,
                   self.current?.id == track.id,
                   self.playbackIntent, !self.userStopped else { return }
-            if self.player.timeControlStatus != .playing,
+            // Bundle 189: guard on CONFIRMED playing, not
+            // bare timeControlStatus -- a buffering/failed
+            // item can sit in .playing at 0:00 (see
+            // isConfirmedPlaying), and the old guard then
+            // never recovered and never skipped: pause icon
+            // over silence past the 35 s deadline.
+            if !self.isConfirmedPlaying,
                self.position <= 0.5 {
                 PlaybackDiag.bump("cold-watchdog")
                 self.recoverColdStart(track: track, videoId: videoId,
@@ -4542,7 +4548,7 @@ final class Player {
                   generation == self.loadGeneration,
                   self.current?.id == track.id,
                   self.playbackIntent, !self.userStopped,
-                  self.player.timeControlStatus != .playing,
+                  !self.isConfirmedPlaying,
                   self.position <= 0.5 else { return }
             PlaybackDiag.bump("cold-deadline")
             PlaybackDiag.note("cold deadline 35s: cancelling losers, skipping once")
@@ -4579,7 +4585,7 @@ final class Player {
             // Resolve budget shares the 35s cold deadline: leave
             // room for the item to start (or the owner to skip).
             let budget = max(5, min(20, (self.coldRemaining ?? 22) - 2))
-            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000, explicit: autoplay)
             guard generation == self.loadGeneration,
                   self.current?.id == track.id else { return }
             // Bundle 184 (Excel Dec 26 cold start): the old
@@ -4645,7 +4651,7 @@ final class Player {
             }
             guard generation == self.loadGeneration,
                   self.current?.id == track.id, !self.userStopped,
-                  self.player.timeControlStatus != .playing else { return }
+                  !self.isConfirmedPlaying || self.position <= 0.5 else { return }
             // A track that really played (position > 5) and then
             // buffered past this 14s watch deadline is a mid-song
             // stall, not a dead cold start: hold and retry it in
@@ -5998,7 +6004,17 @@ final class Player {
         // One recover per load, inside the cold deadline. A second
         // caller (watchdog vs failure vs toggle) is a loser: the
         // owner expiry is the honest end, not another resolve.
-        guard coldRecoveredGeneration != loadGeneration else { return }
+        guard coldRecoveredGeneration != loadGeneration else {
+            // Bundle 189: recover already spent and the item
+            // failed AGAIN (proxy 503 after the recover, the
+            // Dec 27 I Believe path). Returning silently left
+            // the dead track on screen with no timer owning
+            // it. Skip honestly instead.
+            if error != nil, position <= 5 {
+                failFastSkip(failedId: track.id, error: error)
+            }
+            return
+        }
         coldRecoveredGeneration = loadGeneration
         let generation = loadGeneration
         PlaybackDiag.bump("cold-recover")
@@ -6012,7 +6028,7 @@ final class Player {
                   self.current?.id == track.id,
                   !self.userStopped, self.playbackIntent else { return }
             let budget = max(3, min(12, (self.coldRemaining ?? 14) - 2))
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000, explicit: true) {
                 guard generation == self.loadGeneration,
                       self.current?.id == track.id, !self.userStopped else { return }
                 self.resetStallClock()
@@ -6152,16 +6168,30 @@ final class Player {
                 // (du/152, Claude) Try the on-device resolver FIRST:
                 // it is the only working path in a bot wave. The old
                 // code tried it only on even attempts, so the first
-                // retry hit the dead server proxy.
+                // retry hit the dead server proxy. Bundle 189:
+                // evict first -- resolve() otherwise returns
+                // the same cached URL that just failed and
+                // reinstalls it as the "retry".
+                if let videoId = self.current?.videoId {
+                    OnDeviceResolver.evict(videoId: videoId,
+                                           quality: self.isDataSaver ? "low" : "high")
+                }
                 if let videoId = self.current?.videoId, let currentTrack = self.current,
-                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: currentTrack.title, artist: currentTrack.artist, durationSec: (currentTrack.durationMs ?? 0) / 1000) {
+                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: currentTrack.title, artist: currentTrack.artist, durationSec: (currentTrack.durationMs ?? 0) / 1000, explicit: true) {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
                     if let track = self.current {
                         self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
                     }
-                } else {
+                } else if self.coldDeadlineAt == nil
+                            || (self.coldRemaining ?? 0) > 10 {
                     self.loadCurrent(autoplay: true)
+                } else {
+                    // Bundle 189: reloading here minted a
+                    // fresh 35 s cold deadline for the same
+                    // dead track (the 104 s cycle). Inside a
+                    // spent cold deadline, skip honestly.
+                    self.failFastSkip(failedId: failedId, error: error)
                 }
             }
             return
@@ -6227,7 +6257,13 @@ final class Player {
         // the queue is finite and extendQueue stops it. (The tick
         // already resets consecutiveFailures the moment a track really
         // plays, position > 5.)
-        if consecutiveFailures >= 3 {
+        // Bundle 189: the halt fired at 3 in a bot wave too
+        // (only the offline flag was conditional), leaving
+        // the third dead track on screen. Halt only offline
+        // or after a long streak; otherwise keep skipping
+        // toward a playable/downloaded track.
+        if consecutiveFailures >= 8
+            || (consecutiveFailures >= 3 && Connectivity.shared.isOffline) {
             if Connectivity.shared.isOffline { awaitingConnectivity = true }
             lastError = "Songs aren't available right now — tap play to try again"
             ToastCenter.shared.show(lastError ?? "")
@@ -6509,8 +6545,18 @@ final class Player {
                     // Build 172: cold patience is the deadline
                     // owner's, not a second 30s stall clock stacked
                     // on top of it.
+                    // Bundle 189: patience was max(5,
+                    // coldRemaining) -- a SHRINKING patience
+                    // crossed the growing stall age at ~17.5 s
+                    // and fired handleFailure mid-resolve,
+                    // whose reload minted a fresh 35 s cold
+                    // deadline: the 44-104 s failure cycles
+                    // server logs show (I Believe proxy at
+                    // load+104 s). While a cold deadline owns
+                    // this load, the stall detector stays out;
+                    // the owner recovers at 25 s / skips at 35.
                     let patience: TimeInterval = self.position < 1
-                        ? max(5, self.coldRemaining ?? 30) : 12
+                        ? (self.coldDeadlineAt != nil ? 999 : 12) : 12
                     let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > patience } ?? false)
                         || Date().timeIntervalSince(self.lastAdvanceAt) > patience
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {

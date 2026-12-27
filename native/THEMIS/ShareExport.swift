@@ -324,11 +324,18 @@ final class ShareCenter: ObservableObject {
         preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil, wrapped: wrapped)
     }
 
+    /// Bundle189: lyrics-page share. Opens the line picker
+    /// (multi-select, up to 6) with the line playing now already
+    /// picked, then Continue builds the full-bleed lyrics poster
+    /// and lands on the usual share sheet targets. This had no
+    /// caller before -- the player share button always opened
+    /// the song poster, even over the lyrics page.
     func shareLyrics(track: Track) {
         guard !busy else { return }
         // Prefetched when the track started: open the picker at once.
         if let videoId = track.videoId, let text = lyricsCache[videoId] {
-            lyricsPicker = LyricsPickerData(track: track, text: text)
+            lyricsPicker = LyricsPickerData(track: track, text: text,
+                                            initialLine: Player.shared.currentLyricLine)
             ActionCenter.shared.track = nil
             // Fetch the cover into the cache while the user picks lines,
             // so Continue finds it and renders at once.
@@ -338,7 +345,11 @@ final class ShareCenter: ObservableObject {
         busy = true
         Task {
             defer { busy = false }
-            guard let videoId = track.videoId else { notice = "No lyrics for this one."; return }
+            guard let videoId = track.videoId else {
+                notice = "No lyrics for this one."
+                ToastCenter.shared.show("No lyrics for this one.")
+                return
+            }
             do {
                 let payload = try await API.shared.lyrics(
                     videoId: videoId, title: track.title, artist: track.artist,
@@ -346,17 +357,20 @@ final class ShareCenter: ObservableObject {
                 let text = (payload.plain ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard payload.available, !text.isEmpty else {
                     notice = payload.label ?? "No lyrics for this one."
+                    ToastCenter.shared.show(notice ?? "No lyrics for this one.")
                     return
                 }
                 lyricsCache[videoId] = text
                 // Pick the lines first, then build the card from only the
                 // lines chosen. No art is downloaded here, so the picker
                 // opens at once.
-                lyricsPicker = LyricsPickerData(track: track, text: text)
+                lyricsPicker = LyricsPickerData(track: track, text: text,
+                                                initialLine: Player.shared.currentLyricLine)
                 ActionCenter.shared.track = nil
                 if let url = track.artURL(size: 1280) { ImageStore.shared.warm(url) }
             } catch {
                 notice = "Could not load the lyrics."
+                ToastCenter.shared.show("Could not load the lyrics.")
             }
         }
     }
@@ -1128,8 +1142,10 @@ extension ShareCenter {
     nonisolated static func makeLyricsCard(track: Track, lines: [String],
                                            art: UIImage?) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
+        // Bundle189: up to 6 picked lines (was 4); the size loop
+        // below shrinks the type until they fit the poster.
         let clean = Array(lines.map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }.prefix(4))
+            .filter { !$0.isEmpty }.prefix(6))
         guard !clean.isEmpty else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -1215,23 +1231,42 @@ struct LyricsPickerData: Identifiable {
     let id = UUID()
     let track: Track
     let lines: [String]
-    init(track: Track, text: String) {
+    /// The line playing now, pre-picked so Continue is one tap
+    /// away and neighbours are easy to add. Matched by text, so
+    /// a repeated chorus line picks its first occurrence -- the
+    /// poster reads the same either way.
+    let initialSelected: Int?
+    init(track: Track, text: String, initialLine: String? = nil) {
         self.track = track
         self.lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+        let needle = initialLine?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.initialSelected = (needle?.isEmpty == false)
+            ? lines.firstIndex(of: needle ?? "") : nil
     }
 }
 
 /// Concept 1 picker: a clean iOS sheet, not the old peach one. Cancel
 /// top-left, "Share lyrics" centred, "Choose lines" with a subtitle,
 /// tap lines to select (primary with a 4 pt left bar and a 16% grey
-/// fill), Continue in system blue, disabled until a line is picked.
-/// A light haptic fires on each tap.
+/// fill), Continue at the bottom in the thumb zone, disabled until a
+/// line is picked. A light haptic fires on each tap.
+/// Bundle189: true multi-select, up to 6 lines in any order (the
+/// poster prints them in song order), the line playing now
+/// pre-picked and scrolled into view, one neat 20pt side grid.
+/// Modal exception: no dock over the picker or the poster sheet.
 struct LyricsPickerView: View {
     let data: LyricsPickerData
     @StateObject private var share = ShareCenter.shared
-    @State private var selected: Set<Int> = []
+    @State private var selected: Set<Int>
+
+    init(data: LyricsPickerData) {
+        self.data = data
+        _selected = State(initialValue: data.initialSelected.map { [$0] } ?? [])
+    }
+
+    private static let maxLines = 6
 
     var body: some View {
         NavigationStack {
@@ -1240,21 +1275,20 @@ struct LyricsPickerView: View {
                     .font(.system(size: 26, weight: .bold, design: .default))
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
-                Text("Tap to select — up to 4 lines fit the card. \(data.track.title) · \(data.track.artist)")
+                Text("Tap to select up to \(Self.maxLines) lines — \(selected.count) of \(Self.maxLines) picked. \(data.track.title) · \(data.track.artist)")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(data.lines.enumerated()), id: \.offset) { idx, line in
                             Button {
                                 Haptics.light()
-                                if selected.contains(idx) { selected = [] }
-                                else if selected.isEmpty { selected = [idx] }
-                                else if let lo = selected.min(), let hi = selected.max(), (idx == lo - 1 || idx == hi + 1), selected.count < 4 { selected.insert(idx) }
-                                else { selected = [idx] }
+                                if selected.contains(idx) { selected.remove(idx) }
+                                else if selected.count < Self.maxLines { selected.insert(idx) }
                             } label: {
                                 HStack(spacing: 0) {
                                     if selected.contains(idx) {
@@ -1268,6 +1302,12 @@ struct LyricsPickerView: View {
                                         .foregroundStyle(selected.contains(idx) ? .primary : .secondary)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
+                                    if selected.contains(idx) {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundStyle(.primary)
+                                            .padding(.leading, 10)
+                                    }
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 11)
@@ -1275,11 +1315,20 @@ struct LyricsPickerView: View {
                                             in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
                             .buttonStyle(PlainHit())
+                            .id(idx)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 16)
                     .padding(.bottom, 24)
+                }
+                .onAppear {
+                    // Open on the line playing now, centred, so
+                    // adding its neighbours needs no scrolling.
+                    if let idx = data.initialSelected {
+                        proxy.scrollTo(idx, anchor: .center)
+                    }
+                }
                 }
                 Button {
                     let chosen = selected.sorted().map { data.lines[$0] }
@@ -1295,7 +1344,7 @@ struct LyricsPickerView: View {
                     }
                     share.lyricsPicker = nil
                 } label: {
-                    Text("Continue")
+                    Text(selected.isEmpty ? "Continue" : "Continue · \(selected.count) \(selected.count == 1 ? "line" : "lines")")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
