@@ -456,20 +456,47 @@ struct CircleView: View {
     @State private var codeCopied = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                if let room = store.room {
-                    roomSection(room)
-                } else {
-                    startSection
+        // Bundle189: title/close stay top; the empty start/join
+        // actions sit in the thumb zone (middle, biased low)
+        // instead of stuck under the title with a dead bottom
+        // half (Excel Dec 27). In-room content still scrolls.
+        VStack(alignment: .leading, spacing: 20) {
+            header
+                .padding(.horizontal, Theme.margin)
+                .padding(.top, 16)
+            if let room = store.room {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        roomSection(room)
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 40)
                 }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Spacer(minLength: 0)
+                        startSection
+                        Spacer(minLength: 0)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 40)
+                    .containerRelativeFrame(.vertical)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, Theme.margin)
-            .padding(.top, 16)
-            .padding(.bottom, 40)
         }
         .screenBackground()
+        // Bundle189: tab + miniplayer stay stationed over this
+        // overlay (MainTabs dock zIndex 4 > overlay 3), so the
+        // content reserves the dock height at the bottom --
+        // 120 with a track (56 tab + 8 gap + 56 mini), 56
+        // tab-only. Centered empty actions sit above the dock,
+        // still thumb-zone; scroll content clears it at the end.
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: player.hasTrack ? 120 : 56)
+        }
         .confirmationDialog(
             store.isHost ? "End this Circle for everyone?" : "Leave this Circle?",
             isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -504,27 +531,39 @@ struct CircleView: View {
     // MARK: No room yet: create or join by code
 
     private var startSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // Centered invite flow, same language as Blend: big
+        // title, short explanation, Start pill, join-by-code
+        // below as the secondary path (Excel Dec 27).
+        VStack(alignment: .center, spacing: 16) {
+            Text("Listen together")
+                .font(.themis(32, weight: .bold))
+                .tracking(-1)
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
+            Text("Start a Circle and friends hear the same song at the same time. They can suggest songs \u{2014} you stay in control.")
+                .font(.themis(15))
+                .foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
             Button {
                 Task { await store.create() }
             } label: {
-                // Text only, like Android's Start Circle PillBtn:
-                // no people mark (Excel Dec 26).
                 Text(store.connecting ? "Starting..." : "Start a Circle")
                     .font(.themis(16, weight: .bold))
-                .foregroundStyle(Color.black)
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color.white, in: Capsule())
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 36)
+                    .frame(height: 52)
+                    .background(Color.white, in: Capsule())
             }
             .buttonStyle(PlainHit())
             .disabled(store.connecting)
             .accessibilityIdentifier("circle-create")
+            .padding(.top, 8)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .center, spacing: 8) {
                 Text("Join with a code")
-                    .font(.themis(15, weight: .bold))
-                    .foregroundStyle(Theme.text)
+                    .font(.themis(13, weight: .medium))
+                    .foregroundStyle(Theme.dim)
                 HStack(spacing: 10) {
                     TextField("K7M2", text: $joinCode)
                         .font(.themis(17, weight: .bold))
@@ -533,7 +572,7 @@ struct CircleView: View {
                         .autocorrectionDisabled()
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, 14)
-                        .frame(height: 50)
+                        .frame(height: 48)
                         .background(Theme.surface,
                                     in: RoundedRectangle(cornerRadius: Theme.fieldRadius,
                                                          style: .continuous))
@@ -545,7 +584,7 @@ struct CircleView: View {
                             .font(.themis(15, weight: .bold))
                             .foregroundStyle(Theme.text)
                             .padding(.horizontal, 20)
-                            .frame(height: 50)
+                            .frame(height: 48)
                             .background(Theme.surfaceHi, in: Capsule())
                     }
                     .buttonStyle(PlainHit())
@@ -553,12 +592,16 @@ struct CircleView: View {
                     .accessibilityIdentifier("circle-join")
                 }
             }
+            .padding(.top, 24)
+
             if let error = store.error {
                 Text(error)
                     .font(.themis(13))
                     .foregroundStyle(Theme.dim)
+                    .multilineTextAlignment(.center)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: In a room

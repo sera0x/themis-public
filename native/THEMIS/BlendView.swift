@@ -191,32 +191,84 @@ struct BlendView: View {
     @State private var error: String?
     @State private var confirmLeave = false
     @State private var inviteCopied = false
+    @State private var showInviteShare = false
     /// Set after an accept so the new Blend opens in place.
     @State private var openedId: String?
 
     private var activeId: String? { openedId ?? blendId }
 
+    private var hubIsEmpty: Bool {
+        (list?.blends.isEmpty ?? true) && (list?.pending.isEmpty ?? true)
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                if loading {
-                    HStack { Spacer(); WavyLoader(); Spacer() }
-                        .padding(.vertical, 40)
-                } else if let error {
+        // Bundle189: title/close stay top; empty-hub invite/code
+        // actions sit in the thumb zone (middle, biased low)
+        // instead of stuck under the title (Excel Dec 27).
+        // Detail/list content still scrolls from the top.
+        VStack(alignment: .leading, spacing: 20) {
+            header
+                .padding(.horizontal, Theme.margin)
+                .padding(.top, 16)
+            if loading {
+                VStack {
+                    Spacer()
+                    WavyLoader()
+                    Spacer()
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            } else if let error {
+                ScrollView {
                     ErrorNote(message: error) { Task { await load() } }
-                        .padding(.horizontal, -16)
-                } else if let detail {
-                    detailSection(detail)
-                } else {
-                    hubSection
+                        .padding(.horizontal, Theme.margin)
+                }
+            } else if let detail {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        detailSection(detail)
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 40)
+                }
+            } else if hubIsEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Spacer(minLength: 0)
+                        inviteSection
+                        Spacer(minLength: 0)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 40)
+                    .containerRelativeFrame(.vertical)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        hubSection
+                    }
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 40)
                 }
             }
-            .padding(.horizontal, Theme.margin)
-            .padding(.top, 16)
-            .padding(.bottom, 40)
         }
         .screenBackground()
+        // Bundle189: tab + miniplayer stay stationed over this
+        // overlay (MainTabs dock zIndex 4 > overlay 3), so the
+        // content reserves the dock height at the bottom --
+        // 120 with a track (56 tab + 8 gap + 56 mini), 56
+        // tab-only. Centered empty actions sit above the dock,
+        // still thumb-zone; scroll content clears it at the end.
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: player.hasTrack ? 120 : 56)
+        }
+        .sheet(isPresented: $showInviteShare) {
+            if let inviteURL {
+                ActivitySheet(items: [inviteURL])
+            }
+        }
         .task { await load() }
         .confirmationDialog(
             "Leave this Blend? It deletes for both of you.",
@@ -364,6 +416,84 @@ struct BlendView: View {
         .accessibilityIdentifier("blend-leave")
     }
 
+
+    // MARK: Invite flow (empty hub): centered, one tap to share
+    //
+    // Copy-not-copy of the reference flow (Excel Dec 27): big
+    // centered title, one short explanation, Invite opens the
+    // system share sheet with the link. THEMIS Blend is 2-user
+    // (not up-to-10) and 50 songs a day, 25 + 25 -- the copy
+    // says exactly that. Code accept stays below, secondary.
+
+    @ViewBuilder
+    private var inviteSection: some View {
+        VStack(alignment: .center, spacing: 16) {
+            BlendMark(size: 44)
+            Text("Blend with one person")
+                .font(.themis(32, weight: .bold))
+                .tracking(-1)
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
+            Text("50 songs a day \u{2014} 25 from your listening, 25 from theirs. You both see how close your tastes match.")
+                .font(.themis(15))
+                .foregroundStyle(Theme.dim)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+            Button {
+                Task { await invite() }
+            } label: {
+                Text(busy ? "Making link..." : "Invite")
+                    .font(.themis(16, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 40)
+                    .frame(height: 52)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(PlainHit())
+            .disabled(busy)
+            .accessibilityIdentifier("blend-invite")
+            .padding(.top, 8)
+
+            acceptCodeRow
+                .padding(.top, 24)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Secondary: accept by code, under the Invite button.
+    @ViewBuilder
+    private var acceptCodeRow: some View {
+        VStack(alignment: .center, spacing: 8) {
+            Text("Got an invite code?")
+                .font(.themis(13, weight: .medium))
+                .foregroundStyle(Theme.dim)
+            HStack(spacing: 10) {
+                TextField("Invite code", text: $acceptCode)
+                    .font(.themis(15))
+                    .autocorrectionDisabled()
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .background(Theme.surface,
+                                in: RoundedRectangle(cornerRadius: Theme.fieldRadius,
+                                                     style: .continuous))
+                    .accessibilityIdentifier("blend-accept-code")
+                Button {
+                    Task { await accept(code: acceptCode) }
+                } label: {
+                    Text("Accept")
+                        .font(.themis(15, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 20)
+                        .frame(height: 48)
+                        .background(Theme.surfaceHi, in: Capsule())
+                }
+                .buttonStyle(PlainHit())
+                .disabled(busy || acceptCode.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+
     // MARK: Hub: your Blends, pending, invite, accept
 
     @ViewBuilder
@@ -443,20 +573,21 @@ struct BlendView: View {
             Text("Blend with a friend")
                 .font(.themis(17, weight: .bold))
                 .foregroundStyle(Theme.text)
-            if let inviteURL {
-                HStack(spacing: 10) {
-                    ShareLink(item: inviteURL) {
-                        HStack(spacing: 6) {
-                            WebIcon(name: .share_outline, size: 15)
-                            Text("Share invite")
-                                .font(.themis(14, weight: .bold))
-                        }
+            HStack(spacing: 10) {
+                Button {
+                    Task { await invite() }
+                } label: {
+                    Text(busy ? "Making link..." : "Invite")
+                        .font(.themis(15, weight: .bold))
                         .foregroundStyle(Color.black)
-                        .padding(.horizontal, 18)
-                        .frame(height: 46)
+                        .padding(.horizontal, 28)
+                        .frame(height: 50)
                         .background(Color.white, in: Capsule())
-                    }
-                    .accessibilityIdentifier("blend-invite-share")
+                }
+                .buttonStyle(PlainHit())
+                .disabled(busy)
+                .accessibilityIdentifier("blend-invite")
+                if let inviteURL {
                     Button {
                         UIPasteboard.general.string = inviteURL.absoluteString
                         inviteCopied = true
@@ -465,59 +596,17 @@ struct BlendView: View {
                     } label: {
                         WebIcon(name: inviteCopied ? .checkmark : .copy_outline, size: 16)
                             .foregroundStyle(Theme.text)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 50, height: 50)
                             .background(Circle().fill(Theme.surfaceHi))
                             .contentShape(Circle())
                     }
                     .buttonStyle(PlainHit())
                     .accessibilityLabel("Copy invite link")
                 }
-            } else {
-                Button {
-                    Task { await makeInvite() }
-                } label: {
-                    Text(busy ? "Making link..." : "Make invite link")
-                        .font(.themis(15, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(Color.white, in: Capsule())
-                }
-                .buttonStyle(PlainHit())
-                .disabled(busy)
-                .accessibilityIdentifier("blend-invite")
             }
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Got an invite code?")
-                .font(.themis(15, weight: .bold))
-                .foregroundStyle(Theme.text)
-            HStack(spacing: 10) {
-                TextField("Invite code", text: $acceptCode)
-                    .font(.themis(15))
-                    .autocorrectionDisabled()
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 14)
-                    .frame(height: 50)
-                    .background(Theme.surface,
-                                in: RoundedRectangle(cornerRadius: Theme.fieldRadius,
-                                                     style: .continuous))
-                    .accessibilityIdentifier("blend-accept-code")
-                Button {
-                    Task { await accept(code: acceptCode) }
-                } label: {
-                    Text("Accept")
-                        .font(.themis(15, weight: .bold))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 20)
-                        .frame(height: 50)
-                        .background(Theme.surfaceHi, in: Capsule())
-                }
-                .buttonStyle(PlainHit())
-                .disabled(busy || acceptCode.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
+        acceptCodeRow
     }
 
     // MARK: Actions
@@ -547,14 +636,22 @@ struct BlendView: View {
         }
     }
 
-    private func makeInvite() async {
+    /// One tap: make the link if needed, then straight to the
+    /// system share sheet (no make-then-share two-step).
+    private func invite() async {
         guard !busy else { return }
+        if inviteURL != nil {
+            showInviteShare = true
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            let invite = try await API.shared.blendInvite()
-            inviteURL = URL(string: ShareLinks.publicURL(invite.url))
-            if inviteURL == nil {
+            let created = try await API.shared.blendInvite()
+            inviteURL = URL(string: ShareLinks.publicURL(created.url))
+            if inviteURL != nil {
+                showInviteShare = true
+            } else {
                 ToastCenter.shared.show("Could not make an invite link.")
             }
         } catch {

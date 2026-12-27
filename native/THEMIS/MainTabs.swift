@@ -105,7 +105,10 @@ struct MainTabs: View {
                 // scroll content), so the 118pt gradient only
                 // dimmed that row. Other tabs keep it: Search
                 // field / floating avatar sit over content.
-                if nav.tab != .home {
+                // Bundle189: no scrim over Messages either -- it
+                // dimmed the bell row to near-invisible (Excel
+                // screenshot). Header is in-flow, nothing floats.
+                if nav.tab != .home && nav.tab != .inbox {
                     TopScrim()
                 }
 
@@ -128,7 +131,12 @@ struct MainTabs: View {
             // the glass mini-player + tab pill and read as overlap.
             // Fade content out behind the stack instead.
             // No scrim in a thread: it dimmed the composer/messages.
-            if !nav.chatPushed && !nav.showDJ && !nav.showCircle && !nav.showBlend {
+            // Bundle189 (Excel Dec 27: tab + miniplayer stationed
+            // on every part of the app): the dock no longer hides
+            // for Circle/Blend/DJ overlays -- they render below it
+            // (zIndex 3) with their own bottom inset. Only a chat
+            // thread (composer owns the bottom) removes it.
+            if !nav.chatPushed {
                 // Same build-103 rule: gradient pinned by alignment,
                 // never a Spacer stack over the scroll surface, and
                 // the whole scrim is touch-transparent.
@@ -144,7 +152,7 @@ struct MainTabs: View {
                     .allowsHitTesting(false)
             }
 
-            if !nav.showDJ && !nav.showCircle && !nav.showBlend { VStack(spacing: 8) {
+            VStack(spacing: 8) {
                 // Global download queue pill (Inkmic pattern): progress
                 // + pause/resume for the whole queue, on every tab,
                 // above the mini player. A chat thread owns the bottom
@@ -190,7 +198,10 @@ struct MainTabs: View {
                     .onTapGesture {}
             }
 
-            } // !showDJ bottom stack
+            // Above Circle/Blend/DJ/drawer overlays (zIndex 3),
+            // below the full player (5) and modal share/action
+            // sheets (6): those are the only covers left.
+            .zIndex(4)
             // Offline: stop hiding it and offer the downloads instead
             // of letting every screen retry a dead connection.
             if Connectivity.shared.isOffline && !nav.chatPushed {
@@ -212,6 +223,7 @@ struct MainTabs: View {
                 }
                 .buttonStyle(PlainHit())
                 .padding(.bottom, downloads.hasPending || !downloads.failedItems.isEmpty ? 200 : 135)
+                .zIndex(9)
             }
 
             // The confirmation toast: "Added to X", "Downloaded", ...
@@ -267,6 +279,8 @@ struct MainTabs: View {
                         .padding(.bottom, 8)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                // Modal exception: ... menu dims the dock under it.
+                .zIndex(6)
             }
 
             // The in-app share preview page (Spotify-style), above the
@@ -275,12 +289,15 @@ struct MainTabs: View {
             if let preview = share.preview {
                 SharePreviewView(preview: preview)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    // Modal exception: share export covers the dock.
+                    .zIndex(6)
             }
 
             // The lyrics picker, above the share preview.
             if let picker = share.lyricsPicker {
                 LyricsPickerView(data: picker)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(6)
             }
 
             // The full player is an overlay in this hierarchy, not a
@@ -301,23 +318,30 @@ struct MainTabs: View {
             if FeatureFlags.djEnabled && nav.showDJ {
                 DJView()
                     .transition(.opacity)
-                    .zIndex(6)
+                    // Bundle189: below the stationed dock (4).
+                    .zIndex(3)
             }
             if nav.showCircle {
                 CircleView(onClose: { nav.showCircle = false })
                     .transition(.opacity)
-                    .zIndex(6)
+                    // Bundle189: below the stationed dock (4);
+                    // CircleView carries the dock bottom inset.
+                    .zIndex(3)
             }
             if nav.showBlend {
                 BlendView(blendId: nav.blendId,
                           onClose: { nav.showBlend = false })
                     .transition(.opacity)
-                    .zIndex(7)
+                    // Bundle189: below the stationed dock (4);
+                    // BlendView carries the dock bottom inset.
+                    .zIndex(3)
             }
             if nav.showProfileDrawer {
                 ProfileDrawerView()
                     .transition(.move(edge: .leading).combined(with: .opacity))
-                    .zIndex(8)
+                    // Bundle189: dock stays stationed over the
+                    // drawer dim; a tab tap closes the drawer.
+                    .zIndex(3)
             }
         }
         // The tab pill/mini player must not float above the keyboard,
@@ -330,10 +354,12 @@ struct MainTabs: View {
             NavigationStack {
                 ArtistView(name: ref.name)
             }
+            .sheetDock()
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showDownloads) {
             DownloadsView()
+                .sheetDock()
                 .preferredColorScheme(.dark)
         }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
@@ -382,6 +408,7 @@ struct MainTabs: View {
             NavigationStack {
                 PlaylistView(playlistId: ref.id, fallbackName: ref.name)
             }
+            .sheetDock()
             .preferredColorScheme(.dark)
         }
         .sheet(item: $tasteCode) { ref in
@@ -393,6 +420,7 @@ struct MainTabs: View {
                         }
                     }
             }
+            .sheetDock()
             .preferredColorScheme(.dark)
         }
         .sheet(item: $collabCode) { ref in
@@ -402,6 +430,7 @@ struct MainTabs: View {
                 nav.query = ""
                 _ = playlist
             }
+            .sheetDock()
             .preferredColorScheme(.dark)
         }
         .task {
@@ -501,6 +530,7 @@ struct MainTabs: View {
         }
         .sheet(isPresented: $nav.showSettings) {
             SettingsView(onLibraryChanged: { nav.libraryVersion += 1 })
+                .sheetDock()
                 .preferredColorScheme(.dark)
         }
 
@@ -828,23 +858,36 @@ struct MiniPlayer: View {
 
 
 /// Sheets are separate presentations above MainTabs, so the root
-/// mini-player is covered by every system sheet (Liked lately /
-/// smart playlists showed none). Sheet content carries its own
-/// mini-player pinned to the bottom; only inbox/chat sheets omit it.
-struct SheetMiniPlayer: ViewModifier {
+/// dock is covered by every system sheet. Bundle189 (Excel Dec 27:
+/// tab + miniplayer stationed on every part of the app): large
+/// content sheets carry the whole dock -- miniplayer pill over the
+/// docked tab bar, same geometry as MainTabs. A tab tap dismisses
+/// the sheet and switches; the miniplayer tap dismisses back to
+/// the page (the root miniplayer is right there). Small/modal
+/// sheets (share, action menu, speed, report, camera, cover
+/// picker) stay dock-free: they dim the dock and return it on
+/// dismiss. Keyboard up hides the sheet dock instead of riding
+/// above the keyboard (Excel Dec 25, import sheet).
+struct SheetDock: ViewModifier {
     @State private var player = Player.shared
+    @State private var nav = Navigation.shared
     @State private var keyboardUp = false
     @Namespace private var ns
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            // Keyboard up: pill hides instead of riding above the
-            // keyboard and blocking the swipe-down to dismiss it
-            // (Excel Dec 25, import sheet). It returns on dismiss.
-            if player.hasTrack && !keyboardUp {
-                MiniPlayer(namespace: ns) { dismiss() }
-                    .padding(.horizontal, 12).padding(.bottom, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if !keyboardUp {
+                VStack(spacing: 8) {
+                    if player.hasTrack {
+                        MiniPlayer(namespace: ns) { dismiss() }
+                            .padding(.horizontal, 12)
+                    }
+                    CustomTabBar(onSelect: { tab in
+                        dismiss()
+                        nav.tab = tab
+                    })
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.2), value: keyboardUp)
@@ -854,7 +897,13 @@ struct SheetMiniPlayer: ViewModifier {
             for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 }
-extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer()) } }
+extension View {
+    func sheetDock() -> some View { modifier(SheetDock()) }
+    /// Pre-189 name (miniplayer only). Existing call sites
+    /// (Library downloads/taste/import/smart, TrackActions song
+    /// page) now get the full dock; new sites use sheetDock().
+    func sheetMiniPlayer() -> some View { modifier(SheetDock()) }
+}
 
 /// Bundle 185 (Excel Dec 26): DOCKED tab bar -- full width, no
 /// side/bottom floating gaps, square corners, background running
@@ -866,6 +915,9 @@ extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer(
 /// bold label, unselected an outline icon + grey label, nothing
 /// slides between tabs. The mini player floats 8pt above it.
 struct CustomTabBar: View {
+    /// Sheet dock: tab tap dismisses the sheet, then switches.
+    /// Nil on the root dock (switch in place).
+    var onSelect: ((Navigation.Tab) -> Void)? = nil
     @State private var nav = Navigation.shared
     @State private var gate = SocialGate.shared
     @State private var badges = MessageBadges.shared
@@ -918,6 +970,18 @@ struct CustomTabBar: View {
         let active = nav.tab == tab
         return Button {
             Haptics.light()
+            // Bundle189: the dock is stationed over Circle/Blend/
+            // DJ/drawer overlays, so a tab tap first closes the
+            // overlay -- even a same-tab tap, which returns to
+            // that tab's page instead of doing nothing.
+            nav.showCircle = false
+            nav.showBlend = false
+            nav.showDJ = false
+            nav.showProfileDrawer = false
+            if let onSelect {
+                onSelect(tab)
+                return
+            }
             if active, tab == .search {
                 // Already on Search: pop back to the Search page itself.
                 nav.searchPath = NavigationPath()

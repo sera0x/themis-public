@@ -15,6 +15,9 @@ struct ArtistRef: Identifiable, Hashable {
 /// returns the artist's catalogue plus the matching seed, which is exactly what
 /// this screen draws.
 struct ArtistView: View {
+    /// Bundle189: last artist payload per name, painted instantly on
+    /// revisit while fast/extras revalidate behind it.
+    @MainActor static var cache: [String: ArtistDetail] = [:]
     let name: String
 
     init(name: String) { self.name = name.themisPrimaryArtist }
@@ -523,13 +526,18 @@ struct ArtistView: View {
     /// fast call falls back to a bounded search, and if that also
     /// fails the page shows ErrorNote + retry.
     private func load() async {
-        loading = tracks.isEmpty
+        if tracks.isEmpty, let hit = Self.cache[name] {
+            apply(hit); loading = false
+        } else {
+            loading = tracks.isEmpty
+        }
         error = nil
         defer { loading = false }
         do {
             if let detail = try? await API.shared.artist(name),
                !detail.tracks.filter(\.isPlayable).isEmpty {
                 apply(detail)
+                Self.cache[name] = detail
                 loading = false
                 if detail.partial {
                     // Releases/bio/similar swap in when they land;
@@ -595,6 +603,7 @@ struct ArtistView: View {
         let extraTracks = extras.tracks.filter(\.isPlayable)
         if extraTracks.count > tracks.count { tracks = extraTracks }
         if extras.count > totalCount { totalCount = extras.count }
+        if extras.tracks.count >= tracks.count { Self.cache[name] = extras }
     }
 }
 

@@ -479,8 +479,8 @@ struct ChatView: View {
                     NavigationLink { NotificationsView() } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "bell")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(Theme.text)
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.white) // bundle189: white, no scrim over header
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surface, in: Circle())
                             if badges.totalBadge > 0 {
