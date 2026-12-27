@@ -391,7 +391,7 @@ struct ProfileDrawerView: View {
                     nav.tab = .you
                     nav.showNotifications = true
                 }
-                row("gearshape", "Settings and privacy", nil, "drawer-settings") {
+                row("slider.horizontal.3", "Settings and privacy", nil, "drawer-settings") {
                     nav.showProfileDrawer = false
                     nav.showSettings = true
                 }

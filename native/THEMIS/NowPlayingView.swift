@@ -136,9 +136,9 @@ struct NowPlayingView: View {
                             showSpeed = true
                         } label: {
                             Text("\(String(format: "%g", player.playbackRate))x")
-                                .font(.themis(13, weight: .bold))
+                                .font(.themis(11, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
+                                .frame(width: 34, height: 34)
                                 .controlGlass(Capsule())
                                 .contentShape(Rectangle())
                         }
@@ -181,6 +181,7 @@ struct NowPlayingView: View {
                 controls
                     .padding(.top, 6)
 
+                mixRow
                 extraRow
             }
             // (1.17dk) Structural guarantee for the whole column: a
@@ -334,9 +335,9 @@ struct NowPlayingView: View {
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { close() } label: {
-                WebIcon(name: .chevron_down, size: 22)
+                WebIcon(name: .chevron_down, size: 18)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 34, height: 34)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -346,26 +347,12 @@ struct NowPlayingView: View {
             .accessibilityLabel("Close player")
 
             Spacer()
-            // FlowMix is driving now: say so at the top, so after a
-            // while of listening the player shows it is automixing.
-            if player.isAutomixing {
-                // Plain text now: no capsule background, no border.
-                // Slightly left of centre, larger/bolder/white so it
-                // reads clearly against the artwork wash.
-                Text("Automixing")
-                    .font(.themis(13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .offset(x: -10)
-            }
-            Spacer()
 
             HStack(spacing: 10) {
                 Button { showQueue = true } label: {
-                    WebIcon(name: .list, size: 26)
+                    WebIcon(name: .list, size: 20)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 34, height: 34)
                         .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -376,9 +363,9 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    WebIcon(name: .ellipsis_horizontal, size: 26)
+                    WebIcon(name: .ellipsis_horizontal, size: 20)
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 34, height: 34)
                         .npCircle()
                 }
                 .buttonStyle(PressScale(scale: 0.88))
@@ -417,7 +404,8 @@ struct NowPlayingView: View {
                 // sits centred in the thumb zone and the lines around
                 // it fill the space. The player is a dock exception
                 // (it is the player); no dock is added here.
-                LyricsPanel(track: track)
+                LyricsPanel(track: track,
+                            wash: player.followArtworkColors ? wash : nil)
                     .frame(maxHeight: .infinity)
                     .transition(.opacity)
             } else {
@@ -525,7 +513,7 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .shuffle24, size: 24)
+                    WebIcon(name: .shuffle24, size: 20)
                         .foregroundStyle(player.isShuffled ? Color.white : Theme.faint)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
@@ -585,7 +573,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .repeat24, size: 24)
+                    WebIcon(name: .repeat24, size: 20)
                         .foregroundStyle(player.repeatMode == .off ? Theme.faint : Color.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.repeatMode == .one {
@@ -606,12 +594,41 @@ struct NowPlayingView: View {
         .padding(.top, 10)
     }
 
+    /// Bundle191: AutoMix/FlowMix visible + tappable low in the
+    /// thumb zone (was Settings-only / top label, Excel saw neither
+    /// working). Plain text, no capsule/border.
+    private var mixRow: some View {
+        HStack(spacing: 28) {
+            Button {
+                player.autoMixOn.toggle()
+                if player.autoMixOn { player.refreshAutoMixMeta() }
+            } label: {
+                Text(player.isCrossfading ? "AutoMix · blending" : player.isAutomixing ? "Automixing" : "AutoMix \(player.autoMixOn ? "on" : "off")")
+                    .font(.themis(13, weight: .bold))
+                    .foregroundStyle(player.autoMixOn ? .white : Color.white.opacity(0.45))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            Button { player.flowMixOn.toggle() } label: {
+                Text("FlowMix \(player.flowMixOn ? "on" : "off")")
+                    .font(.themis(13, weight: .bold))
+                    .foregroundStyle(player.flowMixOn ? .white : Color.white.opacity(0.45))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+        }
+        .frame(maxWidth: .infinity)
+        .id(player.settingsVersion)
+    }
+
     private var extraRow: some View {
         HStack(spacing: 10) {
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 24)
+                WebIcon(name: .lyrics24, size: 19)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 34, height: 34)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -640,7 +657,13 @@ struct NowPlayingView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 9)
-                        .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 1))
+                        // Bundle191: translucent tinted pill,
+                        // slim tinted border -- no white border
+                        // on the coloured wash.
+                        .background(Capsule().fill(
+                            (wash ?? Color.white).opacity(0.18)))
+                        .overlay(Capsule().stroke(
+                            (wash ?? Color.white).opacity(0.35), lineWidth: 1))
                 }
                 .buttonStyle(PlainHit())
                 .accessibilityIdentifier("player-dj-button")
@@ -668,9 +691,9 @@ struct NowPlayingView: View {
                     else { share.shareArtwork(track: track) }
                 }
             } label: {
-                WebIcon(name: .share24, size: 24)
+                WebIcon(name: .share24, size: 19)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 34, height: 34)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -855,6 +878,8 @@ private extension View {
 /// view, instead of a separate popup sheet.
 struct LyricsPanel: View {
     let track: Track?
+    /// Bundle191: artwork wash colour; nil = black ground.
+    var wash: Color? = nil
     @State private var player = Player.shared
     @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?, translation: String?, meaning: String?)] = []
     @State private var plain: String? = nil
@@ -1081,6 +1106,22 @@ struct LyricsPanel: View {
             }
             }
         }
+        // Bundle191: Translate + Meaning both visible, low in
+        // the thumb zone (were buried in the ... menu). Coloured
+        // wash: translucent tinted pill, slim tinted border, no
+        // white border. Black ground: plain text, no pill/border.
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 10) {
+                lyricsPill("Translate", on: lyricsSettings.translateOn) {
+                    lyricsSettings.translateOn.toggle()
+                }
+                lyricsPill("Meaning", on: lyricsSettings.meaningsOn) {
+                    lyricsSettings.meaningsOn.toggle()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+        }
         .overlay(alignment: .topLeading) {
             // Loading overlays the scroll instead of sitting inside
             // it: inserting/removing a row at the top shifted every
@@ -1109,6 +1150,31 @@ struct LyricsPanel: View {
             Task { await load(silent: true) }
         }
         .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
+    }
+
+    private func lyricsPill(_ title: String, on: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.themis(13, weight: .bold))
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.55))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background {
+                    if let wash {
+                        Capsule().fill(wash.opacity(on ? 0.38 : 0.18))
+                    }
+                }
+                .overlay {
+                    if let wash {
+                        Capsule().stroke(wash.opacity(0.45), lineWidth: 1)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier("lyrics-\(title.lowercased())-pill")
+        .accessibilityLabel("\(title) \(on ? "on" : "off")")
     }
 
     /// Build one AttributedString for a lyric line from REAL word

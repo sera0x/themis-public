@@ -22,6 +22,13 @@ struct GradientCover: View {
         "rediscover": [rgb(24,14,4),   rgb(150,70,10), rgb(255,150,40),rgb(255,235,190)],
         "daily":      [rgb(4,16,44),   rgb(10,70,180), rgb(40,190,255),rgb(210,245,255)],
         "repeat":     [rgb(10,26,10),  rgb(30,110,40), rgb(140,230,90),rgb(240,255,210)],
+        // Bundle191 mood tiles: one fixed A palette per mood.
+        "slow-morning":   [rgb(26,16,8),  rgb(150,80,30), rgb(255,170,80), rgb(255,240,210)],
+        "locked-in":      [rgb(6,14,26),  rgb(20,70,140), rgb(60,160,255), rgb(210,240,255)],
+        "night-drive":    [rgb(8,6,26),  rgb(50,30,140), rgb(140,80,255), rgb(240,220,255)],
+        "heartbreak":     [rgb(26,6,18), rgb(120,20,70), rgb(255,80,150), rgb(255,220,235)],
+        "gym-mode":       [rgb(20,8,4),  rgb(160,50,10), rgb(255,110,40), rgb(255,235,200)],
+        "afrobeats-heat": [rgb(8,22,10), rgb(20,120,50), rgb(80,220,110), rgb(235,255,210)],
     ]
     static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color {
         Color(red: r/255, green: g/255, blue: b/255)

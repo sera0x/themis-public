@@ -180,11 +180,15 @@ struct BlendListPayload: Decodable {
 
 struct BlendView: View {
     var blendId: String?
+    /// Deep-link invite code (themis://blend?code= / /b/<code>):
+    /// prefilled in the accept field, never auto-accepted.
+    var initialCode: String = ""
     var onClose: () -> Void
     @State private var player = Player.shared
     @State private var detail: BlendDetail?
     @State private var list: BlendListPayload?
     @State private var inviteURL: URL?
+    @State private var inviteCode = ""
     @State private var acceptCode = ""
     @State private var loading = true
     @State private var busy = false
@@ -266,10 +270,18 @@ struct BlendView: View {
         }
         .sheet(isPresented: $showInviteShare) {
             if let inviteURL {
-                ActivitySheet(items: [inviteURL])
+                // Bundle191: code travels in the text too -- the
+                // screen says "join with invite code" but the sent
+                // message carried only the link (Excel Dec 27).
+                ActivitySheet(items: [
+                    "Blend with me on THEMIS: \(inviteURL.absoluteString)\nInvite code: \(inviteCode)",
+                ])
             }
         }
-        .task { await load() }
+        .task {
+            if acceptCode.isEmpty { acceptCode = initialCode }
+            await load()
+        }
         .confirmationDialog(
             "Leave this Blend? It deletes for both of you.",
             isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -589,7 +601,7 @@ struct BlendView: View {
                 .accessibilityIdentifier("blend-invite")
                 if let inviteURL {
                     Button {
-                        UIPasteboard.general.string = inviteURL.absoluteString
+                        UIPasteboard.general.string = "Blend with me on THEMIS: \(inviteURL.absoluteString)\nInvite code: \(inviteCode)"
                         inviteCopied = true
                         ToastCenter.shared.show("Invite link copied")
                         Task { try? await Task.sleep(nanoseconds: 2_000_000_000); inviteCopied = false }
@@ -648,6 +660,7 @@ struct BlendView: View {
         defer { busy = false }
         do {
             let created = try await API.shared.blendInvite()
+            inviteCode = created.code
             inviteURL = URL(string: ShareLinks.publicURL(created.url))
             if inviteURL != nil {
                 showInviteShare = true

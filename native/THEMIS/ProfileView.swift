@@ -31,7 +31,10 @@ struct ProfileView: View {
                             .transition(.opacity)
                     }
                     HStack(spacing: 14) {
-                        // Bundle 185: avatar edit lives only in Settings.
+                        // Bundle191: no gear anywhere; avatar tap
+                        // opens the profile drawer (Settings row
+                        // inside). Avatar edit lives in Settings.
+                        Button { nav.showProfileDrawer = true } label: {
                         ZStack {
                             Circle().fill(Theme.surfaceHi).frame(width: 64, height: 64)
                             if let pic = session.me?.picture, !pic.isEmpty,
@@ -45,6 +48,10 @@ struct ProfileView: View {
                                     .foregroundStyle(Theme.text)
                             }
                         }
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier("profile-avatar")
+                        .accessibilityLabel("Profile menu")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(displayName)
                                 .font(.system(size: 27, weight: .semibold))
@@ -56,19 +63,6 @@ struct ProfileView: View {
                                 .foregroundStyle(Theme.dim)
                         }
                         Spacer()
-                        // Bundle 187: Settings gear on You too --
-                        // avatar -> You landed here with no way
-                        // onward to Settings (nothing set
-                        // showSettings). Plain icon, no disc.
-                        Button { nav.showSettings = true } label: {
-                            WebIcon(name: .settings_outline, size: 22)
-                                .foregroundStyle(Theme.text)
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PlainHit())
-                        .accessibilityIdentifier("profile-settings")
-                        .accessibilityLabel("Settings")
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {

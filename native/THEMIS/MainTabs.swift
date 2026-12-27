@@ -17,6 +17,8 @@ struct MainTabs: View {
     @StateObject private var share = ShareCenter.shared
     @State private var tasteCode: SocialCode?
     @State private var collabCode: SocialCode?
+    @State private var blendCode: SocialCode?
+    @State private var circleCode: SocialCode?
     @State private var deepPlaylist: DeepPlaylistRef?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -369,8 +371,9 @@ struct MainTabs: View {
         .onOpenURL { url in
             if handleDeepLink(url) { return }
             guard url.scheme == "themis" else { return }
-            let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first { $0.name == "c" }?.value ?? ""
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let code = items.first { $0.name == "code" }?.value
+                ?? items.first { $0.name == "c" }?.value ?? ""
             switch url.host {
             case "toggle-play":
                 // Widget play button: toggle (or resume the last track
@@ -395,6 +398,13 @@ struct MainTabs: View {
                 if !code.isEmpty { tasteCode = SocialCode(value: code) }
             case "collab":
                 if !code.isEmpty { collabCode = SocialCode(value: code) }
+            case "blend":
+                // Bundle191: themis://blend?code= was unhandled --
+                // tapping Open in THEMIS on a Blend invite did
+                // nothing (Excel Dec 27, both devices).
+                if !code.isEmpty { blendCode = SocialCode(value: code) }
+            case "circle":
+                if !code.isEmpty { circleCode = SocialCode(value: code) }
             default:
                 break
             }
@@ -422,6 +432,16 @@ struct MainTabs: View {
             }
             .sheetDock()
             .preferredColorScheme(.dark)
+        }
+        .sheet(item: $blendCode) { ref in
+            BlendView(initialCode: ref.value) { blendCode = nil }
+                .sheetDock()
+                .preferredColorScheme(.dark)
+        }
+        .sheet(item: $circleCode) { ref in
+            CircleView(initialCode: ref.value) { circleCode = nil }
+                .sheetDock()
+                .preferredColorScheme(.dark)
         }
         .sheet(item: $collabCode) { ref in
             CollabJoinView(initialCode: ref.value) { playlist in
@@ -559,6 +579,11 @@ extension MainTabs {
             pathId = String(url.path.dropFirst())
         } else if url.scheme == "https",
                   url.host == "playthemis.xyz" || url.host == "themis.dkit.name.ng",
+                  url.path.hasPrefix("/b/") || url.path.hasPrefix("/c/") {
+            kind = url.path.hasPrefix("/b/") ? "blend" : "circle"
+            pathId = String(url.path.dropFirst(3))
+        } else if url.scheme == "https",
+                  url.host == "playthemis.xyz" || url.host == "themis.dkit.name.ng",
                   url.path.hasPrefix("/s/") {
             let rest = String(url.path.dropFirst(3))
             let parts = rest.split(separator: "/", maxSplits: 1)
@@ -567,7 +592,8 @@ extension MainTabs {
         } else {
             kind = nil
         }
-        guard let kind, ["track", "artist", "playlist", "album"].contains(kind)
+        guard let kind, ["track", "artist", "playlist", "album",
+                          "blend", "circle", "taste", "collab"].contains(kind)
         else { return false }
         let q = Dictionary(
             (URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -576,6 +602,17 @@ extension MainTabs {
                 },
             uniquingKeysWith: { first, _ in first })
         switch kind {
+        case "blend", "circle", "taste", "collab":
+            let code = [q["code"] ?? "", q["c"] ?? "", pathId]
+                .first { !$0.isEmpty } ?? ""
+            if !code.isEmpty {
+                switch kind {
+                case "blend": blendCode = SocialCode(value: code)
+                case "circle": circleCode = SocialCode(value: code)
+                case "taste": tasteCode = SocialCode(value: code)
+                default: collabCode = SocialCode(value: code)
+                }
+            }
         case "artist":
             let name = (q["name"] ?? "").trimmingCharacters(in: .whitespaces)
             if !name.isEmpty { actions.openArtist(name) }

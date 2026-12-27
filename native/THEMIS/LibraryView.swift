@@ -586,7 +586,8 @@ struct LibraryView: View {
                     PlaylistCoverView(
                         seed: smart.key.isEmpty ? smart.name : smart.key,
                         artURLs: [API.mediaURL(smart.cover) ?? smartCoverFallback[smart.key]],
-                        cornerRadius: Theme.rowCoverRadius)
+                        cornerRadius: Theme.rowCoverRadius,
+                        coverTitle: smart.name, coverSub: smart.sub)
                 } action: { smartOpened = smart }
             }
             ForEach(allPlaylists) { playlist in
@@ -703,7 +704,8 @@ struct LibraryView: View {
                                 GeometryReader { geo in
                                     PlaylistCoverView(
                                         seed: smart.key.isEmpty ? smart.name : smart.key,
-                                        artURLs: [API.mediaURL(smart.cover) ?? smartCoverFallback[smart.key]])
+                                        artURLs: [API.mediaURL(smart.cover) ?? smartCoverFallback[smart.key]],
+                                        coverTitle: smart.name, coverSub: smart.sub)
                                     .frame(width: geo.size.width, height: geo.size.width)
                                 }
                                 .aspectRatio(1, contentMode: .fit)
@@ -1054,7 +1056,8 @@ struct SmartPlaylistView: View {
                             PlaylistCoverView(
                                 seed: smart.key.isEmpty ? smart.name : smart.key,
                                 artURLs: tracks.prefix(4).map { $0.artURL(size: 640) }
-                                    + [API.mediaURL(smart.cover)])
+                                    + [API.mediaURL(smart.cover)],
+                                coverTitle: smart.name, coverSub: smart.sub)
                                 .frame(width: 96, height: 96)
                             CoverPlayButton(diameter: 38) {
                                 guard !tracks.isEmpty else { return }

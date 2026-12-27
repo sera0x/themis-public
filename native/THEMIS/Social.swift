@@ -578,8 +578,11 @@ struct ArtistMixView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
+                    Spacer(minLength: 0)
+                    Text("20 songs from their catalogue")
+                        .font(.themis(13))
+                        .foregroundStyle(Theme.dim)
                     TextField("Artist name", text: $artist)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
@@ -602,7 +605,12 @@ struct ArtistMixView: View {
                             RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                                 .fill(Theme.accent)
                             if busy {
-                                EqBars(color: Theme.bg, height: 10)
+                                HStack(spacing: 10) {
+                                    EqBars(color: Theme.bg, height: 10)
+                                    Text("Making \(artist) mix…")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Theme.bg)
+                                }
                             } else {
                                 Text("Make playlist")
                                     .font(.system(size: 15, weight: .semibold))
@@ -618,10 +626,10 @@ struct ArtistMixView: View {
                     if let notice {
                         InAppNotice(text: notice, good: false)
                     }
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 18)
-            }
+                .padding(.bottom, 24)
             .screenBackground()
             .navigationTitle("Playlist from an artist")
             .navigationBarTitleDisplayMode(.inline)
@@ -648,12 +656,19 @@ struct ArtistMixView: View {
         busy = true
         notice = nil
         defer { busy = false }
-        do {
-            let playlist = try await API.shared.playlistFromArtist(name)
-            onCreated(playlist)
-            dismiss()
-        } catch {
-            notice = error.localizedDescription
+        // Bundle191: server flap returned 502 after 30s (21:06
+        // Rema). One quiet retry, then an honest tap-again notice;
+        // never an endless spinner.
+        for attempt in 0..<2 {
+            do {
+                let playlist = try await API.shared.playlistFromArtist(name)
+                onCreated(playlist)
+                dismiss()
+                return
+            } catch {
+                if attempt == 0 { try? await Task.sleep(nanoseconds: 1_500_000_000); continue }
+                notice = "Could not make that mix right now. Tap Make playlist to try again."
+            }
         }
     }
 }

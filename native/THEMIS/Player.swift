@@ -42,7 +42,7 @@ final class Player {
     private var player: AVPlayer { activeIsA ? playerA : playerB }
     private var idlePlayer: AVPlayer { activeIsA ? playerB : playerA }
     private var timeObserverPlayer: AVPlayer?
-    private var isCrossfading = false
+    private(set) var isCrossfading = false
     private var crossfadeTask: Task<Void, Never>?
     /// Bundle 184: bumped by every Settings setter below. Those
     /// settings are computed UserDefaults reads, so @Observable
@@ -137,7 +137,10 @@ final class Player {
         // Bundle 184 crossfade verify: explicit Crossfade Off in
         // Settings was ignored while AutoMix was on (default), so
         // tracks still blended 15-45s. Off means off.
-        if crossfadeSeconds <= 0 { return 0 }
+        // Bundle191: AutoMix is its own switch. Gating it on the
+        // plain-crossfade setting meant AutoMix ON + Crossfade Off
+        // (a normal Settings combo) silently never blended -- Excel:
+        // "they are on but I don't see em doing anything".
         if autoMixOn {
             if audioEnd < 20 { return 0 }
             return min(autoMixFadeSeconds, audioEnd / 2)
@@ -160,9 +163,10 @@ final class Player {
     /// FlowMix: when a queue runs out, the next songs are picked to
     /// match the feel of what is playing (audio fingerprint + the
     /// listener's own session flow), instead of the regular radio.
-    /// Off by default; a choice in Settings -> Playback.
+    /// On by default (bundle191: Excel could not see it working);
+    /// explicit Settings/player choice still wins.
     var flowMixOn: Bool {
-        get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? false }
+        get { UserDefaults.standard.object(forKey: "themis.flowMix") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "themis.flowMix"); settingsVersion += 1 }
     }
 
@@ -1078,12 +1082,10 @@ final class Player {
         // Starting at once beats waiting for the buffer to look comfortable:
         // the server streams the file while it downloads, and a stall is
         // handled below rather than paid for up front on every track.
-        // Bundle 186: restore build184 true. False started on a
-        // thin buffer then stalled/rebuffered on 3G, which Excel
-        // read as slower cold playback; the paused preload has
-        // already buffered by tap time, so true is instant there
-        // and stall-free on a fresh tap.
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Bundle191: build185 exact (Excel override Dec 28).
+        // False = start on first playable buffer; stall handling
+        // below covers a thin buffer.
+        player.automaticallyWaitsToMinimizeStalling = false
         // Opening THEMIS alone must not steal audio: activating a
         // nonmixable .playback session interrupts whatever is
         // sounding, even before anything here plays. Configure
@@ -2005,6 +2007,22 @@ final class Player {
                 return true
             }
             let queued = self.queue.map { $0.id }
+            // Bundle191: FlowMix was unreachable here -- seedArtist is
+            // always derived from the seed track, so contextArtist was
+            // never nil and the flow branch below never ran. FlowMix
+            // now drives refill whenever no artist shelf is pinned
+            // (radioArtist nil); a pinned shelf still wins (no drift).
+            if self.radioArtist == nil, self.flowMixOn, self.upcomingCount < 10,
+               let flow = await self.retryOnce({
+                   try await API.shared.flow(seedVideoId: seed,
+                                             userId: Session.shared.userId,
+                                             exclude: queued)
+               }),
+               !flow.isEmpty, !stale(), self.enqueueNext(flow, allowBeyondHorizon: allowBeyondHorizon) > 0 {
+                self.isAutomixing = true
+                print("[THEMIS-MIX] FlowMix refill queued upcoming=\(self.upcomingCount)")
+                return
+            }
             // An artist radio is running: stay in that artist's world
             // (more of them, similar artists, same-feel tracks), endlessly.
             if let artist = contextArtist,
@@ -2391,18 +2409,6 @@ final class Player {
         if lastError == "Couldn't load more songs — tap play to try again" {
             lastError = nil
             ensureQueueHorizon(reason: "resume-queue-retry")
-        }
-        // Bundle 187: explicit play on a cold proxy item that
-        // never became ready (bot-wall 503 sits .unknown, never
-        // .failed) must reload device-first, not play() the
-        // dead item. A ready proxy item plays instantly as-is.
-        if currentItemIsProxy,
-           player.currentItem?.status != .readyToPlay,
-           player.timeControlStatus != .playing {
-            if position > 1 { pendingResumeAt = max(0, position - 1) }
-            retryCount = 0
-            loadCurrent(autoplay: true)
-            return
         }
         if player.currentItem?.status == .failed || lastError != nil {
             // The last attempt failed: retry the resolve from scratch,
@@ -3850,6 +3856,7 @@ final class Player {
         let fade = effectiveFadeSeconds(audioEnd: audioEnd)
         guard fade > 0 else { return }
         isCrossfading = true
+        print("[THEMIS-MIX] AutoMix blend start fade=\(fade)s dj=\(autoMixOn)")
         let outgoing = player
         let incoming = idlePlayer
         let dj = autoMixOn
@@ -4282,90 +4289,23 @@ final class Player {
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
                 cachedPlayHeaders = nil
-                let cachedIsProxy = cachedURL.host == API.base.host
-                    && cachedURL.path == "/audio"
-                if cachedURL.host?.contains("googlevideo") == true {
-                    // Bundle190 direct-first: a fresh cached direct
-                    // URL installs DIRECT. Bundle186 installed the
-                    // proxy instead and kept direct as fallback --
-                    // in a bot-wall wave that proxy item sat dead
-                    // at 0:00. Proxy now only after this direct
-                    // item fails (watchDirect), never alongside.
-                    PlaybackDiag.bump("cached-direct-install")
-                    setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
-                                   headers: cachedHeaders)
-                    if cachedHeaders != nil {
-                        scheduleStreamCache(track: track, url: cachedURL,
-                                            headers: cachedHeaders, quality: quality)
-                    }
-                    watchDirect(track: track, autoplay: autoplay,
-                                proxy: PlaybackDiag.proxyBotWallActive ? nil : serverURL,
-                                generation: generation)
-                } else if cachedIsProxy,
-                          PlaybackDiag.proxyBotWallActive
-                              || (autoplay && explicitClaimIsFresh) {
-                    // Bundle190: fresh tap (or any tap inside a
-                    // bot-wall wave) never installs the cached
-                    // proxy item -- resolve direct on the phone.
-                    // The proxy is passed only as the after-direct-
-                    // failure fallback, and not even then while
-                    // the bot-wall window is active.
-                    if PlaybackDiag.proxyBotWallActive {
-                        PlaybackDiag.bump("proxy-install-blocked-botwall")
-                    } else {
-                        PlaybackDiag.bump("fresh-tap-direct")
-                    }
-                    startPhoneFirst(videoId: videoId, track: track, quality: quality,
-                                    autoplay: autoplay,
-                                    proxy: PlaybackDiag.proxyBotWallActive ? nil : serverURL,
-                                    generation: generation)
-                } else {
-                    setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
-                                   headers: cachedHeaders)
-                    if cachedHeaders != nil {
-                        scheduleStreamCache(track: track, url: cachedURL,
-                                            headers: cachedHeaders, quality: quality)
-                    }
-                }
-                // Bundle 187 (Excel Dec 27: 185 played, 186 did
-                // not): 186 removed the direct race behind the
-                // cold proxy preload and relied on handleFailure.
-                // In a bot-wall wave the proxy item sits
-                // .unknown/buffering without ever entering
-                // .failed, so nothing resolved direct and only
-                // downloads played. Race direct again, but swap
-                // ONLY if the proxy item is not readyToPlay and
-                // not playing when direct lands -- a buffered
-                // proxy (the 186 instant-resume win) is never
-                // discarded mid-tap (the 185 second-wait bug).
-                if self.currentItemIsProxy {
-                    let gen = generation
-                    self.coldResolveInFlight = true
-                    self.coldResolveTask = Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        defer { self.coldResolveInFlight = false }
-                        guard let direct = await OnDeviceResolver.resolve(
-                            videoId: videoId, quality: quality,
-                            title: track.title, artist: track.artist,
-                            durationSec: (track.durationMs ?? 0) / 1000)
-                        else { return }
-                        guard gen == self.loadGeneration,
-                              self.current?.id == trackId,
-                              self.installedTrackId == trackId else { return }
-                        self.prefetchedURLs[videoId] = (direct.url, direct.headers)
-                        let proxyReady = self.player.currentItem?.status == .readyToPlay
-                        if self.currentItemIsProxy, !proxyReady,
-                           self.player.timeControlStatus != .playing {
-                            PlaybackDiag.bump("cold-proxy-dead-direct-swap")
-                            let wantPlay = (autoplay || self.playbackIntent)
-                                && !self.userStopped
-                            self.setCurrentItem(url: direct.url, track: track,
-                                                autoplay: wantPlay,
-                                                headers: direct.headers)
-                            self.watchDirect(track: track, autoplay: wantPlay,
-                                             proxy: nil, generation: gen)
-                        }
-                    }
+                // Bundle191: build185 exact cached install + cold
+                // direct race (186-190 direct-first/bot-wall/fresh-
+                // tap proxy changes removed on Excel's override).
+                setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
+                               headers: cachedHeaders)
+                if cachedHeaders != nil {
+                    scheduleStreamCache(track: track, url: cachedURL,
+                                        headers: cachedHeaders, quality: quality)
+                } else if PlaybackRoute.phoneFirst {
+                    // Bundle 185: cached item is the PROXY (legacy
+                    // save / direct expired). Race a phone resolve
+                    // behind the paused preload; if it lands before
+                    // audio is playing, swap to direct at the same
+                    // position. Tap no longer waits on VPS first byte.
+                    raceDirectBehindPreload(videoId: videoId, track: track,
+                                            quality: quality,
+                                            generation: generation)
                 }
                 // Build 156: no timed proxy fallback behind a cached
                 // URL. If it fails, handleFailure device-resolves
@@ -4661,9 +4601,7 @@ final class Player {
                                          headers: direct.headers, quality: quality)
                 self.watchDirect(track: track, autoplay: wantPlay, proxy: proxy,
                                  generation: generation)
-            } else if let proxy, !PlaybackDiag.proxyBotWallActive {
-                // Proxy only after the direct resolve failed, and
-                // never inside a bot-wall wave (bundle190).
+            } else if let proxy {
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: wantPlay)
             } else if wantPlay {
@@ -4717,12 +4655,9 @@ final class Player {
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
             PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
-            if let proxy, !PlaybackDiag.proxyBotWallActive {
+            if let proxy {
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else {
-                if proxy != nil {
-                    PlaybackDiag.bump("proxy-install-blocked-botwall")
-                }
                 // Build 156: direct failed and no proxy fallback is
                 // allowed on this path -- skip with a toast instead
                 // of sitting silent at 0:00.
@@ -4951,24 +4886,55 @@ final class Player {
         }
     }
 
-    /// Bundle 185/186: cache the current track's file to disk
-    /// only after audio is well established (60s in, still
-    /// current and confirmed playing), so the NEXT cold start
-    /// can play from disk. At 15s the full-file download
-    /// competed with the playing stream on 3G and stalled it.
+    /// Bundle 185 (restored 191): cache the current track's file
+    /// to disk after audio has first claim (15s in, still
+    /// current), so the NEXT cold start plays from disk.
     /// Identity stamp = track title.
     private func scheduleStreamCache(track: Track, url: URL,
                                      headers: [String: String]?,
                                      quality: String) {
         streamCacheTask?.cancel()
         streamCacheTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard let self, !Task.isCancelled,
-                  self.current?.id == track.id,
-                  self.isConfirmedPlaying else { return }
+                  self.current?.id == track.id else { return }
             await StreamCache.shared.store(track: track, sourceURL: url,
                                            headers: headers,
                                            qualityOverride: quality)
+        }
+    }
+
+
+    /// Bundle 185 (restored 191): phone-resolve behind a proxy
+    /// preload item and swap to direct if it lands before
+    /// playback starts.
+    private func raceDirectBehindPreload(videoId: String, track: Track,
+                                         quality: String, generation: Int) {
+        coldResolveInFlight = true
+        coldResolveTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.coldResolveInFlight = false }
+            guard let direct = await OnDeviceResolver.resolve(
+                videoId: videoId, quality: quality, budget: 20,
+                title: track.title, artist: track.artist,
+                durationSec: (track.durationMs ?? 0) / 1000) else { return }
+            guard generation == self.loadGeneration,
+                  self.current?.id == track.id else { return }
+            self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+            // Swap only if audio has not started; preserve position.
+            guard self.player.timeControlStatus != .playing,
+                  !self.isConfirmedPlaying else { return }
+            let pos = self.position
+            if pos > 1 {
+                self.pendingRestorePosition = pos
+                self.pendingRestoreTrackId = track.id
+            }
+            let wantPlay = self.playbackIntent && !self.userStopped
+            PlaybackDiag.bump("cold-direct-swap")
+            self.setCurrentItem(url: direct.url, track: track,
+                                autoplay: wantPlay, headers: direct.headers)
+            self.scheduleStreamCache(track: track, url: direct.url,
+                                     headers: direct.headers, quality: quality)
         }
     }
 
@@ -4991,11 +4957,11 @@ final class Player {
         }
         // The web starts the next song as soon as it can play; waiting for
         // 10s of buffer first is the silence gap between tracks.
-        // Bundle 186: back to build184 10s for every load. The
-        // 185 paused-preload 30s competed for 3G bandwidth with
-        // artwork/horizon on cold open and delayed a usable
-        // buffer at the restore offset.
-        item.preferredForwardBufferDuration = 10
+        // Bundle 185 (restored 191): paused cold-restore preload
+        // buffers 30s so the play tap sounds at once; normal
+        // loads keep 10s.
+        item.preferredForwardBufferDuration =
+            (pendingRestorePosition != nil && !autoplay) ? 30 : 10
         if let headers, url.host?.contains("googlevideo") == true {
             lastDirectURL = url
             lastDirectHeaders = headers
@@ -5309,13 +5275,10 @@ final class Player {
         // session token exists: audioURL without a token builds a
         // token-less URL the server 401s, and that would be worse than
         // re-resolving.
-        // Bundle 186: persist the PROXY URL again (build184).
-        // Excel: cold playback used to be almost instant; 185
-        // persisted the direct googlevideo URL and seeking it
-        // at the restore offset lost to the server-cached proxy
-        // range file buffered during paused preload. Direct is
-        // saved only when no session token can build a proxy.
-        if let vid = current?.videoId, API.sessionToken() == nil,
+        // Bundle 185 (restored 191): prefer the DIRECT
+        // phone-resolved URL (fresh expiry >10min) over the
+        // proxy URL for cold resume.
+        if let vid = current?.videoId,
            let direct = lastDirectURL,
            lastDirectVideoId == vid,
            Self.urlHasFreshExpiry(direct, minMinutes: 10) {
@@ -5445,10 +5408,9 @@ final class Player {
         // the resolve wait -- the pause-then-play dance.
         // wasPlaying stays saved for diagnostics only.
         _ = UserDefaults.standard.bool(forKey: Self.savedWasPlayingKey)
-        if radioArtist == nil, let cur = current,
-           !cur.displayArtist.isUnknownArtist {
-            radioArtist = cur.displayArtist.themisArtist
-        }
+        // Bundle191: do NOT pin radioArtist to the restored track's
+        // artist -- that made every relaunch an artist-radio context
+        // and FlowMix (no-context only) could never drive refill.
         // Restored at/near the end: that song is finished.
         // Reopen replayable from 0, paused, with horizon refill
         // behind it -- never parked at 3:37/3:37, Up next empty.
@@ -6150,11 +6112,6 @@ final class Player {
         if currentItemIsProxy, position <= 5,
            let track = current, let vid = track.videoId {
             let code = player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
-            if code == 502 || code == 503 || code == 0 {
-                // Bundle190: open the 10-minute bot-wall window so
-                // no further proxy item installs into the wave.
-                PlaybackDiag.markProxyBotWall()
-            }
             PlaybackDiag.note("proxy failed HTTP \(code): direct resolve or skip")
             logResolveFailure(videoId: vid, stage: "proxy-\(code)",
                               error: error?.localizedDescription ?? "proxy failed")
@@ -6660,9 +6617,14 @@ final class Player {
                 let fadeSecs = self.effectiveFadeSeconds(audioEnd: audioEnd)
                 let planStart = self.autoMixOn ? self.autoMixPlan.map { Double($0.outgoingStartMs) / 1000 } : nil
                 let fadeTrigger = planStart ?? (audioEnd - fadeSecs)
+                // Bundle191: trigger on RAW playhead, not catalogue-
+                // capped position: when the stream is longer than the
+                // catalogue row, position pins below fadeTrigger and
+                // the blend never fired.
+                let rawPos = seconds.isFinite ? seconds : self.position
                 if !self.isCrossfading, fadeSecs > 0, audioEnd > 5,
                    audioEnd > fadeSecs + 5,
-                   self.position >= fadeTrigger, self.isPlaying,
+                   rawPos >= fadeTrigger, self.isPlaying,
                    self.repeatMode != .one,
                    self.index + 1 < self.queue.count {
                     self.beginCrossfade()
@@ -6677,7 +6639,7 @@ final class Player {
                 // Data saver is on, so it still saves data. Without this,
                 // a Data-saver-on session never had the next track ready
                 // and the crossfade fell back to a cold proxy (~30s gap).
-                if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - 30 {
+                if self.prefetchedFor != self.current?.id, endAt > 45, self.position >= endAt - (self.autoMixOn ? 75 : 30) {
                     self.prefetchedFor = self.current?.id
                     if self.index + 1 < self.queue.count {
                         self.prepareNextTwo()
@@ -6687,7 +6649,16 @@ final class Player {
                             // paying an on-device resolve gap.
                             let nextTrack = self.queue[self.index + 1]
                             Task {
-                                if let resolved = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high", title: nextTrack.title, artist: nextTrack.artist, durationSec: (nextTrack.durationMs ?? 0) / 1000) {
+                                let resolvedOpt = await OnDeviceResolver.resolve(videoId: nid, quality: self.isDataSaver ? "low" : "high", title: nextTrack.title, artist: nextTrack.artist, durationSec: (nextTrack.durationMs ?? 0) / 1000)
+                                if resolvedOpt == nil {
+                                    // Bundle191: failed prefetch resolve used to
+                                    // poison the whole track (prefetchedFor set,
+                                    // no direct URL, phoneFirst = no proxy fade).
+                                    // Allow one retry closer to the end.
+                                    print("[THEMIS-MIX] prefetch resolve failed, will retry")
+                                    if self.position < endAt - 35 { self.prefetchedFor = nil }
+                                }
+                                if let resolved = resolvedOpt {
                                     self.prefetchedURLs[nid] = (resolved.url, resolved.headers)
                                     // Pre-buffer the next track on the idle
                                     // player NOW (24s before the crossfade),

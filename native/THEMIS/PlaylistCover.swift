@@ -99,6 +99,10 @@ struct PlaylistCoverView: View {
     var pattern: CoverPattern? = nil
     var pairIndex: Int? = nil
     var cornerRadius: CGFloat = Theme.radius
+    /// Bundle191: title drawn on the gradient cover (smart /
+    /// mood), never over real/uploaded art.
+    var coverTitle: String? = nil
+    var coverSub: String? = nil
 
     private var look: CoverLook {
         var presetPair: (Color, Color)? = nil
@@ -159,6 +163,7 @@ struct PlaylistCoverView: View {
             // uploaded covers above still show plain. A picked
             // preset keeps its two colours as the bloom palette.
             GradientCover(key: Self.gradientKey(seed: seed),
+                          title: coverTitle, sub: coverSub,
                           palette: preset == nil ? nil
                               : [look.pair.1, look.pair.1, look.pair.0, look.pair.0])
                 .frame(width: size.width, height: size.height)

@@ -446,7 +446,7 @@ final class API: @unchecked Sendable {
     func playlistFromArtist(_ artist: String, name: String? = nil) async throws -> PlaylistSummary {
         var body: [String: Any] = ["artist": artist, "limit": 20]
         if let name, !name.isEmpty { body["name"] = name }
-        return try await post("playlists/from-artist", body: body)
+        return try await post("playlists/from-artist", body: body, timeout: 20)
     }
 
     func setCoverPreset(playlistId: String, preset: String) async throws -> PlaylistSummary {
@@ -1373,8 +1373,10 @@ final class API: @unchecked Sendable {
         }
     }
 
-    private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+    private func post<T: Decodable>(_ path: String, body: [String: Any],
+                                    timeout: TimeInterval? = nil) async throws -> T {
         var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

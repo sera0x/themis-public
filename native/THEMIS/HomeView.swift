@@ -73,15 +73,6 @@ struct HomeView: View {
                 .accessibilityIdentifier("home-chip-\(chip.lowercased())")
             }
             Spacer(minLength: 0)
-            Button { nav.showSettings = true } label: {
-                WebIcon(name: .settings_outline, size: 22)
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityIdentifier("home-settings")
-            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, Theme.shelfMargin)
     }
@@ -287,43 +278,11 @@ struct HomeView: View {
     }
 
 
-    /// Real covers for a mood card: distinct shelf/chart track
-    /// art, offset per mood so cards differ; 2x2 collage when
-    /// four covers exist, single cover below that, plain surface
-    /// + initial only before Home data lands (never a pattern).
-    @ViewBuilder
+    /// Bundle191: mood tiles carry the A Mesh Bloom gradient
+    /// cover WITH the mood title on the art, like smart covers
+    /// (was a real-cover collage with labels only below).
     private func moodArt(moodIndex: Int, mood: Mood) -> some View {
-        let pool = (shelves.flatMap { $0.items }
-                    + trending.items.map { $0.track })
-            .filter { $0.artURL(size: 320) != nil }
-        let start = pool.isEmpty ? 0 : (moodIndex * 4) % pool.count
-        let rotated = Array(pool[start...]) + Array(pool[..<start])
-        var seen = Set<String>()
-        let covers = rotated.filter { seen.insert($0.id).inserted }
-            .prefix(4)
-        if covers.count >= 4 {
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
-                    Artwork(url: covers[0].artURL(size: 320),
-                            fallbacks: covers[0].artFallbacks)
-                    Artwork(url: covers[1].artURL(size: 320),
-                            fallbacks: covers[1].artFallbacks)
-                }
-                HStack(spacing: 2) {
-                    Artwork(url: covers[2].artURL(size: 320),
-                            fallbacks: covers[2].artFallbacks)
-                    Artwork(url: covers[3].artURL(size: 320),
-                            fallbacks: covers[3].artFallbacks)
-                }
-            }
-        } else if let first = covers.first {
-            Artwork(url: first.artURL(size: 640),
-                    fallbacks: first.artFallbacks,
-                    placeholderInitial: mood.name, placeholderSize: 44)
-        } else {
-            Artwork(url: nil, placeholderInitial: mood.name,
-                    placeholderSize: 44)
-        }
+        GradientCover(key: mood.key, title: mood.name, sub: mood.sub)
     }
 
     /// "Pick a mood. Press play." -- six mood cards under the hero.

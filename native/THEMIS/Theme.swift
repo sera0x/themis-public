@@ -203,7 +203,9 @@ extension View {
                     .background(shape.fill(Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)))
             }
         }
-        .overlay(shape.stroke(Color.white.opacity(0.25), lineWidth: 1))
+        // Bundle191: slim translucent edge, no white border
+        // slapped on coloured surfaces.
+        .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
     }
 
     /// Light frosted fill, now only the in-flow login card

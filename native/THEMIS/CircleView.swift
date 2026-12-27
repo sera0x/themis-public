@@ -172,8 +172,12 @@ final class CircleStore {
     func join(code rawCode: String) async {
         let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
-        guard room == nil, !connecting, code.count == 4 else {
-            if code.count != 4 { error = "Enter the 4-letter code." }
+        // Bundle191: codes are 6 now (4-letter legacy rooms
+        // still join); label says 6.
+        guard room == nil, !connecting, code.count == 6 || code.count == 4 else {
+            if code.count != 6 && code.count != 4 {
+                error = "Enter the 6-letter code."
+            }
             return
         }
         connecting = true
@@ -445,6 +449,8 @@ final class CircleStore {
 // MARK: - Circle screen
 
 struct CircleView: View {
+    /// Deep-link join code (themis://circle?code= / /c/<code>).
+    var initialCode: String = ""
     var onClose: () -> Void
     @State private var store = CircleStore.shared
     @State private var player = Player.shared
@@ -454,6 +460,7 @@ struct CircleView: View {
     @State private var searching = false
     @State private var confirmLeave = false
     @State private var codeCopied = false
+    @FocusState private var suggestFocused: Bool
 
     var body: some View {
         // Bundle189: title/close stay top; the empty start/join
@@ -465,12 +472,29 @@ struct CircleView: View {
                 .padding(.horizontal, Theme.margin)
                 .padding(.top, 16)
             if let room = store.room {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        roomSection(room)
+                // Bundle191: keyboard must not cover the suggest
+                // input -- scroll it into view on focus, drag
+                // dismisses, Done in the keyboard bar.
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            roomSection(room)
+                        }
+                        .padding(.horizontal, Theme.margin)
+                        .padding(.bottom, 40)
                     }
-                    .padding(.horizontal, Theme.margin)
-                    .padding(.bottom, 40)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: suggestFocused) { _, focused in
+                        if focused {
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 350_000_000)
+                                withAnimation {
+                                    proxy.scrollTo("circle-suggest-field",
+                                                   anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 ScrollView {
@@ -504,6 +528,9 @@ struct CircleView: View {
                 Task { await store.leave() }
             }
             Button("Stay", role: .cancel) {}
+        }
+        .onAppear {
+            if joinCode.isEmpty { joinCode = initialCode }
         }
     }
 
@@ -565,7 +592,7 @@ struct CircleView: View {
                     .font(.themis(13, weight: .medium))
                     .foregroundStyle(Theme.dim)
                 HStack(spacing: 10) {
-                    TextField("K7M2", text: $joinCode)
+                    TextField("K7M2X9", text: $joinCode)
                         .font(.themis(17, weight: .bold))
                         .tracking(3)
                         .textInputAutocapitalization(.characters)
@@ -617,7 +644,7 @@ struct CircleView: View {
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if let url = room.shareURL {
-                    ShareLink(item: url) {
+                    ShareLink(item: "Join my Circle on THEMIS: \(url.absoluteString)\nInvite code: \(room.code)") {
                         HStack(spacing: 6) {
                             WebIcon(name: .share_outline, size: 15)
                             Text("Share")
@@ -802,6 +829,14 @@ struct CircleView: View {
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 10) {
                     TextField("Search songs", text: $suggestQuery)
+                        .focused($suggestFocused)
+                        .id("circle-suggest-field")
+                        .toolbar {
+                            ToolbarItemGroup(placement: .keyboard) {
+                                Spacer()
+                                Button("Done") { suggestFocused = false }
+                            }
+                        }
                         .font(.themis(15))
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, 14)
