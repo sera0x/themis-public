@@ -319,7 +319,8 @@ struct PlaylistView: View {
                         // Bundle 182: Share and Like-all moved here
                         // from circles in the Play/Shuffle row, which
                         // squeezed Shuffle (Claude crowding verdict).
-                        // Bundle 187: Share opens glass sheet, v4 card inside.
+                        // Bundle 187: Share opens share sheet (plain since
+                        // bundle 188), v4 card inside.
                         Button {
                             ShareCenter.shared.sharePlaylistArt(
                                 id: playlistId,

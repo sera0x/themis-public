@@ -59,6 +59,10 @@ enum PlaybackDiag {
                                    "cold-started", "cold-watchdog",
                                    "cold-recover", "cold-deadline",
                                    "cold-yielded", "cold-cancelled-loser",
+                                   // bundle 188 resolver diag
+                                   "pot-mint-ok", "pot-mint-fail",
+                                   "pot-breaker-skip", "negcache-hit",
+                                   "signed-breaker-skip",
                                    // build 172 end watchdog
                                    "end-watchdog", "end-advance",
                                    "end-guard-cleared",
@@ -79,6 +83,8 @@ enum PlaybackDiag {
         for k in ["pb.last", "pb.resolve.VR", "pb.resolve.VISION", "pb.resolve.REMIXPO",
                   "pb.resolve.TVSIMPLY", "pb.resolve.REMIXSIGNED", "pb.resolve-ms-last",
                   "pb.resolve.CIPHER", "pb.resolve.ALT", "pb.resolve.ANIM",
+                  "pb.resolve.POT", "pb.resolve.PROBE", "pb.resolve.IDENTITY",
+                  "pb.resolve.VISITOR",
                   "pb.cold-start-ms", "pb.claim-age-ms",
                   "pb.end-item-duration-ms", "pb.end-queue-count",
                   "pb.resume-ms", "pb.resume-position-ms"] {
@@ -96,6 +102,7 @@ enum PlaybackDiag {
         tiers won VISION \(n("won-vision")) REMIXPO \(n("won-remixpo")) TVSIMPLY \(n("won-tvsimply")) VR \(n("won-vr")) REMIXSIGNED \(n("won-remixsigned"))
         signed attempted \(n("signed-attempted")) won \(n("signed-won")) refused \(n("signed-refused")) | ciphered \(n("ciphered")) | visitor rotated \(n("visitor-rotated")) | last resolve \(n("resolve-ms-last")) ms
         REMIXSIGNED: \(d.string(forKey: "pb.resolve.REMIXSIGNED") ?? "-")
+        POT: \(d.string(forKey: "pb.resolve.POT") ?? "-") | mint ok \(n("pot-mint-ok")) fail \(n("pot-mint-fail")) breaker-skip \(n("pot-breaker-skip")) | negcache-hit \(n("negcache-hit")) signed-breaker-skip \(n("signed-breaker-skip"))
         cipher seen \(n("ciphered-seen")) solved \(n("cipher-solved")) failed \(n("cipher-failed")) | n-solved \(n("n-solved")) | altcopy used \(n("altcopy-used"))
         CIPHER: \(d.string(forKey: "pb.resolve.CIPHER") ?? "-")
         ALT: \(d.string(forKey: "pb.resolve.ALT") ?? "-")

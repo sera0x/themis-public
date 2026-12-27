@@ -67,7 +67,9 @@ enum ShareLinks {
 }
 
 /// Share / export. Bundle 187 revamp (Excel Dec 27, Spotify function,
-/// THEMIS look): Share opens one glass sheet -- card preview, Song /
+/// THEMIS look), bundle 188 plain sheet (Excel build 187: no Liquid
+/// Glass panel/border around the card and targets): Share opens one
+/// plain sheet -- card preview, Song /
 /// Lyrics poster swipe, targets Copy link / Save / WhatsApp / Stories /
 /// Messages / Status. Song card is Excel's pick A full-bleed poster
 /// (cover fills the card, gradient, huge title bottom-left); lyrics
@@ -177,20 +179,30 @@ final class ShareCenter: ObservableObject {
 
     private init() {}
 
-    /// Bundle 187: one Share entry. Opens the glass sheet with the
-    /// full-bleed poster card; swipe card for lyrics poster.
+    /// Bundle 187: one Share entry. Opens the plain share sheet
+    /// (bundle 188: no glass panel/border) with the full-bleed
+    /// poster card; swipe card for lyrics poster. Every Share
+    /// entry point calls this directly -- player share button,
+    /// ... menu Share row, long-press Share, Discover rail -- so
+    /// no entry point detours through the ... menu.
     func shareArtwork(track: Track) {
         guard !busy else { return }
         shareMode = .song
         busy = true
         Task {
             defer { busy = false }
+            // Bundle 188: failures toast as well as setting
+            // notice. Direct entry points (player share button)
+            // have no menu open to show the notice in, so a
+            // silent failure would read as a dead button.
             guard let art = await hdArt(for: track) else {
                 notice = "Could not load the artwork."
+                ToastCenter.shared.show("Could not load the artwork.")
                 return
             }
             guard let card = Self.makeArtCard(track: track, art: art) else {
                 notice = "Could not make the artwork card."
+                ToastCenter.shared.show("Could not make the artwork card.")
                 return
             }
             let lines = await lyricLines(for: track)
@@ -584,8 +596,9 @@ final class ShareCenter: ObservableObject {
                 notice = "Saved."
                 return
             }
-            // Bundle 187: same glass share sheet as songs, v4 card
-            // preview + targets below. No system sheet first.
+            // Bundle 187: same share sheet as songs (plain since
+            // bundle 188), v4 card preview + targets below. No
+            // system sheet first.
             shareMode = .song
             preview = SharePreview(image: card, text: nil, track: nil,
                                    kind: .playlist, lines: [], art: art,
@@ -1426,10 +1439,15 @@ struct SharePreviewView: View {
                         .padding(.bottom, 8)
                 }
                 .frame(maxWidth: UIScreen.main.bounds.width - 24)
-                // Liquid Glass panel in Glass mode, flat Classic.
-                .barGlass(RoundedRectangle(cornerRadius: 28, style: .continuous),
-                          glassOpacity: 0.82,
-                          classicFill: Theme.bg)
+                // Bundle 188 (Excel build 187): plain sheet. No
+                // Liquid Glass panel and no border/hairline
+                // around the card, swipe hint and targets --
+                // they sit on the plain Theme.bg sheet ground in
+                // both Glass and Classic. The ... menu keeps its
+                // glass header row (TrackActions); glass lives
+                // there only, not here.
+                .background(Theme.bg,
+                            in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }

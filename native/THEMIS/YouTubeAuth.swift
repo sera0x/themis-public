@@ -17,14 +17,30 @@ final class YouTubeAuth {
 
     private static let service = "app.themis.player.youtube"
     private static let account = "youtube-auth"
-    private static let wantedCookies = ["SID", "HSID", "SSID", "APISID", "SAPISID"]
+    // Bundle 188: modern Google sessions also carry the
+    // __Secure-*PSID family; harvesting only the legacy five
+    // can leave the signed WEB_REMIX tier with an incomplete
+    // cookie set YouTube refuses (signed 0-for-40, build187).
+    private static let wantedCookies = ["SID", "HSID", "SSID", "APISID", "SAPISID",
+                                        "__Secure-1PSID", "__Secure-3PSID",
+                                        "__Secure-1PAPISID", "__Secure-3PAPISID",
+                                        "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+                                        "LOGIN_INFO"]
 
     /// The auth cookies harvested from the login WebView, keyed by name.
     private(set) var cookies: [String: String] = [:]
     /// When the sign-in was saved.
     private(set) var signedInDate: Date?
 
-    var isSignedIn: Bool { cookies["SAPISID"] != nil && !cookies.isEmpty }
+    var isSignedIn: Bool {
+        (cookies["SAPISID"] != nil || cookies["__Secure-1PAPISID"] != nil)
+            && !cookies.isEmpty
+    }
+
+    /// SAPISID value for SAPISIDHASH, legacy name first.
+    private var sapisidValue: String? {
+        cookies["SAPISID"] ?? cookies["__Secure-1PAPISID"]
+    }
 
     var signedInDateText: String? {
         guard let signedInDate else { return nil }
@@ -38,14 +54,15 @@ final class YouTubeAuth {
     /// PREF/SOCS pair the anonymous path already sent.
     var cookieHeader: String? {
         guard isSignedIn else { return nil }
-        let parts = cookies.map { "\($0.key)=\($0.value)" } + ["PREF=hl=en&tz=UTC", "SOCS=CAI"]
+        let parts = cookies.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" } + ["PREF=hl=en&tz=UTC", "SOCS=CAI"]
         return parts.joined(separator: "; ")
     }
 
     /// SAPISIDHASH Authorization header, the way YouTube's own web
     /// client authenticates: SHA1 of "<timestamp> <SAPISID>".
     var authorizationHeader: String? {
-        guard let sapisid = cookies["SAPISID"] else { return nil }
+        guard let sapisid = sapisidValue else { return nil }
         let ts = Int(Date().timeIntervalSince1970)
         let input = "\(ts) \(sapisid)"
         let digest = Insecure.SHA1.hash(data: Data(input.utf8))
@@ -58,7 +75,7 @@ final class YouTubeAuth {
     /// the hash YouTube checks is SHA1("<ts> <SAPISID> <origin>")).
     /// The search path above keeps its existing header untouched.
     func authorizationHeader(origin: String) -> String? {
-        guard let sapisid = cookies["SAPISID"] else { return nil }
+        guard let sapisid = sapisidValue else { return nil }
         let ts = Int(Date().timeIntervalSince1970)
         let input = "\(ts) \(sapisid) \(origin)"
         let digest = Insecure.SHA1.hash(data: Data(input.utf8))
@@ -165,7 +182,7 @@ final class YouTubeAuth {
                 found[cookie.name] = cookie.value
             }
         }
-        guard found["SAPISID"] != nil else { return false }
+        guard found["SAPISID"] != nil || found["__Secure-1PAPISID"] != nil else { return false }
         save(cookies: found)
         return true
     }

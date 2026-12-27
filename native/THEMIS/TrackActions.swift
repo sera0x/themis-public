@@ -204,8 +204,8 @@ struct TrackActionSheet: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            // Bundle 187: glass header row inside the glass sheet
-            // (flat surface in Classic via barGlass).
+            // Bundle 187: glass header row -- bundle 188 keeps
+            // glass here only (flat surface in Classic via barGlass).
             .barGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
                       glassOpacity: 0.55,
                       classicFill: Theme.surface)
@@ -215,9 +215,11 @@ struct TrackActionSheet: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    // Bundle 187: one Share row. It opens the glass
-                    // share sheet -- card preview, song/lyrics swipe,
-                    // targets below. Full-bleed poster card.
+                    // Bundle 187: one Share row. It opens the share
+                    // sheet (plain since bundle 188 -- the glass
+                    // header row above is this menu's only glass)
+                    // -- card preview, song/lyrics swipe, targets
+                    // below. Full-bleed poster card.
                     row(.share_outline, "Share", nil) {
                         share.shareArtwork(track: track)
                     }

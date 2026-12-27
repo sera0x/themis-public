@@ -398,7 +398,7 @@ struct TrackMenuModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            // Bundle 187: one Share, glass sheet inside.
+            // Bundle 187: one Share, plain share sheet inside (188).
             Button {
                 share.shareArtwork(track: track)
             } label: { Label("Share", systemImage: "square.and.arrow.up") }

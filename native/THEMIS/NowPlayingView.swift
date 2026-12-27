@@ -640,8 +640,15 @@ struct NowPlayingView: View {
                 .accessibilityLabel("DJ Switch")
             }
             Spacer()
+            // Bundle 188 (Excel build 187): the player share
+            // button goes STRAIGHT to the share sheet. It used to
+            // open the ... menu, so sharing took a second tap on
+            // Share inside it. The ... button in the top bar is
+            // the only player route into that menu now. The
+            // share preview overlay above renders share.preview
+            // over the player, so no menu needs to close first.
             Button {
-                if let track { ActionCenter.shared.present(track) }
+                if let track { share.shareArtwork(track: track) }
             } label: {
                 WebIcon(name: .share24, size: 24)
                     .foregroundStyle(.white)
