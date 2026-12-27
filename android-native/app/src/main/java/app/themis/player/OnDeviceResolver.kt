@@ -83,6 +83,16 @@ object PlaybackDiag {
     @Volatile var resumeSeekFail: Int = 0
     @Volatile var resumePosErrorMs: Long = 0
     @Volatile var resumeFrozenMs: Long = 0
+    // Bundle190 direct-first route counts + diag uploads:
+    // direct (device-resolved) open ok/fail, server-proxy
+    // open ok/fail, uploads accepted/refused. Totals only.
+    @Volatile var directOk: Int = 0
+    @Volatile var directFail: Int = 0
+    @Volatile var proxyOk: Int = 0
+    @Volatile var proxyFail: Int = 0
+    @Volatile var diagUploads: Int = 0
+    @Volatile var diagUploadFails: Int = 0
+    @Volatile var lastDiagUploadAt: Long = 0
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
@@ -131,6 +141,13 @@ object PlaybackDiag {
         resumeSeekFail = p.getInt("resumeSeekFail", 0)
         resumePosErrorMs = p.getLong("resumePosErrorMs", 0)
         resumeFrozenMs = p.getLong("resumeFrozenMs", 0)
+        directOk = p.getInt("directOk", 0)
+        directFail = p.getInt("directFail", 0)
+        proxyOk = p.getInt("proxyOk", 0)
+        proxyFail = p.getInt("proxyFail", 0)
+        diagUploads = p.getInt("diagUploads", 0)
+        diagUploadFails = p.getInt("diagUploadFails", 0)
+        lastDiagUploadAt = p.getLong("lastDiagUploadAt", 0)
         cacheMb = PlayerCache.diskBytes(ctx) / (1024 * 1024)
     }
 
@@ -177,7 +194,14 @@ object PlaybackDiag {
             .putInt("resumeSeekOk", resumeSeekOk)
             .putInt("resumeSeekFail", resumeSeekFail)
             .putLong("resumePosErrorMs", resumePosErrorMs)
-            .putLong("resumeFrozenMs", resumeFrozenMs).apply()
+            .putLong("resumeFrozenMs", resumeFrozenMs)
+            .putInt("directOk", directOk)
+            .putInt("directFail", directFail)
+            .putInt("proxyOk", proxyOk)
+            .putInt("proxyFail", proxyFail)
+            .putInt("diagUploads", diagUploads)
+            .putInt("diagUploadFails", diagUploadFails)
+            .putLong("lastDiagUploadAt", lastDiagUploadAt).apply()
     }
 
     fun line(): String {
@@ -211,7 +235,47 @@ object PlaybackDiag {
             " · resume saved ${resumeSavedPosMs}ms restored/" +
             "seek-ok/seek-fail $resumeRestored/$resumeSeekOk/" +
             "$resumeSeekFail pos-err ${resumePosErrorMs}ms " +
-            "frozen ${resumeFrozenMs}ms"
+            "frozen ${resumeFrozenMs}ms" +
+            " · route direct ok/fail $directOk/$directFail" +
+            " proxy ok/fail $proxyOk/$proxyFail" +
+            " · diag uploads $diagUploads" +
+            " (failed $diagUploadFails)"
+    }
+
+    /** Count totals for upload — no song, URL or identity. */
+    fun countsJson(): JSONObject = JSONObject()
+        .put("resolve_ok", resolveOk).put("resolve_fail", resolveFail)
+        .put("direct_ok", directOk).put("direct_fail", directFail)
+        .put("proxy_ok", proxyOk).put("proxy_fail", proxyFail)
+        .put("cache_hits", cacheHits)
+        .put("cache_misses", cacheMisses)
+        .put("signed_attempted", signedAttempted)
+        .put("signed_won", signedWon)
+        .put("signed_refused", signedRefused)
+        .put("ciphered", ciphered)
+        .put("cipher_solved", cipherSolved)
+        .put("cipher_failed", cipherFailed)
+        .put("n_solved", nSolved).put("altcopy", altCopyUsed)
+        .put("tier_won", tierWon)
+        .put("pot_mint_ok", potMintOk)
+        .put("pot_mint_fail", potMintFail)
+        .put("pot_breaker_skip", potBreakerSkip)
+        .put("diag_uploads", diagUploads)
+        .put("app", "android-0.5.36")
+
+    /** Upload counts at most once per 6h, only when a route
+     *  has actually been used. Fire-and-forget; the upload
+     *  count moves only on server acceptance. */
+    fun maybeUpload(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (directOk + directFail + proxyOk + proxyFail == 0) return
+        if (now - lastDiagUploadAt < 6 * 60 * 60 * 1000L) return
+        lastDiagUploadAt = now; save(ctx)
+        Api.uploadPlaybackDiag(countsJson()) { ok ->
+            if (ok) diagUploads++ else diagUploadFails++
+            save(ctx)
+            Api.logProof("diag upload ok=$ok uploads=$diagUploads")
+        }
     }
 }
 

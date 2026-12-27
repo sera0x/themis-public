@@ -85,10 +85,11 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.clickable { onClick() }.testTag("home_circle_button")) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Brush.verticalGradient(listOf(
-                    Color(0xFF242424), Color(0xFF121212)))),
+                .clip(RoundedCornerShape(6.dp)),
         ) {
+            // Bundle190 gradient A (Circle Mesh Bloom).
+            GradientCover(coverKey = "circle", seed = "circle",
+                modifier = Modifier.fillMaxSize())
             // Overlapping rings: two listeners, one song. Plain
             // shapes, no hand-drawn art asset needed.
             Box(Modifier.align(Alignment.Center)
@@ -578,8 +579,11 @@ fun BlendHomeShelf(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(48.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CCardRaised), Alignment.Center) {
+                    .clip(RoundedCornerShape(8.dp)),
+                    Alignment.Center) {
+                    GradientCover(coverKey = "blend",
+                        seed = "blend",
+                        modifier = Modifier.fillMaxSize())
                     BlendMark(28.dp)
                 }
                 Spacer(Modifier.width(12.dp))
@@ -603,8 +607,11 @@ fun BlendHomeShelf(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(48.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CCardRaised), Alignment.Center) {
+                    .clip(RoundedCornerShape(8.dp)),
+                    Alignment.Center) {
+                    GradientCover(coverKey = "blend",
+                        seed = "blend",
+                        modifier = Modifier.fillMaxSize())
                     BlendMark(28.dp)
                 }
                 Spacer(Modifier.width(12.dp))

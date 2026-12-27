@@ -966,7 +966,16 @@ fun PlaylistCover(
     // playlist/smart/mood cover.
     var artFailed by remember(seed, rawArts) { mutableStateOf(false) }
     var photoFailed by remember(seed, customCover) { mutableStateOf(false) }
-    val arts = if (artFailed) emptyList() else rawArts
+    // Bundle190 gradient A: known smart/manual covers
+    // (Liked/Rediscover/On Repeat/Made for you/Blend/Circle)
+    // always render Mesh Bloom, never a slope/manual tile or
+    // a server cover. User playlists keep custom/track art;
+    // artless ones fall to their seeded gradient below.
+    val gradientKey = GradientCovers.keyFor(seed, name)
+    val smartGradient = seed.startsWith("smart:") &&
+        gradientKey != null
+    val arts = if (artFailed || smartGradient) emptyList()
+        else rawArts
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier.clip(shape).background(look.b)) {
         val photo = (customCover?.takeIf { it.isNotBlank() } ?: local)
@@ -984,104 +993,8 @@ fun PlaylistCover(
                     onExhausted = { artFailed = true })
             }
         } else Box(Modifier.fillMaxSize().testTag("cover_generated")) {
-            when (look.style) {
-            CoverStyle.DIAGONAL -> {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawRect(look.a)
-                    val tri = Path().apply {
-                        moveTo(0f, size.height)
-                        lineTo(size.width, 0f)
-                        lineTo(size.width, size.height)
-                        close()
-                    }
-                    drawPath(tri, look.b)
-                    drawCoverPattern(look.pattern, Color.White.copy(alpha = 0.30f))
-                }
-            }
-            CoverStyle.WAVEFORM -> {
-                Box(Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(look.a, look.b))))
-                CoverPatternOverlay(look.pattern, 0.16f)
-                Canvas(Modifier.fillMaxSize()) {
-                    val bars = 26
-                    val slot = size.width / bars
-                    for (i in 0 until bars) {
-                        val frac = kotlin.random.Random(look.seedHash + i * 97)
-                            .nextFloat()
-                        val barH = size.height * (0.22f + 0.58f * frac)
-                        val x = slot * i + slot / 2f
-                        drawLine(Color.White.copy(alpha = 0.92f),
-                            Offset(x, (size.height - barH) / 2f),
-                            Offset(x, (size.height + barH) / 2f),
-                            strokeWidth = maxOf(2.5f, slot * 0.42f),
-                            cap = StrokeCap.Round)
-                    }
-                }
-            }
-            CoverStyle.HERO_BLUR -> {
-                if (arts.isNotEmpty()) {
-                    Cover(arts[0], Modifier.fillMaxSize()
-                        .graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }
-                        .blur(28.dp), radius = radius, desc = name)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                        listOf(look.a.copy(alpha = 0.38f),
-                            look.b.copy(alpha = 0.62f)))))
-                    Cover(arts[0], Modifier.fillMaxSize(0.60f).align(Alignment.Center),
-                        radius = 12, desc = name, shadowDp = 12)
-                } else {
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                        listOf(look.a, look.b))))
-                    CoverPatternOverlay(look.pattern, 0.22f)
-                    Icon(KubaiIcons.Music, null,
-                        tint = Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(44.dp).align(Alignment.Center))
-                }
-            }
-            CoverStyle.FILM_STRIP -> {
-                Row(Modifier.fillMaxSize()) {
-                    for (i in 0 until 3) {
-                        if (i > 0) Spacer(Modifier.width(2.dp).fillMaxHeight()
-                            .background(Color.Black))
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            if (arts.isNotEmpty()) {
-                                Cover(arts[i % arts.size], Modifier.fillMaxSize(),
-                                    radius = 0, desc = name)
-                                Box(Modifier.fillMaxSize().background(
-                                    Color.Black.copy(alpha = 0.10f * i)))
-                            } else {
-                                Box(Modifier.fillMaxSize().background(
-                                    when (i) { 0 -> look.a; 1 -> look.b; else -> look.a }
-                                        .copy(alpha = 1f - 0.16f * i)))
-                            }
-                        }
-                    }
-                }
-                if (arts.isEmpty()) CoverPatternOverlay(look.pattern, 0.20f)
-            }
-            CoverStyle.MOSAIC -> {
-                // Full-bleed 2x2, no gaps (the floating-boxes fix).
-                Column(Modifier.fillMaxSize()) {
-                    for (r in 0 until 2) {
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            for (c in 0 until 2) {
-                                val idx = r * 2 + c
-                                Box(Modifier.weight(1f).fillMaxHeight()) {
-                                    if (arts.isNotEmpty()) {
-                                        Cover(arts[idx % arts.size],
-                                            Modifier.fillMaxSize(), radius = 0,
-                                            desc = name)
-                                    } else {
-                                        Box(Modifier.fillMaxSize().background(
-                                            if (idx % 2 == 0) look.a else look.b))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (arts.isEmpty()) CoverPatternOverlay(look.pattern, 0.20f)
-            }
-            }
+            GradientCover(coverKey = gradientKey, seed = seed,
+                modifier = Modifier.fillMaxSize())
         }
         if (loading) {
             Box(Modifier.fillMaxSize()
@@ -10386,10 +10299,48 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
         skipPartiallyExpanded = true)
     val isCurrent = track != null && track.videoId != null &&
         track.videoId == actions?.currentVideoId
-    val playingThis = isCurrent && actions?.playerPlaying == true
-    val liked = track?.videoId in (actions?.likedIds ?: emptySet())
-    var lyricLine by remember(track?.videoId) {
+    // Bundle190: heart likes the NOTE (count shown, own note
+    // disabled), chosen clip plays on the clip player, lyrics
+    // beneath the title synced to the clip/main clock.
+    val scope = rememberCoroutineScope()
+    val clipPlayer = rememberNoteClipPlayer(actions)
+    val hasClip = note.clipDurationMs > 0L
+    val clipPlaying = clipPlayer.playing &&
+        clipPlayer.videoId == track?.videoId
+    val playingThis = if (hasClip) clipPlaying
+        else isCurrent && actions?.playerPlaying == true
+    var noteLiked by remember(note.handle, note.videoId) {
+        mutableStateOf(note.likedByMe)
+    }
+    var likeCount by remember(note.handle, note.videoId) {
+        mutableIntStateOf(note.likeCount)
+    }
+    var lyricLines by remember(track?.videoId) {
+        mutableStateOf<List<Pair<Long, String>>>(emptyList())
+    }
+    var plainLyrics by remember(track?.videoId) {
         mutableStateOf<String?>(null)
+    }
+    fun toggleNoteLike() {
+        if (note.isSelf || note.handle.isBlank()) return
+        val next = !noteLiked
+        noteLiked = next
+        likeCount = (likeCount + if (next) 1 else -1)
+            .coerceAtLeast(0)
+        scope.launch {
+            runCatching { Api.likeNote(note.handle, next) }
+                .onSuccess { o ->
+                    likeCount = o.optInt("like_count", likeCount)
+                        .coerceAtLeast(0)
+                    if (o.has("liked_by_me"))
+                        noteLiked = o.optBoolean("liked_by_me")
+                }
+                .onFailure {
+                    noteLiked = !next
+                    likeCount = (likeCount + if (next) -1 else 1)
+                        .coerceAtLeast(0)
+                }
+        }
     }
     // iPhone Chat:1858 double-tap: heart burst + light haptic.
     var burst by remember(track?.videoId) { mutableStateOf(false) }
@@ -10400,17 +10351,32 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
     LaunchedEffect(track?.videoId) {
         val t = track ?: return@LaunchedEffect
         val entry = LyricsCache.load(t) ?: return@LaunchedEffect
-        lyricLine = entry.lines.firstOrNull { it.second.isNotBlank() }
-            ?.second
-            ?: entry.plain?.lines()
-                ?.map { it.trim() }?.filter { it.isNotEmpty() }
-                ?.take(2)?.joinToString("\n")
+        lyricLines = entry.lines.filter { it.second.isNotBlank() }
+        plainLyrics = entry.plain?.lines()
+            ?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.take(2)?.joinToString("\n")
+    }
+    // Chosen clip auto-plays on open (tray tap contract);
+    // old no-clip notes keep full-song main-player play.
+    LaunchedEffect(track?.videoId, hasClip) {
+        val t = track ?: return@LaunchedEffect
+        if (hasClip) clipPlayer.play(
+            t, note.clipStartMs, note.clipDurationMs)
     }
     fun togglePlay() {
         val acts = actions ?: return
         val t = track ?: return
-        if (isCurrent) acts.togglePlayer()
+        if (hasClip) {
+            if (clipPlaying) clipPlayer.stop()
+            else clipPlayer.play(
+                t, note.clipStartMs, note.clipDurationMs)
+        } else if (isCurrent) acts.togglePlayer()
         else acts.playQueue(listOf(t), 0)
+    }
+    val lyricPosMs = if (hasClip) clipPlayer.positionMs
+        else actions?.playerPositionMs ?: 0L
+    val activeLyricIdx = lyricLines.indexOfLast {
+        it.first <= lyricPosMs
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = sheetState,
@@ -10420,7 +10386,7 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
         modifier = Modifier.testTag("note_card_sheet"),
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 16.dp).padding(bottom = 28.dp),
+            .padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -10451,8 +10417,7 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                             burst = true
                             haptics.performHapticFeedback(
                                 HapticFeedbackType.LongPress)
-                            if (track != null && !liked)
-                                actions?.toggleLike(track)
+                            if (!noteLiked) toggleNoteLike()
                         },
                     )
                 }
@@ -10475,23 +10440,6 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                         modifier = Modifier.size(84.dp)
                             .testTag("note_card_burst"))
                 }
-                lyricLine?.let { line ->
-                    Box(Modifier.fillMaxSize()
-                        .background(Brush.verticalGradient(
-                            0.55f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.72f))),
-                        Alignment.BottomCenter) {
-                        Text(line, color = Color.White,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(horizontal = 18.dp)
-                                .padding(bottom = 16.dp)
-                                .testTag("note_lyrics_overlay"))
-                    }
-                }
             }
             Spacer(Modifier.height(18.dp))
             Text(if (note.isSong) note.bubbleTitle else note.noteText,
@@ -10502,6 +10450,40 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                 Spacer(Modifier.height(3.dp))
                 Text(note.artist, color = Dim, fontSize = 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (hasClip) {
+                Spacer(Modifier.height(6.dp))
+                Text("Clip ${fmtTime(note.clipStartMs)} · " +
+                    "${note.clipDurationMs / 1000}s",
+                    color = Dim, fontSize = 13.sp,
+                    modifier = Modifier.testTag("note_clip_label"))
+            }
+            // Lyrics BENEATH title/artist (never on the art),
+            // synced: active line white bold, next line dim.
+            if (lyricLines.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                val idx = activeLyricIdx.coerceAtLeast(0)
+                Text(lyricLines[idx].second, color = Color.White,
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style
+                        .TextAlign.Center,
+                    modifier = Modifier.testTag("note_lyrics_beneath"))
+                lyricLines.getOrNull(idx + 1)?.let { next ->
+                    Spacer(Modifier.height(3.dp))
+                    Text(next.second, color = Dim, fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style
+                            .TextAlign.Center)
+                }
+            } else if (!plainLyrics.isNullOrBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(plainLyrics!!, color = Dim, fontSize = 14.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style
+                        .TextAlign.Center,
+                    modifier = Modifier.testTag("note_lyrics_beneath"))
             }
             if (note.isSong) {
                 Spacer(Modifier.height(18.dp))
@@ -10526,18 +10508,31 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                                 fontWeight = FontWeight.Medium)
                         }
                     }
-                    Box(Modifier.size(50.dp).clip(CircleShape)
-                        .background(Highlight)
-                        .clickable {
-                            if (track != null)
-                                actions?.toggleLike(track)
-                        }
-                        .testTag("note_card_like"), Alignment.Center) {
-                        Icon(if (liked) KubaiIcons.HeartFilled
+                    // Plain heart + count, no capsule/circle bg.
+                    Row(verticalAlignment =
+                        Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clickable(enabled = !note.isSelf) {
+                                toggleNoteLike()
+                            }
+                            .padding(horizontal = 8.dp,
+                                vertical = 12.dp)
+                            .testTag("note_card_like")) {
+                        Icon(if (noteLiked)
+                                 KubaiIcons.HeartFilled
                              else KubaiIcons.Heart,
-                            if (liked) "Unlike" else "Like",
+                            if (noteLiked) "Unlike note"
+                            else "Like note",
                             tint = Color.White,
                             modifier = Modifier.size(26.dp))
+                        if (likeCount > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Text("$likeCount", color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .testTag("note_like_count"))
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -10572,10 +10567,8 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
             Spacer(Modifier.height(16.dp))
             when {
                 onChangeSong != null -> Box(
-                    Modifier.clip(RoundedCornerShape(99.dp))
-                        .background(Highlight)
-                        .clickable { onChangeSong() }
-                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                    Modifier.clickable { onChangeSong() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("note_change_song")) {
                     Text("Change song", color = Color.White,
                         fontSize = 15.sp,
@@ -10590,6 +10583,8 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
                 }
             }
         }
+        // Dock stationed on the note sheet too (neat pass).
+        actions?.let { SheetDockFooter(it, onDismiss) }
     }
 }
 
@@ -10612,6 +10607,12 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     var pickError by remember { mutableStateOf("") }
     var openedNote by remember { mutableStateOf<FriendNote?>(null) }
     var openedTrack by remember { mutableStateOf<Track?>(null) }
+    // Bundle190 composer clip step.
+    val clipPlayer = rememberNoteClipPlayer(actions)
+    var pickedTrack by remember { mutableStateOf<Track?>(null) }
+    var clipStartMs by remember { mutableLongStateOf(0L) }
+    var clipDurationMs by remember { mutableLongStateOf(30_000L) }
+    var posting by remember { mutableStateOf(false) }
     // Live now-playing is NOT your note; counting it made Clear
     // look dead (cleared set note -> playing song resurfaced).
     val mine = notes.firstOrNull { it.isSelf && it.kind != "live" }
@@ -10655,7 +10656,10 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                 title = note.title.ifBlank { note.bubbleTitle },
                 artist = note.artist, thumbnail = note.thumbnail)
             openedTrack = track
-            acts.playQueue(listOf(track), 0)
+            // Chosen clip: sheet clip player owns it. Old
+            // no-clip note: full song on main player as before.
+            if (note.clipDurationMs <= 0L)
+                acts.playQueue(listOf(track), 0)
             return
         }
         // Title-only note (no video id): resolve through catalogue
@@ -10680,7 +10684,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
             onChangeSong = if (note.isSelf) {
                 {
                     openedNote = null
-                    query = ""; results = emptyList(); picking = true
+                    query = ""; results = emptyList()
+                    pickedTrack = null; picking = true
                 }
             } else null,
             onViewProfile = if (!note.isSelf &&
@@ -10695,25 +10700,71 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
     }
 
     if (picking) {
-        AlertDialog(containerColor = ThemisAppearance.sheetFill(CardRaised), shape = RoundedCornerShape(20.dp),
-            titleContentColor = Color.White, textContentColor = Dim,
-            onDismissRequest = { picking = false },
-            title = { Text("Share a song") },
-            text = {
-                Column {
-                    Text("Visible for 24 hours.",
-                        color = Dim, fontSize = 13.sp)
-                    Spacer(Modifier.height(12.dp))
-                    ThemisOutlinedTextField(query, { query = it }, singleLine = true,
+        // Bundle190 composer sheet (neat pass): 20dp grid,
+        // search plain row, clip picker under the picked song,
+        // full-width white Post pill in the thumb zone above
+        // the stationed dock (keyboard hides the dock).
+        ModalBottomSheet(
+            onDismissRequest = {
+                clipPlayer.stop(); picking = false
+            },
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = true),
+            containerColor = ThemisAppearance.fill(Color.Black,
+                alpha = 0.94f, lighten = 0.06f),
+            contentColor = Color.White,
+            modifier = Modifier.testTag("note_composer_sheet"),
+        ) {
+            Column(Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)) {
+                Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Share a song", color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    if (mine?.isSong == true) TextButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching { Api.clearNote() }
+                                    .onSuccess {
+                                        picking = false; onChanged()
+                                    }
+                                    .onFailure {
+                                        pickError =
+                                            "Could not clear your note. Try again."
+                                    }
+                            }
+                        },
+                        modifier = Modifier.testTag("note_clear")) {
+                        Text("Clear", color = Dim)
+                    }
+                    TextButton(onClick = {
+                        clipPlayer.stop(); picking = false
+                    }) { Text("Cancel", color = Dim) }
+                }
+                Spacer(Modifier.height(12.dp))
+                val picked = pickedTrack
+                if (picked == null) {
+                    ThemisOutlinedTextField(query, { query = it },
+                        singleLine = true,
                         placeholder = { Text("Search songs…") },
                         keyboardOptions = KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onSearch = { searchSongs(query.trim()) }),
-                        modifier = Modifier.fillMaxWidth().testTag("note_search"))
+                            imeAction = androidx.compose.ui.text
+                                .input.ImeAction.Search),
+                        keyboardActions = androidx.compose
+                            .foundation.text.KeyboardActions(
+                            onSearch = {
+                                searchSongs(query.trim())
+                            }),
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("note_search"))
                     Spacer(Modifier.height(8.dp))
-                    PillBtn(if (searching) "Searching…" else "Search",
-                        active = true, modifier = Modifier.testTag("note_search_go")) {
+                    PillBtn(
+                        if (searching) "Searching…" else "Search",
+                        active = true,
+                        modifier = Modifier.testTag("note_search_go")) {
                         searchSongs(query.trim())
                     }
                     if (pickError.isNotBlank()) {
@@ -10722,68 +10773,140 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                     }
                     if (results.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        LazyColumn(Modifier.fillMaxWidth().height(320.dp).testTag("note_results")) {
+                        LazyColumn(Modifier.fillMaxWidth()
+                            .height(320.dp)
+                            .testTag("note_results")) {
                             items(results) { t ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clickable {
-                                            picking = false
-                                            scope.launch {
-                                                runCatching {
-                                                    Api.setNote("", t.title,
-                                                        t.displayArtist,
-                                                        t.videoId ?: "",
-                                                        t.art(240))
-                                                }.onSuccess { onChanged() }
-                                            }
+                                            pickedTrack = t
+                                            val dur =
+                                                t.durationMs ?: 0L
+                                            clipStartMs =
+                                                if (dur > 0L)
+                                                    (dur / 4)
+                                                        .coerceAtMost(
+                                                            45_000L)
+                                                else 0L
+                                            clipDurationMs = 30_000L
+                                            pickError = ""
                                         }
                                         .padding(vertical = 8.dp)
-                                        .testTag("note_pick_${t.videoId}"),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .testTag(
+                                            "note_pick_${t.videoId}"),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
                                 ) {
-                                    Cover(t.art(240), Modifier.size(48.dp),
+                                    Cover(t.art(240),
+                                        Modifier.size(48.dp),
                                         radius = 10, desc = t.title)
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(t.title, color = Color.White,
+                                        Text(t.title,
+                                            color = Color.White,
                                             fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            fontWeight =
+                                                FontWeight.Medium,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis)
-                                        Text(t.displayArtist, color = Dim,
-                                            fontSize = 13.sp, maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis)
+                                            overflow =
+                                                TextOverflow.Ellipsis)
+                                        Text(t.displayArtist,
+                                            color = Dim,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis)
                                     }
                                 }
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                Row {
-                    if (mine?.isSong == true) TextButton(
-                        onClick = {
-                            // Keep dialog open until server confirms;
-                            // closing first + swallowing failure made
-                            // Clear look like it did nothing.
-                            scope.launch {
-                                runCatching { Api.clearNote() }
-                                    .onSuccess { picking = false; onChanged() }
-                                    .onFailure {
-                                        pickError =
-                                            "Could not clear your note. Try again."
-                                    }
-                            }
+                } else {
+                    Row(Modifier.fillMaxWidth(),
+                        verticalAlignment =
+                            Alignment.CenterVertically) {
+                        Cover(picked.art(240), Modifier.size(52.dp),
+                            radius = 10, desc = picked.title)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(picked.title, color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(picked.displayArtist, color = Dim,
+                                fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(onClick = {
+                            clipPlayer.stop(); pickedTrack = null
+                        }, modifier = Modifier
+                            .testTag("note_pick_back")) {
+                            Text("Change", color = Dim)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    NoteClipPicker(
+                        track = picked,
+                        clipStartMs = clipStartMs,
+                        clipDurationMs = clipDurationMs,
+                        onClipChange = { st, dur ->
+                            clipStartMs = st; clipDurationMs = dur
                         },
-                        modifier = Modifier.testTag("note_clear"),
-                    ) { Text("Clear", color = Dim) }
-                    TextButton(onClick = { picking = false }) {
-                        Text("Cancel", color = Dim)
+                        clipPlayer = clipPlayer)
+                    if (pickError.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(pickError, color = Dim, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Visible for 24 hours.", color = Dim,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally))
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.White)
+                        .clickable(enabled = !posting) {
+                            posting = true
+                            clipPlayer.stop(
+                                resumePrevious = false)
+                            scope.launch {
+                                runCatching {
+                                    Api.setNote("", picked.title,
+                                        picked.displayArtist,
+                                        picked.videoId ?: "",
+                                        picked.art(240),
+                                        clipStartMs = clipStartMs,
+                                        clipDurationMs =
+                                            clipDurationMs)
+                                }.onSuccess {
+                                    posting = false
+                                    picking = false
+                                    pickedTrack = null
+                                    onChanged()
+                                }.onFailure {
+                                    posting = false
+                                    pickError =
+                                        "Could not post your note. Try again."
+                                }
+                            }
+                        }
+                        .padding(vertical = 15.dp)
+                        .testTag("note_post"),
+                        Alignment.Center) {
+                        Text(if (posting) "Posting…" else "Post",
+                            color = Color.Black, fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold)
                     }
                 }
-            })
+                Spacer(Modifier.height(16.dp))
+            }
+            actions?.let { SheetDockFooter(it) {
+                clipPlayer.stop(); picking = false
+            } }
+        }
     }
 
     if (loading && notes.isEmpty()) {
@@ -10814,7 +10937,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                                 note.isSong -> playNote(note)
                                 note.isSelf -> {
                                     query = ""; results = emptyList()
-                                    picking = true
+                            pickedTrack = null; picking = true
                                 }
                                 else -> playNote(note)
                             }
@@ -10882,7 +11005,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                 Column(
                     Modifier.clickable {
                         if (note.isSelf) {
-                            query = ""; results = emptyList(); picking = true
+                            query = ""; results = emptyList()
+                    pickedTrack = null; picking = true
                         } else if (note.handle.isNotBlank()) {
                             onNoteClick?.invoke(note.handle)
                         }

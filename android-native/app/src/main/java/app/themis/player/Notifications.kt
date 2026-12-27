@@ -104,6 +104,7 @@ object NotificationCentre {
     const val ID_MESSAGES = 2101
     const val ID_SHARES = 2102
     const val ID_FOLLOWS = 2103
+    const val ID_NOTE_LIKES = 2104 // bundle190 note likes
 
     /** New shares + new followers from the last poll (badge extra). */
     @Volatile var extraBadge: Int = 0
@@ -125,6 +126,8 @@ object NotificationCentre {
         val baselined = p.getBoolean("baselined", false)
         val seenFollowers = p.getStringSet("seen_followers", emptySet())!!.toMutableSet()
         val seenShares = p.getStringSet("seen_shares", emptySet())!!.toMutableSet()
+        val seenNoteLikes = p.getStringSet("seen_note_likes", emptySet())!!.toMutableSet()
+        val noteLikesBaselined = p.getBoolean("note_likes_baselined", false)
         val notified = p.getStringSet("notified", emptySet())!!.toMutableSet()
         val rows = ArrayList<NotifItem>()
         var extra = 0
@@ -193,8 +196,34 @@ object NotificationCentre {
             }
         }
 
+        // Bundle190: likes on my note. Own baseline flag so
+        // upgrading never banners likes that already existed.
+        runCatching { Api.noteLikes() }.getOrNull()?.let { likes ->
+            for (like in likes) {
+                val isNew = noteLikesBaselined &&
+                    like.key !in seenNoteLikes
+                if (isNew) {
+                    extra++
+                    val nkey = "notelike-${like.key}"
+                    if (nkey !in notified) {
+                        if (postAlert(ctx, ID_NOTE_LIKES,
+                            "${like.displayName} liked your note",
+                            "${like.title} — ${like.artist}", extra))
+                            notified += nkey
+                    }
+                }
+                if (!noteLikesBaselined) seenNoteLikes += like.key
+                rows += NotifItem("notelike-${like.key}", "note_like",
+                    "${like.displayName} liked your note",
+                    "${like.title} — ${like.artist}",
+                    isNew = isNew)
+            }
+        }
+
         p.edit()
             .putBoolean("baselined", true)
+            .putBoolean("note_likes_baselined", true)
+            .putStringSet("seen_note_likes", seenNoteLikes)
             .putStringSet("seen_followers", seenFollowers)
             .putStringSet("seen_shares", seenShares)
             .putStringSet("notified", notified.toList().takeLast(300).toSet())
@@ -214,12 +243,19 @@ object NotificationCentre {
         runCatching { Api.socialMe() }.getOrNull()?.let { me ->
             seenFollowers += me.followersItems.map { it.handle.lowercase() }
         }
+        val seenNoteLikes = p.getStringSet("seen_note_likes", emptySet())!!.toMutableSet()
+        runCatching { Api.noteLikes() }.getOrNull()?.let { likes ->
+            seenNoteLikes += likes.map { it.key }
+        }
         p.edit().putBoolean("baselined", true)
+            .putBoolean("note_likes_baselined", true)
+            .putStringSet("seen_note_likes", seenNoteLikes)
             .putStringSet("seen_shares", seenShares)
             .putStringSet("seen_followers", seenFollowers).apply()
         extraBadge = 0
         ctx.getSystemService(NotificationManager::class.java)?.apply {
             cancel(ID_SHARES); cancel(ID_FOLLOWS)
+            cancel(ID_NOTE_LIKES)
         }
     }
 
@@ -364,9 +400,11 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
             }
         }
         if (!loading && rows.isEmpty()) {
-            Text("Nothing yet.",
-                color = NotifDim, fontSize = 14.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp))
+            Box(Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center) {
+                Text("Nothing yet.", color = NotifDim,
+                    fontSize = 14.sp)
+            }
         }
         LazyColumn(Modifier.weight(1f)) {
             items(rows, key = { it.id }) { item ->
@@ -375,12 +413,17 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
                         .clickable(enabled = item.track != null) {
                             item.track?.let { actions.playQueue(listOf(it), 0) }
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
                         .testTag("notification_${item.id}")) {
-                    Box(Modifier.size(40.dp).clip(CircleShape)
-                        .background(Color(0xFF1C1C21)),
+                    // Plain icon, no circle background (neat pass).
+                    Box(Modifier.size(40.dp),
                         contentAlignment = Alignment.Center) {
-                        Text(when (item.kind) {
+                        if (item.kind == "note_like") {
+                            androidx.compose.material3.Icon(
+                                KubaiIcons.HeartFilled, null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp))
+                        } else Text(when (item.kind) {
                             "message" -> "✉"; "share" -> "♪"; else -> "+"
                         }, color = Color.White, fontSize = 16.sp,
                             fontWeight = FontWeight.Bold)
@@ -399,7 +442,7 @@ fun NotificationsScreen(actions: Actions, onBack: () -> Unit) {
                     }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item { Spacer(Modifier.height(132.dp)) } // dock clearance
         }
     }
 }

@@ -101,9 +101,15 @@ class ThemisMessagingService : FirebaseMessagingService() {
             val handle = data["handle"]?.ifBlank { null }
                 ?: data["from"]?.ifBlank { null }
                 ?: data["sender"]?.ifBlank { null }
+            // Bundle190: note-like push (themis=note_like)
+            // banners on its own id, tap opens inbox/bell.
+            val noteLike = data["themis"] == "note_like" ||
+                data["kind"] == "note_like"
             NotificationCentre.postAlert(
-                this, NotificationCentre.ID_MESSAGES,
-                title, body, 1, handle)
+                this,
+                if (noteLike) NotificationCentre.ID_NOTE_LIKES
+                else NotificationCentre.ID_MESSAGES,
+                title, body, 1, if (noteLike) null else handle)
         }
     }
 }

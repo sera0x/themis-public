@@ -648,6 +648,12 @@ data class FriendNote(
     val videoId: String, val isSelf: Boolean,
     val thumbnail: String? = null,
     val kind: String = "",
+    // Bundle190 chosen clip (max 30s) + note likes. 0 = old
+    // whole-song note (hook/full preview as before).
+    val clipStartMs: Long = 0L,
+    val clipDurationMs: Long = 0L,
+    val likeCount: Int = 0,
+    val likedByMe: Boolean = false,
 ) {
     val isSong: Boolean get() = title.isNotBlank() || videoId.isNotBlank()
     /** Real note text; legacy glyph-only placeholders are no text. */
@@ -703,8 +709,39 @@ data class FriendNote(
                     ?: videoId.takeIf { it.isNotBlank() }
                         ?.let { "$BASE/artwork?video_id=$it&size=240" },
                 kind = o.optString("kind"),
+                clipStartMs = o.optLong("clip_start_ms")
+                    .coerceAtLeast(0L),
+                clipDurationMs = o.optLong("clip_duration_ms")
+                    .let { if (it <= 0L) 0L
+                           else it.coerceIn(3_000L, 30_000L) },
+                likeCount = o.optInt("like_count").coerceAtLeast(0),
+                likedByMe = o.optBoolean("liked_by_me"),
             )
         }
+    }
+}
+
+/** One like on MY current note (GET /social/note-likes,
+ *  bundle190) — bell diff source, newest first server-side. */
+data class NoteLike(
+    val handle: String, val displayName: String,
+    val picture: String?, val at: String,
+    val title: String, val artist: String, val videoId: String,
+) {
+    /** Stable diff key: one row per liker per note song. */
+    val key: String get() = handle.lowercase() + "|" + videoId
+    companion object {
+        fun from(o: JSONObject) = NoteLike(
+            handle = o.optString("handle"),
+            displayName = o.optString("display_name")
+                .ifBlank { o.optString("handle") },
+            picture = Api.mediaUrl(
+                o.optString("picture").ifBlank { null }),
+            at = o.optString("at"),
+            title = o.optString("title"),
+            artist = cleanArtistName(o.optString("artist")),
+            videoId = o.optString("video_id"),
+        )
     }
 }
 
@@ -1597,17 +1634,44 @@ object Api {
         }.sortedByDescending { it.isSelf }
     }
 
-    /** POST /social/notes {text,title,artist,video_id} — 24h note. */
+    /** POST /social/notes {text,title,artist,video_id} — 24h note.
+     *  Bundle190: optional chosen clip, duration clamped
+     *  3..30s client-side (server clamps again). Absent clip =
+     *  old whole-song note. A new note resets likes server-side. */
     suspend fun setNote(text: String, title: String = "", artist: String = "",
                         videoId: String = "",
-                        thumbnail: String? = null): JSONObject =
+                        thumbnail: String? = null,
+                        clipStartMs: Long = 0L,
+                        clipDurationMs: Long = 0L): JSONObject =
         post("social/notes", JSONObject().apply {
             put("text", text.trim().take(80)); put("title", title)
             put("artist", artist); put("video_id", videoId)
             if (!thumbnail.isNullOrBlank()) {
                 put("thumbnail", thumbnail); put("cover", thumbnail)
             }
+            if (clipDurationMs > 0L) {
+                put("clip_start_ms", clipStartMs.coerceAtLeast(0L))
+                put("clip_duration_ms",
+                    clipDurationMs.coerceIn(3_000L, 30_000L))
+            }
         })
+
+    /** POST /social/notes/like {handle, like} — like the NOTE
+     *  (not the song in your library). Returns server truth
+     *  {like_count, liked_by_me} for reconciliation. */
+    suspend fun likeNote(handle: String, like: Boolean): JSONObject =
+        post("social/notes/like", JSONObject()
+            .put("handle", handle).put("like", like))
+
+    /** GET /social/note-likes — likes on my current note. */
+    suspend fun noteLikes(): List<NoteLike> {
+        val arr = get("social/note-likes").optJSONArray("items")
+            ?: return emptyList()
+        val out = ArrayList<NoteLike>(arr.length())
+        for (i in 0 until arr.length())
+            arr.optJSONObject(i)?.let { out += NoteLike.from(it) }
+        return out
+    }
 
     /** POST /social/notes {clear:true} — removes the set note.
      *  Server tombstones the live fallback so the playing song
@@ -1758,4 +1822,31 @@ object Api {
     }
 
     fun logProof(msg: String) { Log.i("THEMIS_PROOF", msg) }
+
+    /** Bundle190 diag upload: route/count totals only (no song,
+     *  no URL, no identity beyond the session) via the existing
+     *  events route, fire-and-forget. [onDone] true only when
+     *  the server accepted it, so upload counts stay honest. */
+    fun uploadPlaybackDiag(counts: JSONObject,
+                           onDone: (Boolean) -> Unit) {
+        if (!hasSession()) { onDone(false); return }
+        val body = JSONObject()
+            .put("kind", "playback_diag")
+            .put("event_type", "playback_diag")
+            .put("metadata", counts)
+        val req = Request.Builder().url("$BASE/events")
+            .post(body.toString()
+                .toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                onDone(false)
+            }
+            override fun onResponse(call: Call,
+                                    response: Response) {
+                val ok = response.isSuccessful
+                response.close(); onDone(ok)
+            }
+        })
+    }
 }
