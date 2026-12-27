@@ -4185,7 +4185,7 @@ final class Player {
                     // proxy preload (server-cached range file).
                     // Keep direct only as failure fallback; install
                     // the proxy paused and let it buffer (184 path).
-                    prefetchedURLs[videoId] = (cachedURL, cachedHeaders)
+                    prefetchedURLs[videoId] = (cachedURL, cachedHeaders ?? [:])
                     PlaybackDiag.bump("cold-direct-legacy-bypass")
                     setCurrentItem(url: proxy, track: track, autoplay: autoplay)
                 } else {
