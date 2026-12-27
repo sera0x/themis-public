@@ -11578,6 +11578,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Spacer(Modifier.height(10.dp))
                 Text("THEMIS Android · Your chief music officer", color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
+                Text("Support · support@playthemis.xyz", color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.clickable {
+                        ctx.startActivity(Intent(Intent.ACTION_SENDTO,
+                            Uri.parse("mailto:support@playthemis.xyz")))
+                    }.testTag("settings_support_email"))
+                Spacer(Modifier.height(10.dp))
                 PillBtn("Reset recommendations") {
                     scope.launch {
                         runCatching { Api.post("algorithm/reset") }

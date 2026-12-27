@@ -293,7 +293,7 @@ data class Track(
                 size >= 1000 -> 1280; size >= 560 -> 640
                 size >= 360 -> 480; else -> 240
             }
-            return "$BASE/artwork?video_id=$vid&size=$px"
+            return "$BASE/artwork?video_id=$vid&size=$px&v=vevo1"
         }
         return Api.mediaUrl(thumbnailHd ?: thumbnail)
     }
@@ -304,8 +304,11 @@ data class Track(
     fun artFallbacks(): List<String?> {
         val vid = videoId?.removePrefix("yt:")?.removePrefix("ytm:")
         return listOf(
+            // Bundle186 Vevo discard: never fall back to the raw
+            // ytimg frame (Vevo logo); server /artwork serves the
+            // official cover, v=vevo1 busts cached Vevo JPEGs.
             vid?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,64}")) }
-                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
+                ?.let { "$BASE/artwork?video_id=$it&size=480&v=vevo1" },
             Api.mediaUrl(thumbnail),
             Api.mediaUrl(thumbnailHd),
         )

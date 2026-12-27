@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *  - transient loss: Media3 pauses/suppresses, resumes on GAIN
  *  - duckable loss: music keeps playing (ducked), no pause
  *  - call/VoIP: resume exactly once after the call ends
- *  - other-music takeover: yield, never reclaim, even when the
+ *  - other-music takeover: park, no reclaim while sounding,
+ *    auto-resume once after sustained quiet (bundle 186),
  *    other app then pauses/abandons; explicit play restarts
  *  - idle focus grab (nothing sounding): recover exactly once
  *  - manual pause: never auto-resumes
@@ -224,31 +225,28 @@ class AudioFocusProofTest {
     }
 
     @Test
-    fun otherMusicTakeoverYields_noReclaim() {
+    fun otherMusicTakeoverParks_autoResumesAfterQuiet() {
         val fx = fixture()
         try {
             fx.fakeMusicActive = true
             val other = fx.takeFocus(AudioManager.AUDIOFOCUS_GAIN)
             await("paused by takeover", 10_000) { !fx.playWhenReady() }
             Thread.sleep(8_000)
-            assertFalse("yielded to other music", fx.isPlaying())
+            assertFalse("parked during other music", fx.isPlaying())
             assertEquals("no reclaim during takeover", 0,
                 fx.playTransitions.get())
 
-            // Other app pauses briefly / abandons: still no fight.
+            // Other app stops: sustained quiet (6s) auto-resumes
+            // once, no explicit play tap (bundle 186).
             fx.fakeMusicActive = false
             fx.abandon(other)
-            Thread.sleep(8_000)
-            assertFalse("no reclaim when other app pauses",
-                fx.isPlaying())
-            assertEquals("still no auto-resume", 0,
+            await("auto-resumed after takeover quiet", 25_000) {
+                fx.isPlaying()
+            }
+            Thread.sleep(3_000)
+            assertEquals("exactly one auto-resume", 1,
                 fx.playTransitions.get())
-            Api.logProof("PROOF_FOCUS ok takeover-no-reclaim")
-
-            // Explicit THEMIS play is the way back.
-            fx.instrumentation.runOnMainSync { fx.player.play() }
-            await("explicit play restarts", 15_000) { fx.isPlaying() }
-            Api.logProof("PROOF_FOCUS ok takeover-explicit-play")
+            Api.logProof("PROOF_FOCUS ok takeover-park-resume")
         } finally {
             fx.close()
         }

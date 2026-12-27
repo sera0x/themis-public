@@ -33,8 +33,10 @@ import androidx.media3.common.Player
  *    a short quiet confirmation passes.
  *  - Another music/video app observed sounding (isMusicActive
  *    sustained while mode is normal): intentional takeover.
- *    YIELD. Never auto-reclaim, not even when it pauses briefly
- *    or abandons focus. Only an explicit THEMIS play restarts.
+ *    PARK (bundle 186, Excel Dec 27: duck, pause, then he had
+ *    to tap play). Stay paused while it sounds, deadline keeps
+ *    extending, then auto-resume ONCE after sustained quiet
+ *    (6s, not a clip gap). No tap needed.
  *  - Nothing observed sounding (idle app opening grabbed focus,
  *    or the interrupter already stopped): recover ONCE after
  *    the same quiet confirmation.
@@ -47,7 +49,8 @@ import androidx.media3.common.Player
  *    moment the clip ends -- straight into the next clip.
  *    SimpMusic/Spotify stay paused after a video. Suppression
  *    sustained 8s in normal mode with other music sounding =
- *    video takeover: pause for good, explicit play only.
+ *    video takeover: park (pause + arm this watchdog), then
+ *    auto-resume once after sustained quiet. Bundle 186.
  *    Short transient (voice note/nav) still resumes via
  *    Media3; a call (mode != normal) is exempt.
  *
@@ -90,6 +93,8 @@ class AudioFocusResume(
     private var armed = false
     private var deadlineMs = 0L
     private var callObserved = false
+    private var takeoverObserved = false
+    private var expectingParkPause = false
     private var musicStreak = 0
     private var quietSinceMs = 0L
 
@@ -137,6 +142,10 @@ class AudioFocusResume(
                 quietSinceMs = 0L
                 musicStreak++
                 if (musicStreak >= TAKEOVER_SAMPLES) {
+                    takeoverObserved = true
+                    // Parked for a long video/other app: keep the
+                    // episode armed however long it sounds.
+                    deadlineMs = now + ARM_MS
                     if (!yieldAllowed()) {
                         // Fresh explicit claim, other audio was
                         // already sounding at tap: reclaim once
@@ -149,16 +158,19 @@ class AudioFocusResume(
                         return
                     }
                     Api.logProof(
-                        "focus-resume: other music takeover, yielding")
+                        "focus-resume: other music takeover, parked")
                     onYielded()
-                    disarm()
+                    // Stay armed: quiet branch resumes once.
+                    handler.postDelayed({ sample(gen) }, SAMPLE_MS)
                     return
                 }
             }
             else -> {
                 musicStreak = 0
                 if (quietSinceMs == 0L) quietSinceMs = now
-                if (now - quietSinceMs >= QUIET_CONFIRM_MS) {
+                val quietNeeded = if (takeoverObserved)
+                    TAKEOVER_QUIET_MS else QUIET_CONFIRM_MS
+                if (now - quietSinceMs >= quietNeeded) {
                     // One recovery, then hands off. If focus is
                     // refused/taken again, the contested guard
                     // yields instead of retrying.
@@ -166,7 +178,9 @@ class AudioFocusResume(
                     userPlayedSinceAutoResume = false
                     Api.logProof(
                         "focus-resume: resume once kind=" +
-                            if (callObserved) "call" else "idle")
+                            if (callObserved) "call"
+                            else if (takeoverObserved) "takeover"
+                            else "idle")
                     disarm()
                     expectingAutoResume = true
                     player.play()
@@ -210,10 +224,14 @@ class AudioFocusResume(
                 return
             }
             Api.logProof(
-                "focus-resume: long transient video takeover, yielding")
+                "focus-resume: long transient video takeover, parked")
             onYielded()
-            // pause() = playWhenReady false, reason user request:
-            // disarms this watchdog, no auto-resume on GAIN.
+            // Park: pause so Media3 does not resume into the next
+            // clip on GAIN, but arm this watchdog first so the
+            // pause is not read as a user pause. Quiet branch
+            // auto-resumes once after sustained quiet.
+            expectingParkPause = true
+            takeoverObserved = true
             player.pause()
         }
         handler.postDelayed({ check() }, VIDEO_SUPPRESSION_MS)
@@ -250,12 +268,27 @@ class AudioFocusResume(
                 val gen = generation
                 armed = true
                 callObserved = false
+                takeoverObserved = false
                 musicStreak = 0
                 quietSinceMs = 0L
                 deadlineMs = now + ARM_MS
                 // First sample is delayed so THEMIS's own stream
                 // can drain (isMusicActive) and the interrupter
                 // can actually start sounding before we classify.
+                handler.postDelayed({ sample(gen) }, FIRST_SAMPLE_MS)
+            }
+            expectingParkPause -> {
+                // Our own park pause (long-transient video): arm
+                // the quiet watch instead of disarming.
+                expectingParkPause = false
+                generation++
+                val gen = generation
+                armed = true
+                callObserved = false
+                musicStreak = 0
+                quietSinceMs = 0L
+                deadlineMs =
+                    System.currentTimeMillis() + ARM_MS
                 handler.postDelayed({ sample(gen) }, FIRST_SAMPLE_MS)
             }
             // User pause, remote pause, noisy, end of item: the
@@ -284,6 +317,9 @@ class AudioFocusResume(
         // intentional takeover, not a blip.
         private const val TAKEOVER_SAMPLES = 4
         private const val QUIET_CONFIRM_MS = 2_500L
+        // Takeover resume needs longer quiet: a gap between
+        // clips must not resurrect THEMIS into the next clip.
+        private const val TAKEOVER_QUIET_MS = 6_000L
         private const val ARM_MS = 10 * 60_000L
         private const val CONTESTED_MS = 30_000L
         // Transient suppression this long is a video, not a

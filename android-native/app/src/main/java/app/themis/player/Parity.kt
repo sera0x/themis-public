@@ -467,8 +467,9 @@ fun ParityDivider() {
 fun ParityCodeField(value: String, hint: String, tag: String,
                     onChange: (String) -> Unit) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(PCardRaised)
-        .border(1.dp, PHairline, RoundedCornerShape(14.dp))
+        .themisSurface(RoundedCornerShape(14.dp), PCardRaised,
+            alpha = 0.62f, lighten = 0.22f,
+            classicBorder = PHairline)
         .padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(hint, color = PDim, fontSize = 15.sp)
         BasicTextField(value = value, onValueChange = onChange,
@@ -539,7 +540,7 @@ fun ParityAudioSettings() {
 fun SleepTimerDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = PCardRaised,
+        containerColor = ThemisAppearance.sheetFill(PCardRaised),
         title = { Text("Sleep timer", color = Color.White,
             fontWeight = FontWeight.Bold) },
         text = {
@@ -1012,7 +1013,8 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
 /** Track sheet (prepared, unshipped): the iPhone TrackActionSheet
  *  rows exactly -- same order, labels and subtitles as
  *  native/THEMIS/TrackActions.swift -- inside the Android sheet
- *  container (ModalBottomSheet, PCardRaised, B Depth Dock identity).
+ *  container (ModalBottomSheet, PCardRaised following
+ *  Appearance Glass/Classic, B Depth Dock identity).
  *  Excel, 0.5.8: "Why is it different from iPhone". The old Android
  *  sheet was a share-only subset with trailing Save labels, theme
  *  circles + "Black" in the sheet, a "Share" header word and a
@@ -1198,7 +1200,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PCardRaised,
+        containerColor = ThemisAppearance.sheetFill(PCardRaised),
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.62f),
         dragHandle = {
@@ -1275,6 +1277,31 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())) {
                 if (exportKind == null) {
+                    // Bundle 186 (Excel Dec 27): share rows first.
+                    TrackRow(KubaiIcons.Disc, "Share artwork",
+                        "save or send the card", "share_artwork") {
+                        exportKind = "artwork"
+                    }
+                    TrackRow(KubaiIcons.Disc, "Share story card",
+                        "9:16 for WhatsApp / IG", "share_story") {
+                        exportKind = "story"
+                    }
+                    if (lyricsState != "none") {
+                        val checking = lyricsState != "has"
+                        TrackRow(KubaiIcons.Lyrics, "Share lyrics",
+                            if (checking) "Checking for lyrics…"
+                            else null,
+                            "share_lyrics", disabled = checking) {
+                            exportKind = "lyrics"
+                        }
+                    }
+                    TrackRow(KubaiIcons.Share2, "Copy link",
+                        "playthemis.xyz/s/track",
+                        "share_copy_link") {
+                        copyLink(ctx, ShareLinks.track(track))
+                        actions.toast("Link copied.")
+                        onDismiss()
+                    }
                     TrackRow(KubaiIcons.Plus, "Add to queue",
                         "end of queue", "track_add_queue") {
                         actions.addToQueue(track); onDismiss()
@@ -1401,21 +1428,6 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         "Send to a friend", null, "share_send_friend") {
                         sendToFriend = true
                     }
-                    TrackRow(KubaiIcons.Disc, "Share artwork",
-                        "save or send the card", "share_artwork") {
-                        exportKind = "artwork"
-                    }
-                    TrackRow(KubaiIcons.Disc, "Share story card",
-                        "9:16 for WhatsApp / IG", "share_story") {
-                        exportKind = "story"
-                    }
-                    TrackRow(KubaiIcons.Share2, "Copy link",
-                        "playthemis.xyz/s/track",
-                        "share_copy_link") {
-                        copyLink(ctx, ShareLinks.track(track))
-                        actions.toast("Link copied.")
-                        onDismiss()
-                    }
                     if (lyricsState != "none") {
                         val checking = lyricsState != "has"
                         TrackRow(KubaiIcons.List, "Translate lyrics",
@@ -1480,12 +1492,6 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                             prefs.edit()
                                 .putBoolean("lyricsMeaningsOn", meaningsOn)
                                 .apply()
-                        }
-                        TrackRow(KubaiIcons.Lyrics, "Share lyrics",
-                            if (checking) "Checking for lyrics…"
-                            else null,
-                            "share_lyrics", disabled = checking) {
-                            exportKind = "lyrics"
                         }
                     }
                 } else {
@@ -1807,6 +1813,184 @@ private suspend fun renderShareLyrics(track: Track,
 }
 
 
+
+/** Playlist share art v4 (Excel Dec 27: v3 copied Spotify exact;
+ *  THEMIS own single export, proof-playlist-share-v4-*-MOCK.jpg,
+ *  generator make_playlist_share_v4.py). 1080x1920: full-bleed
+ *  single cover top half (crop-fill, fade to black), black lower
+ *  half, huge left playlist name overlapping the fade,
+ *  "Playlist by <owner> \u00B7 N songs \u00B7 duration" grey (owner
+ *  omitted when unknown), top-4 numbered 01-04 title white /
+ *  artist grey with hairlines, vertical letterspaced THEMIS on
+ *  the right edge, playthemis.xyz bottom-left. HD rule: fetch
+ *  1280, skip art decoded <768px, downscale only. */
+fun renderPlaylistCard(ctx: Context, name: String,
+                       tracks: List<Track>,
+                       owner: String? = null): Bitmap {
+    // Figtree (mock weights 700/500/400); system fallback if the
+    // build-fetched res/font is unavailable.
+    fun font(res: Int, fallback: android.graphics.Typeface) =
+        runCatching { ctx.resources.getFont(res) }.getOrDefault(fallback)
+    val bold = font(R.font.figtree_bold,
+        android.graphics.Typeface.DEFAULT_BOLD)
+    val medium = font(R.font.figtree_medium,
+        android.graphics.Typeface.DEFAULT)
+    val regular = font(R.font.figtree_regular,
+        android.graphics.Typeface.DEFAULT)
+    val w = 1080; val h = 1920
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val black = android.graphics.Color.rgb(5, 5, 5)
+    canvas.drawColor(black)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.isFilterBitmap = true
+    // Single cover: first distinct 1280 art decoded >=768px.
+    var cover: Bitmap? = null
+    for (track in tracks.distinctBy { it.art(1280) }.take(8)) {
+        val art = fetchArt(track, 1280) ?: continue
+        if (min(art.width, art.height) >= 768) { cover = art; break }
+    }
+    val art = cover
+    if (art != null) {
+        // Crop-fill exactly the top half (1080x960, aspect 1.125).
+        val targetAspect = w.toFloat() / 960f
+        val srcW: Int; val srcH: Int
+        if (art.width.toFloat() / art.height > targetAspect) {
+            srcH = art.height; srcW = (srcH * targetAspect).toInt()
+        } else {
+            srcW = art.width; srcH = (srcW / targetAspect).toInt()
+        }
+        val src = android.graphics.Rect(
+            (art.width - srcW) / 2, (art.height - srcH) / 2,
+            (art.width + srcW) / 2, (art.height + srcH) / 2)
+        canvas.drawBitmap(art, src,
+            RectF(0f, 0f, w.toFloat(), 960f), paint)
+    } else {
+        paint.color = android.graphics.Color.rgb(26, 26, 28)
+        canvas.drawRect(0f, 0f, w.toFloat(), 960f, paint)
+        paint.color = android.graphics.Color.WHITE
+        paint.typeface = bold
+        paint.textSize = 320f
+        paint.textAlign = Paint.Align.CENTER
+        canvas.drawText(name.trim().firstOrNull { it.isLetterOrDigit() }
+                ?.uppercase() ?: "T",
+            w / 2f, 480f - (paint.fontMetrics.ascent +
+                paint.fontMetrics.descent) / 2f, paint)
+        paint.textAlign = Paint.Align.LEFT
+    }
+    // Fade the cover into the black lower half (y 720..960,
+    // alpha (y/239)^1.6 in the mock generator).
+    paint.shader = android.graphics.LinearGradient(
+        0f, 720f, 0f, 960f,
+        intArrayOf(
+            android.graphics.Color.argb(0, 5, 5, 5),
+            android.graphics.Color.argb(28, 5, 5, 5),
+            android.graphics.Color.argb(84, 5, 5, 5),
+            android.graphics.Color.argb(161, 5, 5, 5),
+            android.graphics.Color.argb(255, 5, 5, 5)),
+        floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
+        android.graphics.Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 720f, w.toFloat(), 960f, paint)
+    paint.shader = null
+    val grey = android.graphics.Color.rgb(167, 167, 167)
+    val dim = android.graphics.Color.rgb(110, 110, 110)
+    val x = 64f
+    fun drawTop(text: String, tx: Float, top: Float) {
+        canvas.drawText(text, tx, top - paint.fontMetrics.ascent, paint)
+    }
+    // Huge name, left aligned, overlapping the fade; shrink to fit.
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    var nameSize = if (name.length <= 4) 190f else 150f
+    paint.textSize = nameSize
+    while (nameSize > 40f && paint.measureText(name) > 900f) {
+        nameSize -= 6f; paint.textSize = nameSize
+    }
+    val shownName = ellipsize(name, paint, 900f)
+    drawTop(shownName, x, 900f)
+    val nameBounds = android.graphics.Rect()
+    paint.getTextBounds(shownName, 0, shownName.length, nameBounds)
+    val metaY = 900f + nameBounds.height() + 18f
+    val minutes = tracks.sumOf { (it.durationMs ?: 0).toLong() } / 60000
+    val metaParts = mutableListOf<String>()
+    owner?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { metaParts += "Playlist by $it" }
+    metaParts += if (tracks.size == 1) "1 song"
+                 else "${tracks.size} songs"
+    if (minutes >= 60) metaParts += "${minutes / 60}h ${minutes % 60}m"
+    else if (minutes > 0) metaParts += "${minutes}m"
+    paint.typeface = medium
+    paint.color = grey
+    paint.textSize = 38f
+    drawTop(ellipsize(metaParts.joinToString("  \u00B7  "), paint, 900f),
+        x, metaY)
+    // Numbered top tracks, text only, hairline dividers.
+    var y = metaY + 112f
+    val top4 = tracks.take(4)
+    for ((i, track) in top4.withIndex()) {
+        paint.typeface = medium
+        paint.color = dim
+        paint.textSize = 34f
+        drawTop("%02d".format(i + 1), x, y)
+        paint.typeface = bold
+        paint.color = android.graphics.Color.WHITE
+        var titleSize = 46f
+        paint.textSize = titleSize
+        while (titleSize > 40f &&
+            paint.measureText(track.title) > 760f) {
+            titleSize -= 6f; paint.textSize = titleSize
+        }
+        drawTop(ellipsize(track.title, paint, 760f), x + 92f, y - 8f)
+        paint.typeface = regular
+        paint.color = grey
+        paint.textSize = 34f
+        drawTop(ellipsize(track.displayArtist, paint, 760f),
+            x + 92f, y + 48f)
+        y += 128f
+        if (i < top4.lastIndex) {
+            paint.color = android.graphics.Color.rgb(42, 42, 42)
+            paint.strokeWidth = 2f
+            canvas.drawLine(x + 92f, y - 18f, w - 120f, y - 18f, paint)
+        }
+    }
+    // Footer left; vertical letterspaced wordmark, right edge,
+    // reading bottom-to-top (mock rotate 90).
+    paint.typeface = medium
+    paint.color = grey
+    paint.textSize = 34f
+    drawTop("playthemis.xyz", x, h - 92f)
+    paint.typeface = bold
+    paint.color = android.graphics.Color.argb(235, 255, 255, 255)
+    paint.textSize = 40f
+    canvas.save()
+    canvas.translate(w - 26f, 1080f)
+    canvas.rotate(-90f)
+    canvas.drawText("T H E M I S", 0f, 0f, paint)
+    canvas.restore()
+    return bmp
+}
+
+fun savePlaylistCard(ctx: Context, name: String, tracks: List<Track>,
+                     owner: String? = null): Boolean =
+    saveCardToPictures(ctx, renderPlaylistCard(ctx, name, tracks, owner))
+
+fun sharePlaylistCard(ctx: Context, name: String, tracks: List<Track>, link: String,
+                      owner: String? = null) {
+    val bmp = renderPlaylistCard(ctx, name, tracks, owner)
+    val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+    val file = File(dir, "themis-playlist.png")
+    FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+        ctx, ctx.packageName + ".fileprovider", file)
+    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        putExtra(android.content.Intent.EXTRA_TEXT, link)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ctx.startActivity(android.content.Intent.createChooser(intent, "Share playlist art"))
+}
+
 private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
     if (paint.measureText(text) <= maxWidth) return text
     var t = text
@@ -1934,6 +2118,7 @@ fun SettingsAvatarEdit(me: JSONObject, actions: Actions) {
     if (showSource) {
         AlertDialog(
             onDismissRequest = { showSource = false },
+            containerColor = ThemisAppearance.sheetFill(PCardRaised),
             title = { Text("Profile photo") },
             text = {
                 Column {

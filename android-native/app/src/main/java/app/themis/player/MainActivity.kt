@@ -271,7 +271,7 @@ import org.json.JSONObject
 private val Bg = Color(0xFF121212)
 private val Card = Color(0xFF1A1A1A)
 private val CardRaised = Color(0xFF242424)
-private val Dock = Color(0xFF1A1A1A) // bundle182: solid #1a1a1a, no text through
+private val Dock = Color(0xFF121212) // bundle186: tab bar = page black (Excel Dec27: pill/bar not black); was #1a1a1a + Glass lighten 0.18/alpha .88 = ~#3e3e3e grey lift
 // Bundle185 docked tab bar (Excel Dec 26: tab + miniplayer to
 // the bottom like Spotify spacing; tab no longer floats, the
 // miniplayer still does, small gap like before). Full width
@@ -681,7 +681,9 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
     var attempt by remember(url, fallbacks) { mutableIntStateOf(0) }
     val fallback = remember(url) {
         url?.let { Regex("video_id=([A-Za-z0-9_-]{6,64})").find(it)?.groupValues?.get(1) }
-            ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            // Bundle186: no ytimg fallback (Vevo frame); official
+            // cover via /artwork, cache-busted.
+            ?.let { "${Api.BASE}/artwork?video_id=$it&size=480&v=vevo1" }
     }
     val effective = candidates.getOrNull(attempt)
         ?: if (attempt > candidates.size) null else fallback
@@ -3764,16 +3766,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             }
             // Docked tab bar, no selected bubble (bundle185,
             // Excel Dec 26): full width on the bottom edge, no
-            // floating side/bottom gaps, Dock (Glass/Classic) with the
+            // floating side/bottom gaps, solid #121212 Dock with the
             // navigation-bar inset padded inside the bar and a
             // hairline on top. Selected = filled Kubai icon +
             // white bold label, unselected = outline + grey.
             // Tabs stay 5. Hidden inside a chat thread; back
             // returns to the inbox.
             if (!inboxThreadOpen) Column(
-                Modifier.fillMaxWidth().background(
-                    ThemisAppearance.fill(Dock, alpha = 0.88f,
-                        lighten = 0.18f))
+                // Solid page black in Glass and Classic alike
+                // (bundle186): no lighten/alpha lift on the tab
+                // bar; miniplayer above keeps its cover tint.
+                Modifier.fillMaxWidth().background(Dock)
                     .navigationBarsPadding().testTag("tab_bar")) {
                 Box(Modifier.fillMaxWidth().height(1.dp)
                     .background(ThemisAppearance.borderColor(Hairline)))
@@ -7322,14 +7325,19 @@ fun SearchScreen(actions: Actions) {
         }
     }
 
+    var searchSeq by remember { mutableIntStateOf(0) }
     fun runSearch(q: String) {
         if (q.isBlank()) return
+        // Bundle186: stale slower search must not overwrite newer
+        // results (generic artist rows replacing exact match).
+        val seq = ++searchSeq
         keyboard?.hide(); focusManager.clearFocus()
         searching = true; searched = true; error = ""; suggestions = emptyList()
         scope.launch { people = runCatching { Api.searchPeople(q) }.getOrDefault(emptyList()) }
         scope.launch {
             runCatching { Api.search(q) }
                 .onSuccess { o ->
+                    if (seq != searchSeq) return@onSuccess
                     results = o.optJSONArray("results").tracks()
                     similar = o.optJSONArray("similar").tracks()
                     artistTracks = o.optJSONArray("artist_tracks").tracks()
@@ -7339,8 +7347,11 @@ fun SearchScreen(actions: Actions) {
                         cleanArtistName(seed.optString("artist")).ifBlank { null }
                     else null
                 }
-                .onFailure { error = (it as? ApiException)?.message ?: "Search failed." }
-            searching = false
+                .onFailure {
+                    if (seq == searchSeq)
+                        error = (it as? ApiException)?.message ?: "Search failed."
+                }
+            if (seq == searchSeq) searching = false
         }
     }
 
@@ -9055,6 +9066,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
     var cover by remember { mutableStateOf<String?>(null) }
     var preset by remember { mutableStateOf<String?>(null) }
     var canEdit by remember { mutableStateOf(true) }
+    var ownerName by remember { mutableStateOf<String?>(null) }
     var coverVersion by remember { mutableIntStateOf(0) }
     var uploading by remember { mutableStateOf(false) }
     var coverMenu by remember { mutableStateOf(false) }
@@ -9079,6 +9091,20 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                         it.has("can_edit") -> it.optBoolean("can_edit", true)
                         else -> it.optBoolean("owner", true)
                     }
+                    // Share art v4 meta: owner name only when the
+                    // payload actually carries one (owner is a
+                    // boolean in the current payload; never print
+                    // "true"). Absent = omitted from the card.
+                    ownerName = listOf("owner_username",
+                        "owner_display_name", "owner_name")
+                        .firstNotNullOfOrNull { k ->
+                            (it.opt(k) as? String)
+                                ?.trim()?.takeIf { v -> v.isNotEmpty() } }
+                        ?: (it.opt("owner") as? JSONObject)?.let { o ->
+                            listOf("display_name", "username", "name")
+                                .firstNotNullOfOrNull { k ->
+                                    (o.opt(k) as? String)?.trim()
+                                        ?.takeIf { v -> v.isNotEmpty() } } }
                 }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load playlist." }
             loading = false
@@ -9236,6 +9262,26 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                         onDismissRequest = { shareMenu = false },
                         containerColor = ThemisAppearance.sheetFill(CardRaised),
                         shape = RoundedCornerShape(16.dp)) {
+                        // Bundle 186: playlist export art first.
+                        DropdownMenuItem(
+                            text = { Text("Share playlist art", color = Color.White) },
+                            onClick = {
+                                shareMenu = false
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching { sharePlaylistCard(ctx, title, tracks, ShareLinks.playlist(id, title), ownerName) }
+                                        .onFailure { actions.toast("Could not make the playlist card") }
+                                }
+                            })
+                        DropdownMenuItem(
+                            text = { Text("Save playlist art", color = Color.White) },
+                            onClick = {
+                                shareMenu = false
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    val ok = runCatching { savePlaylistCard(ctx, title, tracks, ownerName) }
+                                        .getOrDefault(false)
+                                    actions.toast(if (ok) "Saved." else "Could not save the playlist card")
+                                }
+                            })
                         DropdownMenuItem(
                             text = { Text("Share / invite", color = Color.White) },
                             onClick = {
@@ -9338,6 +9384,13 @@ fun SmartScreen(key: String, name: String, actions: Actions, onBack: () -> Unit)
             Spacer(Modifier.height(16.dp))
         }
         item { PlayAllRow(tracks, actions) }
+        if (!loading && error.isBlank() && tracks.isEmpty()) {
+            item {
+                Text("No songs here yet.", color = Dim, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                        .testTag("smart_empty"))
+            }
+        }
         if (key == "liked" && shown.isEmpty() && query.isNotBlank()) {
             item {
                 Text("No liked songs match \"${query.trim()}\"",
@@ -10657,7 +10710,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
         runCatching {
             notes = Api.friendNotes()
             messages = Api.chatMessages()
-        }.onFailure { error = "Could not load your inbox." }
+        }.onFailure { error = "Could not load your messages." }
         loading = false
         // Live sync: thread open -> 2.5s, inbox -> 5s (was 20s,
         // which read as "messages don't sync"). Pending own
@@ -10879,7 +10932,7 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Text("Inbox", color = Color.White, fontSize = 32.sp,
+            Text("Messages", color = Color.White, fontSize = 32.sp,
                 lineHeight = 36.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.5).sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -12069,7 +12122,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     }
                 }
                 if (socialRevealed) {
-                    GroupRow("Inbox", "Messages and shared songs",
+                    GroupRow("Messages", "Chats and shared songs",
                         tag = "you_inbox") { actions.openInbox() }
                     Box(Modifier.fillMaxWidth()
                         .padding(horizontal = 18.dp).height(1.dp)
@@ -12458,6 +12511,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("THEMIS Android · Your chief music officer", color = Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Text("Support · support@playthemis.xyz", color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.clickable {
+                        ctx.startActivity(Intent(Intent.ACTION_SENDTO,
+                            Uri.parse("mailto:support@playthemis.xyz")))
+                    }.testTag("settings_support_email"))
                 Spacer(Modifier.height(10.dp))
                 PillBtn("Reset recommendations") {
                     scope.launch {

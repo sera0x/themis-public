@@ -308,8 +308,14 @@ class NowPlayingWidget : AppWidgetProvider() {
                         .setArtist(o.optString("artist"))
                         .setAlbumTitle(o.optString("album")
                             .ifBlank { null })
+                        // Bundle186 Vevo discard: saved artwork URL
+                        // may point at cached Vevo JPEG; bust it.
                         .setArtworkUri(o.optString("artwork")
-                            .ifBlank { null }?.let { Uri.parse(it) })
+                            .ifBlank { null }?.let {
+                                Uri.parse(if (it.contains("/artwork?") &&
+                                    !it.contains("v=vevo1"))
+                                    "$it&v=vevo1" else it)
+                            })
                         .setExtras(Bundle().apply {
                             if (trackJson.isNotBlank())
                                 putString("track_json", trackJson)
