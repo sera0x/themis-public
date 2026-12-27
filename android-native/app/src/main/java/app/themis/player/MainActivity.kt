@@ -683,7 +683,7 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
         url?.let { Regex("video_id=([A-Za-z0-9_-]{6,64})").find(it)?.groupValues?.get(1) }
             // Bundle186: no ytimg fallback (Vevo frame); official
             // cover via /artwork, cache-busted.
-            ?.let { "${Api.BASE}/artwork?video_id=$it&size=480&v=vevo1" }
+            ?.let { "$BASE/artwork?video_id=$it&size=480&v=vevo1" }
     }
     val effective = candidates.getOrNull(attempt)
         ?: if (attempt > candidates.size) null else fallback
