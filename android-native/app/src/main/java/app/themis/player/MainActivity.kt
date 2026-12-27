@@ -4603,7 +4603,7 @@ fun TrackRow(
     }
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
-    if (shareSheet) ShareSheet(t, actions) { shareSheet = false }
+    if (shareSheet) ShareSheet(t, actions, startAtPoster = true) { shareSheet = false }
 }
 
 /** Copy a THEMIS share link (never the YouTube source). */
@@ -7579,7 +7579,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
         }
     }
     shareTrack?.let { t ->
-        ShareSheet(t, actions) { shareTrack = null }
+        ShareSheet(t, actions, startAtPoster = true) { shareTrack = null }
     }
 }
 
@@ -14605,7 +14605,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         if (showQueue) QueueSheet(player) { showQueue = false }
         // Share sheet composes OVER the player (ModalBottomSheet),
         // never a destination hidden behind it (0.5.8).
-        if (shareSheet) ShareSheet(track, actions) { shareSheet = false }
+        if (shareSheet) ShareSheet(track, actions, startAtPoster = true) { shareSheet = false }
         if (artFull) {
             // Full-screen artwork: black, edge-to-edge cover,
             // title/artist under it, tap anywhere or X to close.

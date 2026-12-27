@@ -155,35 +155,27 @@ class Batch058ProofTest {
         shot("058-04-after-lyrics-close")
         println("PROOF_058 lyrics_close pos_node=$pos1")
 
-        // Share sheet displayed OVER player (assertIsDisplayed).
+        // Bundle188: player share button goes STRAIGHT to the
+        // plain share sheet (poster + swipe hint + targets),
+        // no actions menu first, no glass header, no Back.
         clickTag("np_share_btn")
         assertTrue("share sheet exists", waitTag("share_sheet", 10_000))
         compose.onNodeWithTag("share_sheet").assertIsDisplayed()
-        // Track sheet rows = iPhone TrackActionSheet exactly
-        // (order/labels/subtitles); themes + Save live behind the
-        // Share artwork tap, never in the sheet. Lyrics rows may
-        // be hidden on a no-lyrics track, so they are not asserted
-        // here; share_themes is asserted in the preview below.
-        for (tag in listOf("track_share", "track_add_queue",
-            "track_play_next", "track_like", "track_add_playlist",
-            "track_dont_recommend", "track_go_artist",
-            "track_cosign", "share_send_friend",
-            "track_sheet_close")) {
-            assertTrue("$tag present", waitTag(tag, 5_000))
+        assertTrue("poster direct", waitTag("share_poster", 10_000))
+        assertTrue("swipe hint direct",
+            waitTag("share_swipe_hint", 5_000))
+        for (tag in listOf("track_share", "track_sheet_header",
+            "export_back", "track_song_page", "share_artwork")) {
+            assertTrue("$tag absent in direct share",
+                compose.onAllNodesWithTag(tag)
+                    .fetchSemanticsNodes().isEmpty())
         }
-        // 0.5.13: disabled Song page row removed from sheet.
-        assertTrue("song page row gone",
-            compose.onAllNodesWithTag("track_song_page")
-                .fetchSemanticsNodes().isEmpty())
-        assertTrue("no separate share rows in sheet",
-            compose.onAllNodesWithTag("share_artwork")
-                .fetchSemanticsNodes().isEmpty())
-        println("PROOF_058 share_sheet_over_player ok")
+        assertTrue("close present",
+            waitTag("track_sheet_close", 5_000))
+        println("PROOF_058 share_direct_plain ok")
         shot("058-05-share-sheet")
-        // Bundle187 poster: tap Share, poster + swipe hint +
-        // targets, Save image (Pictures/THEMIS).
-        if (waitTag("track_share", 5_000)) {
-            clickTag("track_share")
+        // Poster targets: Save image (Pictures/THEMIS).
+        if (true) {
             if (waitTag("share_target_save", 15_000)) {
                 assertTrue("swipe hint present",
                     waitTag("share_swipe_hint", 5_000))

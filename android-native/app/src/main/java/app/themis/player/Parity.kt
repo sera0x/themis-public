@@ -1045,7 +1045,9 @@ private val TranslateLanguages = listOf(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
+fun ShareSheet(track: Track, actions: Actions,
+               startAtPoster: Boolean = false,
+               onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var sendToFriend by remember { mutableStateOf(false) }
@@ -1054,7 +1056,13 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     // (iPhone SharePreview), never theme circles in the sheet.
     // Bundle187: null = track actions, "poster"/"lyrics" =
     // full-bleed share poster (swipe between them).
-    var exportKind by remember { mutableStateOf<String?>(null) }
+    // Bundle188: explicit Share entries start at the poster
+    // (one tap, iOS parity); menu entries start at null.
+    // Keyed on track + start stage so a reopened sheet never
+    // inherits the last stage.
+    var exportKind by remember(track.videoId, startAtPoster) {
+        mutableStateOf<String?>(if (startAtPoster) "poster" else null)
+    }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var exportBusy by remember { mutableStateOf(false) }
     // Save-image feedback, same shape as copy link: tick + "Saved" 2s.
@@ -1165,7 +1173,11 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ThemisAppearance.sheetFill(PCardRaised),
+        // Bundle188: poster stage is a plain sheet (solid
+        // #121212, Glass and Classic, no glass fill/border);
+        // the actions menu keeps its sheet fill + glass header.
+        containerColor = if (exportKind == null)
+            ThemisAppearance.sheetFill(PCardRaised) else PBg,
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.62f),
         dragHandle = {
@@ -1181,7 +1193,9 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             // (iPhone TrackActionSheet header).
             // Bundle187: header is its own glass row (Classic flat
             // #1a1a1a), clean title.
-            Row(Modifier.fillMaxWidth()
+            // Bundle188: menu stage only -- the plain share
+            // sheet has no glass header row (iOS parity).
+            if (exportKind == null) Row(Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(top = 14.dp, bottom = 10.dp)
                 .clip(RoundedCornerShape(16.dp))
@@ -1519,20 +1533,8 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         PosterTargets(imageSaved, bmp != null) {
                             shareToTarget(it)
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Box(Modifier.fillMaxWidth().height(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .themisSurface(
-                                RoundedCornerShape(14.dp),
-                                PHighlight, alpha = 0.92f,
-                                lighten = 0.08f)
-                            .clickable { exportKind = null }
-                            .testTag("export_back"),
-                            Alignment.Center) {
-                            Text("Back", color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium)
-                        }
+                        // Bundle188: no Back button -- Close
+                        // only, menu does not stay underneath.
                     }
                 }
 
@@ -1888,7 +1890,8 @@ fun PlaylistShareSheet(name: String, tracks: List<Track>,
         sheetState = androidx.compose.material3
             .rememberModalBottomSheetState(
                 skipPartiallyExpanded = true),
-        containerColor = ThemisAppearance.sheetFill(PCardRaised),
+        // Bundle188: plain sheet, solid #121212, no glass.
+        containerColor = PBg,
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.62f),
         modifier = Modifier.testTag("playlist_share_sheet"),
@@ -1959,7 +1962,8 @@ fun ArtistShareSheet(name: String, artTrack: Track?, link: String,
         sheetState = androidx.compose.material3
             .rememberModalBottomSheetState(
                 skipPartiallyExpanded = true),
-        containerColor = ThemisAppearance.sheetFill(PCardRaised),
+        // Bundle188: plain sheet, solid #121212, no glass.
+        containerColor = PBg,
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.62f),
         modifier = Modifier.testTag("artist_share_sheet"),

@@ -454,8 +454,17 @@ object OnDeviceResolver {
             Context.MODE_PRIVATE).getString("anonVisitorData", null)
     }
 
+    // Bundle188 (iOS parity): consecutive LOGIN_REQUIRED chains
+    // before the guest visitor is dropped. One refusal used to
+    // rotate immediately and every OK response overwrote the
+    // identity -- churn that breaks session binding.
+    @Volatile private var loginRequiredStreak = 0
+
     private fun rememberVisitor(ctx: Context, vd: String) {
-        if (vd.isBlank() || vd == visitorData) return
+        // Fill-only: a stable guest identity is never replaced
+        // by a later response's visitorData.
+        if (vd.isBlank() || visitorData != null) return
+        loginRequiredStreak = 0
         visitorData = vd
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().putString("anonVisitorData", vd).apply()
@@ -468,6 +477,15 @@ object OnDeviceResolver {
     private fun rotateVisitor(ctx: Context, state: ChainState) {
         if (state.rotated) return
         state.rotated = true
+        // Count once per chain; drop the identity only after
+        // 3 consecutive refused chains (iOS bundle188 parity).
+        loginRequiredStreak++
+        if (loginRequiredStreak < 3) {
+            Api.logProof("visitorData LOGIN_REQUIRED streak=" +
+                loginRequiredStreak + " kept")
+            return
+        }
+        loginRequiredStreak = 0
         visitorData = null
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().remove("anonVisitorData").apply()
@@ -775,6 +793,17 @@ object OnDeviceResolver {
             val r = attempt(ctx, videoId, wantItag, client,
                 errors, deadline, state) ?: continue
             if (probe(r, errors, deadline, state)) return r
+            // Bundle188 (iOS parity): a probe-refused AAC URL
+            // does not discard the whole tier -- retry the
+            // other AAC rendition once, same deadline.
+            if (r.itag in intArrayOf(139, 140, 141) &&
+                deadline - System.currentTimeMillis() >= 1_500) {
+                val r2 = attempt(ctx, videoId, wantItag, client,
+                    errors, deadline, state,
+                    excludeItag = r.itag)
+                if (r2 != null &&
+                    probe(r2, errors, deadline, state)) return r2
+            }
         }
         return null
     }
@@ -857,7 +886,8 @@ object OnDeviceResolver {
                         which: Client,
                         errors: MutableList<String>,
                         deadline: Long,
-                        state: ChainState): Resolved? {
+                        state: ChainState,
+                        excludeItag: Int? = null): Resolved? {
         val tag = which.tag
         fun fail(msg: String): Resolved? {
             synchronized(errors) { errors += "$tag $msg" }
@@ -970,8 +1000,9 @@ object OnDeviceResolver {
             return fail("$status " +
                 playability?.optString("reason").orEmpty())
         }
-        // Keep the persistent guest identity fresh from OK
-        // anonymous responses (0.5.15).
+        // Fill the persistent guest identity from an OK
+        // anonymous response if none is held (bundle188
+        // fill-only; never overwrite a stable identity).
         json.optJSONObject("responseContext")
             ?.optString("visitorData")
             ?.takeIf { it.isNotBlank() }
@@ -981,7 +1012,7 @@ object OnDeviceResolver {
             ?: return fail("no streamingData")
         val all = (0 until formats.length())
             .mapNotNull { formats.optJSONObject(it) }
-        val pick = pickFormat(all, wantItag)
+        val pick = pickFormat(all, wantItag, excludeItag)
             ?: return fail("no format for itag $wantItag")
         val link = pick.optString("url")
         if (link.isBlank()) {
@@ -1005,8 +1036,11 @@ object OnDeviceResolver {
      *  signed WEB_REMIX tier: same itag rules everywhere. A
      *  ciphered pick is returned as-is; callers count/refuse it
      *  (no decipherer in this build). */
-    private fun pickFormat(all: List<JSONObject>,
-                           wantItag: Int): JSONObject? {
+    private fun pickFormat(allIn: List<JSONObject>,
+                           wantItag: Int,
+                           excludeItag: Int? = null): JSONObject? {
+        val all = if (excludeItag == null) allIn
+            else allIn.filter { it.optInt("itag") != excludeItag }
         val pick: JSONObject?
         if (wantItag == WANT_VIDEO_LOW) {
             // Video-only MP4: 133 (240p) first, else lowest
