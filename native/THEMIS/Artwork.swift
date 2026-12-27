@@ -60,10 +60,11 @@ final class ImageStore: @unchecked Sendable {
     /// Decode capped at 1024px on the long side via ImageIO
     /// thumbnailing, so a 1280/3000px source never materialises
     /// a full-size bitmap (barTrimmed then copies it again).
-    /// 1024 still covers the 768pt hero at retina-ish density
+    /// 1280 covers the fullscreen lockscreen crop (bundle 186:
+    /// 1024 square -> 768-wide 3:4 crop was visibly soft)
     /// and the lock-screen preview; rows ask for 160-480.
     nonisolated static func downsampled(_ data: Data,
-                                        maxPixel: Int = 1024) -> UIImage? {
+                                        maxPixel: Int = 1280) -> UIImage? {
         let opts = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let src = CGImageSourceCreateWithData(data as CFData, opts) else {
             return UIImage(data: data)

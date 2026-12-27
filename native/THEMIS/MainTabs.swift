@@ -72,7 +72,7 @@ struct MainTabs: View {
                     .toolbar(.hidden, for: .tabBar)
                 if gate.revealed {
                     NavigationStack { ChatView() }
-                        .tabItem { Label { Text("Inbox") } icon: { WebIcon(name: .chatbubble_outline, size: 20) } }
+                        .tabItem { Label { Text("Messages") } icon: { WebIcon(name: .chatbubble_outline, size: 20) } }
                         .tag(Navigation.Tab.inbox)
                         .toolbar(.hidden, for: .tabBar)
                 }
@@ -843,8 +843,7 @@ extension View { func sheetMiniPlayer() -> some View { modifier(SheetMiniPlayer(
 /// through the bottom safe area to the physical edge (the safe
 /// inset is padding INSIDE the bar: 56pt of bar above the safe
 /// area, 90pt physical with the 34pt home-indicator inset).
-/// Glass appearance = translucent material + dark tint; Classic
-/// = solid #1a1a1a. The moving selection bubble/lens stays GONE
+/// Solid page black #121212 in both appearances (bundle 186). The moving selection bubble/lens stays GONE
 /// (removed earlier in 185): selected is a filled icon + white
 /// bold label, unselected an outline icon + grey label, nothing
 /// slides between tabs. The mini player floats 8pt above it.
@@ -863,22 +862,14 @@ struct CustomTabBar: View {
             .background {
                 // Docked fill: extends through the safe area to
                 // the physical bottom edge, full width, square.
-                ZStack {
-                    if Theme.glass {
-                        // Same recipe as barGlass (185 glass
-                        // audit): material + #1a1a1a at 0.78, so
-                        // labels read and list text does not.
-                        Rectangle().fill(.ultraThinMaterial)
-                        Rectangle().fill(Color(red: 0x1A / 255,
-                                               green: 0x1A / 255,
-                                               blue: 0x1A / 255)
-                            .opacity(0.78))
-                    } else {
-                        Rectangle().fill(Color(red: 0x1A / 255,
-                                               green: 0x1A / 255,
-                                               blue: 0x1A / 255))
-                    }
-                }
+                // Bundle 186 (Excel Dec 27: tab bar not black):
+                // solid page black #121212 in Glass and Classic
+                // alike -- was ultraThinMaterial + #1a1a1a@0.78
+                // (Glass) / solid #1a1a1a (Classic), a grey lift
+                // over the #121212 page. Spotify-closer: bar =
+                // page, selected = filled icon + white label, no
+                // pill. Mini player above keeps barGlass tint.
+                Rectangle().fill(Theme.bg)
                 .ignoresSafeArea(edges: .bottom)
                 // Claim taps in the safe-area strip too, so they
                 // cannot fall through to the list underneath.
@@ -899,7 +890,7 @@ struct CustomTabBar: View {
             // Inbox joins the bar only once revealed: followed someone
             // new, or received a first incoming message. Hidden before.
             if gate.revealed {
-                tab(.inbox, "Inbox", filled: .chatbubble_outline, outline: .chatbubble_outline)
+                tab(.inbox, "Messages", filled: .chatbubble_outline, outline: .chatbubble_outline)
             }
             tab(.you, "You", filled: .person, outline: .person_outline)
         }

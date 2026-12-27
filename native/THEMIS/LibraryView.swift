@@ -1044,6 +1044,7 @@ struct SmartPlaylistView: View {
     @State private var player = Player.shared
     @State private var tracks: [Track] = []
     @State private var loading = true
+    @State private var loadError: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1082,6 +1083,15 @@ struct SmartPlaylistView: View {
                     .padding(.bottom, 8)
                     if loading {
                         SkeletonTracks(count: 6)
+                    } else if tracks.isEmpty {
+                        // Bundle 186: never a blank black sheet.
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(loadError ?? "No songs here yet.")
+                                .font(.themis(15)).foregroundStyle(Theme.dim)
+                            Button("Try again") { Task { await loadSmart() } }
+                                .font(.themis(15, weight: .bold)).foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, Theme.margin).padding(.top, 16)
                     } else {
                         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                             Button {
@@ -1124,12 +1134,19 @@ struct SmartPlaylistView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task {
-                if let detail = try? await API.shared.smartPlaylist(key: smart.key) {
-                    tracks = detail.items
-                }
-                loading = false
-            }
+            .task { await loadSmart() }
         }
+    }
+
+    private func loadSmart() async {
+        loading = tracks.isEmpty
+        do {
+            let detail = try await API.shared.smartPlaylist(key: smart.key)
+            tracks = detail.items
+            loadError = nil
+        } catch {
+            if tracks.isEmpty { loadError = "Could not load \(smart.name)." }
+        }
+        loading = false
     }
 }

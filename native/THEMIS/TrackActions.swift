@@ -208,6 +208,28 @@ struct TrackActionSheet: View {
 
             ScrollView {
                 VStack(spacing: 0) {
+                    // Bundle 186 (Excel Dec 27): share rows first.
+                    row(.image_outline, "Share artwork", nil) {
+                        share.shareArtwork(track: track)
+                    }
+                    row(.image_outline, "Share story card", nil) {
+                        share.shareStory(track: track)
+                    }
+                    if lyricsAvail.state(for: track) != .noLyrics {
+                        let lstate = lyricsAvail.state(for: track)
+                        row(.document_text_outline, "Share lyrics",
+                            lstate != .hasLyrics ? "Checking for lyrics…" : nil,
+                            disabled: lstate != .hasLyrics) {
+                            share.shareLyrics(track: track)
+                        }
+                    }
+                    row(.link, "Copy link", "playthemis.xyz/s/track") {
+                        if let link = ShareLinks.track(track) {
+                            UIPasteboard.general.string = link.absoluteString
+                            ToastCenter.shared.show("Link copied.")
+                        }
+                        ActionCenter.shared.track = nil
+                    }
                     row(.add, "Add to queue", nil) {
                         player.addToQueue(track)
                         ActionCenter.shared.track = nil
@@ -267,19 +289,6 @@ struct TrackActionSheet: View {
                         ActionCenter.shared.track = nil
                     }
                     row(.chatbubble_outline, "Send to a friend", nil) { showSendRec = true }
-                    row(.image_outline, "Share artwork", nil) {
-                        share.shareArtwork(track: track)
-                    }
-                    row(.image_outline, "Share story card", nil) {
-                        share.shareStory(track: track)
-                    }
-                    row(.link, "Copy link", "playthemis.xyz/s/track") {
-                        if let link = ShareLinks.track(track) {
-                            UIPasteboard.general.string = link.absoluteString
-                            ToastCenter.shared.show("Link copied.")
-                        }
-                        ActionCenter.shared.track = nil
-                    }
                     // Lyrics rows: only when the track is known to have
                     // lyrics. While the check is still running they show
                     // disabled; when the track has none they are hidden
@@ -302,11 +311,6 @@ struct TrackActionSheet: View {
                             checked: lyricsSettings.meaningsOn,
                             disabled: lstate != .hasLyrics) {
                             lyricsSettings.meaningsOn.toggle()
-                        }
-                        row(.document_text_outline, "Share lyrics",
-                            lstate != .hasLyrics ? "Checking for lyrics…" : nil,
-                            disabled: lstate != .hasLyrics) {
-                            share.shareLyrics(track: track)
                         }
                     }
 

@@ -251,7 +251,7 @@ final class THEMISUITests: XCTestCase {
         }
         tapTab("Home"); sleep(2)
         tapTab("You"); sleep(3); shot("11a-profile-social-hidden")
-        XCTAssertFalse(app.buttons["Inbox"].exists,"Inbox tab must be hidden before follow/interact")
+        XCTAssertFalse(app.buttons["Messages"].exists,"Inbox tab must be hidden before follow/interact")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must never show notes (inbox only)")
         XCTAssertFalse(app.buttons["Messages"].exists,"Profile Messages icon is gone (moved to pill)")
         // SOCIAL GATE, AFTER: normal launch. The test account already
@@ -343,13 +343,13 @@ final class THEMISUITests: XCTestCase {
         XCTAssertTrue(followingStat.exists,"Profile Following count must load as a tappable stat")
         XCTAssertFalse(app.staticTexts["Artists"].exists,"Artists count must be merged into Following, not shown separately")
         XCTAssertFalse(app.staticTexts["Your note"].exists,"Profile must show no note tray even once revealed")
-        XCTAssertTrue(app.buttons["Inbox"].exists,"Inbox tab must appear in the pill once revealed")
+        XCTAssertTrue(app.buttons["Messages"].exists,"Inbox tab must appear in the pill once revealed")
         // CHAT LOOK: unread badge on pill before opening, then the
         // inbox conversation list (notes tray + grouped rows with
         // per-sender badges), then tap the first row into its thread
         // (bubbles + composer), then back to the list.
         tapTab("Home"); sleep(3); shot("11i-inbox-badge-live")
-        tapTab("Inbox"); sleep(4); shot("11j-inbox-list")
+        tapTab("Messages"); sleep(4); shot("11j-inbox-list")
         // Inbox is a tab root: NO back chevron (build 93 showed a
         // dim floating one), and followed people's notes sit in
         // the tray beside yours with their content.
@@ -480,7 +480,7 @@ final class THEMISUITests: XCTestCase {
                           "Must return to the profile after the following list")
         }
         // INBOX tab: notes tray, yours first
-        tapTab("Inbox"); sleep(3); shot("11b-inbox-notes")
+        tapTab("Messages"); sleep(3); shot("11b-inbox-notes")
         XCTAssertTrue(waitText("Your note",15),"Inbox notes tray must show yours first")
         // NOTE = SHARE A SONG (not a thought): tap yours, search a
         // song, pick it, post -- the tray then shows the song card.
@@ -946,7 +946,7 @@ final class THEMISUITests: XCTestCase {
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         sleep(2); shot("11f-inbox-badge-3")
-        let inbox = app.buttons["tab-inbox"]
+        let inbox = app.buttons["tab-messages"]
         XCTAssertTrue(inbox.exists, "Inbox tab must exist when social is forced shown")
         XCTAssertEqual(inbox.value as? String, "3 unread messages",
                        "Badge must announce 3 unread messages")
@@ -956,11 +956,11 @@ final class THEMISUITests: XCTestCase {
         app.launch(); dismissAlerts()
         _ = app.buttons["Search"].waitForExistence(timeout: 30)
         sleep(2); shot("11g-inbox-badge-99plus")
-        XCTAssertEqual(app.buttons["tab-inbox"].value as? String, "150 unread messages",
+        XCTAssertEqual(app.buttons["tab-messages"].value as? String, "150 unread messages",
                        "Badge must announce the real count while showing 99+")
         // Opening Inbox clears the badge.
-        tapTab("Inbox"); sleep(2); shot("11h-inbox-badge-cleared")
-        XCTAssertNotEqual(app.buttons["tab-inbox"].value as? String, "150 unread messages",
+        tapTab("Messages"); sleep(2); shot("11h-inbox-badge-cleared")
+        XCTAssertNotEqual(app.buttons["tab-messages"].value as? String, "150 unread messages",
                           "Opening Inbox must clear the badge")
         app.launchArguments = ["-THEMIS_SKIP_OPENING"]
     }

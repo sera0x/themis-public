@@ -496,7 +496,7 @@ struct ChatView: View {
                 .buttonStyle(PlainHit())
                 .accessibilityLabel("Notifications")
                 .accessibilityIdentifier("inbox_bell")
-                Text("Inbox")
+                Text("Messages")
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)

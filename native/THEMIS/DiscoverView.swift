@@ -67,8 +67,13 @@ struct DiscoverView: View {
                 Color.black.ignoresSafeArea()
                 if loading {
                     WavyLoader().centeredLoader()
-                } else if let error, feed.isEmpty {
-                    ErrorNote(message: error) { loadTask = Task { await load(); loadTask = nil } }.padding(18)
+                } else if feed.isEmpty {
+                    // Bundle 186: empty feed is an error state with
+                    // retry, never blank black.
+                    ErrorNote(message: error ?? "Could not load Discover songs.") {
+                        didRefresh = false
+                        loadTask = Task { await load(); loadTask = nil }
+                    }.padding(18)
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 0) {

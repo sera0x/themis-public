@@ -1003,6 +1003,11 @@ struct SettingsView: View {
                 divider
                 infoRow("Playback", "AAC 128 kbps · normalised")
                 divider
+                Link(destination: URL(string: "mailto:support@playthemis.xyz")!) {
+                    infoRow("Support", "support@playthemis.xyz")
+                }
+                .buttonStyle(.plain)
+                divider
                 Button {
                     session.signOut()
                     dismiss()

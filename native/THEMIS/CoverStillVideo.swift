@@ -105,7 +105,8 @@ enum CoverStillVideo {
                 AVVideoWidthKey: width,
                 AVVideoHeightKey: height,
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 1_200_000,
+                    // bundle 186: 1.2Mbps softened the still
+                    AVVideoAverageBitRateKey: 2_500_000,
                     AVVideoMaxKeyFrameIntervalKey: 30,
                 ],
             ]

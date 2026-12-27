@@ -319,6 +319,29 @@ struct PlaylistView: View {
                         // Bundle 182: Share and Like-all moved here
                         // from circles in the Play/Shuffle row, which
                         // squeezed Shuffle (Claude crowding verdict).
+                        // Bundle 186: playlist export art first.
+                        Button {
+                            ShareCenter.shared.sharePlaylistArt(
+                                id: playlistId,
+                                name: name.isEmpty ? fallbackName : name,
+                                tracks: tracks, saveOnly: false,
+                                coverURL: PlaylistCoverView.uploadedCoverURL(cover))
+                        } label: {
+                            Label { Text("Share playlist art") } icon: {
+                                WebIcon(name: .image_outline, size: 16)
+                            }
+                        }
+                        Button {
+                            ShareCenter.shared.sharePlaylistArt(
+                                id: playlistId,
+                                name: name.isEmpty ? fallbackName : name,
+                                tracks: tracks, saveOnly: true,
+                                coverURL: PlaylistCoverView.uploadedCoverURL(cover))
+                        } label: {
+                            Label { Text("Save playlist art") } icon: {
+                                WebIcon(name: .download_outline, size: 16)
+                            }
+                        }
                         Button {
                             ShareCenter.shared.sharePlaylist(
                                 id: playlistId,

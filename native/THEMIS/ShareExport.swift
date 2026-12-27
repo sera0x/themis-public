@@ -399,6 +399,195 @@ final class ShareCenter: ObservableObject {
         vc.present(sheet, animated: true)
     }
 
+
+    /// Playlist share art v4 (Excel approved, bundle 186): 1080x1920,
+    /// full-bleed single cover (custom cover, else first track) filling
+    /// the top half crop-fill and fading to black, black lower half,
+    /// huge playlist name overlapping the fade, grey meta line, the
+    /// top-4 tracks as a numbered text-only list with hairlines,
+    /// vertical letterspaced THEMIS down the right edge and
+    /// playthemis.xyz bottom-left. No grey/rounded card, no collage.
+    /// Cover source is fetched at 1280 and only ever downscaled:
+    /// a decoded cover under 768px on either side is skipped for the
+    /// next candidate rather than upscaled.
+    nonisolated static func makePlaylistCard(name: String, owner: String?,
+                                             count: Int, minutes: Int,
+                                             topTracks: [(title: String, artist: String)],
+                                             art: UIImage?) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1920
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1 // exact 1080x1920 px, never device-scale upscale
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H),
+                                       format: format).image { ctx in
+            let cg = ctx.cgContext
+            UIColor.black.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: W, height: H))
+
+            // Cover: full-bleed top half, crop-fill, fading to black.
+            let coverH: CGFloat = H / 2
+            if let art {
+                let scale = max(W / art.size.width, coverH / art.size.height)
+                let w = art.size.width * scale, h = art.size.height * scale
+                cg.saveGState()
+                cg.clip(to: CGRect(x: 0, y: 0, width: W, height: coverH))
+                art.draw(in: CGRect(x: (W - w) / 2, y: (coverH - h) / 2,
+                                    width: w, height: h))
+                cg.restoreGState()
+                let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                      colors: [UIColor.black.withAlphaComponent(0).cgColor,
+                                               UIColor.black.cgColor] as CFArray,
+                                      locations: [0, 1])!
+                cg.saveGState()
+                cg.clip(to: CGRect(x: 0, y: 0, width: W, height: coverH))
+                cg.drawLinearGradient(fade,
+                                      start: CGPoint(x: 0, y: coverH * 0.42),
+                                      end: CGPoint(x: 0, y: coverH),
+                                      options: [.drawsAfterEndLocation])
+                cg.restoreGState()
+            }
+
+            let left: CGFloat = 72
+            let textW: CGFloat = 864 // leaves the right edge for THEMIS
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            trunc.alignment = .left
+
+            // Huge name, left, overlapping the fade. Shrink until it
+            // fits two lines.
+            let displayName = name.isEmpty ? "Playlist" : name
+            var nameSize: CGFloat = 118
+            var nameFont = UIFont.systemFont(ofSize: nameSize, weight: .heavy)
+            var nameAttrs: [NSAttributedString.Key: Any] = [
+                .font: nameFont, .foregroundColor: UIColor.white,
+                .paragraphStyle: trunc]
+            var nameRect = (displayName as NSString).boundingRect(
+                with: CGSize(width: textW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: nameAttrs, context: nil)
+            while nameSize > 60, nameRect.height > 252 {
+                nameSize -= 6
+                nameFont = UIFont.systemFont(ofSize: nameSize, weight: .heavy)
+                nameAttrs[.font] = nameFont
+                nameRect = (displayName as NSString).boundingRect(
+                    with: CGSize(width: textW, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: nameAttrs, context: nil)
+            }
+            let nameY: CGFloat = 786
+            let nameH = ceil(nameRect.height)
+            (displayName as NSString).draw(
+                in: CGRect(x: left, y: nameY, width: textW, height: nameH + 8),
+                withAttributes: nameAttrs)
+
+            // Meta: Playlist by <owner> \u{00B7} N songs \u{00B7} duration
+            // (owner omitted when not available).
+            let duration = minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m"
+                                         : "\(minutes)m"
+            let songs = count == 1 ? "1 song" : "\(count) songs"
+            let ownerName = (owner ?? "").trimmingCharacters(in: .whitespaces)
+            let meta = ownerName.isEmpty
+                ? "Playlist \u{00B7} \(songs) \u{00B7} \(duration)"
+                : "Playlist by \(ownerName) \u{00B7} \(songs) \u{00B7} \(duration)"
+            let metaY = nameY + nameH + 30
+            (meta as NSString).draw(
+                in: CGRect(x: left, y: metaY, width: textW, height: 52),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 40, weight: .medium),
+                                 .foregroundColor: UIColor(white: 0.62, alpha: 1),
+                                 .paragraphStyle: trunc])
+
+            // Top 4 tracks, text only: 01-04, title white, artist
+            // grey, hairline between rows.
+            var rowY = metaY + 120
+            let rowH: CGFloat = 140
+            for (i, track) in topTracks.prefix(4).enumerated() {
+                (String(format: "%02d", i + 1) as NSString).draw(
+                    at: CGPoint(x: left, y: rowY + 6),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 36, weight: .semibold),
+                                     .foregroundColor: UIColor(white: 0.45, alpha: 1)])
+                (track.title as NSString).draw(
+                    in: CGRect(x: left + 104, y: rowY, width: textW - 104, height: 56),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 46, weight: .semibold),
+                                     .foregroundColor: UIColor.white,
+                                     .paragraphStyle: trunc])
+                (track.artist as NSString).draw(
+                    in: CGRect(x: left + 104, y: rowY + 64, width: textW - 104, height: 46),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 36, weight: .regular),
+                                     .foregroundColor: UIColor(white: 0.58, alpha: 1),
+                                     .paragraphStyle: trunc])
+                rowY += rowH
+                if i < min(topTracks.count, 4) - 1 {
+                    cg.setFillColor(UIColor.white.withAlphaComponent(0.14).cgColor)
+                    cg.fill(CGRect(x: left, y: rowY - 18, width: textW, height: 2))
+                }
+            }
+
+            // Vertical letterspaced THEMIS on the right edge.
+            cg.saveGState()
+            cg.translateBy(x: W - 54, y: H - 108)
+            cg.rotate(by: -.pi / 2)
+            ("THEMIS" as NSString).draw(
+                at: CGPoint(x: 0, y: 0),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 32, weight: .bold),
+                                 .foregroundColor: UIColor.white.withAlphaComponent(0.9),
+                                 .kern: 16])
+            cg.restoreGState()
+
+            ("playthemis.xyz" as NSString).draw(
+                at: CGPoint(x: left, y: H - 100),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 34, weight: .regular),
+                                 .foregroundColor: UIColor(white: 0.55, alpha: 1)])
+        }
+    }
+
+    func sharePlaylistArt(id: String, name: String, tracks: [Track], saveOnly: Bool,
+                          owner: String? = nil, coverURL: URL? = nil) {
+        guard !busy, !tracks.isEmpty else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            // Single cover: custom cover first, then tracks in order.
+            // 1280 HD fetch; skip anything decoded under 768px (pixel
+            // size, either side) so the card only ever downscales.
+            var candidates: [URL] = []
+            if let coverURL { candidates.append(coverURL) }
+            for track in tracks.prefix(8) {
+                if let url = track.artURL(size: 1280),
+                   !candidates.contains(url) { candidates.append(url) }
+            }
+            var art: UIImage?
+            for url in candidates {
+                guard let (data, _) = try? await URLSession.shared.data(from: url),
+                      let img = UIImage(data: data) else { continue }
+                let pxW = img.cgImage?.width ?? Int(img.size.width * img.scale)
+                let pxH = img.cgImage?.height ?? Int(img.size.height * img.scale)
+                guard min(pxW, pxH) >= 768 else { continue }
+                art = img
+                break
+            }
+            let minutes = tracks.reduce(0) { $0 + ($1.durationMs ?? 0) } / 60000
+            let topTracks = tracks.prefix(4).map { (title: $0.title, artist: $0.artist) }
+            guard let card = Self.makePlaylistCard(name: name, owner: owner,
+                                                   count: tracks.count,
+                                                   minutes: minutes,
+                                                   topTracks: Array(topTracks),
+                                                   art: art) else {
+                notice = "Could not make the playlist card."; return
+            }
+            if saveOnly {
+                UIImageWriteToSavedPhotosAlbum(card, nil, nil, nil)
+                notice = "Saved."
+                return
+            }
+            guard let vc = topViewController() else { return }
+            var items: [Any] = [card]
+            if let link = ShareLinks.playlist(id: id, name: name) { items.append(link) }
+            let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = vc.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(
+                x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+            vc.present(sheet, animated: true)
+        }
+    }
+
     /// WhatsApp export: system share sheet, card image only.
     ///
     /// Since WhatsApp iOS 25.22.83 the share sheet carries a
