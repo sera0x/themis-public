@@ -1188,7 +1188,13 @@ fun ShareSheet(track: Track, actions: Actions,
         },
         modifier = Modifier.testTag("share_sheet"),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+        // Bundle189: track-actions stage carries the sheet
+        // dock footer (mini + tab row, nav inset inside the
+        // tab bar); poster/lyrics share stages keep the plain
+        // navigation pad and stay dock-free (share exception).
+        Column(Modifier.fillMaxWidth().then(
+            if (exportKind == null) Modifier
+            else Modifier.navigationBarsPadding())) {
             // Header: cover + title + artist, no "Share" word
             // (iPhone TrackActionSheet header).
             // Bundle187: header is its own glass row (Classic flat
@@ -1261,7 +1267,7 @@ fun ShareSheet(track: Track, actions: Actions,
             }
 
             Column(Modifier.fillMaxWidth()
-                .heightIn(max = 560.dp)
+                .heightIn(max = if (exportKind == null) 440.dp else 560.dp)
                 .verticalScroll(rememberScrollState())) {
                 if (exportKind == null) {
                     // Bundle187: single Share row first; artwork /
@@ -1553,6 +1559,7 @@ fun ShareSheet(track: Track, actions: Actions,
                         fontWeight = FontWeight.Medium)
                 }
             }
+            if (exportKind == null) SheetDockFooter(actions, onDismiss)
         }
     }
     if (sendToFriend) SendToFriendSheet(track, actions) {

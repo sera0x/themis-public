@@ -1208,6 +1208,131 @@ fun RowSkeleton() {
 data class TabDef(val id: String, val label: String, val tag: String,
                   val selected: ImageVector, val unselected: ImageVector)
 
+/** Bundle189: the docked tab bar as one composable, shared by
+ *  the root scaffold and large-sheet footers (SheetDockFooter)
+ *  so the dock is stationed identical everywhere (Excel
+ *  Dec 27). Solid Dock black, hairline on top, navigation-bar
+ *  inset padded inside the bar. tagPrefix keeps sheet clones
+ *  distinct in tests ("sheet_tab_home" vs "tab_home"). */
+@Composable
+fun TabBarRow(selectedTab: String?, badge: Int,
+              tagPrefix: String = "",
+              onTab: (String) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Dock)
+            .navigationBarsPadding().testTag(tagPrefix + "tab_bar")) {
+        Box(Modifier.fillMaxWidth().height(1.dp)
+            .background(ThemisAppearance.borderColor(Hairline)))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                .padding(top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val tabs = buildList {
+                add(TabDef("home", "Home", "tab_home",
+                    KubaiIcons.HomeBold, KubaiIcons.Home))
+                add(TabDef("discover", "Discover", "tab_discover",
+                    KubaiIcons.CompassBold, KubaiIcons.Compass))
+                add(TabDef("search", "Search", "tab_search",
+                    KubaiIcons.SearchBold, KubaiIcons.Search))
+                add(TabDef("library", "Library", "tab_library",
+                    KubaiIcons.LibraryBold, KubaiIcons.Library))
+                // Five tabs max (M3): Inbox lives at the top
+                // of You when social is revealed; its unread
+                // badge rides the You tab below.
+                add(TabDef("you", "You", "tab_you",
+                    KubaiIcons.UserRoundBold, KubaiIcons.UserRound))
+            }
+            tabs.forEach { def ->
+                val selected = selectedTab == def.id
+                val tint = if (selected) Color.White else TextTertiary
+                Column(
+                    Modifier.weight(1f).testTag(tagPrefix + def.tag)
+                        .clip(RoundedCornerShape(99.dp))
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Tab
+                            this.selected = selected
+                            if (def.id == "you" && badge > 0)
+                                contentDescription =
+                                    "You, $badge unread"
+                        }
+                        .clickable { onTab(def.id) }
+                        .padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box {
+                        Icon(if (selected) def.selected else def.unselected, null,
+                            tint = tint, modifier = Modifier.size(24.dp))
+                        if (def.id == "you" && badge > 0) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd)
+                                    .offset(x = 11.dp, y = (-6).dp)
+                                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White)
+                                    .padding(horizontal = 4.dp)
+                                    .testTag(tagPrefix + "inbox_badge"),
+                                contentAlignment = Alignment.Center) {
+                                Text(if (badge > 99) "99+" else badge.toString(),
+                                    color = Color.Black, fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(def.label, color = tint, fontSize = 11.5.sp, maxLines = 1,
+                        softWrap = false, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+/** Bundle189 sheet dock: miniplayer pill (when a track
+ *  exists) floating MiniTabGap above a TabBarRow clone, as
+ *  the footer of large ModalBottomSheets (add-to-playlist,
+ *  queue, track actions) so the dock stays stationed even
+ *  where the sheet covers the root one. Tab tap dismisses
+ *  the sheet, then switches (root switchTab also closes
+ *  drawer / YouTube connect / full player). Mini tap
+ *  dismisses and opens the full player. Keyboard up hides
+ *  the footer (composer/field owns the bottom). Small
+ *  share/action-poster/report/speed sheets stay dock-free
+ *  (exception: they dim the dock and return it). */
+@Composable
+fun SheetDockFooter(actions: Actions, onDismiss: () -> Unit) {
+    val sheetDjSwitch = rememberDjSwitch(
+        hasTrack = actions.currentTrack != null,
+        playing = actions.playerPlaying,
+        nextArtist = actions.queue
+            .getOrNull(actions.queueIndex + 1)?.displayArtist,
+        toggle = actions.togglePlayer,
+        next = actions.nextPlayer,
+        queue = actions.queue,
+        queueIndex = actions.queueIndex,
+        seekToIndex = actions.seekToQueueIndex,
+    )
+    if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) return
+    Column(Modifier.fillMaxWidth().testTag("sheet_dock")) {
+        actions.currentTrack?.let { cur ->
+            Spacer(Modifier.height(12.dp))
+            MiniPlayer(cur, actions.playerPlaying,
+                progress = actions.playerProgress,
+                onOpen = { onDismiss(); actions.openPlayer() },
+                onToggle = actions.togglePlayer,
+                onPrev = actions.prevPlayer,
+                onNext = actions.nextPlayer,
+                onDjSwitch = sheetDjSwitch)
+            Spacer(Modifier.height(MiniTabGap))
+        }
+        TabBarRow(actions.currentTab, actions.tabBadge,
+            tagPrefix = "sheet_") { id ->
+            onDismiss()
+            actions.switchTab(id)
+        }
+    }
+}
+
 // ---- Inbox badge / local notification ----
 // No FCM/push exists: this notification is posted by the in-app 30s
 // poll when unread increases. On most launchers the notification's
@@ -3341,6 +3466,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         openDest = { pushDest(it) },
         openYou = { tab = "you"; destStack = emptyList() },
         openProfileDrawer = { showProfileDrawer = true },
+        switchTab = { id ->
+            tab = id; destStack = emptyList()
+            showProfileDrawer = false; showYouTube = false
+            showPlayer = false
+        },
+        currentTab = tab,
+        tabBadge = if (socialRevealed) unread + notifExtra else 0,
+        openPlayer = { showPlayer = true },
         toggleLike = { toggleLike(it) },
         likedIds = likedIds,
         playNext = { playNext(it) },
@@ -3669,9 +3802,38 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             }
         }
         if (showYouTube) {
-            YouTubeConnectScreen { showYouTube = false }
+            // Bundle189: dock stationed over YouTube connect
+            // too (was the one Dest hiding the whole dock
+            // column). The screen sits in the bottomPad box so
+            // the WebView ends above the dock instead of its
+            // sign-in controls sliding under the miniplayer.
+            Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
+                YouTubeConnectScreen { showYouTube = false }
+            }
         }
-        if (!showYouTube) Column(
+        // Bundle189: profile drawer composes BELOW the dock
+        // column, so miniplayer + tab bar stay stationed over
+        // its dim; a tab tap closes the drawer (switchTab).
+        if (showProfileDrawer) {
+            ProfileDrawer(me, social,
+                updatesBadge = unread + notifExtra,
+                onDismiss = { showProfileDrawer = false },
+                onViewProfile = {
+                    showProfileDrawer = false
+                    tab = "you"; destStack = emptyList()
+                },
+                onRecents = {
+                    showProfileDrawer = false; pushDest(Dest.Recents)
+                },
+                onUpdates = {
+                    showProfileDrawer = false
+                    pushDest(Dest.Notifications)
+                },
+                onSettings = {
+                    showProfileDrawer = false; pushDest(Dest.Settings)
+                })
+        }
+        Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 // Chat thread hides tab bar + miniplayer; toast /
                 // download pill still sit above the nav bar, as
@@ -3785,103 +3947,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // white bold label, unselected = outline + grey.
             // Tabs stay 5. Hidden inside a chat thread; back
             // returns to the inbox.
-            if (!inboxThreadOpen) Column(
-                // Solid page black in Glass and Classic alike
-                // (bundle186): no lighten/alpha lift on the tab
-                // bar; miniplayer above keeps its cover tint.
-                Modifier.fillMaxWidth().background(Dock)
-                    .navigationBarsPadding().testTag("tab_bar")) {
-                Box(Modifier.fillMaxWidth().height(1.dp)
-                    .background(ThemisAppearance.borderColor(Hairline)))
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp)
-                        .padding(top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                val tabs = buildList {
-                    add(TabDef("home", "Home", "tab_home",
-                        KubaiIcons.HomeBold, KubaiIcons.Home))
-                    add(TabDef("discover", "Discover", "tab_discover",
-                        KubaiIcons.CompassBold, KubaiIcons.Compass))
-                    add(TabDef("search", "Search", "tab_search",
-                        KubaiIcons.SearchBold, KubaiIcons.Search))
-                    add(TabDef("library", "Library", "tab_library",
-                        KubaiIcons.LibraryBold, KubaiIcons.Library))
-                    // Five tabs max (M3): Inbox lives at the top
-                    // of You when social is revealed; its unread
-                    // badge rides the You tab below.
-                    add(TabDef("you", "You", "tab_you",
-                        KubaiIcons.UserRoundBold, KubaiIcons.UserRound))
-                }
-                tabs.forEach { def ->
-                    val selected = tab == def.id && dest == null
-                    val tint = if (selected) Color.White else TextTertiary
-                    Column(
-                        Modifier.weight(1f).testTag(def.tag)
-                            .clip(RoundedCornerShape(99.dp))
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Tab
-                                this.selected = selected
-                                if (def.id == "you" &&
-                                    unread + notifExtra > 0)
-                                    contentDescription =
-                                        "You, ${unread + notifExtra} unread"
-                            }
-                            .clickable { tab = def.id; destStack = emptyList() }
-                            .padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box {
-                            Icon(if (selected) def.selected else def.unselected, null,
-                                tint = tint, modifier = Modifier.size(24.dp))
-                            if (def.id == "you" && socialRevealed &&
-                                unread + notifExtra > 0) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd)
-                                        .offset(x = 11.dp, y = (-6).dp)
-                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White)
-                                        .padding(horizontal = 4.dp)
-                                        .testTag("inbox_badge"),
-                                    contentAlignment = Alignment.Center) {
-                                    Text(if (unread + notifExtra > 99) "99+" else (unread + notifExtra).toString(),
-                                        color = Color.Black, fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold, maxLines = 1)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(def.label, color = tint, fontSize = 11.5.sp, maxLines = 1,
-                            softWrap = false, overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    }
-                }
-                }
-            }
+            if (!inboxThreadOpen) TabBarRow(
+                selectedTab = if (dest == null) tab else null,
+                badge = if (socialRevealed) unread + notifExtra else 0,
+                onTab = actions.switchTab)
         }
     }
 
     if (showPlayer) {
         NowPlayingScreen(player, actions, onClose = { showPlayer = false })
-    }
-    if (showProfileDrawer) {
-        ProfileDrawer(me, social,
-            updatesBadge = unread + notifExtra,
-            onDismiss = { showProfileDrawer = false },
-            onViewProfile = {
-                showProfileDrawer = false
-                tab = "you"; destStack = emptyList()
-            },
-            onRecents = {
-                showProfileDrawer = false; pushDest(Dest.Recents)
-            },
-            onUpdates = {
-                showProfileDrawer = false
-                pushDest(Dest.Notifications)
-            },
-            onSettings = {
-                showProfileDrawer = false; pushDest(Dest.Settings)
-            })
     }
 }
 
@@ -4085,6 +4159,16 @@ class Actions(
     // Bundle187: avatar -> profile drawer (Recents / Updates /
     // Settings and privacy). Default keeps preview/test inert.
     val openProfileDrawer: () -> Unit = {},
+    // Bundle189 dock stationed everywhere: sheet footers and
+    // the root dock share one tab switch (closes drawer /
+    // YouTube connect / full player, clears the dest stack),
+    // the current tab + You badge for the sheet clone, and a
+    // miniplayer-tap route to the full player. Defaults keep
+    // preview/test Actions inert.
+    val switchTab: (String) -> Unit = {},
+    val currentTab: String = "home",
+    val tabBadge: Int = 0,
+    val openPlayer: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -4702,8 +4786,10 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
         },
         modifier = Modifier.testTag("add_playlist_sheet"),
     ) {
-        Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
-            .padding(bottom = 20.dp)) {
+        // Bundle189: no nav/bottom pad here -- SheetDockFooter
+        // (mini + tab row) is the sheet bottom and carries the
+        // navigation-bar inset inside the tab bar.
+        Column(Modifier.fillMaxWidth().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Add to playlist", color = Color.White, fontSize = 18.sp,
@@ -4821,7 +4907,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 16.dp))
                 else -> LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                    Modifier.fillMaxWidth().heightIn(max = 300.dp)
                         .testTag("add_playlist_list")) {
                     items(playlists, key = { it.id }) { p ->
                         Row(
@@ -4861,28 +4947,10 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                     }
                 }
             }
-            // Modal sheet covers root mini-player: carry own footer.
-            val sheetDjSwitch = rememberDjSwitch(
-                hasTrack = actions.currentTrack != null,
-                playing = actions.playerPlaying,
-                nextArtist = actions.queue
-                    .getOrNull(actions.queueIndex + 1)?.displayArtist,
-                toggle = actions.togglePlayer,
-                next = actions.nextPlayer,
-                queue = actions.queue,
-                queueIndex = actions.queueIndex,
-                seekToIndex = actions.seekToQueueIndex,
-            )
-            actions.currentTrack?.let { cur ->
-                Spacer(Modifier.height(12.dp))
-                MiniPlayer(cur, actions.playerPlaying,
-                    progress = actions.playerProgress,
-                    onOpen = onDismiss, onToggle = actions.togglePlayer,
-                    onPrev = actions.prevPlayer,
-                    onNext = actions.nextPlayer,
-                    onDjSwitch = sheetDjSwitch)
-            }
-
+            // Bundle189: sheet covers the root dock, so it
+            // carries its own -- mini + tab row, tab tap
+            // dismisses + switches.
+            SheetDockFooter(actions, onDismiss)
         }
     }
 }
@@ -4900,7 +4968,7 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
+fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     // iPhone QueueSheet: presentationDetents([.medium, .large]) --
     // opens half-height, drag up to expand, drag down to dismiss.
@@ -4922,8 +4990,10 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
         scrimColor = Color.Black.copy(alpha = 0.62f),
         modifier = Modifier.testTag("queue_sheet"),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(bottom = 20.dp)) {
+        // Bundle189: SheetDockFooter is the sheet bottom
+        // (mini + tab row; tab tap dismisses, closes the full
+        // player underneath, and switches).
+        Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Up next", color = Color.White, fontSize = 18.sp,
@@ -4987,7 +5057,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                 var dragIndex by remember { mutableStateOf<Int?>(null) }
                 var dragOffsetY by remember { mutableStateOf(0f) }
                 var rowHeightPx by remember { mutableStateOf(1f) }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)
                     .testTag("queue_list")) {
                     itemsIndexed(rest, key = { _, t ->
                         (t.videoId ?: t.id) + "|" + t.title
@@ -5163,6 +5233,7 @@ fun QueueSheet(player: PlayerUi, onDismiss: () -> Unit) {
                     }
                 }
             }
+            SheetDockFooter(actions, onDismiss)
         }
     }
 }
@@ -14602,7 +14673,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
             addToPlaylist = false
         }
         if (showSleep) SleepTimerDialog { showSleep = false }
-        if (showQueue) QueueSheet(player) { showQueue = false }
+        if (showQueue) QueueSheet(player, actions) { showQueue = false }
         // Share sheet composes OVER the player (ModalBottomSheet),
         // never a destination hidden behind it (0.5.8).
         if (shareSheet) ShareSheet(track, actions, startAtPoster = true) { shareSheet = false }

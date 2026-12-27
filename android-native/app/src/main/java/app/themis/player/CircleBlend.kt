@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -277,8 +279,68 @@ fun CircleScreen(
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("circle_screen")) {
         ScreenTitle("Circle",
-            room?.let { "Code ${it.code} · ${it.members.size} listening" },
+            room?.let { "Code ${it.code} \u00b7 ${it.members.size} listening" },
             onBack)
+        val r = room
+        if (r == null) {
+            // Bundle189 (Excel Dec 27, "too high up"): no-room is
+            // a centered invite flow in the thumb zone -- big
+            // title, short explanation, Start pill, join-by-code
+            // below as the secondary path. Title/back stay pinned
+            // top; the root bottom pad already reserves the dock,
+            // so centering here clears miniplayer + tab bar.
+            // imePadding lifts the block over the keyboard so
+            // Join is never buried; spacers compress first.
+            Column(Modifier.fillMaxSize().imePadding()
+                .padding(horizontal = 24.dp)
+                .testTag("circle_empty"),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.weight(1f))
+                Text("Listen together", color = Color.White,
+                    fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("circle_empty_title"))
+                Spacer(Modifier.height(12.dp))
+                Text("Start a Circle and friends hear the same " +
+                    "song at the same time. They can suggest " +
+                    "songs \u2014 you stay in control.",
+                    color = CDim, fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp))
+                Spacer(Modifier.height(24.dp))
+                PillBtn(if (busy) "Starting\u2026" else "Start a Circle",
+                    active = true,
+                    modifier = Modifier.testTag("circle_create")) {
+                    create()
+                }
+                Spacer(Modifier.height(32.dp))
+                Text("Join with a code", color = CDim,
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        ParityCodeField(codeInput, "4-letter code",
+                            "circle_code_input") {
+                            codeInput = it.uppercase()
+                        }
+                    }
+                    PillBtn(if (busy) "Joining\u2026" else "Join",
+                        active = true,
+                        modifier = Modifier.testTag("circle_join")) {
+                        join(codeInput)
+                    }
+                }
+                if (notice.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(notice, color = CDim, fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("circle_notice"))
+                }
+                Spacer(Modifier.weight(1.4f))
+            }
+        } else {
         Column(Modifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)) {
             if (notice.isNotBlank()) {
@@ -286,32 +348,6 @@ fun CircleScreen(
                     modifier = Modifier.testTag("circle_notice"))
                 Spacer(Modifier.height(14.dp))
             }
-            val r = room
-            if (r == null) {
-                Column(Modifier.clip(RoundedCornerShape(16.dp))
-                    .background(CCard).padding(18.dp)) {
-                    Text("Start a Circle", color = Color.White,
-                        fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(14.dp))
-                    PillBtn(if (busy) "Starting…" else "Start Circle",
-                        active = true,
-                        modifier = Modifier.testTag("circle_create")) {
-                        create()
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Text("Join with a code", color = Color.White,
-                    fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(10.dp))
-                ParityCodeField(codeInput, "4-letter code",
-                    "circle_code_input") { codeInput = it.uppercase() }
-                Spacer(Modifier.height(12.dp))
-                PillBtn(if (busy) "Joining…" else "Join Circle",
-                    active = true,
-                    modifier = Modifier.testTag("circle_join")) {
-                    join(codeInput)
-                }
-            } else {
                 // Members
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.testTag("circle_members")) {
@@ -461,8 +497,8 @@ fun CircleScreen(
                         onBack()
                     }
                 }
-            }
             Spacer(Modifier.height(32.dp))
+        }
         }
     }
 }
@@ -733,8 +769,16 @@ fun BlendPlaylistScreen(
 }
 
 /** Blend invite/accept entry (profile + share link + code).
- *  Replaces the taste-compare copy: accepting creates the 25+25
- *  playlist in both Libraries, it does not just show a score. */
+ *  Bundle189 (Excel Dec 27): centered invite flow, same
+ *  language as Circle -- mark, big title, one short
+ *  explanation (50 songs a day, 25 + 25, 2-user truth), one
+ *  Invite pill that makes the link if needed and opens the
+ *  system share chooser in the same tap (shareText =
+ *  ACTION_SEND text/plain; no make-then-share two-step).
+ *  Second tap reopens the chooser instantly from the cached
+ *  link; Copy link stays secondary once a link exists.
+ *  Accept-by-code below, secondary. Invite-by-@handle kept
+ *  behind a tertiary toggle so no function is lost. */
 @Composable
 fun BlendInviteScreen(
     actions: Actions,
@@ -745,83 +789,139 @@ fun BlendInviteScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var handle by remember { mutableStateOf("") }
+    var showHandle by remember { mutableStateOf(false) }
     var codeInput by remember { mutableStateOf(initialCode) }
-    var invite by remember { mutableStateOf<BlendSummary?>(null) }
+    var inviteUrl by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+
+    fun invite() {
+        if (busy) return
+        inviteUrl?.let { url ->
+            shareText(ctx, "Blend with me on THEMIS: $url")
+            return
+        }
+        busy = true; notice = ""
+        scope.launch {
+            runCatching { Api.blendInvite(null) }
+                .onSuccess { inv ->
+                    val url = inv.inviteUrl ?: "$BASE/blend/${inv.id}"
+                    inviteUrl = url
+                    shareText(ctx, "Blend with me on THEMIS: $url")
+                }.onFailure {
+                    notice = "Could not make an invite link."
+                }
+            busy = false
+        }
+    }
+    fun accept() {
+        if (busy || codeInput.isBlank()) return
+        busy = true; notice = ""
+        scope.launch {
+            runCatching { Api.blendAccept(codeInput) }
+                .onSuccess { onOpenBlend(it.id) }
+                .onFailure { notice = "That invite did not work." }
+            busy = false
+        }
+    }
+    fun inviteHandle() {
+        if (busy || handle.isBlank()) return
+        busy = true; notice = ""
+        scope.launch {
+            runCatching {
+                Api.blendInvite(handle.removePrefix("@"))
+            }.onSuccess { notice = "Invite sent." }
+                .onFailure { notice = "Could not send that invite." }
+            busy = false
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("blend_invite_screen")) {
         ScreenTitle("Blend", onBack = onBack)
-        Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)) {
-            BlendMark(40.dp)
+        // Thumb-zone centering: title pinned top, actions
+        // centered in the space above the dock (root bottom
+        // pad reserves it), imePadding keeps Accept and the
+        // handle Send above the keyboard.
+        Column(Modifier.fillMaxSize().imePadding()
+            .padding(horizontal = 24.dp)
+            .testTag("blend_empty"),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
+            BlendMark(44.dp)
             Spacer(Modifier.height(16.dp))
-            ParityCodeField(handle, "Friend's @handle",
-                "blend_invite_handle") { handle = it }
+            Text("Blend with one person", color = Color.White,
+                fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("blend_empty_title"))
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillBtn(if (busy) "Sending…" else "Invite",
+            Text("50 songs a day \u2014 25 from your listening, " +
+                "25 from theirs. You both see how close your " +
+                "tastes match.",
+                color = CDim, fontSize = 15.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+                    .testTag("blend_empty_body"))
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                PillBtn(if (busy) "Making link\u2026" else "Invite",
                     active = true,
-                    modifier = Modifier.testTag("blend_invite_send")) {
-                    if (!busy) {
-                        busy = true; notice = ""
-                        scope.launch {
-                            runCatching {
-                                Api.blendInvite(
-                                    handle.removePrefix("@"))
-                            }.onSuccess {
-                                invite = it
-                                notice = "Invite sent."
-                            }.onFailure {
-                                notice = "Could not send that invite."
-                            }
-                            busy = false
-                        }
-                    }
-                }
-                PillBtn("Share invite link",
                     modifier = Modifier.testTag("blend_invite_share")) {
-                    scope.launch {
-                        runCatching { Api.blendInvite(null) }
-                            .onSuccess { inv ->
-                                invite = inv
-                                shareText(ctx, "Blend with me on " +
-                                    "THEMIS: " + (inv.inviteUrl
-                                        ?: "$BASE/blend/${inv.id}"))
-                            }.onFailure {
-                                notice = "Could not make an invite link."
-                            }
+                    invite()
+                }
+                inviteUrl?.let { url ->
+                    PillBtn("Copy link", compact = true,
+                        modifier = Modifier.testTag("blend_invite_copy")) {
+                        copyLink(ctx, url)
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
-            Text("Got an invite?", color = Color.White,
-                fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(32.dp))
+            Text("Got an invite code?", color = CDim,
+                fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
-            ParityCodeField(codeInput, "Enter invite code",
-                "blend_accept_input") { codeInput = it }
-            Spacer(Modifier.height(12.dp))
-            PillBtn(if (busy) "Accepting…" else "Accept Blend",
-                active = true,
-                modifier = Modifier.testTag("blend_accept")) {
-                if (!busy && codeInput.isNotBlank()) {
-                    busy = true; notice = ""
-                    scope.launch {
-                        runCatching { Api.blendAccept(codeInput) }
-                            .onSuccess { onOpenBlend(it.id) }
-                            .onFailure {
-                                notice = "That invite did not work."
-                            }
-                        busy = false
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    ParityCodeField(codeInput, "Invite code",
+                        "blend_accept_input") { codeInput = it }
+                }
+                PillBtn(if (busy) "Accepting\u2026" else "Accept",
+                    active = true,
+                    modifier = Modifier.testTag("blend_accept")) {
+                    accept()
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            if (!showHandle) {
+                Text("Invite by @handle", color = CFaint,
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable { showHandle = true }
+                        .padding(vertical = 6.dp)
+                        .testTag("blend_invite_handle_toggle"))
+            } else {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        ParityCodeField(handle, "Friend's @handle",
+                            "blend_invite_handle") { handle = it }
+                    }
+                    PillBtn(if (busy) "Sending\u2026" else "Send",
+                        modifier = Modifier.testTag("blend_invite_send")) {
+                        inviteHandle()
                     }
                 }
             }
             if (notice.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(notice, color = CDim, fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("blend_invite_notice"))
             }
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.weight(1.4f))
         }
     }
 }
