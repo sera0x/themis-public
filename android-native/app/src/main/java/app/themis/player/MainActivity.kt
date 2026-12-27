@@ -10594,6 +10594,7 @@ fun SongNoteSheet(note: FriendNote, track: Track?,
  *  that song; tapping the avatar/name opens the chat (other) or the
  *  song picker to change/clear yours (own). An empty own slot opens
  *  the picker from anywhere. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
               actions: Actions? = null,
