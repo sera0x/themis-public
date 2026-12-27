@@ -242,6 +242,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -2195,6 +2196,9 @@ sealed interface Dest {
     data object Import : Dest
     data object Downloads : Dest
     data object Notifications : Dest
+    // Bundle187: profile drawer destinations.
+    data object Settings : Dest
+    data object Recents : Dest
     // Parity12 (0.4.6)
     data object Privacy : Dest
     data class Blend(val code: String = "") : Dest
@@ -2464,6 +2468,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
     }
     var showPlayer by remember { mutableStateOf(false) }
+    // Bundle187 profile drawer (avatar tap).
+    var showProfileDrawer by remember { mutableStateOf(false) }
     // The full player and DJ are overlays over the live tab content:
     // a field focused underneath (search, chat composer, playlist
     // filter...) keeps focus, so its keyboard sat over the player
@@ -3311,11 +3317,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         toast = "Added to queue"
     }
 
-    BackHandler(enabled = showYouTube || showPlayer || dest != null) {
+    BackHandler(enabled = showYouTube || showPlayer ||
+        showProfileDrawer || dest != null) {
         // Overlays first: back from Connect YouTube used to exit
         // the app entirely (no handler claimed it).
         when {
             showYouTube -> showYouTube = false
+            showProfileDrawer -> showProfileDrawer = false
             showPlayer -> showPlayer = false
             else -> popDest()
         }
@@ -3332,6 +3340,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
         openDest = { pushDest(it) },
         openYou = { tab = "you"; destStack = emptyList() },
+        openProfileDrawer = { showProfileDrawer = true },
         toggleLike = { toggleLike(it) },
         likedIds = likedIds,
         playNext = { playNext(it) },
@@ -3624,6 +3633,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 d is Dest.Import -> ImportScreen(actions) { popDest() }
                 d is Dest.Downloads -> DownloadsScreen(actions) { popDest() }
                 d is Dest.Notifications -> NotificationsScreen(actions) { popDest() }
+                d is Dest.Settings -> YouScreen(me, actions, social,
+                    socialRevealed, player, onSignOut,
+                    settingsOnly = true, onBack = { popDest() })
+                d is Dest.Recents -> RecentsScreen(actions) { popDest() }
                 d is Dest.Privacy -> PrivacyScreen(actions) { popDest() }
                 d is Dest.Blend -> BlendScreen(d.code, actions) { popDest() }
                 d is Dest.Collab -> CollabScreen(d.code, actions) { popDest() }
@@ -3851,6 +3864,182 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     if (showPlayer) {
         NowPlayingScreen(player, actions, onClose = { showPlayer = false })
     }
+    if (showProfileDrawer) {
+        ProfileDrawer(me, social,
+            updatesBadge = unread + notifExtra,
+            onDismiss = { showProfileDrawer = false },
+            onViewProfile = {
+                showProfileDrawer = false
+                tab = "you"; destStack = emptyList()
+            },
+            onRecents = {
+                showProfileDrawer = false; pushDest(Dest.Recents)
+            },
+            onUpdates = {
+                showProfileDrawer = false
+                pushDest(Dest.Notifications)
+            },
+            onSettings = {
+                showProfileDrawer = false; pushDest(Dest.Settings)
+            })
+    }
+}
+
+/** Bundle187 profile drawer: avatar tap opens a left drawer over
+ *  a dimmed page (~82% width, max 340dp). Glass = translucent
+ *  tint + hairline (no backdrop-blur lib on Android); Classic =
+ *  flat solid. Rows are all real destinations; no Add account
+ *  until multi-account is real in the drawer. */
+@Composable
+fun ProfileDrawer(me: JSONObject, social: SocialMe?,
+                  updatesBadge: Int, onDismiss: () -> Unit,
+                  onViewProfile: () -> Unit, onRecents: () -> Unit,
+                  onUpdates: () -> Unit, onSettings: () -> Unit) {
+    val ctx = LocalContext.current
+    val name = me.optString("display_name")
+        .ifBlank { me.optString("username") }
+    val pic = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+        .getString("avatar_url_" + me.optString("username"), null)
+        ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
+    Box(Modifier.fillMaxSize().testTag("profile_drawer")) {
+        Box(Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable { onDismiss() }
+            .testTag("profile_drawer_scrim"))
+        Column(Modifier.fillMaxHeight()
+            .widthIn(max = 340.dp).fillMaxWidth(0.82f)
+            .then(if (ThemisAppearance.glass)
+                Modifier.themisSurface(RoundedCornerShape(0.dp),
+                    CardRaised, alpha = 0.92f, lighten = 0.08f)
+            else Modifier.background(CardRaised))
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { onViewProfile() }
+                .testTag("drawer_view_profile"),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (pic != null) {
+                    Cover(pic, Modifier.size(56.dp), radius = 99,
+                        desc = name, border = false)
+                } else {
+                    Box(Modifier.size(56.dp).clip(CircleShape)
+                        .background(Highlight), Alignment.Center) {
+                        Text(name.take(1).uppercase().ifBlank { "T" },
+                            color = Color.White, fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, color = Color.White, fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("View profile", color = Dim, fontSize = 14.sp)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            @Composable
+            fun DrawerRow(icon: ImageVector, label: String,
+                          badge: Int, tag: String,
+                          onClick: () -> Unit) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .clickable { onClick() }.testTag(tag),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, tint = Color.White,
+                        modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(label, color = Color.White, fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f))
+                    if (badge > 0) {
+                        Box(Modifier.defaultMinSize(
+                                minWidth = 22.dp, minHeight = 22.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 6.dp),
+                            Alignment.Center) {
+                            Text(if (badge > 99) "99+" else "$badge",
+                                color = Color.Black, fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            DrawerRow(KubaiIcons.List, "Recents", 0,
+                "drawer_recents", onRecents)
+            DrawerRow(KubaiIcons.Bell, "Updates", updatesBadge,
+                "drawer_updates", onUpdates)
+            DrawerRow(KubaiIcons.Settings, "Settings and privacy",
+                0, "drawer_settings", onSettings)
+        }
+    }
+}
+
+/** Bundle187 Recents: full listening history (GET history, all
+ *  days the server returns), tap plays that day's queue. */
+@Composable
+fun RecentsScreen(actions: Actions, onBack: () -> Unit) {
+    var days by remember {
+        mutableStateOf<List<Pair<String, List<Track>>>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun load() {
+        loading = true; error = ""
+        scope.launch {
+            runCatching {
+                val arr = Api.get("history").optJSONArray("days")
+                val out = mutableListOf<Pair<String, List<Track>>>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val d = arr.optJSONObject(i) ?: continue
+                    val ts = mutableListOf<Track>()
+                    d.optJSONArray("tracks")?.let { rows ->
+                        for (j in 0 until rows.length()) {
+                            val row = rows.optJSONObject(j) ?: continue
+                            val t = Track.from(
+                                row.optJSONObject("track") ?: row)
+                            if (t.playable) ts += t
+                        }
+                    }
+                    if (ts.isNotEmpty())
+                        out += d.optString("date") to ts
+                }
+                out
+            }.onSuccess { days = it }
+                .onFailure {
+                    error = (it as? ApiException)?.message
+                        ?: "Could not load your recents."
+                }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+    LazyColumn(Modifier.fillMaxSize().testTag("recents_screen")) {
+        item { ScreenTitle("Recents", onBack = onBack) }
+        item { LoadingOrError(loading, error) { load() } }
+        if (!loading && error.isBlank() && days.isEmpty()) {
+            item {
+                Text("Nothing played yet.", color = Dim,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 16.dp))
+            }
+        }
+        for ((date, tracks) in days) {
+            item(key = "recents-$date") {
+                Text(date, color = Dim, fontSize = 13.sp,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 6.dp))
+            }
+            itemsIndexed(tracks, key = { i, t ->
+                "recents-$date-$i-${t.videoId ?: t.id}"
+            }) { i, t ->
+                TrackRow(t, actions,
+                    onClick = { actions.playQueue(tracks, i) })
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
 }
 
 class Actions(
@@ -3893,6 +4082,9 @@ class Actions(
     val openInbox: () -> Unit = {},
     // Bundle185: Home avatar -> You (Settings lives there).
     val openYou: () -> Unit = {},
+    // Bundle187: avatar -> profile drawer (Recents / Updates /
+    // Settings and privacy). Default keeps preview/test inert.
+    val openProfileDrawer: () -> Unit = {},
 )
 
 /** THEMIS own-device label (Settings + Google sign-in session).
@@ -4207,7 +4399,6 @@ fun TrackRow(
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf(false) }
-    var sendToFriend by remember { mutableStateOf(false) }
     var shareSheet by remember { mutableStateOf(false) }
     val isCurrent = t.videoId != null && t.videoId == actions.currentVideoId
     val downloadRecords by Downloads.records.collectAsState()
@@ -4385,6 +4576,12 @@ fun TrackRow(
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                 containerColor = ThemisAppearance.sheetFill(CardRaised), shape = RoundedCornerShape(16.dp)) {
+                // Bundle187: single Share row first (glass sheet in
+                // Glass, flat in Classic via sheetFill); copy/send/
+                // artwork/lyrics live inside Share.
+                if (!LocalImports.isLocal(t.videoId))
+                DropdownMenuItem(text = { Text("Share", color = Color.White) },
+                    onClick = { menu = false; shareSheet = true })
                 DropdownMenuItem(text = { Text("Play next", color = Color.White) },
                     onClick = { menu = false; actions.playNext(t) })
                 DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
@@ -4400,23 +4597,12 @@ fun TrackRow(
                 )
                 DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                     onClick = { menu = false; actions.openArtist(t.displayArtist) })
-                DropdownMenuItem(text = { Text("Send to friend", color = Color.White) },
-                    onClick = { menu = false; sendToFriend = true })
-                DropdownMenuItem(text = { Text("Share", color = Color.White) }, onClick = {
-                    menu = false; shareSheet = true
-                })
-                DropdownMenuItem(text = { Text("Copy link", color = Color.White) }, onClick = {
-                    menu = false
-                    copyLink(ctx, ShareLinks.track(t))
-                    actions.toast("Link copied.")
-                })
                 }
             }
         }
     }
     }
     if (addToPlaylist) AddToPlaylistSheet(t, actions) { addToPlaylist = false }
-    if (sendToFriend) SendToFriendSheet(t, actions) { sendToFriend = false }
     if (shareSheet) ShareSheet(t, actions) { shareSheet = false }
 }
 
@@ -6335,7 +6521,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
                     Box(Modifier.size(36.dp).clip(CircleShape)
                         .background(Highlight)
-                        .clickable { actions.openYou() }
+                        .clickable { actions.openProfileDrawer() }
                         .testTag("home_avatar"), Alignment.Center) {
                         if (pic != null) {
                             Cover(pic, Modifier.fillMaxSize(), radius = 99)
@@ -6685,6 +6871,39 @@ private fun DiscoverVideoLayer(resolved: OnDeviceResolver.Resolved,
     }
 }
 
+/** Bundle187 Discover borderless rail: Play/Pause keeps the white
+ *  circle with black glyph ONLY; Like/Share/More are icon+label
+ *  with shadow, no disc/border (Excel Dec 27). */
+@Composable
+private fun DiscoverPlayButton(playing: Boolean, tag: String,
+                               onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).touch48()
+        .buttonSemantics(if (playing) "Pause" else "Play")
+        .clickable { onClick() }.testTag(tag),
+        Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(CircleShape)
+            .background(Color.White), Alignment.Center) {
+            Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
+                null, tint = Color.Black,
+                modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+@Composable
+private fun DiscoverRailIcon(icon: ImageVector, desc: String,
+                             tag: String? = null,
+                             onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).touch48()
+        .buttonSemantics(desc)
+        .clickable { onClick() }
+        .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        Alignment.Center) {
+        Icon(icon, null, tint = Color.White,
+            modifier = Modifier.size(26.dp))
+    }
+}
+
 @Composable
 fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                    socialRevealed: Boolean, me: JSONObject,
@@ -6696,6 +6915,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     var error by remember { mutableStateOf("") }
     var friendsMode by remember { mutableStateOf(false) }
     var resolvingId by remember { mutableStateOf<String?>(null) }
+    // Bundle187: rail Share / More>Share open the share sheet.
+    var shareTrack by remember { mutableStateOf<Track?>(null) }
     var followingArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
     var trendingRanks by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var likedFriends by remember { mutableStateOf<Map<String, List<SongBubble>>>(emptyMap()) }
@@ -6757,6 +6978,11 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     // preview entirely.)
     val preview = remember { ExoPlayer.Builder(ctx).build() }
     var previewId by remember { mutableStateOf<String?>(null) }
+    // Bundle187: which route the preview is on, so a dead direct
+    // stream falls back to the proxy once and a dead proxy clears
+    // "Previewing" instead of showing it over silence.
+    var previewRoute by remember { mutableStateOf("") }
+    var previewStartMs by remember { mutableLongStateOf(0L) }
     // Muted video layer for the settled page only (0.5.3).
     var videoFor by remember { mutableStateOf<String?>(null) }
     var videoResolved by remember {
@@ -6776,9 +7002,36 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
     // (and the per-page settle delay is not cancelled by the
     // cover either -- it would start under the player).
     val latestCovered by rememberUpdatedState(covered)
+    // Bundle187 preview failure handling: direct error -> proxy
+    // once; proxy/local error -> clear previewId so "Previewing"
+    // never shows over silence.
+    DisposableEffect(preview) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(
+                error: androidx.media3.common.PlaybackException) {
+                val vid = previewId ?: return
+                Api.logProof("discover preview error route=" +
+                    "$previewRoute code=${error.errorCode} vid=$vid")
+                if (previewRoute == "direct") {
+                    previewRoute = "proxy"
+                    preview.setMediaItem(MediaItem.Builder()
+                        .setUri(Uri.parse(Api.audioUrl(vid))).build())
+                    preview.prepare()
+                    if (previewStartMs > 0)
+                        preview.seekTo(previewStartMs)
+                    preview.play()
+                } else {
+                    preview.stop(); preview.clearMediaItems()
+                    previewId = null; previewRoute = ""
+                }
+            }
+        }
+        preview.addListener(listener)
+        onDispose { preview.removeListener(listener) }
+    }
     fun stopPreview(resumePrevious: Boolean) {
         preview.stop(); preview.clearMediaItems()
-        previewId = null
+        previewId = null; previewRoute = ""
         videoFor = null; videoResolved = null
         if (resumePrevious && snapTaken && snapWasPlaying &&
             actions.currentVideoId == snapVideoId &&
@@ -6836,14 +7089,59 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             videoStartMs = player.position
         } else {
             if (latestActions.playerPlaying) latestActions.togglePlayer()
-            val uri = Downloads.localFile(previewVid)
-                ?.let { Uri.fromFile(it) }
-                ?: Uri.parse(Api.audioUrl(previewVid))
-            preview.setMediaItem(
-                MediaItem.Builder().setUri(uri).build())
-            preview.prepare()
-            if (startMs > 0) preview.seekTo(startMs)
-            preview.play()
+            previewStartMs = startMs
+            val local = Downloads.localFile(previewVid)
+            if (local != null) {
+                previewRoute = "local"
+                preview.setMediaItem(MediaItem.Builder()
+                    .setUri(Uri.fromFile(local)).build())
+                preview.prepare()
+                if (startMs > 0) preview.seekTo(startMs)
+                preview.play()
+            } else {
+                // Bundle187 device-first preview: the server proxy
+                // is bot-walled in waves (503) and was the ONLY
+                // preview route, so Discover was silent while Play
+                // (device-first) worked. Resolve on-device like
+                // PlaybackService, headers carried via
+                // ProgressiveMediaSource; proxy only if the device
+                // resolve fails. Stale resolves are dropped by
+                // previewId/covered checks (same as video layer).
+                previewRoute = "resolving"
+                scope.launch(Dispatchers.IO) {
+                    val r = runCatching {
+                        OnDeviceResolver.resolveBlocking(
+                            ctx, previewVid, Api.quality)
+                    }.getOrNull()
+                    withContext(Dispatchers.Main) {
+                        if (previewId != previewVid ||
+                            latestCovered) return@withContext
+                        if (r != null) {
+                            previewRoute = "direct"
+                            val http = DefaultHttpDataSource.Factory()
+                                .setDefaultRequestProperties(r.headers)
+                                .setConnectTimeoutMs(8_000)
+                                .setReadTimeoutMs(15_000)
+                            preview.setMediaSource(
+                                ProgressiveMediaSource.Factory(http)
+                                    .createMediaSource(
+                                        MediaItem.fromUri(r.url)))
+                            Api.logProof(
+                                "discover preview direct vid=$previewVid")
+                        } else {
+                            previewRoute = "proxy"
+                            preview.setMediaItem(MediaItem.Builder()
+                                .setUri(Uri.parse(
+                                    Api.audioUrl(previewVid))).build())
+                            Api.logProof(
+                                "discover preview proxy vid=$previewVid")
+                        }
+                        preview.prepare()
+                        if (startMs > 0) preview.seekTo(startMs)
+                        preview.play()
+                    }
+                }
+            }
             videoStartMs = startMs
         }
         previewId = previewVid
@@ -6940,7 +7238,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
             var menu by remember(t.videoId) { mutableStateOf(false) }
             var addToPlaylist by remember(t.videoId) { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().testTag("discover_card")) {
-                Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title)
+                Cover(t.art(1280), Modifier.fillMaxSize(), radius = 0, desc = t.title, border = false)
                 if (settled && videoFor != null &&
                     videoFor == t.videoId) {
                     videoResolved?.let { r ->
@@ -6976,7 +7274,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 .take(3).forEachIndexed { i, n ->
                                 Cover(n.picture,
                                     Modifier.offset(x = (i * 18).dp).size(28.dp),
-                                    radius = 99, desc = n.displayName)
+                                    radius = 99, desc = n.displayName,
+                                    border = false)
                             }
                         }
                     } else {
@@ -6992,10 +7291,15 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Spacer(Modifier.weight(1f))
                     val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
                     if (pic != null) {
-                        Cover(pic, Modifier.size(44.dp), radius = 99)
+                        Cover(pic, Modifier.size(44.dp)
+                            .clickable { actions.openProfileDrawer() }
+                            .testTag("discover_avatar"),
+                            radius = 99, border = false)
                     } else {
                         Box(Modifier.size(44.dp).clip(CircleShape)
-                            .background(Highlight.copy(alpha = 0.94f)), Alignment.Center) {
+                            .background(Highlight.copy(alpha = 0.94f))
+                            .clickable { actions.openProfileDrawer() }
+                            .testTag("discover_avatar"), Alignment.Center) {
                             Text(me.optString("display_name")
                                 .ifBlank { me.optString("username") }
                                 .take(1).uppercase().ifBlank { "T" },
@@ -7014,12 +7318,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         val resolving = resolvingId != null &&
                             resolvingId == t.videoId
                         val playingThis = isCurrent && player.playing
-                        SolidCircleButton(
-                            if (playingThis) KubaiIcons.Pause
-                            else KubaiIcons.Play,
-                            if (playingThis) "Pause" else "Play",
-                            active = true, size = 44, iconSize = 22,
-                            modifier = Modifier.testTag("discover_play")) {
+                        DiscoverPlayButton(playingThis,
+                            "discover_play") {
                             // iPhone playFromStart: current song
                             // toggles pause/resume; any other song
                             // resolves visibly, then plays from
@@ -7058,10 +7358,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             modifier = Modifier.testTag("discover_play_label"))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SolidCircleButton(
+                        DiscoverRailIcon(
                             if (liked) KubaiIcons.HeartFilled else KubaiIcons.Heart,
-                            "Like", active = liked, size = 44, iconSize = 22,
-                            modifier = Modifier.testTag("discover_like")) {
+                            "Like", tag = "discover_like") {
                             actions.toggleLike(t)
                         }
                         Spacer(Modifier.height(3.dp))
@@ -7069,9 +7368,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             fontWeight = FontWeight.Medium, style = ArtTextStyle)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    SolidCircleButton(KubaiIcons.Share, "Share",
-                            size = 44, iconSize = 22) {
-                            shareText(ctx, "${t.title} — ${t.displayArtist}\n${ShareLinks.track(t)}")
+                    DiscoverRailIcon(KubaiIcons.Share, "Share",
+                            tag = "discover_share") {
+                            shareTrack = t
                         }
                         Spacer(Modifier.height(3.dp))
                         Text("Share", color = Color.White, fontSize = 11.sp,
@@ -7079,8 +7378,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     }
                     Box {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
-                                size = 44, iconSize = 20) { menu = true }
+                            DiscoverRailIcon(KubaiIcons.MoreHorizontal, "More",
+                                tag = "discover_more") { menu = true }
                             Spacer(Modifier.height(3.dp))
                             Text("More", color = Color.White, fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium, style = ArtTextStyle)
@@ -7088,6 +7387,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = ThemisAppearance.sheetFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
+                            // Bundle187: single Share row first.
+                            DropdownMenuItem(text = { Text("Share", color = Color.White) },
+                                onClick = { menu = false; shareTrack = t })
                             DropdownMenuItem(text = { Text("Play next", color = Color.White) },
                                 onClick = { menu = false; actions.playNext(t) })
                             DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
@@ -7106,12 +7408,6 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             }
                             DropdownMenuItem(text = { Text("Go to artist", color = Color.White) },
                                 onClick = { menu = false; actions.openArtist(t.displayArtist) })
-                            DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
-                                onClick = {
-                                    menu = false
-                                    copyLink(ctx, ShareLinks.track(t))
-                                    actions.toast("Link copied.")
-                                })
                             DropdownMenuItem(text = { Text("Don't recommend", color = Color.White) },
                                 onClick = {
                                     menu = false
@@ -7137,18 +7433,15 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             verticalAlignment = Alignment.CenterVertically) {
                             Box {
                                 Cover(n.picture, Modifier.size(38.dp), radius = 99,
-                                    desc = n.displayName)
-                                Box(Modifier.align(Alignment.BottomEnd).size(16.dp)
-                                    .clip(CircleShape).background(Color.White),
-                                    Alignment.Center) {
-                                    Icon(KubaiIcons.HeartFilled, null, tint = Color.Black,
-                                        modifier = Modifier.size(10.dp))
-                                }
+                                    desc = n.displayName, border = false)
+                                Icon(KubaiIcons.HeartFilled, null,
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(14.dp))
                             }
                             Spacer(Modifier.width(10.dp))
-                            Box(Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(Highlight.copy(alpha = 0.92f))
-                                .clickable {
+                            Box(Modifier.clickable {
                                     // Friend note bubble: tap plays
                                     // their shared song.
                                     if (n.videoId.isNotBlank())
@@ -7159,40 +7452,38 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                             artist = n.artist,
                                             thumbnail = n.thumbnail)), 0)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .padding(vertical = 8.dp)
                                 .testTag("discover_note_${n.handle}")) {
                                 Text(n.bubble, color = Color.White, fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium, maxLines = 1,
+                                    style = ArtTextStyle,
                                     overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                     t.videoId?.let { trendingRanks[it] }?.let { rank ->
-                        Box(Modifier.padding(bottom = 10.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(Color.White)
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                            .testTag("discover_trending_badge")) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(KubaiIcons.TrendingUp, null, tint = Color.Black,
-                                    modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Trending now #$rank", color = Color.Black,
-                                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1)
-                            }
+                        Row(Modifier.padding(bottom = 10.dp)
+                            .testTag("discover_trending_badge"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(KubaiIcons.TrendingUp, null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Trending now #$rank",
+                                color = Color.White, fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                style = ArtTextStyle, maxLines = 1)
                         }
                     }
                     Row(Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(t.art(240), Modifier.size(36.dp), radius = 99,
-                            desc = t.displayArtist)
+                            desc = t.displayArtist, border = false)
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f, fill = false)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
                             .clickable { actions.openArtist(t.displayArtist) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            .padding(vertical = 6.dp)
+                            .testTag("discover_artist")) {
                             Text(t.displayArtist, color = Color.White, fontSize = 16.sp,
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
@@ -7201,8 +7492,12 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                         Spacer(Modifier.width(12.dp))
                         val isFollowing = t.displayArtist in followingArtists
-                        PillBtn(if (isFollowing) "Following" else "Follow",
-                            active = !isFollowing, compact = true) {
+                        Text(if (isFollowing) "Following" else "Follow",
+                            color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = ArtTextStyle, maxLines = 1,
+                            modifier = Modifier
+                                .clickable {
                             followingArtists = if (isFollowing)
                                 followingArtists - t.displayArtist else followingArtists + t.displayArtist
                             scope.launch {
@@ -7218,7 +7513,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                         else followingArtists - t.displayArtist
                                     }
                             }
-                        }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                                .testTag("discover_follow"))
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(t.title, color = Color.White, fontSize = 28.sp,
@@ -7230,20 +7527,15 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             .testTag("discover_song_title"))
                     if (previewId != null && previewId == t.videoId) {
                         Spacer(Modifier.height(6.dp))
-                        Box(Modifier.clip(RoundedCornerShape(99.dp))
-                            .background(Color.White)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                            .testTag("discover_previewing")) {
-                            Text("Previewing", color = Color.Black,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold)
-                        }
+                        Text("Previewing", color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = ArtTextStyle,
+                            modifier = Modifier
+                                .testTag("discover_previewing"))
                     }
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.padding(end = 16.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Box(Modifier.padding(end = 16.dp)) {
                         Text(honestReason(t, actions.ownArtists),
                             color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp,
                             fontWeight = FontWeight.Medium, maxLines = 1,
@@ -7261,7 +7553,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                     if (f.picture != null) {
                                         Cover(f.picture,
                                             Modifier.offset(x = (i * 18).dp).size(26.dp),
-                                            radius = 99, desc = f.displayName)
+                                            radius = 99, desc = f.displayName,
+                                            border = false)
                                     } else {
                                         Box(Modifier.offset(x = (i * 18).dp).size(26.dp)
                                             .clip(CircleShape)
@@ -7284,6 +7577,9 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                 }
             }
         }
+    }
+    shareTrack?.let { t ->
+        ShareSheet(t, actions) { shareTrack = null }
     }
 }
 
@@ -9072,6 +9368,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
     var coverMenu by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var showShareSheet by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val hasLocalCover = remember(coverVersion, cover) {
@@ -9244,9 +9541,9 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = {
-                    shareText(ctx, "\"$title\" on THEMIS\n${ShareLinks.playlist(id, title)}")
-                }, modifier = Modifier.weight(1f).height(48.dp)) {
+                OutlinedButton(onClick = { showShareSheet = true },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                        .testTag("playlist_share")) {
                     Icon(KubaiIcons.Share, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Share", maxLines = 1, softWrap = false)
@@ -9262,16 +9559,8 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                         onDismissRequest = { shareMenu = false },
                         containerColor = ThemisAppearance.sheetFill(CardRaised),
                         shape = RoundedCornerShape(16.dp)) {
-                        // Bundle 186: playlist export art first.
-                        DropdownMenuItem(
-                            text = { Text("Share playlist art", color = Color.White) },
-                            onClick = {
-                                shareMenu = false
-                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    runCatching { sharePlaylistCard(ctx, title, tracks, ShareLinks.playlist(id, title), ownerName) }
-                                        .onFailure { actions.toast("Could not make the playlist card") }
-                                }
-                            })
+                        // Bundle187: Share opens the share sheet;
+                        // Save playlist art stays a direct row.
                         DropdownMenuItem(
                             text = { Text("Save playlist art", color = Color.White) },
                             onClick = {
@@ -9304,6 +9593,9 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
+    if (showShareSheet) PlaylistShareSheet(
+        title, tracks, ShareLinks.playlist(id, title),
+        ownerName, actions) { showShareSheet = false }
 }
 
 @Composable
@@ -9432,6 +9724,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
     var following by remember { mutableStateOf<Boolean?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var showShareSheet by remember { mutableStateOf(false) }
     var loadSeq by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -9725,9 +10018,8 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 }
                 Box(Modifier.size(48.dp).clip(CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                    .clickable {
-                        shareText(ctx, "$displayName on THEMIS\n${ShareLinks.artist(displayName)}")
-                    }.testTag("artist_share"),
+                    .clickable { showShareSheet = true }
+                    .testTag("artist_share"),
                     Alignment.Center) {
                     Icon(KubaiIcons.Share2, "Share artist", tint = Color.White,
                         modifier = Modifier.size(22.dp))
@@ -9983,6 +10275,11 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+    if (showShareSheet) ArtistShareSheet(
+        displayName, tracks.firstOrNull(),
+        ShareLinks.artist(displayName), actions) {
+        showShareSheet = false
     }
 }
 
@@ -10905,13 +11202,10 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
     }
 
     Column(Modifier.fillMaxSize().background(Color.Black).testTag("inbox_screen")) {
-        // Bundle 184 (Excel): notifications bell in the Inbox
-        // header -- it was buried in Settings/You. Bundle185:
-        // outline bell + badge top LEFT, title after it (both
-        // platforms parity).
-        Row(Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        // Bundle187 (Excel): bell on its OWN row top-left above
+        // the Messages title (was same line as the title).
+        Column(Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp)) {
             Box {
                 SolidCircleButton(KubaiIcons.Bell, "Notifications",
                     size = 44, iconSize = 20,
@@ -10931,12 +11225,12 @@ fun InboxScreen(social: SocialMe?, actions: Actions,
                             .padding(horizontal = 5.dp, vertical = 2.dp))
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text("Messages", color = Color.White, fontSize = 32.sp,
                 lineHeight = 36.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.5).sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).testTag("inbox_title"))
+                modifier = Modifier.testTag("inbox_title"))
         }
         NotesTray(notes, loading, social, actions = actions,
             onNoteClick = { openThread(it) }) { loadNotes() }
@@ -11857,7 +12151,8 @@ fun FriendActivity(notes: List<FriendNote>, actions: Actions,
 @Composable
 fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
               socialRevealed: Boolean = false, player: PlayerUi? = null,
-              onSignOut: () -> Unit) {
+              onSignOut: () -> Unit, settingsOnly: Boolean = false,
+              onBack: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var displayName by remember { mutableStateOf(me.optString("display_name")) }
@@ -12012,8 +12307,17 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         )
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { ScreenTitle("You") }
+    LazyColumn(Modifier.fillMaxSize()
+        .testTag(if (settingsOnly) "settings_screen" else "you_screen")) {
+        item {
+            if (settingsOnly)
+                ScreenTitle("Settings and privacy", onBack = onBack)
+            else ScreenTitle("You")
+        }
+        // Bundle187: Settings destination shows only the Settings
+        // section below (same state/toggles as You, no duplicate
+        // implementation to drift).
+        if (!settingsOnly) {
         // Profile bubble is Now Playing only, live with the song.
         // Notes live in the inbox, never here.
         val np = player?.current
@@ -12053,9 +12357,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
                 if (pic != null) {
                     Cover(pic, Modifier.size(64.dp)
-                        .testTag("you_avatar_pic"), radius = 99)
+                        .clickable { actions.openProfileDrawer() }
+                        .testTag("you_avatar_pic"), radius = 99,
+                        border = false)
                 } else {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(Highlight)
+                        .clickable { actions.openProfileDrawer() }
                         .testTag("you_avatar_pic"),
                         Alignment.Center) {
                         Text(displayName.ifBlank { me.optString("username") }
@@ -12079,6 +12386,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         .ifBlank { "listener" }, color = Dim, fontSize = 13.sp)
                 }
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
+                // Bundle187 gear: Settings reachable from You header
+                // without scrolling to the Settings section.
+                SolidCircleButton(KubaiIcons.Settings, "Settings",
+                    size = 40, iconSize = 20,
+                    modifier = Modifier.testTag("you_settings_gear")) {
+                    actions.openDest(Dest.Settings)
+                }
             }
         }
         if (social != null) {
@@ -12230,11 +12544,27 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
             }
         }
-        item { SectionHeader("Settings", KubaiIcons.Settings) }
+        } // !settingsOnly profile sections
+        if (!settingsOnly)
+            item { SectionHeader("Settings", KubaiIcons.Settings) }
         item {
             Column(Modifier.padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(16.dp)).background(Card)
                 .padding(18.dp)) {
+                Row(Modifier.fillMaxWidth()
+                    .clickable { actions.openDest(Dest.Privacy) }
+                    .padding(vertical = 6.dp)
+                    .testTag("settings_privacy"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Privacy", color = Color.White,
+                            fontWeight = FontWeight.Medium)
+                        Text("Visibility and blocked people",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Text("\u203a", color = Dim, fontSize = 22.sp)
+                }
+                Spacer(Modifier.height(12.dp))
                 SettingsAvatarEdit(me, actions)
                 Spacer(Modifier.height(18.dp))
                 // Appearance (bundle185, iOS parity): Glass =
@@ -12534,7 +12864,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 )
             }
         }
-        if (history.isNotEmpty()) {
+        if (!settingsOnly && history.isNotEmpty()) {
             item { SectionHeader("Recently played") }
             for ((date, tracks) in history) {
                 item(key = "hist-$date") {
@@ -12916,18 +13246,49 @@ fun RecapStory(data: JSONObject, periodLabel: String,
         if (wasPlaying) actions.togglePlayer()
         val top = topTracks.firstOrNull()
         if (top != null && !top.videoId.isNullOrBlank()) {
-            val uri = Downloads.localFile(top.videoId)
-                ?.let { Uri.fromFile(it) }
-                ?: Uri.parse(Api.audioUrl(top.videoId))
-            preview.setMediaItem(
-                MediaItem.Builder().setUri(uri).build())
-            preview.prepare()
             // Best part: ~30% in, clamped 20-60s on long songs
             // (catalogue duration only, never stream length).
             val durMs = top.durationMs ?: 0L
-            if (durMs > 90_000) preview.seekTo(
-                (durMs * 3 / 10).coerceIn(20_000L, 60_000L))
-            preview.play()
+            val startMs = if (durMs > 90_000)
+                (durMs * 3 / 10).coerceIn(20_000L, 60_000L) else 0L
+            val local = Downloads.localFile(top.videoId)
+            if (local != null) {
+                preview.setMediaItem(MediaItem.Builder()
+                    .setUri(Uri.fromFile(local)).build())
+                preview.prepare()
+                if (startMs > 0) preview.seekTo(startMs)
+                preview.play()
+            } else {
+                // Bundle187: device-first like Discover preview;
+                // proxy only if the device resolve fails.
+                Thread {
+                    val r = runCatching {
+                        OnDeviceResolver.resolveBlocking(
+                            ctx, top.videoId, Api.quality)
+                    }.getOrNull()
+                    android.os.Handler(
+                        android.os.Looper.getMainLooper()).post {
+                        if (r != null) {
+                            val http =
+                                DefaultHttpDataSource.Factory()
+                                    .setDefaultRequestProperties(
+                                        r.headers)
+                            preview.setMediaSource(
+                                ProgressiveMediaSource.Factory(http)
+                                    .createMediaSource(
+                                        MediaItem.fromUri(r.url)))
+                        } else {
+                            preview.setMediaItem(
+                                MediaItem.Builder().setUri(Uri.parse(
+                                    Api.audioUrl(top.videoId)))
+                                    .build())
+                        }
+                        preview.prepare()
+                        if (startMs > 0) preview.seekTo(startMs)
+                        preview.play()
+                    }
+                }.apply { isDaemon = true }.start()
+            }
         }
         onDispose {
             preview.stop()
@@ -13832,6 +14193,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = ThemisAppearance.sheetFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
+                            // Bundle187: single Share row first.
+                            DropdownMenuItem(text = { Text("Share", color = Color.White) },
+                                onClick = { menu = false; shareSheet = true })
                             DropdownMenuItem(text = { Text("Play next", color = Color.White) },
                                 onClick = { menu = false; actions.playNext(track) })
                             DropdownMenuItem(text = { Text("Add to queue", color = Color.White) },
@@ -13852,8 +14216,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 onClick = {
                                     menu = false; onClose(); actions.openArtist(track.displayArtist)
                                 })
-                            DropdownMenuItem(text = { Text("Share", color = Color.White) },
-                                onClick = { menu = false; shareSheet = true })
                             DropdownMenuItem(
                                 text = { Text(if (liked) "Co-signed" else "Co-sign",
                                     color = Color.White) },
@@ -13863,12 +14225,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             DropdownMenuItem(
                                 text = { Text("Sleep timer", color = Color.White) },
                                 onClick = { menu = false; showSleep = true })
-                            DropdownMenuItem(text = { Text("Copy link", color = Color.White) },
-                                onClick = {
-                                    menu = false
-                                    copyLink(ctx, ShareLinks.track(track))
-                                    actions.toast("Link copied.")
-                                })
                         }
                     }
                 }

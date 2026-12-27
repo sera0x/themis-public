@@ -183,6 +183,22 @@ class AudioFocusResume(
                             else "idle")
                     disarm()
                     expectingAutoResume = true
+                    // Bundle187: parked item may be dead/idle
+                    // (proxy 503 wave); play() alone won't reopen
+                    // it -- re-prepare so it re-resolves on-device.
+                    if (player.playbackState ==
+                            androidx.media3.common.Player.STATE_IDLE &&
+                        player.mediaItemCount > 0) {
+                        player.currentMediaItem?.mediaId
+                            ?.takeIf { it.isNotBlank() }?.let {
+                                OnDeviceResolver.clearNegative(
+                                    it, Api.quality)
+                            }
+                        player.seekTo(
+                            player.currentMediaItemIndex,
+                            player.currentPosition)
+                        player.prepare()
+                    }
                     player.play()
                     return
                 }

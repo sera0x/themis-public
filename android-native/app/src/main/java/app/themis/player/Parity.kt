@@ -1036,22 +1036,6 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
  *  Translate / Meanings have no Android lyrics-panel reader yet --
  *  the toggles + language persist (iPhone LyricsSettings shape)
  *  but nothing consumes them until LyricsPanel reads them. */
-data class ShareTheme(val name: String, val bg: Int, val fg: Int, val dim: Int)
-val ShareThemes = listOf(
-    ShareTheme("Black", android.graphics.Color.BLACK,
-        android.graphics.Color.WHITE, android.graphics.Color.rgb(154, 154, 163)),
-    ShareTheme("White", android.graphics.Color.WHITE,
-        android.graphics.Color.BLACK, android.graphics.Color.rgb(90, 90, 98)),
-    ShareTheme("Charcoal", android.graphics.Color.rgb(26, 26, 28),
-        android.graphics.Color.WHITE, android.graphics.Color.rgb(154, 154, 163)),
-    ShareTheme("Paper", android.graphics.Color.rgb(242, 240, 235),
-        android.graphics.Color.rgb(18, 18, 20), android.graphics.Color.rgb(110, 108, 100)),
-    ShareTheme("Outline", android.graphics.Color.BLACK,
-        android.graphics.Color.WHITE, android.graphics.Color.rgb(200, 200, 205)),
-    ShareTheme("Inverse", android.graphics.Color.rgb(16, 16, 18),
-        android.graphics.Color.rgb(242, 242, 245), android.graphics.Color.rgb(120, 120, 128)),
-)
-
 /** iPhone TranslateLanguage.allCases, same order. The server takes
  *  the language name (max 10 chars; "Portuguese" is exactly 10). */
 private val TranslateLanguages = listOf(
@@ -1068,8 +1052,9 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     var addToPlaylist by remember { mutableStateOf(false) }
     // Export preview behind the artwork / story / lyrics tap
     // (iPhone SharePreview), never theme circles in the sheet.
+    // Bundle187: null = track actions, "poster"/"lyrics" =
+    // full-bleed share poster (swipe between them).
     var exportKind by remember { mutableStateOf<String?>(null) }
-    var themeIdx by remember { mutableIntStateOf(0) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var exportBusy by remember { mutableStateOf(false) }
     // Save-image feedback, same shape as copy link: tick + "Saved" 2s.
@@ -1134,7 +1119,7 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     // the lyrics card when its theme dot changes, iPhone
     // recolourPreview). Artwork/story keep their fixed Spine/black
     // render; only the lyrics card is themed on Android.
-    LaunchedEffect(exportKind, themeIdx) {
+    LaunchedEffect(exportKind) {
         if (exportKind == null) {
             previewBmp = null; return@LaunchedEffect
         }
@@ -1142,11 +1127,9 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
         exportBusy = true
         previewBmp = withContext(Dispatchers.IO) {
             runCatching {
-                when (kind) {
-                    "artwork" -> renderShareArtwork(track)
-                    "story" -> renderShareStory(track)
-                    else -> renderShareLyrics(track, ShareThemes[themeIdx])
-                }
+                if (kind == "lyrics")
+                    renderLyricsPoster(ctx, track)
+                else renderSongPoster(ctx, track)
             }.getOrNull()
         }
         exportBusy = false
@@ -1154,44 +1137,26 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
             actions.toast("Could not make that image. Try again.")
     }
 
-    fun savePreview() {
+    fun shareToTarget(target: String) {
         val bmp = previewBmp ?: return
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching { saveCardToPictures(ctx, bmp) }
-                    .getOrDefault(false)
+                runCatching {
+                    sharePosterToTarget(ctx, bmp,
+                        "${cleanShareTitle(track.title)} — " +
+                            track.displayArtist,
+                        ShareLinks.track(track), target)
+                }.getOrDefault(false)
             }
-            if (ok) imageSaved = true
-            actions.toast(if (ok) "Saved to Pictures/THEMIS"
-                else "Could not save image")
-        }
-    }
-
-    fun sharePreview() {
-        val bmp = previewBmp ?: return
-        val kind = exportKind ?: return
-        scope.launch {
-            runCatching {
-                val file = withContext(Dispatchers.IO) {
-                    val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-                    File(dir, "themis-$kind.png").apply {
-                        FileOutputStream(this).use {
-                            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-                        }
-                    }
+            when {
+                target == "copy" && ok ->
+                    actions.toast("Link copied.")
+                target == "save" && ok -> {
+                    imageSaved = true
+                    actions.toast("Saved to Pictures/THEMIS")
                 }
-                val uri = FileProvider.getUriForFile(ctx,
-                    ctx.packageName + ".fileprovider", file)
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/png"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_TEXT,
-                        "${track.title} — ${track.displayArtist}\n" +
-                            ShareLinks.track(track))
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                ctx.startActivity(Intent.createChooser(intent, "Share"))
-            }.onFailure { actions.toast("Could not share image") }
+                !ok -> actions.toast("Could not share that image")
+            }
         }
     }
 
@@ -1214,15 +1179,23 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             // Header: cover + title + artist, no "Share" word
             // (iPhone TrackActionSheet header).
+            // Bundle187: header is its own glass row (Classic flat
+            // #1a1a1a), clean title.
             Row(Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 18.dp, bottom = 10.dp),
+                .padding(top = 14.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .themisSurface(RoundedCornerShape(16.dp), PCard,
+                    alpha = 0.92f, lighten = 0.08f)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("track_sheet_header"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Cover(track.art(240), Modifier.size(46.dp), radius = 6,
-                    desc = track.title)
+                    desc = track.title, border = false)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, color = Color.White, fontSize = 16.sp,
+                    Text(cleanShareTitle(track.title),
+                        color = Color.White, fontSize = 16.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     Text(track.displayArtist, color = PDim,
@@ -1277,30 +1250,11 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())) {
                 if (exportKind == null) {
-                    // Bundle 186 (Excel Dec 27): share rows first.
-                    TrackRow(KubaiIcons.Disc, "Share artwork",
-                        "save or send the card", "share_artwork") {
-                        exportKind = "artwork"
-                    }
-                    TrackRow(KubaiIcons.Disc, "Share story card",
-                        "9:16 for WhatsApp / IG", "share_story") {
-                        exportKind = "story"
-                    }
-                    if (lyricsState != "none") {
-                        val checking = lyricsState != "has"
-                        TrackRow(KubaiIcons.Lyrics, "Share lyrics",
-                            if (checking) "Checking for lyrics…"
-                            else null,
-                            "share_lyrics", disabled = checking) {
-                            exportKind = "lyrics"
-                        }
-                    }
-                    TrackRow(KubaiIcons.Share2, "Copy link",
-                        "playthemis.xyz/s/track",
-                        "share_copy_link") {
-                        copyLink(ctx, ShareLinks.track(track))
-                        actions.toast("Link copied.")
-                        onDismiss()
+                    // Bundle187: single Share row first; artwork /
+                    // lyrics / copy live inside the share sheet.
+                    TrackRow(KubaiIcons.Share, "Share",
+                        null, "track_share") {
+                        exportKind = "poster"
                     }
                     TrackRow(KubaiIcons.Plus, "Add to queue",
                         "end of queue", "track_add_queue") {
@@ -1495,147 +1449,83 @@ fun ShareSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
                         }
                     }
                 } else {
-                    // Export preview (behind the tap): card, theme
-                    // dots for the lyrics card, Save / Share. This
-                    // is where the old trailing Save labels and the
-                    // theme circles + name moved to.
+                    // Bundle187 share sheet: full-bleed poster
+                    // preview sharp-edged, swipe left = lyrics
+                    // poster / right = song poster, ONLY a small
+                    // dim swipe hint under the card (no pill, no
+                    // dots, no Song/Lyrics labels), 6 targets.
                     val kind = exportKind!!
                     Column(Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .testTag("export_preview")) {
                         val bmp = previewBmp
-                        if (bmp != null) {
-                            Image(bmp.asImageBitmap(),
-                                contentDescription = when (kind) {
-                                    "artwork" -> "Share artwork card"
-                                    "story" -> "Share story card"
-                                    else -> "Share lyrics card"
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                                    .aspectRatio(
-                                        bmp.width.toFloat() / bmp.height)
-                                    .clip(RoundedCornerShape(14.dp)),
-                                contentScale = ContentScale.Crop)
-                        } else {
-                            Box(Modifier.fillMaxWidth()
-                                .aspectRatio(when (kind) {
-                                    "story" -> 1080f / 1920f
-                                    "lyrics" -> 1080f / 1350f
-                                    else -> 1f
-                                })
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(PHighlight),
-                                Alignment.Center) {
-                                Text(if (exportBusy) "Making…"
-                                    else "Could not make that image.",
-                                    color = PDim, fontSize = 14.sp)
-                            }
-                        }
-                        if (kind == "lyrics") {
-                            Spacer(Modifier.height(14.dp))
-                            Row(Modifier.fillMaxWidth()
-                                // G10 iPhone ShareExport swipe cycles
-                                // design; swipe theme row (30dp), dots tap.
-                                .pointerInput(Unit) {
-                                    val threshold = 30.dp.toPx()
-                                    var totalX = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { totalX = 0f },
-                                        onDragEnd = {
-                                            when {
-                                                totalX < -threshold ->
-                                                    themeIdx = (themeIdx + 1) %
-                                                        ShareThemes.size
-                                                totalX > threshold ->
-                                                    themeIdx = (themeIdx - 1 +
-                                                        ShareThemes.size) %
-                                                        ShareThemes.size
+                        Box(Modifier.fillMaxWidth()
+                            .aspectRatio(1080f / 1350f)
+                            .pointerInput(kind, lyricsState) {
+                                val threshold = 40.dp.toPx()
+                                var totalX = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { totalX = 0f },
+                                    onDragEnd = {
+                                        when {
+                                            totalX < -threshold &&
+                                                kind == "poster" -> {
+                                                if (lyricsState == "has")
+                                                    exportKind =
+                                                        "lyrics"
+                                                else actions.toast(
+                                                    "No lyrics for " +
+                                                        "this song yet")
                                             }
-                                            totalX = 0f
-                                        },
-                                        onDragCancel = { totalX = 0f },
-                                    ) { change, amount ->
-                                        change.consume()
-                                        totalX += amount
-                                    }
+                                            totalX > threshold &&
+                                                kind == "lyrics" ->
+                                                exportKind = "poster"
+                                        }
+                                        totalX = 0f
+                                    },
+                                    onDragCancel = { totalX = 0f },
+                                ) { change, amount ->
+                                    change.consume()
+                                    totalX += amount
                                 }
-                                .testTag("share_themes"),
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(8.dp)) {
-                                ShareThemes.forEachIndexed { i, t ->
-                                    Box(Modifier.size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(t.bg))
-                                        .border(
-                                            if (i == themeIdx) 2.dp
-                                            else 1.dp,
-                                            if (i == themeIdx) Color.White
-                                            else PHairline, CircleShape)
-                                        .clickable { themeIdx = i }
-                                        .testTag("share_theme_$i"),
-                                        Alignment.Center) {
-                                        Text(track.title.trim()
-                                                .firstOrNull {
-                                                    it.isLetterOrDigit()
-                                                }?.uppercase() ?: "T",
-                                            color = Color(t.fg),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold)
-                                    }
+                            }
+                            .testTag("share_poster")) {
+                            if (bmp != null) {
+                                Image(bmp.asImageBitmap(),
+                                    contentDescription =
+                                        "Share poster",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop)
+                            } else {
+                                Box(Modifier.fillMaxSize()
+                                    .background(PHighlight),
+                                    Alignment.Center) {
+                                    Text(if (exportBusy) "Making…"
+                                        else "Could not make " +
+                                            "that image.",
+                                        color = PDim, fontSize = 14.sp)
                                 }
-                                Spacer(Modifier.width(4.dp))
-                                Text(ShareThemes[themeIdx].name,
-                                    color = PDim, fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.align(
-                                        Alignment.CenterVertically))
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
-                        Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement =
-                                Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.weight(1f).height(50.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(PHighlight)
-                                .clickable(enabled = bmp != null) {
-                                    savePreview()
-                                }
-                                .testTag("save_$kind"),
-                                Alignment.Center) {
-                                Row(verticalAlignment =
-                                        Alignment.CenterVertically,
-                                    horizontalArrangement =
-                                        Arrangement.spacedBy(6.dp)) {
-                                    if (imageSaved) {
-                                        androidx.compose.material3.Icon(
-                                            KubaiIcons.Check, null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp))
-                                    }
-                                    Text(if (imageSaved) "Saved" else "Save",
-                                        color = Color.White,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium)
-                                }
-                            }
-                            Box(Modifier.weight(1f).height(50.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White)
-                                .clickable(enabled = bmp != null) {
-                                    sharePreview()
-                                }
-                                .testTag("export_share_$kind"),
-                                Alignment.Center) {
-                                Text("Share", color = Color.Black,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium)
-                            }
+                        Spacer(Modifier.height(10.dp))
+                        Text(if (kind == "lyrics")
+                                "Swipe for song"
+                            else "Swipe for lyrics",
+                            color = PDim, fontSize = 13.sp,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("share_swipe_hint"))
+                        Spacer(Modifier.height(14.dp))
+                        PosterTargets(imageSaved, bmp != null) {
+                            shareToTarget(it)
                         }
                         Spacer(Modifier.height(10.dp))
                         Box(Modifier.fillMaxWidth().height(50.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(PHighlight)
+                            .themisSurface(
+                                RoundedCornerShape(14.dp),
+                                PHighlight, alpha = 0.92f,
+                                lighten = 0.08f)
                             .clickable { exportKind = null }
                             .testTag("export_back"),
                             Alignment.Center) {
@@ -1690,128 +1580,431 @@ private fun fetchArt(track: Track, size: Int = 1080): Bitmap? {
     }.getOrNull()
 }
 
-private fun drawArtBlock(canvas: AndroidCanvas, art: Bitmap?,
-                         rect: RectF, paint: Paint,
-                         title: String = "") {
-    if (art != null) {
-        val side = min(art.width, art.height)
-        val src = android.graphics.Rect(
-            (art.width - side) / 2, (art.height - side) / 2,
-            (art.width + side) / 2, (art.height + side) / 2)
-        canvas.drawBitmap(art, src, rect, paint)
-    } else {
-        paint.color = android.graphics.Color.rgb(26, 26, 28)
-        canvas.drawRoundRect(rect, 36f, 36f, paint)
-        paint.color = android.graphics.Color.WHITE
-        paint.textSize = 220f
-        paint.textAlign = Paint.Align.CENTER
-        canvas.drawText(title.trim().firstOrNull { it.isLetterOrDigit() }
-                ?.uppercase() ?: "T",
-            rect.centerX(), rect.centerY() + 76f, paint)
-        paint.textAlign = Paint.Align.LEFT
-    }
+/** Bundle187 clean share title: strip "- Official Video" and
+ *  bracketed official/video/audio/lyric tags (Hello rule). */
+fun cleanShareTitle(t: String): String {
+    var s = t.replace(
+        Regex("""\s*[-–—]\s*(official\s+)?(music\s+)?(video|audio|lyric(s)?\s+video|visualizer)\s*$""",
+            RegexOption.IGNORE_CASE), "")
+    s = cleanTitle(s)
+    return s.trim().ifBlank { t }
 }
 
-private fun drawTitleBlock(canvas: AndroidCanvas, track: Track,
-                           x: Float, y: Float, maxW: Float,
-                           fg: Int, dim: Int) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = fg
-    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
-    paint.textSize = 64f
-    canvas.drawText(ellipsize(track.title, paint, maxW), x, y, paint)
-    paint.typeface = android.graphics.Typeface.DEFAULT
-    paint.color = dim
-    paint.textSize = 46f
-    canvas.drawText(ellipsize(track.displayArtist, paint, maxW),
-        x, y + 70f, paint)
-    paint.color = fg
-    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
-    paint.textSize = 40f
-    canvas.drawText("THEMIS", x, y + 150f, paint)
+private fun posterFonts(ctx: Context):
+        Triple<android.graphics.Typeface, android.graphics.Typeface,
+            android.graphics.Typeface> {
+    fun font(res: Int, fallback: android.graphics.Typeface) =
+        runCatching { ctx.resources.getFont(res) }.getOrDefault(fallback)
+    return Triple(
+        font(R.font.figtree_bold, android.graphics.Typeface.DEFAULT_BOLD),
+        font(R.font.figtree_medium, android.graphics.Typeface.DEFAULT),
+        font(R.font.figtree_regular, android.graphics.Typeface.DEFAULT))
 }
 
-/** Spine artwork card: 1080x1080, art full-bleed top, title spine. */
-private fun renderShareArtwork(track: Track): Bitmap {
-    val w = 1080; val h = 1080
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(android.graphics.Color.BLACK)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    drawArtBlock(canvas, fetchArt(track),
-        RectF(0f, 0f, w.toFloat(), 780f), paint, track.title)
-    drawTitleBlock(canvas, track, 72f, 880f, w - 144f,
-        android.graphics.Color.WHITE,
-        android.graphics.Color.rgb(154, 154, 163))
-    return bmp
-}
-
-/** Story card: 1080x1920. */
-private fun renderShareStory(track: Track): Bitmap {
-    val w = 1080; val h = 1920
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(android.graphics.Color.BLACK)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    drawArtBlock(canvas, fetchArt(track),
-        RectF(90f, 360f, w - 90f, 360f + (w - 180f)), paint, track.title)
-    drawTitleBlock(canvas, track, 90f, 360f + (w - 180f) + 130f,
-        w - 180f, android.graphics.Color.WHITE,
-        android.graphics.Color.rgb(154, 154, 163))
-    return bmp
-}
-
-/** Lyrics card: 1080x1350, at most 4 lines, themed. Lines come from
- *  the same LyricsCache the player uses; no lyrics = title card. */
-private suspend fun renderShareLyrics(track: Track,
-                                      theme: ShareTheme): Bitmap {
-    val entry = LyricsCache.load(track)
-    val lines = (entry?.lines?.map { it.second }?.filter { it.isNotBlank() }
-        ?: entry?.plain?.lines()?.filter { it.isNotBlank() }
-        ?: emptyList()).take(4)
+/** Full-bleed poster base 1080x1350 (Excel pick A): HD cover
+ *  crop-fills the whole card (1280 fetch, decoded <768 skipped),
+ *  black gradient [gradH] tall alpha to 245 pow-1.5, THEMIS
+ *  top-left (64,56) 36 bold with shadow, playthemis.xyz
+ *  bottom-left. No inset card, no colour field, sharp edges. */
+private fun posterBase(ctx: Context, art: Bitmap?,
+                       gradH: Int): Pair<Bitmap, AndroidCanvas> {
     val w = 1080; val h = 1350
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(theme.bg)
+    canvas.drawColor(android.graphics.Color.rgb(5, 5, 5))
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    if (theme.name == "Outline") {
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 4f
-        paint.color = theme.fg
-        canvas.drawRoundRect(RectF(36f, 36f, w - 36f, h - 36f),
-            36f, 36f, paint)
-        paint.style = Paint.Style.FILL
-    }
-    drawArtBlock(canvas, fetchArt(track, 480),
-        RectF(90f, 90f, 330f, 330f), paint, track.title)
-    drawTitleBlock(canvas, track, 370f, 190f, w - 460f,
-        theme.fg, theme.dim)
-    paint.color = theme.fg
-    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
-    paint.textSize = 58f
-    var y = 520f
-    val shown = lines.ifEmpty { listOf(track.title) }
-    for (line in shown) {
-        // Wrap long lines to the card width, max 2 visual rows each.
-        var rest = line
-        var rows = 0
-        while (rest.isNotEmpty() && rows < 2) {
-            var cut = rest.length
-            while (cut > 1 && paint.measureText(rest.substring(0, cut)) > w - 180f)
-                cut--
-            if (cut < rest.length) {
-                val sp = rest.lastIndexOf(' ', cut)
-                if (sp > 8) cut = sp
-            }
-            canvas.drawText(rest.substring(0, cut).trim(), 90f, y, paint)
-            rest = rest.substring(cut).trim()
-            y += 76f; rows++
+    paint.isFilterBitmap = true
+    if (art != null && min(art.width, art.height) >= 768) {
+        val targetAspect = w.toFloat() / h
+        val srcW: Int; val srcH: Int
+        if (art.width.toFloat() / art.height > targetAspect) {
+            srcH = art.height; srcW = (srcH * targetAspect).toInt()
+        } else {
+            srcW = art.width; srcH = (srcW / targetAspect).toInt()
         }
-        y += 18f
+        val src = android.graphics.Rect(
+            (art.width - srcW) / 2, (art.height - srcH) / 2,
+            (art.width + srcW) / 2, (art.height + srcH) / 2)
+        canvas.drawBitmap(art, src,
+            RectF(0f, 0f, w.toFloat(), h.toFloat()), paint)
     }
+    // Gradient alpha 245*(y/gradH)^1.5 approximated with stops.
+    val stops = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+    val colors = stops.map { f ->
+        val a = (245 * Math.pow(f.toDouble(), 1.5)).toInt()
+        android.graphics.Color.argb(a, 5, 5, 5)
+    }.toIntArray()
+    paint.shader = android.graphics.LinearGradient(
+        0f, (h - gradH).toFloat(), 0f, h.toFloat(),
+        colors, stops, android.graphics.Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, (h - gradH).toFloat(), w.toFloat(),
+        h.toFloat(), paint)
+    paint.shader = null
+    val (bold, medium, _) = posterFonts(ctx)
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    paint.textSize = 36f
+    paint.setShadowLayer(6f, 2f, 2f,
+        android.graphics.Color.argb(200, 0, 0, 0))
+    canvas.drawText("T H E M I S", 64f,
+        56f - paint.fontMetrics.ascent, paint)
+    paint.clearShadowLayer()
+    paint.typeface = medium
+    paint.textSize = 32f
+    paint.color = android.graphics.Color.rgb(167, 167, 167)
+    canvas.drawText("playthemis.xyz", 64f,
+        (h - 72) - paint.fontMetrics.ascent, paint)
+    return bmp to canvas
+}
+
+private fun wrapPoster(paint: Paint, text: String, maxW: Float,
+                       startSize: Float, maxLines: Int):
+        Pair<Float, List<String>> {
+    var size = startSize
+    while (size > 40f) {
+        paint.textSize = size
+        val lines = mutableListOf<String>()
+        var cur = ""
+        for (word in text.split(Regex("\\s+")).filter {
+            it.isNotBlank() }) {
+            val t = if (cur.isEmpty()) word else "$cur $word"
+            if (paint.measureText(t) <= maxW || cur.isEmpty()) cur = t
+            else { lines += cur; cur = word }
+        }
+        if (cur.isNotEmpty()) lines += cur
+        if (lines.size <= maxLines) return size to lines
+        size -= 6f
+    }
+    paint.textSize = size
+    return size to listOf(ellipsize(text, paint, maxW))
+}
+
+private fun drawPosterLines(canvas: AndroidCanvas, paint: Paint,
+                            lines: List<String>, x: Float,
+                            top: Float, gap: Float = 4f): Float {
+    var y = top
+    for (line in lines) {
+        paint.setShadowLayer(6f, 0f, 2f,
+            android.graphics.Color.argb(200, 0, 0, 0))
+        canvas.drawText(line, x, y - paint.fontMetrics.ascent, paint)
+        paint.clearShadowLayer()
+        y += paint.textSize * 1.08f + gap
+    }
+    return y - gap
+}
+
+/** Song poster 1080x1350: clean title Figtree Bold from 104
+ *  shrink max 3 lines in 952, artist Medium 46 under. */
+fun renderSongPoster(ctx: Context, track: Track): Bitmap {
+    val (bmp, canvas) = posterBase(ctx, fetchArt(track, 1280), 620)
+    val (bold, medium, _) = posterFonts(ctx)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    val title = cleanShareTitle(track.title)
+    val (size, lines) = wrapPoster(paint, title, 952f, 104f, 3)
+    paint.textSize = size
+    val titleH = lines.size * (size * 1.08f + 4f) - 4f
+    val top = 1350f - 150f - titleH - 84f
+    val bottom = drawPosterLines(canvas, paint, lines, 64f, top)
+    paint.typeface = medium
+    paint.textSize = 46f
+    paint.color = android.graphics.Color.rgb(220, 220, 220)
+    canvas.drawText(ellipsize(track.displayArtist, paint, 952f),
+        64f, bottom + 22f - paint.fontMetrics.ascent, paint)
     return bmp
 }
 
+/** Lyrics poster: same language, gradient 980, chosen lines
+ *  (first 4) Bold from 72 shrink, clean title 42 + artist 38. */
+suspend fun renderLyricsPoster(ctx: Context, track: Track): Bitmap {
+    val entry = LyricsCache.load(track)
+    val lines = (entry?.lines?.map { it.second }
+        ?.filter { it.isNotBlank() }
+        ?: entry?.plain?.lines()?.filter { it.isNotBlank() }
+        ?: emptyList()).take(4)
+    val (bmp, canvas) = posterBase(ctx, fetchArt(track, 1280), 980)
+    val (bold, medium, _) = posterFonts(ctx)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    val shown = lines.ifEmpty { listOf(cleanShareTitle(track.title)) }
+    var size = 72f
+    while (size > 36f) {
+        paint.textSize = size
+        if (shown.all { paint.measureText(it) <= 952f }) break
+        size -= 4f
+    }
+    paint.textSize = size
+    val linesH = shown.size * (size * 1.08f + 10f) - 10f
+    drawPosterLines(canvas, paint, shown, 64f,
+        1350f - 234f - linesH - 36f, gap = 10f)
+    paint.textSize = 42f
+    canvas.drawText(ellipsize(cleanShareTitle(track.title),
+        paint, 952f), 64f, 1350f - 234f - paint.fontMetrics.ascent,
+        paint)
+    paint.typeface = medium
+    paint.textSize = 38f
+    paint.color = android.graphics.Color.rgb(220, 220, 220)
+    canvas.drawText(ellipsize(track.displayArtist, paint, 952f),
+        64f, 1350f - 180f - paint.fontMetrics.ascent, paint)
+    return bmp
+}
+
+/** Artist poster: same full-bleed language, name + ON THEMIS. */
+fun renderArtistPoster(ctx: Context, name: String,
+                       artTrack: Track?): Bitmap {
+    val (bmp, canvas) = posterBase(ctx,
+        artTrack?.let { fetchArt(it, 1280) }, 620)
+    val (bold, medium, _) = posterFonts(ctx)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    val (size, lines) = wrapPoster(paint, name, 952f, 104f, 3)
+    paint.textSize = size
+    val titleH = lines.size * (size * 1.08f + 4f) - 4f
+    val bottom = drawPosterLines(canvas, paint, lines, 64f,
+        1350f - 150f - titleH - 84f)
+    paint.typeface = medium
+    paint.textSize = 40f
+    paint.color = android.graphics.Color.rgb(220, 220, 220)
+    canvas.drawText("ON THEMIS", 64f,
+        bottom + 22f - paint.fontMetrics.ascent, paint)
+    return bmp
+}
+
+/** Bundle187 share targets. Status is image-only (no caption);
+ *  WhatsApp/Stories/Messages carry card+link where the package
+ *  exists, else the system chooser. Returns false on failure. */
+fun sharePosterToTarget(ctx: Context, bmp: Bitmap, caption: String,
+                        link: String, target: String): Boolean {
+    if (target == "copy") { copyLink(ctx, link); return true }
+    if (target == "save") return saveCardToPictures(ctx, bmp)
+    val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+    val file = File(dir, "themis-share.png")
+    FileOutputStream(file).use {
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = FileProvider.getUriForFile(ctx,
+        ctx.packageName + ".fileprovider", file)
+    fun installed(pkg: String) = runCatching {
+        ctx.packageManager.getPackageInfo(pkg, 0); true
+    }.getOrDefault(false)
+    val pkg = when (target) {
+        "whatsapp", "status" -> when {
+            installed("com.whatsapp") -> "com.whatsapp"
+            installed("com.whatsapp.w4b") -> "com.whatsapp.w4b"
+            else -> null
+        }
+        "stories" -> if (installed("com.instagram.android"))
+            "com.instagram.android" else null
+        "messages" -> runCatching {
+            android.provider.Telephony.Sms
+                .getDefaultSmsPackage(ctx)
+        }.getOrNull()
+        else -> null
+    }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        if (target != "status")
+            putExtra(Intent.EXTRA_TEXT, "$caption\n$link")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (pkg != null) setPackage(pkg)
+    }
+    return runCatching {
+        if (pkg != null &&
+            intent.resolveActivity(ctx.packageManager) != null) {
+            ctx.startActivity(intent)
+        } else {
+            ctx.startActivity(
+                Intent.createChooser(intent, "Share"))
+        }
+        true
+    }.getOrDefault(false)
+}
+
+/** Six targets under the card: Copy link / Save image /
+ *  WhatsApp / Stories / Messages / Status. */
+@Composable
+fun PosterTargets(saved: Boolean, enabled: Boolean,
+                  onTarget: (String) -> Unit) {
+    val targets = listOf(
+        "copy" to "Copy link", "save" to
+            if (saved) "Saved" else "Save image",
+        "whatsapp" to "WhatsApp", "stories" to "Stories",
+        "messages" to "Messages", "status" to "Status")
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        targets.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (key, label) ->
+                    Box(Modifier.weight(1f).height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .then(if (key == "whatsapp" || key == "status")
+                            Modifier.background(Color.White)
+                        else Modifier.themisSurface(
+                            RoundedCornerShape(14.dp), PHighlight,
+                            alpha = 0.92f, lighten = 0.08f))
+                        .clickable(enabled = enabled) {
+                            onTarget(key) }
+                        .testTag("share_target_$key"),
+                        Alignment.Center) {
+                        Text(label,
+                            color = if (key == "whatsapp" ||
+                                key == "status") Color.Black
+                            else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Playlist share sheet (bundle187): glass/Classic panel, v4
+ *  card preview sharp, same 6 targets, copy = playlist link.
+ *  No recolour row. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PlaylistShareSheet(name: String, tracks: List<Track>,
+                       link: String, owner: String?,
+                       actions: Actions, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var bmp by remember { mutableStateOf<Bitmap?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(name, tracks) {
+        bmp = withContext(Dispatchers.IO) {
+            runCatching { renderPlaylistCard(ctx, name, tracks, owner) }
+                .getOrNull()
+        }
+        if (bmp == null)
+            actions.toast("Could not make that image. Try again.")
+    }
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3
+            .rememberModalBottomSheetState(
+                skipPartiallyExpanded = true),
+        containerColor = ThemisAppearance.sheetFill(PCardRaised),
+        contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        modifier = Modifier.testTag("playlist_share_sheet"),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp)) {
+            val card = bmp
+            if (card != null) {
+                Image(card.asImageBitmap(),
+                    contentDescription = "Playlist share card",
+                    modifier = Modifier.fillMaxWidth()
+                        .aspectRatio(1080f / 1920f)
+                        .heightIn(max = 520.dp),
+                    contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxWidth().height(320.dp)
+                    .background(PHighlight), Alignment.Center) {
+                    Text("Making…", color = PDim, fontSize = 14.sp)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            PosterTargets(saved, card != null) { target ->
+                val b = card ?: return@PosterTargets
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            sharePosterToTarget(ctx, b,
+                                "$name\nPlaylist · playthemis.xyz",
+                                link, target)
+                        }.getOrDefault(false)
+                    }
+                    when {
+                        target == "copy" && ok ->
+                            actions.toast("Link copied.")
+                        target == "save" && ok -> {
+                            saved = true
+                            actions.toast("Saved to Pictures/THEMIS")
+                        }
+                        !ok -> actions.toast(
+                            "Could not share that image")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Artist share sheet: full-bleed artist poster + 6 targets. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistShareSheet(name: String, artTrack: Track?, link: String,
+                     actions: Actions, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var bmp by remember { mutableStateOf<Bitmap?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(name) {
+        bmp = withContext(Dispatchers.IO) {
+            runCatching { renderArtistPoster(ctx, name, artTrack) }
+                .getOrNull()
+        }
+        if (bmp == null)
+            actions.toast("Could not make that image. Try again.")
+    }
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3
+            .rememberModalBottomSheetState(
+                skipPartiallyExpanded = true),
+        containerColor = ThemisAppearance.sheetFill(PCardRaised),
+        contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        modifier = Modifier.testTag("artist_share_sheet"),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp)) {
+            val card = bmp
+            if (card != null) {
+                Image(card.asImageBitmap(),
+                    contentDescription = "Artist share card",
+                    modifier = Modifier.fillMaxWidth()
+                        .aspectRatio(1080f / 1350f),
+                    contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxWidth().height(320.dp)
+                    .background(PHighlight), Alignment.Center) {
+                    Text("Making…", color = PDim, fontSize = 14.sp)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            PosterTargets(saved, card != null) { target ->
+                val b = card ?: return@PosterTargets
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            sharePosterToTarget(ctx, b,
+                                "$name on THEMIS", link, target)
+                        }.getOrDefault(false)
+                    }
+                    when {
+                        target == "copy" && ok ->
+                            actions.toast("Link copied.")
+                        target == "save" && ok -> {
+                            saved = true
+                            actions.toast("Saved to Pictures/THEMIS")
+                        }
+                        !ok -> actions.toast(
+                            "Could not share that image")
+                    }
+                }
+            }
+        }
+    }
+}
 
 
 /** Playlist share art v4 (Excel Dec 27: v3 copied Spotify exact;

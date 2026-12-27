@@ -452,6 +452,25 @@ class PlaybackService : MediaSessionService() {
                     coldGuard.claim(id, now, explicit = true,
                         musicActive = musicActive && !lastIsPlaying)
                     focusLostDuringClaim = false
+                    // Bundle187 dead-item resume: play() on an
+                    // IDLE/errored item (parked through WhatsApp,
+                    // cold-restored proxy in a bot-wall wave)
+                    // never re-opens the stream. Re-prepare at
+                    // position with the negative cache cleared so
+                    // ResolvingDataSource re-resolves on-device.
+                    if (player.playbackState == Player.STATE_IDLE &&
+                        player.mediaItemCount > 0) {
+                        id?.takeIf { it.isNotBlank() }?.let {
+                            OnDeviceResolver.clearNegative(
+                                it, Api.quality)
+                        }
+                        val pos = player.currentPosition
+                        Api.logProof("dead item re-prepare id=$id " +
+                            "pos=$pos")
+                        player.seekTo(
+                            player.currentMediaItemIndex, pos)
+                        player.prepare()
+                    }
                     if (player.currentPosition < 1_000 &&
                         player.playbackState != Player.STATE_READY) {
                         beginCold(player)

@@ -298,11 +298,27 @@ class NowPlayingWidget : AppWidgetProvider() {
                 // resumes offline even if the saved proxy uri's
                 // session token has aged out.
                 Downloads.init(context)
-                val local = Downloads.localFile(o.optString("media_id"))
+                val mediaId = o.optString("media_id")
+                val local = Downloads.localFile(mediaId)
+                    ?: LocalImports.localFile(mediaId)
+                // Bundle187 cold restore device-first: rebuild a
+                // FRESH /audio URI (fresh session token) instead
+                // of the saved one. PlaybackService's
+                // ResolvingDataSource intercepts /audio and
+                // resolves on-device first, proxy last resort --
+                // a saved stale-token/direct URI bypassed that
+                // and sat dead in a bot-wall wave ("only
+                // downloaded songs play"). Local files stay local;
+                // a missing local import never reaches the server.
+                val restoredUri = local?.let { Uri.fromFile(it) }
+                    ?: if (LocalImports.isLocal(mediaId))
+                        Uri.parse("file:///dev/null")
+                    else if (mediaId.isNotBlank())
+                        Uri.parse(Api.audioUrl(mediaId))
+                    else Uri.parse(uri)
                 items += MediaItem.Builder()
-                    .setMediaId(o.optString("media_id"))
-                    .setUri(local?.let { Uri.fromFile(it) }
-                        ?: Uri.parse(uri))
+                    .setMediaId(mediaId)
+                    .setUri(restoredUri)
                     .setMediaMetadata(MediaMetadata.Builder()
                         .setTitle(o.optString("title"))
                         .setArtist(o.optString("artist"))

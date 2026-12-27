@@ -10,6 +10,17 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- Visualizer FFT only; requested when the toggle turns on. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Bundle187 share targets: package visibility for the
+         WhatsApp / Stories intents (fallback is the chooser). -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.instagram.android" />
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="image/png" />
+        </intent>
+    </queries>
     <application
         android:label="THEMIS"
         android:icon="@mipmap/ic_launcher"

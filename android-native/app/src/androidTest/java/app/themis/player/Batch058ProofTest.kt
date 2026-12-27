@@ -90,9 +90,10 @@ class Batch058ProofTest {
             NotificationCentre.ID_SHARES == 2102 &&
             NotificationCentre.ID_FOLLOWS == 2103)
         println("PROOF_058 notif_ids ok")
-        // Share themes: exactly 6.
-        assertEquals(6, ShareThemes.size)
-        println("PROOF_058 share_themes ok")
+        // Bundle187: clean share title strips Official Video.
+        assertEquals("Hello",
+            cleanShareTitle("Hello - Official Video"))
+        println("PROOF_058 clean_share_title ok")
         // Normalise default off (attenuate-only gain).
         val ctx = InstrumentationRegistry.getInstrumentation()
             .targetContext
@@ -163,31 +164,33 @@ class Batch058ProofTest {
         // Share artwork tap, never in the sheet. Lyrics rows may
         // be hidden on a no-lyrics track, so they are not asserted
         // here; share_themes is asserted in the preview below.
-        for (tag in listOf("track_add_queue", "track_play_next",
-            "track_like", "track_add_playlist", "track_dont_recommend",
-            "track_go_artist", "track_cosign",
-            "share_send_friend", "share_artwork", "share_story",
-            "share_copy_link", "track_sheet_close")) {
+        for (tag in listOf("track_share", "track_add_queue",
+            "track_play_next", "track_like", "track_add_playlist",
+            "track_dont_recommend", "track_go_artist",
+            "track_cosign", "share_send_friend",
+            "track_sheet_close")) {
             assertTrue("$tag present", waitTag(tag, 5_000))
         }
         // 0.5.13: disabled Song page row removed from sheet.
         assertTrue("song page row gone",
             compose.onAllNodesWithTag("track_song_page")
                 .fetchSemanticsNodes().isEmpty())
-        assertTrue("no theme circles in sheet",
-            compose.onAllNodesWithTag("share_themes")
+        assertTrue("no separate share rows in sheet",
+            compose.onAllNodesWithTag("share_artwork")
                 .fetchSemanticsNodes().isEmpty())
         println("PROOF_058 share_sheet_over_player ok")
         shot("058-05-share-sheet")
-        // Save artwork export (Pictures/THEMIS): tap Share artwork
-        // for the preview, then its Save button.
-        if (waitTag("share_artwork", 5_000)) {
-            clickTag("share_artwork")
-            if (waitTag("save_artwork", 15_000)) {
-                shot("058-06-share-artwork-preview")
-                clickTag("save_artwork")
+        // Bundle187 poster: tap Share, poster + swipe hint +
+        // targets, Save image (Pictures/THEMIS).
+        if (waitTag("track_share", 5_000)) {
+            clickTag("track_share")
+            if (waitTag("share_target_save", 15_000)) {
+                assertTrue("swipe hint present",
+                    waitTag("share_swipe_hint", 5_000))
+                shot("058-06-share-poster-preview")
+                clickTag("share_target_save")
                 Thread.sleep(6000)
-                shot("058-07-share-artwork-saved")
+                shot("058-07-share-poster-saved")
             }
         }
         device.pressBack(); Thread.sleep(1200)
