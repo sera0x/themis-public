@@ -321,7 +321,7 @@ fun CircleScreen(
                 .padding(horizontal = 24.dp)
                 .testTag("circle_empty"),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(72.dp))
                 Text("Listen together", color = Color.White,
                     fontSize = 32.sp, fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -366,7 +366,7 @@ fun CircleScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("circle_notice"))
                 }
-                Spacer(Modifier.weight(1.4f))
+                Spacer(Modifier.height(72.dp))
             }
         } else {
         Column(Modifier.fillMaxSize().imePadding()
@@ -970,7 +970,7 @@ fun BlendInviteScreen(
             .padding(horizontal = 24.dp)
             .testTag("blend_empty"),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(72.dp))
             BlendMark(44.dp)
             Spacer(Modifier.height(16.dp))
             Text("Blend with one person", color = Color.White,
@@ -1045,7 +1045,7 @@ fun BlendInviteScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("blend_invite_notice"))
             }
-            Spacer(Modifier.weight(1.4f))
+            Spacer(Modifier.height(72.dp))
         }
     }
 }

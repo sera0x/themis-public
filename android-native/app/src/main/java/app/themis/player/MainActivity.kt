@@ -10179,6 +10179,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                             }
                         }
                     }
+                }
             }
             // Latest release card -> release page (TrackList + like-all).
             releases.firstOrNull()?.let { latest ->
@@ -15113,7 +15114,6 @@ object LyricsCache {
             emptyList()
         }
     }
-}
 
     /** Translation fetch (bundle191): translate=en lines,
      *  aligned by startMs, cached on the entry. */
