@@ -53,12 +53,11 @@
             </intent-filter>
             <!-- Share links https://playthemis.xyz/s/… (bundle185
                  primary) and https://themis.dkit.name.ng/s/… (kept
-                 for links already shared) autoVerify
-                 stays OFF until a stable release keystore exists (CI
-                 debug keys differ per runner, verification would fail
-                 and links would bypass the app). assetlinks.json is
-                 served; flip autoVerify with the release key. -->
-            <intent-filter>
+                 for links already shared). Bundle191: autoVerify ON
+                 -- stable release signer exists (CN=THEMIS) and
+                 assetlinks.json carries it, so https taps open
+                 the app directly instead of the landing page. -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />

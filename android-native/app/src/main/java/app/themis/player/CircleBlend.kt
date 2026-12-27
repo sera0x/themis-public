@@ -164,6 +164,22 @@ fun CircleScreen(
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var lastSyncedTrackId by remember { mutableStateOf("") }
+    // Bundle191 data-load root cause: the server room carries
+    // host=<handle>, not a reliable is_host flag (iOS derives
+    // host == me). Android trusted is_host alone, so the host
+    // phone treated itself as a guest: host push never ran,
+    // track/queue never landed, guests saw an empty room.
+    // Remember who created this room on THIS phone, and match
+    // the host handle against our own id as a second signal.
+    var createdCode by remember { mutableStateOf("") }
+    var suggestQuery by remember { mutableStateOf("") }
+    var suggestResults by remember {
+        mutableStateOf<List<Track>>(emptyList()) }
+    var codeCopied by remember { mutableStateOf(false) }
+    fun isHostRoom(r: CircleRoom): Boolean = r.isHost ||
+        (createdCode.isNotBlank() && r.code == createdCode) ||
+        (r.hostHandle.isNotBlank() && (r.hostHandle == actions.userId ||
+            r.hostHandle == actions.userId.substringBefore("@")))
     var lastSeekAtMs by remember { mutableLongStateOf(0L) }
     // Actions is rebuilt every recomposition with fresh player
     // truth; effects must read the latest, not capture stale.
@@ -182,7 +198,7 @@ fun CircleScreen(
         // past 2.5s (5s cooldown, never seek-loop); play/pause
         // mirrors the host (guest transport lock).
         val t = r.track
-        if (!r.isHost && t != null) {
+        if (!isHostRoom(r) && t != null) {
             val nowMs = System.currentTimeMillis()
             if (t.id != lastSyncedTrackId) {
                 lastSyncedTrackId = t.id
@@ -215,7 +231,7 @@ fun CircleScreen(
         scope.launch {
             runCatching {
                 Api.circleCreate(actions.currentTrack, actions.queue)
-            }.onSuccess { applyRoom(it) }
+            }.onSuccess { createdCode = it.code; applyRoom(it) }
                 .onFailure { notice = circleErrorText(it,
                     "Could not start a Circle. Try again.") }
             busy = false
@@ -252,9 +268,9 @@ fun CircleScreen(
     // Host push: track/play/pause/skip/queue changes land on the
     // server within 2s; 10s heartbeat keeps the room alive
     // against the 30-min host-silence death.
-    LaunchedEffect(room?.code, room?.isHost) {
+    LaunchedEffect(room?.code, room?.let { isHostRoom(it) }) {
         val r = room ?: return@LaunchedEffect
-        if (!r.isHost) return@LaunchedEffect
+        if (!isHostRoom(r)) return@LaunchedEffect
         var lastKey = ""
         var lastPushMs = 0L
         while (true) {
@@ -277,6 +293,14 @@ fun CircleScreen(
         }
     }
 
+    LaunchedEffect(suggestQuery) {
+        val q = suggestQuery.trim()
+        if (q.length < 2) { suggestResults = emptyList(); return@LaunchedEffect }
+        delay(300)
+        suggestResults = runCatching {
+            Api.search(q).optJSONArray("results").tracks()
+        }.getOrDefault(emptyList()).take(6)
+    }
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("circle_screen")) {
         ScreenTitle("Circle",
@@ -293,6 +317,7 @@ fun CircleScreen(
             // imePadding lifts the block over the keyboard so
             // Join is never buried; spacers compress first.
             Column(Modifier.fillMaxSize().imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .testTag("circle_empty"),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -322,9 +347,11 @@ fun CircleScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        ParityCodeField(codeInput, "4-letter code",
+                        ParityCodeField(codeInput, "6-letter code",
                             "circle_code_input") {
                             codeInput = it.uppercase()
+                                .filter { ch -> ch.isLetterOrDigit() }
+                                .take(6)
                         }
                     }
                     PillBtn(if (busy) "Joining\u2026" else "Join",
@@ -342,47 +369,91 @@ fun CircleScreen(
                 Spacer(Modifier.weight(1.4f))
             }
         } else {
-        Column(Modifier.verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .testTag("circle_room")) {
+            Spacer(Modifier.height(20.dp))
             if (notice.isNotBlank()) {
                 Text(notice, color = CDim, fontSize = 14.sp,
                     modifier = Modifier.testTag("circle_notice"))
                 Spacer(Modifier.height(14.dp))
             }
-                // Members
+                // Bundle191 iOS parity: code big, Share + copy,
+                // member chips (was: code only in the subtitle,
+                // small avatar letters at the very top).
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(r.code, color = Color.White, fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 4.sp,
+                        modifier = Modifier.testTag("circle_code_big"))
+                    Spacer(Modifier.weight(1f))
+                    PillBtn("Share", compact = true,
+                        modifier = Modifier.testTag("circle_share")) {
+                        shareText(ctx, "Join my Circle on THEMIS: " +
+                            "${r.shareUrl}\nInvite code: ${r.code}")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    PillBtn(if (codeCopied) "Copied" else "Copy",
+                        compact = true,
+                        modifier = Modifier.testTag("circle_copy_code")) {
+                        copyLink(ctx, r.code); codeCopied = true
+                        actions.toast("Code copied")
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.testTag("circle_members")) {
                     r.members.take(10).forEach { m ->
-                        Column(horizontalAlignment =
-                            Alignment.CenterHorizontally) {
-                            Box(Modifier.size(44.dp).clip(CircleShape)
-                                .background(CCardRaised)
-                                .border(1.dp,
-                                    if (m.isHost) Color.White
-                                    else CHairline, CircleShape),
-                                Alignment.Center) {
-                                Text(m.name.take(1).uppercase(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold)
-                            }
-                            Text(if (m.isHost) "host" else m.name,
-                                color = CFaint, fontSize = 11.sp,
-                                maxLines = 1)
+                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(CCardRaised)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)) {
+                            Text(if (m.isHost || m.handle == r.hostHandle)
+                                    "${m.name} \u00b7 host" else m.name,
+                                color = Color.White, fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
+                    if (r.members.isEmpty()) Text("Just you so far",
+                        color = CDim, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(18.dp))
-                r.track?.let { t ->
-                    Text("Now playing", color = CFaint, fontSize = 12.sp)
-                    Text(t.title, color = Color.White, fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("circle_now_title"))
-                    Text(t.displayArtist, color = CDim, fontSize = 14.sp)
+                // Now-playing card with art; host falls back to
+                // the phone's current track before the first
+                // push lands (iOS room.track ?? player.current).
+                val npTrack = r.track ?: actions.currentTrack
+                if (npTrack != null) {
+                    Row(Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CCard).padding(14.dp)
+                        .testTag("circle_now_playing"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Cover(npTrack.art(480), Modifier.size(72.dp),
+                            radius = 8, desc = npTrack.title,
+                            fallbacks = npTrack.artFallbacks())
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Now playing", color = CFaint,
+                                fontSize = 12.sp)
+                            Text(npTrack.title, color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(
+                                    "circle_now_title"))
+                            Text(npTrack.displayArtist, color = CDim,
+                                fontSize = 14.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
-                } ?: Text("Nothing playing", color = CDim,
-                    fontSize = 14.sp)
-                if (r.isHost) {
+                } else {
+                    Text("Nothing playing \u2014 play a song and it " +
+                        "lands here for everyone.", color = CDim,
+                        fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                }
+                if (isHostRoom(r)) {
                     Row(horizontalArrangement =
                         Arrangement.spacedBy(10.dp)) {
                         PillBtn(if (actions.playerPlaying) "Pause"
@@ -393,11 +464,6 @@ fun CircleScreen(
                         PillBtn("Skip",
                             modifier = Modifier.testTag("circle_skip")) {
                             actions.nextPlayer()
-                        }
-                        PillBtn("Share code",
-                            modifier = Modifier.testTag("circle_share")) {
-                            shareText(ctx,
-                                "Join my Circle on THEMIS: ${r.shareUrl}")
                         }
                     }
                     if (r.suggestions.isNotEmpty()) {
@@ -478,18 +544,61 @@ fun CircleScreen(
                         }
                     }
                 }
+                if (!isHostRoom(r)) {
+                    Spacer(Modifier.height(20.dp))
+                    Text("Suggest a song", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    ParityCodeField(suggestQuery, "Search songs",
+                        "circle_suggest_search") { suggestQuery = it }
+                    suggestResults.forEach { t ->
+                        Row(verticalAlignment =
+                            Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable {
+                                    scope.launch {
+                                        runCatching {
+                                            Api.circleSuggest(r.code, t)
+                                        }.onSuccess {
+                                            actions.toast(
+                                                "Suggested to the host")
+                                            suggestQuery = ""
+                                        }.onFailure {
+                                            actions.toast(
+                                                "Could not suggest")
+                                        }
+                                    }
+                                }.padding(vertical = 8.dp)
+                                .testTag("circle_suggest_result")) {
+                            Cover(t.art(240), Modifier.size(44.dp),
+                                radius = 6, desc = t.title,
+                                fallbacks = t.artFallbacks())
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(t.title, color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(t.displayArtist, color = CDim,
+                                    fontSize = 13.sp, maxLines = 1)
+                            }
+                            Text("Suggest", color = CDim,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
                 if (r.queue.isNotEmpty()) {
                     Spacer(Modifier.height(20.dp))
                     Text("Up next", color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.Bold)
                     r.queue.take(20).forEachIndexed { i, t ->
                         TrackRow(t, actions, onClick = {
-                            if (r.isHost) actions.playQueue(r.queue, i)
+                            if (isHostRoom(r)) actions.playQueue(r.queue, i)
                         })
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                PillBtn(if (r.isHost) "End Circle" else "Leave Circle",
+                PillBtn(if (isHostRoom(r)) "End Circle" else "Leave Circle",
                     modifier = Modifier.testTag("circle_leave")) {
                     scope.launch {
                         runCatching { Api.circleLeave(r.code) }
@@ -799,22 +908,28 @@ fun BlendInviteScreen(
     var showHandle by remember { mutableStateOf(false) }
     var codeInput by remember { mutableStateOf(initialCode) }
     var inviteUrl by remember { mutableStateOf<String?>(null) }
+    var inviteCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
 
     fun invite() {
         if (busy) return
         inviteUrl?.let { url ->
-            shareText(ctx, "Blend with me on THEMIS: $url")
+            shareText(ctx, "Blend with me on THEMIS: $url" +
+                "\nInvite code: $inviteCode")
             return
         }
         busy = true; notice = ""
         scope.launch {
             runCatching { Api.blendInvite(null) }
                 .onSuccess { inv ->
-                    val url = inv.inviteUrl ?: "$BASE/blend/${inv.id}"
+                    // Fallback was $BASE/blend/<id>: no such
+                    // landing/intent (canonical is /b/<code>).
+                    val url = inv.inviteUrl ?: "$BASE/b/${inv.code}"
                     inviteUrl = url
-                    shareText(ctx, "Blend with me on THEMIS: $url")
+                    inviteCode = inv.code
+                    shareText(ctx, "Blend with me on THEMIS: $url" +
+                        "\nInvite code: ${inv.code}")
                 }.onFailure {
                     notice = "Could not make an invite link."
                 }
@@ -851,6 +966,7 @@ fun BlendInviteScreen(
         // pad reserves it), imePadding keeps Accept and the
         // handle Send above the keyboard.
         Column(Modifier.fillMaxSize().imePadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
             .testTag("blend_empty"),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -880,7 +996,8 @@ fun BlendInviteScreen(
                 inviteUrl?.let { url ->
                     PillBtn("Copy link", compact = true,
                         modifier = Modifier.testTag("blend_invite_copy")) {
-                        copyLink(ctx, url)
+                        copyLink(ctx, "Blend with me on THEMIS: $url" +
+                            "\nInvite code: $inviteCode")
                     }
                 }
             }

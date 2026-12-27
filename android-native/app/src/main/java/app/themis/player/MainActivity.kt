@@ -2272,6 +2272,11 @@ class PlayerUi {
     var contextArtist: String = ""
     var contextSeedVideoId: String? = null
     var refillEnabled: Boolean = false
+    // Bundle191: explicit artist shelf pinned (artist page
+    // Play/Radio) vs FlowMix driving refill. Restore never pins.
+    var contextPinned: Boolean = false
+    var blending by mutableStateOf(false)
+    var lastPrefetchAt: Long = 0L
     var refillInFlight: Boolean = false
     var queueGeneration: Int = 0
     var lastRefillEmptyAt: Long = 0L
@@ -2684,6 +2689,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (LocalImports.isLocal(forceSeed?.videoId) ||
             LocalImports.isLocal(player.contextSeedVideoId)) return
         if (player.refillInFlight) return
+        // FlowMix off = no refill (bundle191 visible toggle).
+        if (!Api.flowMixOn) return
         if (forceSeed == null && !player.refillEnabled) return
         if (player.index < 0 || player.queue.isEmpty()) return
         val upcoming = player.queue.size - 1 - player.index
@@ -2797,8 +2804,23 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 var artistCandidates: List<Track> = emptyList()
                 var artistCount = 0
                 var flowCount = 0
-                // 1) Artist context first: stay with this artist.
-                if (isUsableArtistName(contextArtist)) {
+                // Bundle191 FlowMix reachable: with no artist
+                // shelf pinned, FlowMix (same-feel flow) drives
+                // first and artist radio is the fallback -- the
+                // old order always derived context from the seed
+                // track, so flow only ran when radio came short.
+                if (!player.contextPinned && forceSeed == null &&
+                    !seedVideoId.isNullOrBlank()) {
+                    val flow = fetchTracks {
+                        Api.flow(seedVideoId, userId, inQueue.toList())
+                    }
+                    val add = freshOf(flow, emptySet())
+                    flowCount = add.size
+                    fresh += add
+                }
+                // 1) Artist context: pinned shelf wins; otherwise
+                // fallback behind FlowMix.
+                if (fresh.size < 10 && isUsableArtistName(contextArtist)) {
                     val radio = fetchTracks {
                         Api.artistRadio(contextArtist, userId, inQueue.toList())
                     }
@@ -3077,6 +3099,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                                     "refill_enabled", true)
                             else rebuilt.any {
                                 !Downloads.isDownloaded(it.videoId) }
+                        player.contextPinned = false
                         Api.logProof("refill context restored " +
                             "enabled=${player.refillEnabled} " +
                             "artist=${player.contextArtist}")
@@ -3131,6 +3154,63 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             if (curId == lastId) lastRawPos = rawPos
             if (limitNow > 0) lastLimit = limitNow
             lastPos = player.position
+            // Bundle191 AutoMix (Android had the pref, no engine):
+            // fade the tail into the next song. Gates checked vs
+            // iOS: no crossfade setting exists here to kill it;
+            // trigger uses the RAW playhead against the real
+            // audio end (catalogue cap or stream end, whichever
+            // ends the track) -- never the capped display
+            // position; next-track prefetch starts at end-75s
+            // and RETRIES every 15s (a failed resolve never
+            // poisons the blend).
+            run {
+                val audioEnd = when {
+                    catDur >= 15_000 && streamDur > 0 ->
+                        minOf(catDur, streamDur)
+                    catDur >= 15_000 -> catDur
+                    else -> streamDur
+                }
+                val nextId = player.queue
+                    .getOrNull(player.index + 1)?.videoId
+                val fadeMs = 6_000L
+                if (Api.autoMixOn && c.isPlaying && audioEnd > 30_000 &&
+                    nextId != null && c.repeatMode != Player.REPEAT_MODE_ONE) {
+                    val remain = audioEnd - rawPos
+                    if (remain in 1..75_000 &&
+                        System.currentTimeMillis() -
+                            player.lastPrefetchAt > 15_000) {
+                        player.lastPrefetchAt =
+                            System.currentTimeMillis()
+                        if (!Downloads.isDownloaded(nextId) &&
+                            !LocalImports.isLocal(nextId))
+                            Api.prepare(nextId)
+                    }
+                    when {
+                        remain in 1..fadeMs -> {
+                            player.blending = true
+                            c.volume = (0.15f + 0.85f *
+                                (remain.toFloat() / fadeMs))
+                                .coerceIn(0.15f, 1f)
+                        }
+                        rawPos < fadeMs && player.blending -> {
+                            // Head of the next song: ramp back up.
+                            val v = (0.15f + 0.85f *
+                                (rawPos.toFloat() / fadeMs))
+                                .coerceIn(0.15f, 1f)
+                            c.volume = v
+                            if (rawPos > fadeMs - 600) {
+                                c.volume = 1f
+                                player.blending = false
+                                Api.logProof("[THEMIS-MIX] automix blend done")
+                            }
+                        }
+                        else -> if (c.volume != 1f && !player.blending)
+                            c.volume = 1f
+                    }
+                } else if (c.volume != 1f) {
+                    c.volume = 1f; player.blending = false
+                }
+            }
             delay(500)
         }
     }
@@ -3173,8 +3253,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Local queue = the imported list itself; refill stays
         // off so playback never jumps from a file on this phone
         // to catalogue songs unasked.
-        player.refillEnabled = appendFlow &&
+        player.refillEnabled = appendFlow && Api.flowMixOn &&
             !LocalImports.isLocal(seedTrack.videoId)
+        player.contextPinned = isUsableArtistName(contextArtist)
         player.lastRefillEmptyAt = 0L
         player.lastRefillEmptyIndex = -1
         player.contextSeedVideoId = seedTrack.videoId
@@ -6336,33 +6417,22 @@ fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
                         else (moodIndex * 4) % pool.size
                     val covers = (pool.drop(start) + pool.take(start))
                         .take(4)
+                    // Bundle191: gradient A cover with the mood
+                    // name on the card (was a cover collage).
                     Box(Modifier.size(cardDp)
                         .clip(RoundedCornerShape(cardRadius.dp))
-                        .background(Card)) {
-                        if (covers.size >= 4) {
-                            Column(Modifier.fillMaxSize()) {
-                                Row(Modifier.weight(1f)) {
-                                    Cover(covers[0], Modifier.weight(1f)
-                                        .fillMaxHeight(), radius = 0,
-                                        border = false)
-                                    Cover(covers[1], Modifier.weight(1f)
-                                        .fillMaxHeight(), radius = 0,
-                                        border = false)
-                                }
-                                Row(Modifier.weight(1f)) {
-                                    Cover(covers[2], Modifier.weight(1f)
-                                        .fillMaxHeight(), radius = 0,
-                                        border = false)
-                                    Cover(covers[3], Modifier.weight(1f)
-                                        .fillMaxHeight(), radius = 0,
-                                        border = false)
-                                }
-                            }
-                        } else if (covers.isNotEmpty()) {
-                            Cover(covers[0], Modifier.fillMaxSize(),
-                                radius = cardRadius, desc = mood.name,
-                                border = false,
-                                fallbacks = covers.drop(1))
+                        .testTag("mood_cover_${mood.key}")) {
+                        GradientCover(seed = "mood:${mood.key}",
+                            modifier = Modifier.fillMaxSize())
+                        Column(Modifier.align(Alignment.BottomStart)
+                            .padding(12.dp)) {
+                            Text(mood.name, color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 20.sp, maxLines = 2)
+                            Text(mood.sub,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp, maxLines = 1)
                         }
                         if (loadingKey == mood.key) {
                             CircularProgressIndicator(
@@ -6506,7 +6576,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
                     Box(Modifier.size(36.dp).clip(CircleShape)
                         .background(Highlight)
-                        .clickable { actions.openProfileDrawer() }
+                        .clickable { actions.openDest(Dest.Settings) }
                         .testTag("home_avatar"), Alignment.Center) {
                         if (pic != null) {
                             Cover(pic, Modifier.fillMaxSize(), radius = 99)
@@ -6890,11 +6960,11 @@ private fun DiscoverPlayButton(playing: Boolean, tag: String,
         .buttonSemantics(if (playing) "Pause" else "Play")
         .clickable { onClick() }.testTag(tag),
         Alignment.Center) {
-        Box(Modifier.size(44.dp).clip(CircleShape)
+        Box(Modifier.size(34.dp).clip(CircleShape)
             .background(Color.White), Alignment.Center) {
             Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
                 null, tint = Color.Black,
-                modifier = Modifier.size(22.dp))
+                modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -6909,7 +6979,7 @@ private fun DiscoverRailIcon(icon: ImageVector, desc: String,
         .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         Alignment.Center) {
         Icon(icon, null, tint = Color.White,
-            modifier = Modifier.size(26.dp))
+            modifier = Modifier.size(20.dp))
     }
 }
 
@@ -7300,14 +7370,14 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                     Spacer(Modifier.weight(1f))
                     val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
                     if (pic != null) {
-                        Cover(pic, Modifier.size(44.dp)
-                            .clickable { actions.openProfileDrawer() }
+                        Cover(pic, Modifier.size(36.dp)
+                            .clickable { actions.openDest(Dest.Settings) }
                             .testTag("discover_avatar"),
                             radius = 99, border = false)
                     } else {
-                        Box(Modifier.size(44.dp).clip(CircleShape)
+                        Box(Modifier.size(36.dp).clip(CircleShape)
                             .background(Highlight.copy(alpha = 0.94f))
-                            .clickable { actions.openProfileDrawer() }
+                            .clickable { actions.openDest(Dest.Settings) }
                             .testTag("discover_avatar"), Alignment.Center) {
                             Text(me.optString("display_name")
                                 .ifBlank { me.optString("username") }
@@ -10072,40 +10142,43 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         actions.playQueueContext(tracks.shuffled(), 0,
                             displayName)
                     }
-                    PillBtn("Make playlist", modifier = Modifier.weight(1f)
+                    var makingMix by remember {
+                        mutableStateOf(false) }
+                    PillBtn(if (makingMix)
+                            "Making $displayName mix\u2026"
+                            else "Make playlist",
+                        modifier = Modifier.weight(1f)
                         .testTag("artist_make_playlist")) {
+                        if (makingMix) return@PillBtn
+                        makingMix = true
                         scope.launch {
-                            val created = runCatching {
-                                val o = Api.post("playlists", JSONObject()
-                                    .put("name", displayName))
-                                val root = o.optJSONObject("playlist") ?: o
-                                PlaylistSummary.from(root)
-                                    .takeIf { it.id.isNotBlank() }
-                            }.getOrNull()
+                            // Bundle191 Rema case: one bounded
+                            // 20s from-artist call + one quiet
+                            // retry, busy text on the pill --
+                            // never 50 sequential posts spinning.
+                            var created: PlaylistSummary? = null
+                            for (attempt in 0..1) {
+                                if (attempt == 1) delay(1_500)
+                                created = runCatching {
+                                    val o = Api.playlistFromArtist(
+                                        displayName)
+                                    PlaylistSummary.from(
+                                        o.optJSONObject("playlist") ?: o)
+                                        .takeIf { it.id.isNotBlank() }
+                                }.getOrNull()
+                                if (created != null) break
+                            }
+                            makingMix = false
                             if (created == null) {
-                                actions.toast(
-                                    "Could not make the playlist. Try again.")
+                                actions.toast("Tap Make playlist " +
+                                    "to try again")
                             } else {
-                                var added = 0
-                                for (t in tracks.take(50)) {
-                                    val body = JSONObject()
-                                        .put("video_id", t.videoId ?: "")
-                                        .put("title", t.title)
-                                        .put("artist", t.displayArtist)
-                                    t.durationMs?.let {
-                                        body.put("duration_ms", it) }
-                                    if (runCatching {
-                                            Api.post(
-                                                "playlists/${created.id}/tracks",
-                                                body)
-                                        }.isSuccess) added++
-                                }
                                 actions.toast(
-                                    "Playlist $displayName · $added songs")
+                                    "Playlist ${created.name} \u00b7 " +
+                                    "20 songs from their catalogue")
                             }
                         }
                     }
-                }
             }
             // Latest release card -> release page (TrackList + like-all).
             releases.firstOrNull()?.let { latest ->
@@ -12578,12 +12651,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
                 if (pic != null) {
                     Cover(pic, Modifier.size(64.dp)
-                        .clickable { actions.openProfileDrawer() }
+                        .clickable { actions.openDest(Dest.Settings) }
                         .testTag("you_avatar_pic"), radius = 99,
                         border = false)
                 } else {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(Highlight)
-                        .clickable { actions.openProfileDrawer() }
+                        .clickable { actions.openDest(Dest.Settings) }
                         .testTag("you_avatar_pic"),
                         Alignment.Center) {
                         Text(displayName.ifBlank { me.optString("username") }
@@ -12607,13 +12680,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         .ifBlank { "listener" }, color = Dim, fontSize = 13.sp)
                 }
                 TextButton(onClick = { nameDraft = displayName; editingName = true }) { Text("Edit") }
-                // Bundle187 gear: Settings reachable from You header
-                // without scrolling to the Settings section.
-                SolidCircleButton(KubaiIcons.Settings, "Settings",
-                    size = 40, iconSize = 20,
-                    modifier = Modifier.testTag("you_settings_gear")) {
-                    actions.openDest(Dest.Settings)
-                }
+                // Bundle191: gear removed; avatar tap opens
+                // Settings (below).
             }
         }
         if (social != null) {
@@ -12947,6 +13015,27 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         uncheckedThumbColor = Dim,
                         uncheckedBorderColor = Color.Transparent),
                         modifier = Modifier.testTag("settings_automix_switch"))
+                }
+                var flowMixSet by remember {
+                    mutableStateOf(Api.flowMixOn) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("FlowMix", color = Color.White,
+                            fontWeight = FontWeight.Medium)
+                        Text("Keep the queue going with songs " +
+                            "that feel the same",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = flowMixSet, onCheckedChange = {
+                        flowMixSet = it; Api.flowMixOn = it
+                    }, colors = SwitchDefaults.colors(
+                        checkedTrackColor = ToggleOn,
+                        checkedThumbColor = Color.Black,
+                        uncheckedTrackColor = Highlight,
+                        uncheckedThumbColor = Dim,
+                        uncheckedBorderColor = Color.Transparent),
+                        modifier = Modifier.testTag(
+                            "settings_flowmix_switch"))
                 }
                 if (ThemisFlags.DJ_ENABLED) {
                 Spacer(Modifier.height(20.dp))
@@ -14404,17 +14493,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SolidCircleButton(KubaiIcons.ChevronDown, "Close",
-                        size = 40, iconSize = 22) { onClose() }
+                        size = 34, iconSize = 18) { onClose() }
                     Spacer(Modifier.weight(1f))
                     SolidCircleButton(KubaiIcons.Playlist, "Queue",
-                        active = showQueue, size = 40, iconSize = 22,
+                        active = showQueue, size = 34, iconSize = 20,
                         modifier = Modifier.testTag("np_queue_btn")) {
                         showQueue = true
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
                         SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
-                            size = 40, iconSize = 20) { menu = true }
+                            size = 34, iconSize = 20) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = ThemisAppearance.sheetFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
@@ -14498,6 +14587,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
                             // Tap a synced line: seek + play from there.
                             LyricsPanel(track, player.position,
+                                bgTint = wash,
                                 onShareLines = { picked ->
                                     lyricsShareLines = picked
                                 }) { ms ->
@@ -14602,13 +14692,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             }
                             player.controller?.setPlaybackSpeed(speed)
                         }, Alignment.Center) {
-                        Box(Modifier.size(44.dp)
+                        Box(Modifier.size(34.dp)
                             .clip(RoundedCornerShape(99.dp))
                             .background(Highlight.copy(alpha = 0.94f)),
                             Alignment.Center) {
                             Text(if (speed == 1f) "1x"
                                 else "${speed}x",
-                                color = Color.White, fontSize = 13.sp,
+                                color = Color.White, fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium)
                         }
                     }
@@ -14700,7 +14790,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(KubaiIcons.Shuffle, null, tint = Color.White,
-                                modifier = Modifier.size(26.dp))
+                                modifier = Modifier.size(20.dp))
                             if (player.shuffle) Box(Modifier.size(4.dp)
                                 .clip(CircleShape).background(Color.White))
                         }
@@ -14755,7 +14845,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                     Player.REPEAT_MODE_ALL -> "Repeat all"
                                     else -> "Repeat off"
                                 }, tint = Color.White,
-                                modifier = Modifier.size(26.dp))
+                                modifier = Modifier.size(20.dp))
                             if (player.repeat == Player.REPEAT_MODE_ALL)
                                 Box(Modifier.size(5.dp)
                                     .clip(CircleShape).background(Color.White))
@@ -14767,7 +14857,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     SolidCircleButton(KubaiIcons.Lyrics, "Lyrics",
-                        active = panel == "lyrics", size = 40, iconSize = 24,
+                        active = panel == "lyrics", size = 34, iconSize = 19,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
@@ -14803,10 +14893,44 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Spacer(Modifier.width(40.dp))
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
-                        size = 40, iconSize = 24,
+                        size = 34, iconSize = 19,
                         modifier = Modifier.testTag("np_share_btn")) {
                         shareSheet = true
                     }
+                }
+                // Bundle191: AutoMix/FlowMix visible plain-text
+                // toggles low in the player (was Settings-only /
+                // invisible). No capsule, no border, 48dp targets.
+                var autoMixUi by remember { mutableStateOf(Api.autoMixOn) }
+                var flowMixUi by remember { mutableStateOf(Api.flowMixOn) }
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (player.blending) "AutoMix \u00b7 blending"
+                        else "AutoMix ${if (autoMixUi) "on" else "off"}",
+                        color = if (autoMixUi) Color.White else Dim,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            autoMixUi = !autoMixUi
+                            Api.autoMixOn = autoMixUi
+                            if (!autoMixUi) {
+                                player.controller?.volume = 1f
+                                player.blending = false
+                            }
+                            Api.logProof("[THEMIS-MIX] automix=$autoMixUi")
+                        }.padding(horizontal = 14.dp, vertical = 14.dp)
+                        .testTag("np_automix_toggle"))
+                    Text("FlowMix ${if (flowMixUi) "on" else "off"}",
+                        color = if (flowMixUi) Color.White else Dim,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            flowMixUi = !flowMixUi
+                            Api.flowMixOn = flowMixUi
+                            player.refillEnabled = flowMixUi &&
+                                player.queue.isNotEmpty()
+                            Api.logProof("[THEMIS-MIX] flowmix=$flowMixUi")
+                        }.padding(horizontal = 14.dp, vertical = 14.dp)
+                        .testTag("np_flowmix_toggle"))
                 }
                 // Parity12: visualizer, co-sign, sleep timer, share card.
                 if (ParityAudio.visualizerOn) {
@@ -14895,7 +15019,8 @@ object LyricsCache {
         // Per-line meanings, parallel to lines (iPhone
         // NowPlaying:948 hold-for-meaning). Filled by
         // loadMeanings, never blocking the lyrics themselves.
-        val meanings: List<String?> = emptyList())
+        val meanings: List<String?> = emptyList(),
+        val translations: List<String?> = emptyList())
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
     fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
@@ -14990,6 +15115,45 @@ object LyricsCache {
     }
 }
 
+    /** Translation fetch (bundle191): translate=en lines,
+     *  aligned by startMs, cached on the entry. */
+    suspend fun loadTranslations(track: Track): List<String?> {
+        val vid = track.videoId?.takeIf { it.isNotBlank() }
+            ?: return emptyList()
+        if (LocalImports.isLocal(vid)) return emptyList()
+        val cached = cache[vid] ?: load(track) ?: return emptyList()
+        if (cached.translations.any { it != null })
+            return cached.translations
+        return try {
+            val o = Api.get("lyrics", mapOf(
+                "video_id" to vid,
+                "title" to track.title,
+                "artist" to track.displayArtist,
+                "duration_ms" to (track.durationMs ?: 0L).toString(),
+                "translate" to "en",
+            ))
+            val byStart = mutableMapOf<Long, String>()
+            val arr = o.optJSONArray("lines")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val l = arr.optJSONObject(i) ?: continue
+                val tr = l.optString("translation")
+                    .ifBlank { l.optString("translated") }
+                if (tr.isNotBlank()) byStart[l.optDouble(
+                    "startMs", l.optDouble("start_ms", 0.0))
+                    .toLong()] = tr
+            }
+            val aligned = cached.lines.map { byStart[it.first] }
+            if (aligned.any { it != null })
+                cache[vid] = cached.copy(translations = aligned)
+            aligned
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+}
+
 /**
  * Bundle189 lyrics picker rule (Excel Dec 14, iOS/web parity):
  * a selection is at most 4 CONSECUTIVE lines. Tapping a line
@@ -15015,6 +15179,7 @@ internal fun toggleLyricPick(pick: Set<Int>, i: Int,
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LyricsPanel(track: Track, positionMs: Long,
+                bgTint: Color = Color.Black,
                 onShareLines: (List<String>) -> Unit = {},
                 onSeekPlay: (Long) -> Unit = {}) {
     val cached = LyricsCache.peek(track.videoId)
@@ -15025,6 +15190,13 @@ fun LyricsPanel(track: Track, positionMs: Long,
         mutableStateOf(cached?.meanings ?: emptyList()) }
     var expandedMeaning by remember(track.videoId) {
         mutableStateOf<Int?>(null) }
+    var translateOn by remember(track.videoId) {
+        mutableStateOf(false) }
+    var meaningOn by remember(track.videoId) {
+        mutableStateOf(false) }
+    var translations by remember(track.videoId) {
+        mutableStateOf(cached?.translations ?: emptyList()) }
+    val scope = rememberCoroutineScope()
     var status by remember(track.videoId) {
         mutableStateOf(if (cached != null) (if (cached.lines.isEmpty() && cached.plain == null) cached.label ?: "No lyrics for this one." else "") else "Loading lyrics…") }
     val listState = rememberLazyListState()
@@ -15116,7 +15288,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
                 Modifier.height(36.dp)
                     .clip(RoundedCornerShape(99.dp))
                     .border(1.dp,
-                        Color.White.copy(alpha = 0.35f),
+                        Dim.copy(alpha = 0.45f),
                         RoundedCornerShape(99.dp))
                     .clickable {
                         // Preselect current line + next 3
@@ -15150,6 +15322,58 @@ fun LyricsPanel(track: Track, positionMs: Long,
             }
         }
         if (lines.isNotEmpty()) {
+            // Bundle191: Translate + Meaning both visible pills.
+            // Colored bg: translucent tint pill, slim tinted
+            // border, never white. Black bg: plain text.
+            val colored = bgTint.red + bgTint.green +
+                bgTint.blue > 0.12f
+            @Composable
+            fun LyricPill(label: String, on: Boolean,
+                          tag: String, onTap: () -> Unit) {
+                Box(Modifier.height(36.dp)
+                    .then(if (colored) Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(bgTint.copy(
+                            alpha = if (on) 0.55f else 0.30f))
+                        .border(1.dp, bgTint.copy(alpha = 0.65f),
+                            RoundedCornerShape(99.dp))
+                        else Modifier)
+                    .clickable { onTap() }
+                    .padding(horizontal = 14.dp)
+                    .testTag(tag), Alignment.Center) {
+                    Text(label,
+                        color = if (on) Color.White else Dim,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LyricPill("Translate", translateOn,
+                    "np_lyrics_translate") {
+                    translateOn = !translateOn
+                    if (translateOn &&
+                        translations.none { it != null }) {
+                        scope.launch {
+                            translations =
+                                LyricsCache.loadTranslations(track)
+                        }
+                    }
+                }
+                LyricPill("Meaning", meaningOn,
+                    "np_lyrics_meaning") {
+                    meaningOn = !meaningOn
+                    if (meaningOn &&
+                        meanings.none { it != null }) {
+                        scope.launch {
+                            val loaded =
+                                LyricsCache.loadMeanings(track)
+                            if (loaded.any { it != null })
+                                meanings = loaded
+                        }
+                    }
+                }
+            }
             LazyColumn(state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .testTag("np_lyrics_list"),
@@ -15264,8 +15488,17 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 }
                             }
                         }
+                        if (!selecting && translateOn) {
+                            translations.getOrNull(i)?.let { tr ->
+                                Text(tr, color = Dim, fontSize = 14.sp,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .testTag(
+                                            "lyric_translation_$i"))
+                            }
+                        }
                         if (!selecting && meaning != null &&
-                            expandedMeaning == i) {
+                            (expandedMeaning == i || meaningOn)) {
                             Text("MEANING", color = Dim,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,

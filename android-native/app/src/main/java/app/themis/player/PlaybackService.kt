@@ -452,25 +452,6 @@ class PlaybackService : MediaSessionService() {
                     coldGuard.claim(id, now, explicit = true,
                         musicActive = musicActive && !lastIsPlaying)
                     focusLostDuringClaim = false
-                    // Bundle187 dead-item resume: play() on an
-                    // IDLE/errored item (parked through WhatsApp,
-                    // cold-restored proxy in a bot-wall wave)
-                    // never re-opens the stream. Re-prepare at
-                    // position with the negative cache cleared so
-                    // ResolvingDataSource re-resolves on-device.
-                    if (player.playbackState == Player.STATE_IDLE &&
-                        player.mediaItemCount > 0) {
-                        id?.takeIf { it.isNotBlank() }?.let {
-                            OnDeviceResolver.clearNegative(
-                                it, Api.quality)
-                        }
-                        val pos = player.currentPosition
-                        Api.logProof("dead item re-prepare id=$id " +
-                            "pos=$pos")
-                        player.seekTo(
-                            player.currentMediaItemIndex, pos)
-                        player.prepare()
-                    }
                     if (player.currentPosition < 1_000 &&
                         player.playbackState != Player.STATE_READY) {
                         beginCold(player)
@@ -870,71 +851,14 @@ private class ResolvingDataSource(
                 if (cache == null) {
                     val direct = activate(
                         streamUpstreamFactory.createDataSource())
-                    return try {
-                        val opened = direct.open(rewritten)
-                        PlaybackDiag.directOk++
-                        PlaybackDiag.save(ctx)
-                        PlaybackDiag.maybeUpload(ctx)
-                        opened
-                    } catch (e: Exception) {
-                        // Bundle190 direct-first, proxy last:
-                        // a resolved URL that refuses at open
-                        // falls to the server proxy once,
-                        // instead of surfacing as a dead track.
-                        PlaybackDiag.directFail++
-                        PlaybackDiag.save(ctx)
-                        Api.logProof("direct open refused " +
-                            "id=$videoId err=${e.message}; proxy")
-                        runCatching { direct.close() }
-                        val proxy = activate(
-                            upstreamFactory.createDataSource())
-                        try {
-                            val opened = proxy.open(dataSpec)
-                            PlaybackDiag.proxyOk++
-                            PlaybackDiag.save(ctx)
-                            PlaybackDiag.maybeUpload(ctx)
-                            opened
-                        } catch (pe: Exception) {
-                            PlaybackDiag.proxyFail++
-                            PlaybackDiag.save(ctx)
-                            throw pe
-                        }
-                    }
+                    return direct.open(rewritten)
                 }
                 PlaybackDiag.cacheMisses++
                 PlaybackDiag.cacheMb = cache.cacheSpace / (1024 * 1024)
                 PlaybackDiag.save(ctx)
                 val caching = activate(PlayerCache.dataSource(
                     cache, key, streamUpstreamFactory))
-                val opened = try {
-                    val o = caching.open(rewritten)
-                    PlaybackDiag.directOk++
-                    PlaybackDiag.save(ctx)
-                    PlaybackDiag.maybeUpload(ctx)
-                    o
-                } catch (e: Exception) {
-                    // Direct refused at open: proxy once
-                    // (bypasses cache, as proxy bytes must
-                    // never mix into a googlevideo entry).
-                    PlaybackDiag.directFail++
-                    PlaybackDiag.save(ctx)
-                    Api.logProof("direct open refused " +
-                        "id=$videoId err=${e.message}; proxy")
-                    runCatching { caching.close() }
-                    val proxy = activate(
-                        upstreamFactory.createDataSource())
-                    try {
-                        val o = proxy.open(dataSpec)
-                        PlaybackDiag.proxyOk++
-                        PlaybackDiag.save(ctx)
-                        PlaybackDiag.maybeUpload(ctx)
-                        return o
-                    } catch (pe: Exception) {
-                        PlaybackDiag.proxyFail++
-                        PlaybackDiag.save(ctx)
-                        throw pe
-                    }
-                }
+                val opened = caching.open(rewritten)
                 // True total for final-chunk cache detection: from
                 // Content-Range when present, else a short final
                 // chunk proves EOF at position+opened.
@@ -976,14 +900,8 @@ private class ResolvingDataSource(
             } else upstreamFactory
             try {
                 val proxy = activate(proxyFactory.createDataSource())
-                val opened = proxy.open(dataSpec)
-                PlaybackDiag.proxyOk++
-                PlaybackDiag.save(ctx)
-                PlaybackDiag.maybeUpload(ctx)
-                return opened
+                return proxy.open(dataSpec)
             } catch (e: Exception) {
-                PlaybackDiag.proxyFail++
-                PlaybackDiag.save(ctx)
                 PlaybackDiag.lastError =
                     "server proxy refused: ${e.message}".take(160)
                 PlaybackDiag.save(ctx)
@@ -1010,11 +928,7 @@ private class ResolvingDataSource(
                     .build()
                 val direct = activate(
                     streamUpstreamFactory.createDataSource())
-                val opened = direct.open(rewritten)
-                PlaybackDiag.directOk++
-                PlaybackDiag.save(ctx)
-                PlaybackDiag.maybeUpload(ctx)
-                return opened
+                return direct.open(rewritten)
             }
         }
         val proxy = activate(upstreamFactory.createDataSource())

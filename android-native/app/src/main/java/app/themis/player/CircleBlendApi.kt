@@ -54,11 +54,21 @@ data class CircleRoom(
             o.optJSONArray("members")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
+                    // Server sends username/display_name (iOS
+                    // contract) and, since sec-dec27, handle/name
+                    // too. Bundle191: read every spelling -- the
+                    // old handle/name-only parse showed blank
+                    // member chips when only username landed.
+                    val handle = m.optString("handle")
+                        .ifBlank { m.optString("username") }
                     members += CircleMember(
-                        handle = m.optString("handle"),
-                        name = m.optString("name")
-                            .ifBlank { m.optString("handle") },
-                        isHost = m.optBoolean("is_host"),
+                        handle = handle,
+                        name = m.optString("display_name")
+                            .ifBlank { m.optString("name") }
+                            .ifBlank { handle },
+                        isHost = m.optBoolean("is_host") ||
+                            (handle.isNotBlank() &&
+                                handle == o.optString("host")),
                         avatarUrl = m.optString("avatar_url")
                             .ifBlank { null },
                     )
@@ -72,7 +82,9 @@ data class CircleRoom(
                     suggestions += CircleSuggestion(
                         id = s.optString("id"),
                         track = Track.from(t),
-                        fromHandle = s.optString("from"),
+                        fromHandle = s.optString("from_name")
+                            .ifBlank { s.optString("from_username") }
+                            .ifBlank { s.optString("from") },
                     )
                 }
             }
@@ -110,6 +122,8 @@ data class BlendSummary(
     val trackCount: Int,
     val pending: Boolean,
     val inviteUrl: String?,
+    /** Invite code for manual accept; server sends it, was dropped. */
+    val code: String = "",
 ) {
     companion object {
         fun from(o: JSONObject): BlendSummary = BlendSummary(
@@ -127,6 +141,7 @@ data class BlendSummary(
             pending = o.optBoolean("pending"),
             inviteUrl = o.optString("invite_url").ifBlank { null }
                 ?.replace("https://themis.dkit.name.ng", ShareLinks.SHARE_BASE),
+            code = o.optString("code"),
         )
     }
 }

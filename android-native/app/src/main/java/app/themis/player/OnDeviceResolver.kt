@@ -41,10 +41,6 @@ object PlaybackDiag {
     @Volatile var cipherFailed: Int = 0
     @Volatile var nSolved: Int = 0
     @Volatile var altCopyUsed: Int = 0
-    // Bundle 189 PoToken mint diag (iOS POT parity).
-    @Volatile var potMintOk: Int = 0
-    @Volatile var potMintFail: Int = 0
-    @Volatile var potBreakerSkip: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -83,16 +79,6 @@ object PlaybackDiag {
     @Volatile var resumeSeekFail: Int = 0
     @Volatile var resumePosErrorMs: Long = 0
     @Volatile var resumeFrozenMs: Long = 0
-    // Bundle190 direct-first route counts + diag uploads:
-    // direct (device-resolved) open ok/fail, server-proxy
-    // open ok/fail, uploads accepted/refused. Totals only.
-    @Volatile var directOk: Int = 0
-    @Volatile var directFail: Int = 0
-    @Volatile var proxyOk: Int = 0
-    @Volatile var proxyFail: Int = 0
-    @Volatile var diagUploads: Int = 0
-    @Volatile var diagUploadFails: Int = 0
-    @Volatile var lastDiagUploadAt: Long = 0
 
     fun init(ctx: Context) {
         val p = ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
@@ -141,13 +127,6 @@ object PlaybackDiag {
         resumeSeekFail = p.getInt("resumeSeekFail", 0)
         resumePosErrorMs = p.getLong("resumePosErrorMs", 0)
         resumeFrozenMs = p.getLong("resumeFrozenMs", 0)
-        directOk = p.getInt("directOk", 0)
-        directFail = p.getInt("directFail", 0)
-        proxyOk = p.getInt("proxyOk", 0)
-        proxyFail = p.getInt("proxyFail", 0)
-        diagUploads = p.getInt("diagUploads", 0)
-        diagUploadFails = p.getInt("diagUploadFails", 0)
-        lastDiagUploadAt = p.getLong("lastDiagUploadAt", 0)
         cacheMb = PlayerCache.diskBytes(ctx) / (1024 * 1024)
     }
 
@@ -194,14 +173,7 @@ object PlaybackDiag {
             .putInt("resumeSeekOk", resumeSeekOk)
             .putInt("resumeSeekFail", resumeSeekFail)
             .putLong("resumePosErrorMs", resumePosErrorMs)
-            .putLong("resumeFrozenMs", resumeFrozenMs)
-            .putInt("directOk", directOk)
-            .putInt("directFail", directFail)
-            .putInt("proxyOk", proxyOk)
-            .putInt("proxyFail", proxyFail)
-            .putInt("diagUploads", diagUploads)
-            .putInt("diagUploadFails", diagUploadFails)
-            .putLong("lastDiagUploadAt", lastDiagUploadAt).apply()
+            .putLong("resumeFrozenMs", resumeFrozenMs).apply()
     }
 
     fun line(): String {
@@ -235,47 +207,7 @@ object PlaybackDiag {
             " · resume saved ${resumeSavedPosMs}ms restored/" +
             "seek-ok/seek-fail $resumeRestored/$resumeSeekOk/" +
             "$resumeSeekFail pos-err ${resumePosErrorMs}ms " +
-            "frozen ${resumeFrozenMs}ms" +
-            " · route direct ok/fail $directOk/$directFail" +
-            " proxy ok/fail $proxyOk/$proxyFail" +
-            " · diag uploads $diagUploads" +
-            " (failed $diagUploadFails)"
-    }
-
-    /** Count totals for upload — no song, URL or identity. */
-    fun countsJson(): JSONObject = JSONObject()
-        .put("resolve_ok", resolveOk).put("resolve_fail", resolveFail)
-        .put("direct_ok", directOk).put("direct_fail", directFail)
-        .put("proxy_ok", proxyOk).put("proxy_fail", proxyFail)
-        .put("cache_hits", cacheHits)
-        .put("cache_misses", cacheMisses)
-        .put("signed_attempted", signedAttempted)
-        .put("signed_won", signedWon)
-        .put("signed_refused", signedRefused)
-        .put("ciphered", ciphered)
-        .put("cipher_solved", cipherSolved)
-        .put("cipher_failed", cipherFailed)
-        .put("n_solved", nSolved).put("altcopy", altCopyUsed)
-        .put("tier_won", tierWon)
-        .put("pot_mint_ok", potMintOk)
-        .put("pot_mint_fail", potMintFail)
-        .put("pot_breaker_skip", potBreakerSkip)
-        .put("diag_uploads", diagUploads)
-        .put("app", "android-0.5.36")
-
-    /** Upload counts at most once per 6h, only when a route
-     *  has actually been used. Fire-and-forget; the upload
-     *  count moves only on server acceptance. */
-    fun maybeUpload(ctx: Context) {
-        val now = System.currentTimeMillis()
-        if (directOk + directFail + proxyOk + proxyFail == 0) return
-        if (now - lastDiagUploadAt < 6 * 60 * 60 * 1000L) return
-        lastDiagUploadAt = now; save(ctx)
-        Api.uploadPlaybackDiag(countsJson()) { ok ->
-            if (ok) diagUploads++ else diagUploadFails++
-            save(ctx)
-            Api.logProof("diag upload ok=$ok uploads=$diagUploads")
-        }
+            "frozen ${resumeFrozenMs}ms"
     }
 }
 
@@ -377,7 +309,7 @@ object OnDeviceResolver {
     // by every tier of a resolve, recovery re-resolve shorter.
     val RESOLVE_BUDGET_MS = 20_000L
     val RECOVERY_BUDGET_MS = 12_000L
-    private val WEB_REMIX_VERSION = "1.20260114.03.00"
+    private val WEB_REMIX_VERSION = "1.20241202.01.00"
     private val MUSIC_ORIGIN = "https://music.youtube.com"
 
     /** Per-resolve chain state: refusal class + one visitor
@@ -522,17 +454,8 @@ object OnDeviceResolver {
             Context.MODE_PRIVATE).getString("anonVisitorData", null)
     }
 
-    // Bundle188 (iOS parity): consecutive LOGIN_REQUIRED chains
-    // before the guest visitor is dropped. One refusal used to
-    // rotate immediately and every OK response overwrote the
-    // identity -- churn that breaks session binding.
-    @Volatile private var loginRequiredStreak = 0
-
     private fun rememberVisitor(ctx: Context, vd: String) {
-        // Fill-only: a stable guest identity is never replaced
-        // by a later response's visitorData.
-        if (vd.isBlank() || visitorData != null) return
-        loginRequiredStreak = 0
+        if (vd.isBlank() || vd == visitorData) return
         visitorData = vd
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().putString("anonVisitorData", vd).apply()
@@ -545,19 +468,7 @@ object OnDeviceResolver {
     private fun rotateVisitor(ctx: Context, state: ChainState) {
         if (state.rotated) return
         state.rotated = true
-        // Count once per chain; drop the identity after 2
-        // consecutive refused chains (iOS bundle189 parity:
-        // interleaved prefetch successes reset the streak,
-        // so 3-in-a-row rarely fired).
-        loginRequiredStreak++
-        if (loginRequiredStreak < 2) {
-            Api.logProof("visitorData LOGIN_REQUIRED streak=" +
-                loginRequiredStreak + " kept")
-            return
-        }
-        loginRequiredStreak = 0
         visitorData = null
-        PoTokenProvider.clear()
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().remove("anonVisitorData").apply()
         Api.logProof("visitorData rotated on LOGIN_REQUIRED")
@@ -864,17 +775,6 @@ object OnDeviceResolver {
             val r = attempt(ctx, videoId, wantItag, client,
                 errors, deadline, state) ?: continue
             if (probe(r, errors, deadline, state)) return r
-            // Bundle188 (iOS parity): a probe-refused AAC URL
-            // does not discard the whole tier -- retry the
-            // other AAC rendition once, same deadline.
-            if (r.itag in intArrayOf(139, 140, 141) &&
-                deadline - System.currentTimeMillis() >= 1_500) {
-                val r2 = attempt(ctx, videoId, wantItag, client,
-                    errors, deadline, state,
-                    excludeItag = r.itag)
-                if (r2 != null &&
-                    probe(r2, errors, deadline, state)) return r2
-            }
         }
         return null
     }
@@ -957,8 +857,7 @@ object OnDeviceResolver {
                         which: Client,
                         errors: MutableList<String>,
                         deadline: Long,
-                        state: ChainState,
-                        excludeItag: Int? = null): Resolved? {
+                        state: ChainState): Resolved? {
         val tag = which.tag
         fun fail(msg: String): Resolved? {
             synchronized(errors) { errors += "$tag $msg" }
@@ -1071,9 +970,8 @@ object OnDeviceResolver {
             return fail("$status " +
                 playability?.optString("reason").orEmpty())
         }
-        // Fill the persistent guest identity from an OK
-        // anonymous response if none is held (bundle188
-        // fill-only; never overwrite a stable identity).
+        // Keep the persistent guest identity fresh from OK
+        // anonymous responses (0.5.15).
         json.optJSONObject("responseContext")
             ?.optString("visitorData")
             ?.takeIf { it.isNotBlank() }
@@ -1083,7 +981,7 @@ object OnDeviceResolver {
             ?: return fail("no streamingData")
         val all = (0 until formats.length())
             .mapNotNull { formats.optJSONObject(it) }
-        val pick = pickFormat(all, wantItag, excludeItag)
+        val pick = pickFormat(all, wantItag)
             ?: return fail("no format for itag $wantItag")
         val link = pick.optString("url")
         if (link.isBlank()) {
@@ -1107,11 +1005,8 @@ object OnDeviceResolver {
      *  signed WEB_REMIX tier: same itag rules everywhere. A
      *  ciphered pick is returned as-is; callers count/refuse it
      *  (no decipherer in this build). */
-    private fun pickFormat(allIn: List<JSONObject>,
-                           wantItag: Int,
-                           excludeItag: Int? = null): JSONObject? {
-        val all = if (excludeItag == null) allIn
-            else allIn.filter { it.optInt("itag") != excludeItag }
+    private fun pickFormat(all: List<JSONObject>,
+                           wantItag: Int): JSONObject? {
         val pick: JSONObject?
         if (wantItag == WANT_VIDEO_LOW) {
             // Video-only MP4: 133 (240p) first, else lowest
@@ -1187,8 +1082,8 @@ object OnDeviceResolver {
      *  way. A signatureCipher pick is deciphered by
      *  CipherSolver (counted seen/solved/failed); a plain
      *  pick's n= is transform-attempted, failure keeps the
-     *  original URL. Probe-gated like every tier. Bundle
-     *  189: PoTokenProvider mints player+GVS tokens. */
+     *  original URL. Probe-gated like every tier. No PoToken
+     *  mint exists, so no GVS pot= is sent -- named gap. */
     private fun attemptWebRemix(ctx: Context, videoId: String,
                                 wantItag: Int, deadline: Long,
                                 errors: MutableList<String>,
@@ -1215,31 +1110,6 @@ object OnDeviceResolver {
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
                 kotlin.random.Random.nextInt(64)]
         }.joinToString("")
-        // Bundle 189 TWO PoTokens (iOS parity; Android sent
-        // none and this tier answered UNPLAYABLE "page needs
-        // to be reloaded"): player token bound to the
-        // videoId, GVS token bound to the session
-        // visitorData. Anonymous without a player token is
-        // a proven dead request, so it fails here instead
-        // of burning the stage; signed may still answer
-        // without one, so it proceeds (named in errors).
-        val remainForMint = deadline - System.currentTimeMillis()
-        val playerPo = PoTokenProvider.token(
-            ctx, videoId, visitorData,
-            deadline - 2_500, allowMint = remainForMint > 4_000)
-        if (playerPo == null && !signed) {
-            return fail("player poToken mint failed")
-        }
-        if (playerPo == null) {
-            synchronized(errors) {
-                errors += "$tag no player poToken (signed, proceeding)"
-            }
-        }
-        val gvsPo = visitorData?.let { vd ->
-            PoTokenProvider.token(
-                ctx, vd, vd, deadline - 2_500,
-                allowMint = deadline - System.currentTimeMillis() > 6_000)
-        }
         val body = JSONObject()
             .put("videoId", videoId)
             .put("cpn", cpn)
@@ -1249,10 +1119,6 @@ object OnDeviceResolver {
                     .put("html5Preference", "HTML5_PREF_WANTS")))
             .put("racyCheckOk", true)
             .put("contentCheckOk", true)
-        if (playerPo != null) {
-            body.put("serviceIntegrityDimensions",
-                JSONObject().put("poToken", playerPo))
-        }
         val builder = Request.Builder()
             .url("$MUSIC_ORIGIN/youtubei/v1/player?prettyPrint=false")
             .post(body.toString()
@@ -1343,7 +1209,7 @@ object OnDeviceResolver {
             else -> return fail("no url")
         }
         val resolved = Resolved(
-            url = PoTokenProvider.withGvsToken(link, gvsPo),
+            url = link,
             // UA only to googlevideo: the web cookie never
             // leaves the WEB_REMIX request.
             headers = mapOf("User-Agent" to SAFARI_UA),

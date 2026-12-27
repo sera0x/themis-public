@@ -1039,10 +1039,18 @@ object Api {
         get() = prefs.getFloat("singVocalLevel", 1f)
         set(v) { prefs.edit().putFloat("singVocalLevel", v).apply() }
 
-    /** AutoMix preference (Settings, moved off the player). */
+    /** AutoMix: default ON when unset (bundle191, iOS parity);
+     *  an explicit choice always wins. No crossfade setting
+     *  gates it on Android (that was the iOS silent-kill). */
     var autoMixOn: Boolean
-        get() = prefs.getBoolean("autoMixOn", false)
+        get() = prefs.getBoolean("autoMixOn", true)
         set(v) { prefs.edit().putBoolean("autoMixOn", v).apply() }
+
+    /** FlowMix (queue refill): default ON when unset
+     *  (bundle191); explicit choice wins. */
+    var flowMixOn: Boolean
+        get() = prefs.getBoolean("flowMixOn", true)
+        set(v) { prefs.edit().putBoolean("flowMixOn", v).apply() }
 
     /** DJ talk amount (Settings): "normal" = commentary before
      *  every mini-set, "less" = every second set (1, 3, 5...),
@@ -1244,14 +1252,35 @@ object Api {
             }
         }
 
-    suspend fun post(path: String, body: JSONObject = JSONObject()): JSONObject =
+    suspend fun post(path: String, body: JSONObject = JSONObject(),
+                     timeoutMs: Long = 0L): JSONObject =
         withContext(Dispatchers.IO) {
-            execute({ base ->
-                Request.Builder().url(url(path, base = base))
+            if (timeoutMs <= 0L) {
+                execute({ base ->
+                    Request.Builder().url(url(path, base = base))
+                        .header("Accept", "application/json")
+                        .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                }, path, write = true)
+            } else {
+                // Bounded call (artist playlist, bundle191): a
+                // server flap must fail at 20s, not spin to the
+                // 90s read timeout. No host fallback replay: the
+                // write may already have landed.
+                val bounded = client.newBuilder()
+                    .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    .build()
+                bounded.newCall(Request.Builder().url(url(path))
                     .header("Accept", "application/json")
-                    .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-            }, path, write = true)
+                    .post(body.toString().toRequestBody("application/json".toMediaType()))
+                    .build()).execute().use { parse(it, path) }
+            }
         }
+
+    /** Artist playlist (Rema case, bundle191): one bounded
+     *  server call instead of 50 sequential track posts. */
+    suspend fun playlistFromArtist(artist: String): JSONObject =
+        post("playlists/from-artist",
+            JSONObject().put("artist", artist).put("limit", 20), timeoutMs = 20_000L)
 
     suspend fun patch(path: String, body: JSONObject): JSONObject =
         withContext(Dispatchers.IO) {
