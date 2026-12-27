@@ -120,6 +120,20 @@ struct PlaylistCoverView: View {
         }
     }
 
+    /// Map a smart/mood seed to its fixed A palette; anything
+    /// else (user playlist id) seeds its own bloom.
+    static func gradientKey(seed: String) -> String {
+        let s = seed.lowercased()
+        if s.contains("blend") { return "blend" }
+        if s.contains("circle") { return "circle" }
+        if s.contains("liked") || s.contains("heart") { return "liked" }
+        if s.contains("rediscover") { return "rediscover" }
+        if s.contains("repeat") { return "repeat" }
+        if s.contains("daily") || s.contains("made") || s.contains("discover")
+            || s.contains("mix") { return "daily" }
+        return seed
+    }
+
     @ViewBuilder
     private func content(size: CGSize) -> some View {
         // Build 119 (Excel's rule): a generated pattern is ONLY for a
@@ -138,13 +152,16 @@ struct PlaylistCoverView: View {
             Artwork(url: art)
                 .frame(width: size.width, height: size.height)
         } else {
-            switch look.kind {
-            case .diagonal: diagonal(size)
-            case .heroBlur: heroBlur(size)
-            case .filmStrip: filmStrip(size)
-            case .waveform: waveform(size)
-            case .mosaic: mosaic(size)
-            }
+            // Bundle190: A Mesh Bloom everywhere (Excel pick).
+            // Manually-made/generated covers are the mesh-bloom
+            // gradient, clean (label sits below in rows); the old
+            // diagonal/pattern styles no longer draw. Real art and
+            // uploaded covers above still show plain. A picked
+            // preset keeps its two colours as the bloom palette.
+            GradientCover(key: Self.gradientKey(seed: seed),
+                          palette: preset == nil ? nil
+                              : [look.pair.1, look.pair.1, look.pair.0, look.pair.0])
+                .frame(width: size.width, height: size.height)
         }
     }
 

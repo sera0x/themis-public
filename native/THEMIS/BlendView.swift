@@ -736,8 +736,9 @@ struct BlendCoverMosaic: View {
         let covers = Array(tracks.prefix(4))
         Group {
             if covers.isEmpty {
+                // Bundle190 gradient A: Blend bloom + mark.
                 ZStack {
-                    Theme.surfaceHi
+                    GradientCover(key: "blend")
                     BlendMark(size: size * 0.55)
                 }
             } else if covers.count == 1, let only = covers.first {

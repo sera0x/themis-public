@@ -117,17 +117,12 @@ enum OnDeviceResolver {
     /// still use lastKnown videoDetails, else it is skipped.
     /// Inflight dedupe is still videoId|quality: the first caller
     /// wins, so Player's main call sites pass the track identity.
-    /// `explicit` (bundle 189): a user tap / cold recover
-    /// bypasses the negative cache. A prefetch failure used
-    /// to poison the track for 45 s, so tapping it inside
-    /// that window resolved nil instantly and fell to the
-    /// bot-walled proxy without ever asking YouTube again.
     static func resolve(videoId: String, quality: String, budget: TimeInterval = 20,
                         title: String = "", artist: String = "",
-                        durationSec: Int = 0, explicit: Bool = false) async -> Resolved? {
+                        durationSec: Int = 0) async -> Resolved? {
         let key = videoId + "|" + quality
         let task: Task<Resolved?, Never> = state.withLock {
-            if !explicit, let until = negativeCache[key], until > Date() {
+            if let until = negativeCache[key], until > Date() {
                 PlaybackDiag.bump("negcache-hit")
                 return Task<Resolved?, Never> { nil }
             }
@@ -150,7 +145,7 @@ enum OnDeviceResolver {
                 // Non-sliding: a negcache hit must not extend
                 // its own expiry, or prefetch polling would
                 // keep a song dead forever.
-                negativeCache[key] = Date().addingTimeInterval(25)
+                negativeCache[key] = Date().addingTimeInterval(45)
             }
         }
         return result
@@ -312,14 +307,10 @@ enum OnDeviceResolver {
         // its 35 s skip deadline, so late wins landed after the
         // skip. Every stage now shares `budget`; stage deadlines
         // are caps, not waits -- a fast refusal moves on at once.
-        //   plain hedge  VISION t=0, VR +2 s, TVEMBED +4 s <= 40%
-        //   REMIXPO      two-token mint, capped       <= 70%
-        //   REMIXSIGNED  breaker-gated, capped mint   <= 87%
+        //   plain hedge  VISION t=0, VR hedged +2 s   <= 50%
+        //   REMIXPO      cached token / capped mint   <= 65%
+        //   REMIXSIGNED  breaker-gated, capped mint   <= 82%
         //   alt-copy     search prefetched in parallel, rest
-        // Bundle 189 rebalance: the 188 slices (plain 10 /
-        // remix 13 / signed 16.5) left REMIXPO a 3 s slice
-        // when plain hung -- less than one mint -- so the
-        // tier it was meant to save could never finish.
         // Small budgets (cold recover <= 12 s) skip REMIXPO /
         // signed unless a session token is already cached, and
         // give the time to plain + alt-copy instead.
@@ -327,22 +318,13 @@ enum OnDeviceResolver {
         func stage(_ fraction: Double, _ cap: TimeInterval) -> Date {
             min(deadline, started.addingTimeInterval(min(cap, budget * fraction)))
         }
-        var result = await plainHedge(videoId: videoId, wantItag: wantItag,
-                                     deadline: stage(0.4, 8))
-        if result != nil {
-            // Warm the session PO token in the background (once
-            // per visitor, breaker-gated) so a later refusal
-            // finds REMIXPO/signed ready instead of paying a
-            // mint inside that song's budget. Fire and forget:
-            // playback never waits on it.
-            prewarmPoToken()
-        }
-        // Alternate-copy search starts NOW, in parallel with the
-        // remix/signed stages below, not after them (build187
-        // ran it last, past the cold deadline). Only the search;
-        // candidates resolve at the alt stage if still needed.
+        // Bundle190 alt-copy earlier: the alternate-copy SEARCH
+        // starts at t=0 in parallel with the plain hedge (it is a
+        // cheap catalogue search, not a tier), so candidates are
+        // already in hand when the primary refuses instead of the
+        // search only beginning after the plain tiers fail.
         var altSearch: Task<[Track], Never>? = nil
-        if result == nil, wantItag != -133 {
+        if wantItag != -133 {
             let known = state.withLock { lastKnown[videoId] }
             let altTitle = title.isEmpty ? (known?.title ?? "") : title
             let altArtist = artist.isEmpty ? (known?.author ?? "") : artist
@@ -354,19 +336,26 @@ enum OnDeviceResolver {
                 }
             }
         }
+        var result = await plainHedge(videoId: videoId, wantItag: wantItag,
+                                     deadline: stage(0.5, 10))
+        if result != nil {
+            altSearch?.cancel()
+            // Warm the session PO token in the background (once
+            // per visitor, breaker-gated) so a later refusal
+            // finds REMIXPO/signed ready instead of paying a
+            // mint inside that song's budget. Fire and forget:
+            // playback never waits on it.
+            prewarmPoToken()
+        }
+        // (Alt search already running since t=0, bundle190.)
         if result == nil, wantItag != -133, deadline.timeIntervalSinceNow > 4 {
             result = await remixPoAttempt(videoId: videoId, wantItag: wantItag,
-                                         deadline: stage(0.7, 14),
+                                         deadline: stage(0.65, 13),
                                          allowMint: budget >= 12)
         }
-        if result == nil, wantItag != -133, deadline.timeIntervalSinceNow > 4 {
-            result = await signedAttempt(videoId: videoId, wantItag: wantItag,
-                                         deadline: stage(0.875, 17.5),
-                                         allowMint: budget >= 12)
-        }
-        // Build 177 wrong-song gate (unchanged): a primary/signed
-        // winner whose own title is a different song is refused
-        // here so alt-copy/proxy for the real track runs instead.
+        // Build 177 wrong-song gate (unchanged): a primary winner
+        // whose own title is a different song is refused here so
+        // alt-copy/proxy for the real track runs instead.
         if let r = result, wantItag != -133, !title.isEmpty,
            !identityAccept(resolvedTitle: r.title, title: title) {
             PlaybackDiag.bump("wrong-audio-blocked")
@@ -374,16 +363,33 @@ enum OnDeviceResolver {
                 "rejected \(videoId) resolved as '\(r.title)' for '\(title)'")
             result = nil
         }
+        // Bundle190 alt-copy earlier: alt stage runs BEFORE the
+        // signed tier (signed attempted 40 / won 0 in build187 diag;
+        // it was eating the budget alt-copy needed). Signed is now
+        // the last resort inside the same hard deadline.
         if result == nil, wantItag != -133, let altSearch,
            deadline.timeIntervalSinceNow > 3 {
+            PlaybackDiag.bump("altcopy-early")
             let known = state.withLock { lastKnown[videoId] }
             let altDuration = durationSec > 0 ? durationSec : (known?.durationSec ?? 0)
             let candidates = await altSearch.value
             result = await altCopy(originalId: videoId, wantItag: wantItag,
                                    candidates: candidates,
-                                   durationSec: altDuration, deadline: deadline)
+                                   durationSec: altDuration, deadline: stage(0.82, 16.5))
         } else {
             altSearch?.cancel()
+        }
+        if result == nil, wantItag != -133, deadline.timeIntervalSinceNow > 4 {
+            result = await signedAttempt(videoId: videoId, wantItag: wantItag,
+                                         deadline: deadline,
+                                         allowMint: budget >= 12)
+            if let r = result, !title.isEmpty,
+               !identityAccept(resolvedTitle: r.title, title: title) {
+                PlaybackDiag.bump("wrong-audio-blocked")
+                PlaybackDiag.noteResolve("IDENTITY",
+                    "rejected \(videoId) signed-resolved as '\(r.title)' for '\(title)'")
+                result = nil
+            }
         }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         PlaybackDiag.set("resolve-ms-last", ms)
@@ -407,7 +413,7 @@ enum OnDeviceResolver {
             _ = await PoTokenProvider.shared.token(
                 for: "", clientName: "WEB_REMIX",
                 clientVersion: webRemixVersion, binding: vd,
-                visitorData: vd, timeout: 8, background: true)
+                visitorData: vd, timeout: 12, background: true)
         }
     }
 
@@ -416,7 +422,7 @@ enum OnDeviceResolver {
     /// plain clients and drops TVSIMPLY (dead without a PO
     /// token, see header). tvSimply stays in the enum only so
     /// old diag keys/counters keep their meaning.
-    enum Client { case vision, webRemixPo, tvSimply, tvEmbed, androidVR, webRemixSigned }
+    enum Client { case vision, webRemixPo, tvSimply, androidVR, webRemixSigned }
 
     /// One tier end to end: player request + tail probe. A
     /// probe refusal (403/404/410 -- the VR class in build187:
@@ -447,46 +453,40 @@ enum OnDeviceResolver {
         }
     }
 
-    /// Hedged plain race (bundle 188, TVEMBED added 189):
-    /// VISION at t=0 -- it won 400/400 in build187 -- VR
-    /// hedged in after a 2 s head start, TVEMBED after 4 s
-    /// (Android's second tier; iOS had no third plain
-    /// client, so a VISION+VR refusal wave went straight
-    /// to the mint tiers). A hedge starts at once when
-    /// every earlier tier already refused (a fast
-    /// LOGIN_REQUIRED must not wait out the head start).
-    /// First tail-probe pass wins and cancels the losers;
-    /// every URL still has to pass the same tail probe.
+    /// Hedged plain race (bundle 188): VISION at t=0 -- it won
+    /// 400/400 in build187 -- VR hedged in after a 2 s head
+    /// start (or at once if VISION refuses fast, since the
+    /// sleeping hedge is the only wait). First tail-probe pass
+    /// wins and cancels the loser; VISION keeps its preference
+    /// through the head start, and a VR URL still has to pass
+    /// the same tail probe that kept bad VR URLs out before.
     private static func plainHedge(videoId: String, wantItag: Int,
                                    deadline: Date) async -> Resolved? {
-        let span = deadline.timeIntervalSinceNow
-        let tiers: [(client: Client, delay: TimeInterval)] = [
-            (.vision, 0),
-            (.androidVR, min(2.0, max(0.5, span / 4))),
-            (.tvEmbed, min(4.0, max(1.0, span / 2))),
-        ]
-        final class Done: @unchecked Sendable {
-            private let lock = NSLock(); private var count = 0
-            func bump() { lock.withLock { count += 1 } }
-            var value: Int { lock.withLock { count } }
+        let hedgeDelay = min(2.0, max(0.5, deadline.timeIntervalSinceNow / 4))
+        // VR starts at hedgeDelay, or at once if VISION already
+        // refused (a fast LOGIN_REQUIRED must not wait out the
+        // head start).
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock(); private var value = false
+            func set() { lock.withLock { value = true } }
+            var isSet: Bool { lock.withLock { value } }
         }
-        let done = Done()
+        let visionDone = Flag()
         return await withTaskGroup(of: Resolved?.self) { group in
-            for (index, tier) in tiers.enumerated() {
-                group.addTask {
-                    if tier.delay > 0 {
-                        let until = Date().addingTimeInterval(tier.delay)
-                        while Date() < until, done.value < index,
-                              !Task.isCancelled {
-                            try? await Task.sleep(nanoseconds: 100_000_000)
-                        }
-                        if Task.isCancelled { return nil }
-                    }
-                    let r = await tierAttempt(videoId: videoId, wantItag: wantItag,
-                                              client: tier.client, deadline: deadline)
-                    done.bump()
-                    return r
+            group.addTask {
+                let r = await tierAttempt(videoId: videoId, wantItag: wantItag,
+                                          client: .vision, deadline: deadline)
+                visionDone.set()
+                return r
+            }
+            group.addTask {
+                let until = Date().addingTimeInterval(hedgeDelay)
+                while Date() < until, !visionDone.isSet, !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                 }
+                if Task.isCancelled { return nil }
+                return await tierAttempt(videoId: videoId, wantItag: wantItag,
+                                         client: .androidVR, deadline: deadline)
             }
             for await result in group {
                 if let result {
@@ -750,45 +750,23 @@ enum OnDeviceResolver {
     /// rotate, in the BACKGROUND, replacing the id only when a
     /// fresh one actually arrives. The current attempt and
     /// deadline are never spent on it.
-    private static func noteLoginRequired(freshVisitor: String? = nil) {
-        // Bundle 189: rotate at 2, not 3, and adopt the
-        // visitorData YouTube itself returned with the
-        // refusal when there is one -- the 188 watch-page
-        // fetch in the background could fail or return the
-        // same poisoned id, and fill-only remember() meant
-        // a stale stored visitor was NEVER refreshed, so
-        // every plain tier kept presenting a dead identity.
-        // Interleaved prefetch successes reset the streak,
-        // so 3-in-a-row rarely fired in practice.
-        let action: (rotate: Bool, adopt: String?) = state.withLock {
+    private static func noteLoginRequired() {
+        let shouldRotate: Bool = state.withLock {
             loginRequiredStreak += 1
-            guard loginRequiredStreak >= 2,
-                  Date().timeIntervalSince(lastVisitorRotate) > 300 else {
-                return (false, nil)
+            guard loginRequiredStreak >= 3,
+                  Date().timeIntervalSince(lastVisitorRotate) > 600 else {
+                return false
             }
             loginRequiredStreak = 0
             lastVisitorRotate = Date()
-            if let freshVisitor, !freshVisitor.isEmpty,
-               freshVisitor != visitorData {
-                visitorData = freshVisitor
-                return (false, freshVisitor)
-            }
-            return (true, nil)
+            return true
         }
-        if let adopted = action.adopt {
-            UserDefaults.standard.set(adopted, forKey: "odr.visitorData.anon")
-            Task { @MainActor in PoTokenProvider.shared.clear() }
-            PlaybackDiag.bump("visitor-rotated")
-            PlaybackDiag.noteResolve("VISITOR", "adopted refusal visitorData after LOGIN_REQUIRED streak")
-            return
-        }
-        guard action.rotate else { return }
+        guard shouldRotate else { return }
         Task {
             let before = state.withLock { visitorData }
             await fetchVisitorData(timeout: 6, forceReplace: true)
             let after = state.withLock { visitorData }
             if after != nil, after != before {
-                Task { @MainActor in PoTokenProvider.shared.clear() }
                 PlaybackDiag.bump("visitor-rotated")
                 PlaybackDiag.noteResolve("VISITOR", "rotated after LOGIN_REQUIRED streak")
             }
@@ -831,16 +809,6 @@ enum OnDeviceResolver {
             tag = "REMIXSIGNED"
             clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": webRemixVersion, "hl": "en", "gl": "US"]
             uaOverride = safariUA; nameOverride = "67"; versionOverride = webRemixVersion
-        case .tvEmbed:
-            // Android parity tier (TVHTML5_SIMPLY_EMBEDDED_
-            // PLAYER): plain URLs, needs the thirdParty
-            // embed context below or it 403s. iOS dropped
-            // TVHTML5_SIMPLY in 188 (dead without a PO
-            // token); the EMBEDDED variant is a different
-            // client and Android's second tier.
-            tag = "TVEMBED"
-            clientDict0 = ["clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0", "hl": "en", "gl": "US"]
-            uaOverride = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"; nameOverride = "85"; versionOverride = "2.0"
         case .tvSimply:
             tag = "TVSIMPLY"
             clientDict0 = ["clientName": "TVHTML5_SIMPLY", "clientVersion": "1.0", "hl": "en", "gl": "US"]
@@ -859,17 +827,13 @@ enum OnDeviceResolver {
         let vd = state.withLock { visitorData }
         var clientDict = clientDict0
         if let vd { clientDict["visitorData"] = vd }
-        var contextDict: [String: Any] = ["client": clientDict]
-        if kind == .tvEmbed {
-            contextDict["thirdParty"] = ["embedUrl": "https://www.youtube.com/"]
-        }
         var body: [String: Any] = [
             "videoId": videoId,
             // cpn like SimpMusic/yt-dlp plain clients send.
             "cpn": String((0..<16).map { _ in
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".randomElement()!
             }),
-            "context": contextDict,
+            "context": ["client": clientDict],
             "playbackContext": ["contentPlaybackContext": [
                 "html5Preference": "HTML5_PREF_WANTS",
             ]],
@@ -878,49 +842,34 @@ enum OnDeviceResolver {
         ]
         var gvsPoToken: String? = nil
         if kind == .webRemixPo || kind == .webRemixSigned {
-            // Bundle 189 TWO tokens (yt-dlp/NewPipe pattern;
-            // 188 sent ONE session token in both places and
-            // the tier still refused): the PLAYER token in
-            // serviceIntegrityDimensions is bound to the
-            // videoId, the GVS token on the stream URL
-            // (pot=) is bound to the session (visitorData;
-            // no dataSyncId is stored). A session token in
-            // the player slot reads as no token --
-            // UNPLAYABLE "page needs to be reloaded", the
-            // exact 188 failure. Player token is cached per
-            // videoId, session token across songs (prewarmed
-            // in background); mints are capped inside the
-            // stage, small budgets use cache only, and the
-            // provider breaker skips a failing mint at once.
+            // Bundle 188: BOTH remix tiers use the SESSION-bound
+            // token (visitorData; no dataSyncId is stored). The
+            // old REMIXPO videoId-bound mint was per-song and
+            // uncacheable, and its timeout (deadline-3) let one
+            // mint eat the whole chain. Now the token is cached
+            // across songs (prewarmed in background), a mint is
+            // capped at 4 s inside the stage, small budgets use
+            // cache only, and the provider breaker skips a
+            // repeatedly failing mint at once. The same token
+            // rides serviceIntegrityDimensions and pot= (GVS).
             guard let vd else {
                 PlaybackDiag.noteResolve(tag, "skipped: no visitorData to bind poToken")
                 return nil
             }
-            let provider = await MainActor.run(body: { PoTokenProvider.shared })
-            let playerMint = allowMint
-                ? min(4, max(0.5, deadline.timeIntervalSinceNow - 3))
+            let mintTimeout = allowMint
+                ? min(4, max(0.5, deadline.timeIntervalSinceNow - 2.5))
                 : 0
-            guard let playerPo = await provider.token(
-                for: videoId, clientName: "WEB_REMIX",
-                clientVersion: webRemixVersion, binding: videoId,
-                visitorData: vd, timeout: playerMint) else {
+            guard let po = await MainActor.run(body: { PoTokenProvider.shared })
+                .token(for: videoId, clientName: "WEB_REMIX",
+                       clientVersion: webRemixVersion, binding: vd,
+                       visitorData: vd, timeout: mintTimeout) else {
                 PlaybackDiag.noteResolve(tag, allowMint
-                    ? "player poToken mint failed (see POT diag)"
-                    : "player poToken not cached, mint skipped on small budget")
+                    ? "poToken mint failed (see POT diag)"
+                    : "poToken not cached, mint skipped on small budget")
                 return nil
             }
-            body["serviceIntegrityDimensions"] = ["poToken": playerPo]
-            // GVS token: cached/prewarmed normally; mint only
-            // if the stage still has room for request+probe.
-            let gvsMint = allowMint && deadline.timeIntervalSinceNow > 6
-                ? min(3, deadline.timeIntervalSinceNow - 3) : 0
-            gvsPoToken = await provider.token(
-                for: "", clientName: "WEB_REMIX",
-                clientVersion: webRemixVersion, binding: vd,
-                visitorData: vd, timeout: gvsMint)
-            if gvsPoToken == nil {
-                PlaybackDiag.noteResolve(tag, "no GVS poToken (pot= omitted)")
-            }
+            body["serviceIntegrityDimensions"] = ["poToken": po]
+            gvsPoToken = po
         }
         // Signed tier speaks to the Music host its Origin claims;
         // anonymous tiers keep the www host, unchanged.
@@ -970,16 +919,8 @@ enum OnDeviceResolver {
             request.setValue(musicOrigin + "/", forHTTPHeaderField: "Referer")
         }
         request.httpBody = data
-        // Bounded per client AND by the shared chain
-        // deadline. Bundle 189: no max(1.5, ...) floor -- a
-        // stage that already spent its slice must not start
-        // a fresh 1.5 s request past the hard budget.
-        let remaining = deadline.timeIntervalSinceNow
-        guard remaining > 1.2 else {
-            PlaybackDiag.noteResolve(tag, "skipped: stage deadline spent")
-            return nil
-        }
-        request.timeoutInterval = min(6, remaining)
+        // Bounded per client AND by the shared chain deadline.
+        request.timeoutInterval = max(1.5, min(6, deadline.timeIntervalSinceNow))
 
         let payload: Data
         let response: URLResponse
@@ -1016,8 +957,7 @@ enum OnDeviceResolver {
             let reason = (playability["reason"] as? String) ?? ""
             PlaybackDiag.noteResolve(tag, "\(status) \(reason)")
             if status == "LOGIN_REQUIRED" {
-                let fresh = (json["responseContext"] as? [String: Any])?["visitorData"] as? String
-                noteLoginRequired(freshVisitor: fresh)
+                noteLoginRequired()
             }
             return nil
         }
@@ -1198,10 +1138,7 @@ enum OnDeviceResolver {
         guard let url = comps?.url else { return .pass }
         var request = URLRequest(url: url)
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
-        // No time to probe: hand the URL on (network-trouble
-        // rule) rather than refusing a possibly good tier.
-        guard deadline.timeIntervalSinceNow > 0.8 else { return .pass }
-        request.timeoutInterval = min(2.5, deadline.timeIntervalSinceNow)
+        request.timeoutInterval = max(1, min(2.5, deadline.timeIntervalSinceNow))
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

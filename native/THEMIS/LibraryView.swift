@@ -768,10 +768,9 @@ struct LibraryView: View {
                     libraryRow(title: liked.name,
                                meta: "\(liked.count) song\(liked.count == 1 ? "" : "s")",
                                onPlay: { playPlaylist(liked, newestFirst: true) }) {
-                        RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous)
-                            .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .overlay(WebIcon(name: .heart, size: 20).foregroundStyle(Theme.bg))
+                        GradientCover(key: "liked")
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius, style: .continuous))
+                            .overlay(WebIcon(name: .heart, size: 20).foregroundStyle(.white))
                     } action: {
                         // libraryRow is button-driven (no NavigationLink);
                         // reuse the playlist destination the grid uses.
@@ -970,13 +969,12 @@ struct LikedHero: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.62)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            GradientCover(key: "liked")
                 .frame(width: 84, height: 84)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 .overlay(
                     WebIcon(name: .heart, size: 30)
-                        .foregroundStyle(Theme.bg)
+                        .foregroundStyle(.white)
                 )
             VStack(alignment: .leading, spacing: 4) {
                 Text(playlist.name)

@@ -331,6 +331,8 @@ struct ChatView: View {
     @State private var noteResults: [Track] = []
     @State private var noteSearching = false
     @State private var pickedTrack: Track?
+    @State private var clipStart: Double = 0
+    @State private var clipDuration: Double = 30
     @State private var openedNote: FriendNote?
     @State private var noteError = ""
     @State private var noteBusy = false
@@ -446,7 +448,7 @@ struct ChatView: View {
             // No markRead here — the snapshot must survive the visit.
             if didLoad, toHandle == nil { Task { await load() } }
         }
-        .sheet(isPresented: $showComposer) { composer }
+        .sheet(isPresented: $showComposer) { composer.sheetDock() }
         .sheet(item: $openedNote) { note in
             SongNoteSheet(note: note, onChangeSong: note.isSelf == true ? {
                 // Own note: Change song swaps this sheet for the
@@ -461,6 +463,7 @@ struct ChatView: View {
                     showComposer = true
                 }
             } : nil)
+                .sheetDock()
                 .preferredColorScheme(.dark)
         }
     }
@@ -665,7 +668,7 @@ struct ChatView: View {
     /// No text field -- a note is the song card, nothing else.
     private var composer: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 AvatarBubble(
                     bubble: pickedTrack?.displayTitle ?? "Share a song…",
                     bubbleSub: pickedTrack?.displayArtist ?? "",
@@ -677,6 +680,10 @@ struct ChatView: View {
                     isSongCard: pickedTrack != nil)
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("note_selected_card")
+                if let pickedTrack {
+                    NoteClipPicker(track: pickedTrack,
+                                   start: $clipStart, duration: $clipDuration)
+                }
                 HStack(spacing: 8) {
                     WebIcon(name: .search_outline, size: 18)
                         .foregroundStyle(Theme.dim)
@@ -688,8 +695,10 @@ struct ChatView: View {
                         .accessibilityIdentifier("note_song_search")
                     if noteSearching { ProgressView().tint(.white) }
                 }
-                .padding(12)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.vertical, 10)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                }
                 if let current = player.current, pickedTrack?.id != current.id {
                     Button { pickedTrack = current } label: {
                         HStack(spacing: 10) {
@@ -748,15 +757,43 @@ struct ChatView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                Text("Visible for 24 hours.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                // Post sits in the thumb zone above the stationed
+                // dock, not up in the toolbar (neat placement).
+                VStack(spacing: 10) {
+                    Text("Visible for 24 hours.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    Button {
+                        guard let pickedTrack else { return }
+                        Task {
+                            try? await API.shared.setNote(
+                                text: "", track: pickedTrack,
+                                clipStartMs: Int(clipStart * 1000),
+                                clipDurationMs: Int(clipDuration * 1000))
+                            showComposer = false
+                            await load()
+                        }
+                    } label: {
+                        Text("Post")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(PlainHit())
+                    .disabled(pickedTrack == nil)
+                    .opacity(pickedTrack == nil ? 0.35 : 1)
+                    .accessibilityIdentifier("note_post")
+                }
+                .frame(maxWidth: .infinity)
                 if !noteError.isEmpty {
                     Text(noteError).font(.system(size: 13))
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("note_error")
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20).padding(.top, 16)
+            // Clear the stationed sheet dock (mini + tab = 120).
+            .padding(.bottom, 132)
             .screenBackground()
             .navigationTitle("Share a song")
             .navigationBarTitleDisplayMode(.inline)
@@ -787,18 +824,11 @@ struct ChatView: View {
                         .accessibilityIdentifier("note_clear")
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Post") {
-                        guard let pickedTrack else { return }
-                        Task {
-                            try? await API.shared.setNote(text: "", track: pickedTrack)
-                            showComposer = false
-                            await load()
-                        }
-                    }
-                    .disabled(pickedTrack == nil)
-                    .accessibilityIdentifier("note_post")
-                }
+            }
+            .onChange(of: pickedTrack?.id) { _, _ in
+                let total = Double(pickedTrack?.durationMs ?? 180_000) / 1000
+                clipDuration = 30
+                clipStart = total > 40 ? min(total * 0.25, 45) : 0
             }
             .task(id: noteQuery) {
                 // Debounced live search; empty query clears results.
@@ -1853,11 +1883,16 @@ struct SongNoteSheet: View {
     @State private var burst = false
     @State private var previewPaused = false
     @State private var lyricLines: [(start: Double, text: String)] = []
+    @State private var noteLiked: Bool? = nil
+    @State private var noteLikeCount: Int? = nil
     @State private var plainLyrics: String?
     @Environment(\.dismiss) private var dismiss
 
     private var track: Track? { note.track }
-    private var liked: Bool { track.map { library.isLiked($0) } ?? false }
+    // Heart = like the NOTE (bundle190), not the library song.
+    private var liked: Bool { noteLiked ?? note.likedByMe }
+    private var likeCount: Int { noteLikeCount ?? note.likeCount }
+    private var isOwn: Bool { note.isSelf == true }
     private var isCurrent: Bool {
         guard let track, let current = player.current else { return false }
         return current.id == track.id
@@ -1873,17 +1908,16 @@ struct SongNoteSheet: View {
     /// first lyric line. Nil when the track has no lyrics -- then
     /// the art stays clean, no placeholder text.
     private var lyricOverlay: String? {
+        // Beneath the clip (bundle190): line being sung in the
+        // chosen part, from the preview clock.
+        if !lyricLines.isEmpty, player.previewTrackId != nil {
+            let pos = player.previewPositionSeconds
+            if let line = lyricLines.last(where: { pos >= $0.start })?.text,
+               !line.isEmpty { return line }
+        }
         if isCurrent, let line = player.currentLyricLine,
            !line.trimmingCharacters(in: .whitespaces).isEmpty {
             return line
-        }
-        if isCurrent, !lyricLines.isEmpty {
-            var line: String?
-            for entry in lyricLines {
-                if player.position >= entry.start { line = entry.text }
-                else { break }
-            }
-            if let line, !line.isEmpty { return line }
         }
         if let first = lyricLines.first(where: {
             !$0.text.trimmingCharacters(in: .whitespaces).isEmpty
@@ -1906,7 +1940,7 @@ struct SongNoteSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 18) {
+            VStack(spacing: 16) {
                 HStack(spacing: 12) {
                     ChatAvatar(name: note.displayName, picture: note.picture, size: 44)
                     VStack(alignment: .leading, spacing: 1) {
@@ -1927,30 +1961,6 @@ struct SongNoteSheet: View {
                     } else {
                         WebIcon(name: .musical_notes, size: 64)
                             .foregroundStyle(Theme.dim)
-                    }
-                    if let lyricOverlay {
-                        // Lyrics across the bottom of the song art,
-                        // over a scrim so they read on any cover.
-                        VStack {
-                            Spacer(minLength: 0)
-                            Text(lyricOverlay)
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3)
-                                .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
-                                .padding(.horizontal, 18)
-                                .padding(.top, 44)
-                                .padding(.bottom, 16)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    LinearGradient(
-                                        colors: [.clear, .black.opacity(0.72)],
-                                        startPoint: .top, endPoint: .bottom))
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityIdentifier("note_lyrics_overlay")
-                        .accessibilityLabel("Lyrics: \(lyricOverlay)")
                     }
                     if burst {
                         Image(systemName: "heart.fill")
@@ -1974,7 +1984,7 @@ struct SongNoteSheet: View {
                         }
                 )
                 .accessibilityIdentifier("note_card_artwork")
-                VStack(spacing: 3) {
+                VStack(spacing: 4) {
                     Text(note.hasSong
                          ? (note.title.isEmpty ? "Song" : note.title)
                          : note.text)
@@ -1986,9 +1996,22 @@ struct SongNoteSheet: View {
                             .font(.system(size: 16)).foregroundStyle(Theme.dim)
                             .lineLimit(1)
                     }
+                    if let lyricOverlay {
+                        Text(lyricOverlay)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.center).lineLimit(3)
+                            .padding(.top, 8)
+                            .accessibilityIdentifier("note_lyrics_beneath")
+                    }
+                    if let cs = note.clipStartMs, let cd = note.clipDurationMs {
+                        Text("Clip \(cs / 60000):\(String(format: "%02d", (cs / 1000) % 60)) · \(cd / 1000)s")
+                            .font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    }
                 }
+                Spacer(minLength: 8)
                 if note.hasSong {
-                HStack(spacing: 14) {
+                HStack(spacing: 20) {
                     Button { togglePlay() } label: {
                         HStack(spacing: 8) {
                             Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
@@ -2001,19 +2024,24 @@ struct SongNoteSheet: View {
                     }
                     .buttonStyle(PlainHit())
                     .accessibilityIdentifier("note_card_play")
-                    Button {
-                        guard let track else { return }
-                        Task { await library.toggleLike(track) }
-                    } label: {
-                        WebIcon(name: liked ? .heart : .heart_outline, size: 26)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 50, height: 50)
-                            .background(Theme.surfaceHi, in: Circle())
-                            .contentShape(Circle())
+                    Button { toggleNoteLike() } label: {
+                        HStack(spacing: 6) {
+                            WebIcon(name: liked ? .heart : .heart_outline, size: 26)
+                                .foregroundStyle(Theme.text)
+                            if likeCount > 0 {
+                                Text("\(likeCount)")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
+                            }
+                        }
+                        .frame(minWidth: 50, minHeight: 50)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(PlainHit())
+                    .disabled(isOwn)
                     .accessibilityIdentifier("note_card_like")
-                    .accessibilityLabel(liked ? "Unlike" : "Like")
+                    .accessibilityLabel(isOwn ? "\(likeCount) likes on your note"
+                                              : (liked ? "Unlike note" : "Like note"))
                 }
                 }
                 if let onChangeSong {
@@ -2021,8 +2049,7 @@ struct SongNoteSheet: View {
                         Text("Change song")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Theme.text)
-                            .padding(.horizontal, 20).padding(.vertical, 11)
-                            .background(Theme.surfaceHi, in: Capsule())
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(PlainHit())
                     .accessibilityIdentifier("note_change_song")
@@ -2034,9 +2061,10 @@ struct SongNoteSheet: View {
                     }
                     .accessibilityIdentifier("note_card_profile")
                 }
-                Spacer(minLength: 0)
             }
-            .padding(20)
+            .padding(.horizontal, 20).padding(.top, 16)
+            // Actions clear the stationed sheet dock (120).
+            .padding(.bottom, 132)
             .screenBackground()
             .navigationTitle(note.hasSong ? "Shared song" : "Note")
             .navigationBarTitleDisplayMode(.inline)
@@ -2067,13 +2095,16 @@ struct SongNoteSheet: View {
             }
         }
         // A small popup, not a full-screen takeover.
-        .presentationDetents([.height(600), .large])
+        .presentationDetents([.large]) // dock stationed needs full height
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("note_card_sheet")
         .onAppear {
             previewPaused = false
             if let track, track.isPlayable {
-                player.startSongPreview(track: track)
+                player.startSongPreview(
+                    track: track,
+                    clipStart: note.clipStartMs.map { Double($0) / 1000 },
+                    clipDuration: note.clipDurationMs.map { Double($0) / 1000 })
             }
         }
         .onDisappear {
@@ -2084,17 +2115,173 @@ struct SongNoteSheet: View {
         }
     }
 
+    private func toggleNoteLike() {
+        guard !isOwn else { return }
+        let want = !liked
+        noteLiked = want
+        noteLikeCount = max(0, likeCount + (want ? 1 : -1))
+        Task {
+            if let r = try? await API.shared.likeNote(handle: note.handle, like: want) {
+                noteLiked = r.liked; noteLikeCount = r.count
+            } else {
+                noteLiked = !want
+                noteLikeCount = max(0, likeCount + (want ? -1 : 1))
+            }
+        }
+    }
+
     private func doubleTapLike() {
         withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
             burst = true
         }
         Haptics.light()
-        if let track, !library.isLiked(track) {
-            Task { await library.toggleLike(track) }
-        }
+        if !isOwn, !liked { toggleNoteLike() }
         Task {
             try? await Task.sleep(for: .milliseconds(650))
             withAnimation(.easeOut(duration: 0.25)) { burst = false }
+        }
+    }
+}
+
+// MARK: - Bundle190: choose the part of the song (max 30s)
+
+/// Clip picker for a song note: drag the window on the timeline
+/// to choose the part, duration slider 5-30s, tap a lyric line
+/// to start there, preview plays exactly the clip. Lyrics in
+/// the window show beneath, synced while previewing.
+struct NoteClipPicker: View {
+    let track: Track
+    @Binding var start: Double
+    @Binding var duration: Double
+    @State private var player = Player.shared
+    @State private var lyricLines: [(start: Double, text: String)] = []
+    @State private var previewing = false
+
+    private var total: Double {
+        max(30, Double(track.durationMs ?? 180_000) / 1000)
+    }
+    private var maxStart: Double { max(0, total - duration) }
+    private func fmt(_ s: Double) -> String {
+        String(format: "%d:%02d", Int(s) / 60, Int(s) % 60)
+    }
+    private var windowLyrics: [(start: Double, text: String)] {
+        lyricLines.filter { $0.start >= start - 0.5 && $0.start < start + duration }
+    }
+    private var activeLine: String? {
+        guard previewing else { return nil }
+        let pos = player.previewPositionSeconds
+        return lyricLines.last { pos >= $0.start }?.text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Choose the part").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Text("\(fmt(start)) – \(fmt(start + duration)) · \(Int(duration))s")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .accessibilityIdentifier("note_clip_range")
+            }
+            // Timeline with draggable clip window + lyric ticks.
+            GeometryReader { geo in
+                let w = geo.size.width
+                let x = w * CGFloat(start / total)
+                let winW = max(28, w * CGFloat(duration / total))
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 10).fill(Theme.surface)
+                    ForEach(Array(lyricLines.enumerated()), id: \.offset) { _, line in
+                        Rectangle().fill(Color.white.opacity(0.25))
+                            .frame(width: 2, height: 14)
+                            .offset(x: w * CGFloat(line.start / total))
+                    }
+                    // Filled window, no border ring (neat rule).
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.white.opacity(0.22))
+                        .frame(width: winW)
+                        .offset(x: min(x, w - winW))
+                    if previewing {
+                        Rectangle().fill(Color.white)
+                            .frame(width: 2)
+                            .offset(x: w * CGFloat(min(player.previewPositionSeconds, total) / total))
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    let frac = Double(v.location.x / w)
+                    start = min(max(0, frac * total - duration / 2), maxStart)
+                })
+            }
+            .frame(height: 52)
+            .accessibilityIdentifier("note_clip_timeline")
+            HStack(spacing: 12) {
+                Text("Length").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    .frame(width: 52, alignment: .leading)
+                Slider(value: $duration, in: 5...30, step: 1)
+                    .tint(.white)
+                    .accessibilityIdentifier("note_clip_duration")
+                Text("\(Int(duration))s").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 36, alignment: .trailing)
+                    .monospacedDigit()
+            }
+            .onChange(of: duration) { _, _ in start = min(start, maxStart) }
+            Button {
+                if previewing {
+                    player.stopSongPreview(owner: .note); previewing = false
+                } else {
+                    previewing = true
+                    player.startSongPreview(track: track, owner: .note,
+                                            clipStart: start, clipDuration: duration)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: previewing ? "stop.fill" : "play.fill")
+                    Text(previewing ? "Stop" : "Preview clip")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(Theme.text)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("note_clip_preview")
+            // Lyrics beneath the clip, synced in preview; tap a
+            // line to start the clip there.
+            if !windowLyrics.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(windowLyrics.prefix(6).enumerated()), id: \.offset) { _, line in
+                        Button { start = min(line.start, maxStart) } label: {
+                            Text(line.text)
+                                .font(.system(size: 15,
+                                              weight: line.text == activeLine ? .bold : .regular))
+                                .foregroundStyle(line.text == activeLine ? Theme.text : Theme.dim)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 34,
+                                       alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                    }
+                }
+                .accessibilityIdentifier("note_clip_lyrics")
+            }
+        }
+        .task(id: track.id) {
+            lyricLines = []
+            guard let vid = track.videoId else { return }
+            if let payload = try? await API.shared.lyrics(
+                videoId: vid, title: track.title, artist: track.artist,
+                durationMs: track.durationMs ?? 0), payload.available {
+                lyricLines = payload.lines
+                    .map { (start: $0.startMs / 1000.0, text: $0.text) }
+                    .filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+                    .sorted { $0.start < $1.start }
+            }
+        }
+        .onDisappear {
+            if previewing { player.stopSongPreview(owner: .note) }
         }
     }
 }

@@ -936,8 +936,18 @@ struct FriendNote: Codable, Identifiable {
     /// "set" = posted 24h note; "live" = now-playing fallback.
     /// Only a set note is clearable / shown as your note.
     let kind: String
+    /// Chosen clip (bundle190): start + duration (max 30s) the
+    /// poster picked. Nil = whole-song note, preview from hook.
+    let clipStartMs: Int?
+    let clipDurationMs: Int?
+    let likeCount: Int
+    let likedByMe: Bool
     enum CodingKeys: String, CodingKey {
         case handle, picture, avatar, text, body, title, artist, kind
+        case clipStartMs = "clip_start_ms"
+        case clipDurationMs = "clip_duration_ms"
+        case likeCount = "like_count"
+        case likedByMe = "liked_by_me"
         case thumbnail, cover, song, track, live
         case displayName = "display_name"
         case name
@@ -1005,6 +1015,11 @@ struct FriendNote: Codable, Identifiable {
             isSelf = nil
         }
         kind = pick(try c.decodeIfPresent(String.self, forKey: .kind))
+        clipStartMs = try c.decodeIfPresent(Int.self, forKey: .clipStartMs)
+        clipDurationMs = try c.decodeIfPresent(Int.self, forKey: .clipDurationMs)
+            .map { min(max($0, 3000), 30000) }
+        likeCount = (try c.decodeIfPresent(Int.self, forKey: .likeCount)) ?? 0
+        likedByMe = (try c.decodeIfPresent(Bool.self, forKey: .likedByMe)) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1019,6 +1034,27 @@ struct FriendNote: Codable, Identifiable {
         try c.encode(thumbnail, forKey: .thumbnail)
         try c.encodeIfPresent(isSelf, forKey: .isSelf)
         try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(clipStartMs, forKey: .clipStartMs)
+        try c.encodeIfPresent(clipDurationMs, forKey: .clipDurationMs)
+        try c.encode(likeCount, forKey: .likeCount)
+        try c.encode(likedByMe, forKey: .likedByMe)
+    }
+}
+
+/// One like on my song note (GET /social/note-likes), bell feed.
+struct NoteLike: Codable, Identifiable {
+    var id: String { "\(handle)-\(at ?? 0)" }
+    let handle: String
+    let displayName: String
+    let picture: String
+    let at: Double?
+    let title: String
+    let artist: String
+    let videoId: String
+    enum CodingKeys: String, CodingKey {
+        case handle, picture, at, title, artist
+        case displayName = "display_name"
+        case videoId = "video_id"
     }
 }
 

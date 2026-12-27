@@ -2867,9 +2867,15 @@ final class Player {
     /// Best-part start of the running preview, so the muted
     /// Discover video layer seeks to the same offset (build 144).
     private(set) var previewStartSeconds: Double = 0
+    /// Clip preview (bundle190 song notes): chosen start/duration
+    /// (max 30s) and live position, so lyrics under the clip sync.
+    private(set) var previewClipDuration: Double? = nil
+    private(set) var previewPositionSeconds: Double = 0
 
     func startRecapPreview(track: Track,
-                           owner: PreviewOwner = .recap) {
+                           owner: PreviewOwner = .recap,
+                           clipStart: Double? = nil,
+                           clipDuration: Double? = nil) {
         // A preview already running is replaced, never stacked
         // (Discover swipe chain). Its resume snapshot is CARRIED
         // over, not discarded: the previous track is paused by
@@ -2893,6 +2899,8 @@ final class Player {
         previewOwner = owner
         previewHeld = false
         previewTrackId = track.id
+        previewClipDuration = clipDuration.map { min(max($0, 3), 30) }
+        previewPositionSeconds = clipStart ?? 0
         previewWasPlaying = carriedWasPlaying || isPlaying || player.rate > 0
         previewPreviousTrackId = carriedPreviousId ?? current?.id
         previewIsCurrentTrack = current?.id == track.id
@@ -2917,7 +2925,8 @@ final class Player {
             // after every await so a leave during either one
             // still cancels the play.
             let hookTask = Task { @MainActor [weak self] in
-                await self?.recapHookStart(track: track,
+                if let clipStart { return max(0, clipStart) }
+                return await self?.recapHookStart(track: track,
                                            videoId: videoId) ?? 0
             }
             // Same route order as loadCurrent: local file, a
@@ -3062,6 +3071,19 @@ final class Player {
                   !self.primaryOtherAudioIsSounding else { return }
             self.activateSession()
             if !self.previewHeld { preview.play() }
+            // Clip clock: publish position for synced lyrics and
+            // stop at clip end (resume previous via stop path).
+            while self.previewToken == token,
+                  self.previewPlayer === preview {
+                let pos = preview.currentTime().seconds
+                if pos.isFinite { self.previewPositionSeconds = pos }
+                if let dur = self.previewClipDuration,
+                   pos >= self.previewStartSeconds + dur {
+                    self.stopRecapPreview()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
         }
     }
 
@@ -3106,6 +3128,8 @@ final class Player {
         previewIsCurrentTrack = false
         previewTrackId = nil
         previewStartSeconds = 0
+        previewClipDuration = nil
+        previewPositionSeconds = 0
         guard resumePrevious else { return }
         if wasCurrent {
             // Restore the snapshot: playing stays playing, a
@@ -3124,8 +3148,11 @@ final class Player {
     /// is paused (never replaced) and resumes on stop, and the
     /// queue / index / radio context are never touched.
     func startSongPreview(track: Track,
-                          owner: PreviewOwner = .note) {
-        startRecapPreview(track: track, owner: owner)
+                          owner: PreviewOwner = .note,
+                          clipStart: Double? = nil,
+                          clipDuration: Double? = nil) {
+        startRecapPreview(track: track, owner: owner,
+                          clipStart: clipStart, clipDuration: clipDuration)
     }
     func setSongPreviewHeld(_ held: Bool) { setRecapPreviewHeld(held) }
     func stopSongPreview(owner: PreviewOwner? = nil) {
@@ -4255,17 +4282,43 @@ final class Player {
                 cachedPlayURL = nil
                 cachedPlayVideoId = nil
                 cachedPlayHeaders = nil
-                if cachedURL.host?.contains("googlevideo") == true,
-                   let proxy = serverURL {
-                    // Bundle 186: a build185 save persisted the
-                    // direct googlevideo URL. Seeking that at the
-                    // restore offset was slower than the build184
-                    // proxy preload (server-cached range file).
-                    // Keep direct only as failure fallback; install
-                    // the proxy paused and let it buffer (184 path).
-                    prefetchedURLs[videoId] = (cachedURL, cachedHeaders ?? [:])
-                    PlaybackDiag.bump("cold-direct-legacy-bypass")
-                    setCurrentItem(url: proxy, track: track, autoplay: autoplay)
+                let cachedIsProxy = cachedURL.host == API.base.host
+                    && cachedURL.path == "/audio"
+                if cachedURL.host?.contains("googlevideo") == true {
+                    // Bundle190 direct-first: a fresh cached direct
+                    // URL installs DIRECT. Bundle186 installed the
+                    // proxy instead and kept direct as fallback --
+                    // in a bot-wall wave that proxy item sat dead
+                    // at 0:00. Proxy now only after this direct
+                    // item fails (watchDirect), never alongside.
+                    PlaybackDiag.bump("cached-direct-install")
+                    setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
+                                   headers: cachedHeaders)
+                    if cachedHeaders != nil {
+                        scheduleStreamCache(track: track, url: cachedURL,
+                                            headers: cachedHeaders, quality: quality)
+                    }
+                    watchDirect(track: track, autoplay: autoplay,
+                                proxy: PlaybackDiag.proxyBotWallActive ? nil : serverURL,
+                                generation: generation)
+                } else if cachedIsProxy,
+                          PlaybackDiag.proxyBotWallActive
+                              || (autoplay && explicitClaimIsFresh) {
+                    // Bundle190: fresh tap (or any tap inside a
+                    // bot-wall wave) never installs the cached
+                    // proxy item -- resolve direct on the phone.
+                    // The proxy is passed only as the after-direct-
+                    // failure fallback, and not even then while
+                    // the bot-wall window is active.
+                    if PlaybackDiag.proxyBotWallActive {
+                        PlaybackDiag.bump("proxy-install-blocked-botwall")
+                    } else {
+                        PlaybackDiag.bump("fresh-tap-direct")
+                    }
+                    startPhoneFirst(videoId: videoId, track: track, quality: quality,
+                                    autoplay: autoplay,
+                                    proxy: PlaybackDiag.proxyBotWallActive ? nil : serverURL,
+                                    generation: generation)
                 } else {
                     setCurrentItem(url: cachedURL, track: track, autoplay: autoplay,
                                    headers: cachedHeaders)
@@ -4527,13 +4580,7 @@ final class Player {
                   generation == self.loadGeneration,
                   self.current?.id == track.id,
                   self.playbackIntent, !self.userStopped else { return }
-            // Bundle 189: guard on CONFIRMED playing, not
-            // bare timeControlStatus -- a buffering/failed
-            // item can sit in .playing at 0:00 (see
-            // isConfirmedPlaying), and the old guard then
-            // never recovered and never skipped: pause icon
-            // over silence past the 35 s deadline.
-            if !self.isConfirmedPlaying,
+            if self.player.timeControlStatus != .playing,
                self.position <= 0.5 {
                 PlaybackDiag.bump("cold-watchdog")
                 self.recoverColdStart(track: track, videoId: videoId,
@@ -4548,7 +4595,7 @@ final class Player {
                   generation == self.loadGeneration,
                   self.current?.id == track.id,
                   self.playbackIntent, !self.userStopped,
-                  !self.isConfirmedPlaying,
+                  self.player.timeControlStatus != .playing,
                   self.position <= 0.5 else { return }
             PlaybackDiag.bump("cold-deadline")
             PlaybackDiag.note("cold deadline 35s: cancelling losers, skipping once")
@@ -4571,6 +4618,7 @@ final class Player {
                                  generation: Int? = nil) {
         let generation = generation ?? loadGeneration
         PlaybackDiag.bump("phone-first-start")
+        PlaybackDiag.maybeUpload()
         // Build 156: NO 10s safety-net proxy. Starting /audio while
         // the phone resolve was still running put the VPS back in
         // the resolve path on every slow track and fed the bot
@@ -4585,7 +4633,7 @@ final class Player {
             // Resolve budget shares the 35s cold deadline: leave
             // room for the item to start (or the owner to skip).
             let budget = max(5, min(20, (self.coldRemaining ?? 22) - 2))
-            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000, explicit: autoplay)
+            let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000)
             guard generation == self.loadGeneration,
                   self.current?.id == track.id else { return }
             // Bundle 184 (Excel Dec 26 cold start): the old
@@ -4613,7 +4661,9 @@ final class Player {
                                          headers: direct.headers, quality: quality)
                 self.watchDirect(track: track, autoplay: wantPlay, proxy: proxy,
                                  generation: generation)
-            } else if let proxy {
+            } else if let proxy, !PlaybackDiag.proxyBotWallActive {
+                // Proxy only after the direct resolve failed, and
+                // never inside a bot-wall wave (bundle190).
                 PlaybackDiag.bump("resolve-failed-use-proxy")
                 self.setCurrentItem(url: proxy, track: track, autoplay: wantPlay)
             } else if wantPlay {
@@ -4651,7 +4701,7 @@ final class Player {
             }
             guard generation == self.loadGeneration,
                   self.current?.id == track.id, !self.userStopped,
-                  !self.isConfirmedPlaying || self.position <= 0.5 else { return }
+                  self.player.timeControlStatus != .playing else { return }
             // A track that really played (position > 5) and then
             // buffered past this 14s watch deadline is a mid-song
             // stall, not a dead cold start: hold and retry it in
@@ -4667,9 +4717,12 @@ final class Player {
             let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
             PlaybackDiag.bump("direct-fail")
             PlaybackDiag.note("direct URL did not play: HTTP \(code) \(item?.error?.localizedDescription ?? "no player error")")
-            if let proxy {
+            if let proxy, !PlaybackDiag.proxyBotWallActive {
                 self.setCurrentItem(url: proxy, track: track, autoplay: autoplay)
             } else {
+                if proxy != nil {
+                    PlaybackDiag.bump("proxy-install-blocked-botwall")
+                }
                 // Build 156: direct failed and no proxy fallback is
                 // allowed on this path -- skip with a toast instead
                 // of sitting silent at 0:00.
@@ -6004,17 +6057,7 @@ final class Player {
         // One recover per load, inside the cold deadline. A second
         // caller (watchdog vs failure vs toggle) is a loser: the
         // owner expiry is the honest end, not another resolve.
-        guard coldRecoveredGeneration != loadGeneration else {
-            // Bundle 189: recover already spent and the item
-            // failed AGAIN (proxy 503 after the recover, the
-            // Dec 27 I Believe path). Returning silently left
-            // the dead track on screen with no timer owning
-            // it. Skip honestly instead.
-            if error != nil, position <= 5 {
-                failFastSkip(failedId: track.id, error: error)
-            }
-            return
-        }
+        guard coldRecoveredGeneration != loadGeneration else { return }
         coldRecoveredGeneration = loadGeneration
         let generation = loadGeneration
         PlaybackDiag.bump("cold-recover")
@@ -6028,7 +6071,7 @@ final class Player {
                   self.current?.id == track.id,
                   !self.userStopped, self.playbackIntent else { return }
             let budget = max(3, min(12, (self.coldRemaining ?? 14) - 2))
-            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000, explicit: true) {
+            if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, budget: budget, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                 guard generation == self.loadGeneration,
                       self.current?.id == track.id, !self.userStopped else { return }
                 self.resetStallClock()
@@ -6107,6 +6150,11 @@ final class Player {
         if currentItemIsProxy, position <= 5,
            let track = current, let vid = track.videoId {
             let code = player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
+            if code == 502 || code == 503 || code == 0 {
+                // Bundle190: open the 10-minute bot-wall window so
+                // no further proxy item installs into the wave.
+                PlaybackDiag.markProxyBotWall()
+            }
             PlaybackDiag.note("proxy failed HTTP \(code): direct resolve or skip")
             logResolveFailure(videoId: vid, stage: "proxy-\(code)",
                               error: error?.localizedDescription ?? "proxy failed")
@@ -6168,30 +6216,16 @@ final class Player {
                 // (du/152, Claude) Try the on-device resolver FIRST:
                 // it is the only working path in a bot wave. The old
                 // code tried it only on even attempts, so the first
-                // retry hit the dead server proxy. Bundle 189:
-                // evict first -- resolve() otherwise returns
-                // the same cached URL that just failed and
-                // reinstalls it as the "retry".
-                if let videoId = self.current?.videoId {
-                    OnDeviceResolver.evict(videoId: videoId,
-                                           quality: self.isDataSaver ? "low" : "high")
-                }
+                // retry hit the dead server proxy.
                 if let videoId = self.current?.videoId, let currentTrack = self.current,
-                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: currentTrack.title, artist: currentTrack.artist, durationSec: (currentTrack.durationMs ?? 0) / 1000, explicit: true) {
+                   let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: self.isDataSaver ? "low" : "high", title: currentTrack.title, artist: currentTrack.artist, durationSec: (currentTrack.durationMs ?? 0) / 1000) {
                     guard self.current?.id == failedId else { return }
                     self.resetStallClock()
                     if let track = self.current {
                         self.setCurrentItem(url: direct.url, track: track, autoplay: true, headers: direct.headers)
                     }
-                } else if self.coldDeadlineAt == nil
-                            || (self.coldRemaining ?? 0) > 10 {
-                    self.loadCurrent(autoplay: true)
                 } else {
-                    // Bundle 189: reloading here minted a
-                    // fresh 35 s cold deadline for the same
-                    // dead track (the 104 s cycle). Inside a
-                    // spent cold deadline, skip honestly.
-                    self.failFastSkip(failedId: failedId, error: error)
+                    self.loadCurrent(autoplay: true)
                 }
             }
             return
@@ -6257,13 +6291,7 @@ final class Player {
         // the queue is finite and extendQueue stops it. (The tick
         // already resets consecutiveFailures the moment a track really
         // plays, position > 5.)
-        // Bundle 189: the halt fired at 3 in a bot wave too
-        // (only the offline flag was conditional), leaving
-        // the third dead track on screen. Halt only offline
-        // or after a long streak; otherwise keep skipping
-        // toward a playable/downloaded track.
-        if consecutiveFailures >= 8
-            || (consecutiveFailures >= 3 && Connectivity.shared.isOffline) {
+        if consecutiveFailures >= 3 {
             if Connectivity.shared.isOffline { awaitingConnectivity = true }
             lastError = "Songs aren't available right now — tap play to try again"
             ToastCenter.shared.show(lastError ?? "")
@@ -6545,18 +6573,8 @@ final class Player {
                     // Build 172: cold patience is the deadline
                     // owner's, not a second 30s stall clock stacked
                     // on top of it.
-                    // Bundle 189: patience was max(5,
-                    // coldRemaining) -- a SHRINKING patience
-                    // crossed the growing stall age at ~17.5 s
-                    // and fired handleFailure mid-resolve,
-                    // whose reload minted a fresh 35 s cold
-                    // deadline: the 44-104 s failure cycles
-                    // server logs show (I Believe proxy at
-                    // load+104 s). While a cold deadline owns
-                    // this load, the stall detector stays out;
-                    // the owner recovers at 25 s / skips at 35.
                     let patience: TimeInterval = self.position < 1
-                        ? (self.coldDeadlineAt != nil ? 999 : 12) : 12
+                        ? max(5, self.coldRemaining ?? 30) : 12
                     let stalled = (self.stalledSince.map { Date().timeIntervalSince($0) > patience } ?? false)
                         || Date().timeIntervalSince(self.lastAdvanceAt) > patience
                     if stalled, self.position < (self.catalogueDuration > 5 ? self.catalogueDuration - 2 : .greatestFiniteMagnitude) {

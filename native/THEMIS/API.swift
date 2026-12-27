@@ -792,8 +792,31 @@ final class API: @unchecked Sendable {
         let r: Response = try await get("social/notes")
         return (r.items?.notes ?? []) + (r.live?.notes ?? [])
     }
-    func setNote(text: String, track: Track?) async throws {
-        let _: EmptyReply = try await post("social/notes", body: ["text": text, "title": track?.title ?? "", "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""])
+    func setNote(text: String, track: Track?,
+                 clipStartMs: Int? = nil, clipDurationMs: Int? = nil) async throws {
+        var body: [String: Any] = ["text": text, "title": track?.title ?? "",
+            "artist": track?.artist ?? "", "video_id": track?.videoId ?? ""]
+        if let clipStartMs { body["clip_start_ms"] = max(0, clipStartMs) }
+        if let clipDurationMs {
+            body["clip_duration_ms"] = min(max(clipDurationMs, 3000), 30000)
+        }
+        let _: EmptyReply = try await post("social/notes", body: body)
+    }
+
+    /// Like/unlike a friend's song NOTE (not the song). Server
+    /// notifies the owner (bell feed + best-effort push).
+    func likeNote(handle: String, like: Bool) async throws -> (liked: Bool, count: Int) {
+        struct Reply: Decodable { let liked: Bool; let likeCount: Int
+            enum CodingKeys: String, CodingKey {
+                case liked; case likeCount = "like_count" } }
+        let r: Reply = try await post("social/notes/like",
+                                      body: ["handle": handle, "like": like])
+        return (r.liked, r.likeCount)
+    }
+
+    func noteLikes() async throws -> [NoteLike] {
+        struct Reply: Decodable { let items: [NoteLike] }
+        return (try await get("social/note-likes") as Reply).items
     }
 
     func clearNote() async throws {
@@ -1295,6 +1318,29 @@ final class API: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         backgroundSession.dataTask(with: request) { _, _, _ in }.resume()
+    }
+
+    /// Bundle190: playback diag counters upload (counts only,
+    /// privacy-safe: no track/user/device identifiers). Additive
+    /// endpoint POST /diag/playback; fire-and-forget on the
+    /// background session, completion reports only ok/not-ok.
+    func uploadPlaybackDiag(counters: [String: Int], build: String,
+                            completion: @escaping (Bool) -> Void) {
+        let body: [String: Any] = ["platform": "ios", "build": build,
+                                   "counters": counters]
+        guard let data = try? JSONSerialization.data(withJSONObject: body)
+        else { completion(false); return }
+        var request = URLRequest(url: Self.base.appendingPathComponent("diag/playback"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = Self.sessionToken() {
+            request.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+        }
+        request.httpBody = data
+        backgroundSession.dataTask(with: request) { _, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            completion((200..<300).contains(code))
+        }.resume()
     }
 
     // MARK: - Transport

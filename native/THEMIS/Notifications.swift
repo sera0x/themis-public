@@ -39,7 +39,7 @@ final class NotificationCentre {
     static let shared = NotificationCentre()
 
     struct Item: Identifiable {
-        enum Kind { case message, share, follow }
+        enum Kind { case message, share, follow, noteLike }
         let id: String
         let kind: Kind
         let title: String
@@ -58,6 +58,7 @@ final class NotificationCentre {
     private enum Keys {
         static let seenFollowers = "notif.seenFollowers.v1"
         static let seenShares = "notif.seenShares.v1"
+        static let seenNoteLikes = "notif.seenNoteLikes.v1"
         static let notified = "notif.notified.v1"
         static let baselined = "notif.baselined.v1"
     }
@@ -76,13 +77,16 @@ final class NotificationCentre {
         defer { loading = false }
         async let recsCall = API.shared.recs()
         async let meCall = API.shared.socialMe()
+        async let likesCall = API.shared.noteLikes()
         let recs = try? await recsCall
         let me = try? await meCall
-        guard recs != nil || me != nil else { return }
+        let noteLikes = try? await likesCall
+        guard recs != nil || me != nil || noteLikes != nil else { return }
 
         let baselined = defaults.bool(forKey: Keys.baselined)
         var seenFollowers = Set(defaults.stringArray(forKey: Keys.seenFollowers) ?? [])
         var seenShares = Set(defaults.stringArray(forKey: Keys.seenShares) ?? [])
+        var seenNoteLikes = Set(defaults.stringArray(forKey: Keys.seenNoteLikes) ?? [])
         var notified = Set(defaults.stringArray(forKey: Keys.notified) ?? [])
 
         var built: [Item] = []
@@ -143,14 +147,36 @@ final class NotificationCentre {
             }
         }
 
+        // Likes on my song note (bundle190).
+        var newNoteLikes = 0
+        for like in noteLikes ?? [] {
+            let key = "notelike-\(like.id)"
+            let isNew = baselined && !seenNoteLikes.contains(key)
+            if isNew {
+                newNoteLikes += 1
+                if await notifyOnce(id: key,
+                                    alreadyNotified: notified.contains(key),
+                                    postBanners: postBanners,
+                                    title: "\(displayNameOnly(like.displayName)) liked your note",
+                                    body: "\(like.title) — \(like.artist)") {
+                    notified.insert(key)
+                }
+            }
+            if !baselined { seenNoteLikes.insert(key) }
+            built.append(Item(id: key, kind: .noteLike,
+                              title: "\(displayNameOnly(like.displayName)) liked your note",
+                              body: "\(like.title) — \(like.artist)",
+                              isNew: isNew, handle: like.handle))
+        }
         if !baselined {
             defaults.set(true, forKey: Keys.baselined)
             defaults.set(Array(seenFollowers), forKey: Keys.seenFollowers)
             defaults.set(Array(seenShares), forKey: Keys.seenShares)
+            defaults.set(Array(seenNoteLikes), forKey: Keys.seenNoteLikes)
         }
         defaults.set(Array(notified.suffix(300)), forKey: Keys.notified)
         items = built
-        extraBadge = newShares + newFollowers
+        extraBadge = newShares + newFollowers + newNoteLikes
         MessageBadges.shared.setExtraBadge(extraBadge)
     }
 
@@ -168,6 +194,11 @@ final class NotificationCentre {
             var seen = Set(defaults.stringArray(forKey: Keys.seenFollowers) ?? [])
             seen.formUnion(me.followersList.map { ($0.handle ?? $0.title).lowercased() })
             defaults.set(Array(seen), forKey: Keys.seenFollowers)
+        }
+        if let likes = try? await API.shared.noteLikes() {
+            var seen = Set(defaults.stringArray(forKey: Keys.seenNoteLikes) ?? [])
+            seen.formUnion(likes.map { "notelike-\($0.id)" })
+            defaults.set(Array(seen), forKey: Keys.seenNoteLikes)
         }
         defaults.set(true, forKey: Keys.baselined)
         extraBadge = 0
@@ -307,17 +338,19 @@ struct NotificationsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 NotificationPermissionRow()
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.bottom, 10)
                 if centre.items.isEmpty && !centre.loading {
+                    // Centered, not top-stuck (189 audit).
                     Text("Nothing yet.")
                         .foregroundStyle(Theme.dim)
-                        .padding(.horizontal, 16).padding(.top, 32)
+                        .frame(maxWidth: .infinity)
+                        .containerRelativeFrame(.vertical) { h, _ in h * 0.55 }
                 }
                 ForEach(centre.items) { item in
                     row(item)
                 }
-            }.padding(.vertical, 16)
+            }.padding(.top, 16).padding(.bottom, 132) // dock clearance
         }
         .screenBackground()
         .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
@@ -344,12 +377,10 @@ struct NotificationsView: View {
 
     @ViewBuilder private func row(_ item: NotificationCentre.Item) -> some View {
         HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(Theme.surface).frame(width: 40, height: 40)
-                Image(systemName: icon(item.kind))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-            }
+            Image(systemName: icon(item.kind))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .frame(width: 28, height: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.text).lineLimit(1)
@@ -362,7 +393,7 @@ struct NotificationsView: View {
                     .accessibilityLabel("New")
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, 20).padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture {
             if let track = item.track { Player.shared.playSingle(track) }
@@ -375,6 +406,7 @@ struct NotificationsView: View {
         case .message: return "bubble.left.fill"
         case .share: return "music.note"
         case .follow: return "person.fill.badge.plus"
+        case .noteLike: return "heart.fill"
         }
     }
 }

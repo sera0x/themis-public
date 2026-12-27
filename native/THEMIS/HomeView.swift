@@ -250,7 +250,7 @@ struct HomeView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             ZStack {
-                                Theme.surfaceHi
+                                GradientCover(key: "blend")
                                 BlendMark(size: cardWidth * 0.5)
                             }
                             .frame(width: cardWidth, height: cardWidth)
