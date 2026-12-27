@@ -14172,6 +14172,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var addToPlaylist by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var shareSheet by remember { mutableStateOf(false) }
+    // Bundle189: lines picked in the lyrics panel -> share sheet
+    // opens straight on the full-bleed lyrics poster with them.
+    var lyricsShareLines by remember(track?.videoId) {
+        mutableStateOf<List<String>?>(null) }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     // Back from full-screen art closes the ART, not the player
     // (root BackHandler would otherwise close the whole player).
@@ -14343,7 +14347,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     when (panel) {
                         "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
                             // Tap a synced line: seek + play from there.
-                            LyricsPanel(track, player.position) { ms ->
+                            LyricsPanel(track, player.position,
+                                onShareLines = { picked ->
+                                    lyricsShareLines = picked
+                                }) { ms ->
                                 player.controller?.seekTo(ms)
                                 player.controller?.play()
                                 Api.logProof("lyric seek to=$ms")
@@ -14677,6 +14684,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
         // Share sheet composes OVER the player (ModalBottomSheet),
         // never a destination hidden behind it (0.5.8).
         if (shareSheet) ShareSheet(track, actions, startAtPoster = true) { shareSheet = false }
+        lyricsShareLines?.let { picked ->
+            ShareSheet(track, actions, startAtPoster = true,
+                lyricLines = picked) { lyricsShareLines = null }
+        }
         if (artFull) {
             // Full-screen artwork: black, edge-to-edge cover,
             // title/artist under it, tap anywhere or X to close.
@@ -14829,9 +14840,32 @@ object LyricsCache {
     }
 }
 
+/**
+ * Bundle189 lyrics picker rule (Excel Dec 14, iOS/web parity):
+ * a selection is at most 4 CONSECUTIVE lines. Tapping a line
+ * outside the block (or past the 4-line limit) discards the
+ * block and starts a new selection at that line. Tapping a
+ * selected end shrinks the block; tapping a selected middle
+ * restarts at that line, so the block is never gapped.
+ */
+internal fun toggleLyricPick(pick: Set<Int>, i: Int,
+                             max: Int = 4): Set<Int> {
+    if (pick.isEmpty()) return setOf(i)
+    val lo = pick.min(); val hi = pick.max()
+    return when {
+        i in pick && pick.size == 1 -> emptySet()
+        i == lo || i == hi -> pick - i
+        i in pick -> setOf(i)
+        (i == lo - 1 || i == hi + 1) && pick.size < max ->
+            pick + i
+        else -> setOf(i)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LyricsPanel(track: Track, positionMs: Long,
+                onShareLines: (List<String>) -> Unit = {},
                 onSeekPlay: (Long) -> Unit = {}) {
     val cached = LyricsCache.peek(track.videoId)
     var lines by remember(track.videoId) {
@@ -14872,8 +14906,18 @@ fun LyricsPanel(track: Track, positionMs: Long,
     }
 
     val active = lines.indexOfLast { it.first <= positionMs }
-    LaunchedEffect(active) {
-        if (active > 2) runCatching { listState.animateScrollToItem(active - 2) }
+    // Bundle189 select-lines share (web/iOS parity): Share pill
+    // enters picking with the current line + next 3 preselected;
+    // taps then pick (never seek), Cancel / Share N bar below.
+    var selecting by remember(track.videoId) {
+        mutableStateOf(false) }
+    var pick by remember(track.videoId) {
+        mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(active, selecting) {
+        // While picking the list stays put (web parity): auto-
+        // follow would yank it away from the line being picked.
+        if (!selecting && active > 2)
+            runCatching { listState.animateScrollToItem(active - 2) }
     }
 
     // One-time hint, same as iOS: gone after the first lyric tap.
@@ -14899,23 +14943,66 @@ fun LyricsPanel(track: Track, positionMs: Long,
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
-        if (lines.isNotEmpty() && (!seekHintSeen ||
-                (meanings.any { it != null } && !meaningHintSeen)))
+        if (lines.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
+                    selecting ->
+                        "Pick up to 4 lines in a row"
                     !seekHintSeen &&
                         meanings.any { it != null } ->
                         "Tap a line to play from there · hold a line for its meaning"
                     !seekHintSeen ->
                         "Tap a line to play from there"
-                    else -> "Hold a line to see what it means"
+                    !meaningHintSeen &&
+                        meanings.any { it != null } ->
+                        "Hold a line to see what it means"
+                    else -> ""
                 },
                 color = Dim, fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth()
-                    .padding(bottom = 8.dp))
+                modifier = Modifier.weight(1f))
+            if (!selecting) Box(
+                Modifier.height(36.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .border(1.dp,
+                        Color.White.copy(alpha = 0.35f),
+                        RoundedCornerShape(99.dp))
+                    .clickable {
+                        // Preselect current line + next 3
+                        // (consecutive, non-blank), web parity.
+                        var start = maxOf(0, active)
+                        while (start < lines.size &&
+                            lines[start].second.isBlank())
+                            start++
+                        val seed = mutableSetOf<Int>()
+                        var j = start
+                        while (j < lines.size && seed.size < 4 &&
+                            lines[j].second.isNotBlank()) {
+                            seed += j; j++
+                        }
+                        pick = seed
+                        selecting = true
+                    }
+                    .padding(horizontal = 16.dp)
+                    .testTag("np_lyrics_share_btn"),
+                Alignment.Center) {
+                Row(verticalAlignment =
+                        Alignment.CenterVertically) {
+                    Icon(KubaiIcons.Share, null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Share", color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium)
+                }
+            }
+        }
         if (lines.isNotEmpty()) {
             LazyColumn(state = listState,
-                modifier = Modifier.fillMaxSize().testTag("np_lyrics_list"),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .testTag("np_lyrics_list"),
                 contentPadding = PaddingValues(bottom = 120.dp)) {
                 itemsIndexed(lines) { i, (startMs, text) ->
                     val meaning = meanings.getOrNull(i)
@@ -14928,8 +15015,21 @@ fun LyricsPanel(track: Track, positionMs: Long,
                             // fires the tap after a hold, so
                             // releasing a meaning cannot seek back
                             // to that line.
+                            .then(if (selecting && i in pick)
+                                Modifier.clip(
+                                    RoundedCornerShape(12.dp))
+                                    .background(Color.White
+                                        .copy(alpha = 0.14f))
+                                else Modifier)
                             .combinedClickable(
                                 onClick = {
+                                    if (selecting) {
+                                        // Picking: tap picks,
+                                        // never seeks.
+                                        if (text.isNotBlank())
+                                            pick = toggleLyricPick(
+                                                pick, i)
+                                    } else {
                                     if (!seekHintSeen) {
                                         seekHintSeen = true
                                         ctx.getSharedPreferences(
@@ -14942,9 +15042,11 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                                 true).apply()
                                     }
                                     onSeekPlay(startMs)
+                                    }
                                 },
                                 onLongClick = {
-                                    if (meaning != null) {
+                                    if (!selecting &&
+                                        meaning != null) {
                                         expandedMeaning =
                                             if (expandedMeaning == i)
                                                 null else i
@@ -14952,7 +15054,9 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                     }
                                 },
                             )
-                            .padding(vertical = 7.dp)
+                            .padding(vertical = 7.dp,
+                                horizontal = if (selecting)
+                                    10.dp else 0.dp)
                             .testTag("np_lyric_line_$i"),
                     ) {
                         Row(Modifier.fillMaxWidth(),
@@ -14962,19 +15066,25 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 text,
                                 // Solid Dim, never alpha:
                                 // 55% measured ~3.3:1.
-                                color = if (i == active)
-                                    Color.White else Dim,
-                                fontSize = if (i == active)
-                                    24.sp else 20.sp,
+                                color = when {
+                                    selecting && i in pick ->
+                                        Color.White
+                                    selecting -> Dim
+                                    i == active -> Color.White
+                                    else -> Dim
+                                },
+                                fontSize = if (!selecting &&
+                                    i == active) 24.sp else 20.sp,
                                 lineHeight = 30.sp,
-                                fontWeight = if (i == active)
+                                fontWeight = if (i == active ||
+                                    (selecting && i in pick))
                                     FontWeight.Bold
                                 else FontWeight.Medium,
                                 modifier = Modifier.weight(1f),
                             )
                             // A line with a meaning says so
                             // (iPhone info mark, 44pt hit area).
-                            if (meaning != null &&
+                            if (!selecting && meaning != null &&
                                 expandedMeaning != i) {
                                 Box(
                                     Modifier.touch48()
@@ -15004,7 +15114,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 }
                             }
                         }
-                        if (meaning != null &&
+                        if (!selecting && meaning != null &&
                             expandedMeaning == i) {
                             Text("MEANING", color = Dim,
                                 fontSize = 11.sp,
@@ -15021,11 +15131,53 @@ fun LyricsPanel(track: Track, positionMs: Long,
                 }
             }
         } else if (plain != null) {
+            // Plain (untimed) lyrics: no line picker, web parity
+            // (share entry hidden there too); the share-sheet
+            // swipe still makes a lyrics poster from the text.
             Text(plain!!, color = Color.White.copy(alpha = 0.85f),
                 fontSize = 17.sp, lineHeight = 26.sp,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.weight(1f).fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .testTag("np_lyrics_plain"))
+        }
+        if (selecting) Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement =
+                Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f).height(46.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Highlight)
+                .clickable {
+                    selecting = false; pick = emptySet()
+                }
+                .testTag("np_lyrics_pick_cancel"),
+                Alignment.Center) {
+                Text("Cancel", color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium)
+            }
+            val n = pick.size
+            Box(Modifier.weight(1.6f).height(46.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(if (n == 0)
+                    Color.White.copy(alpha = 0.25f)
+                    else Color.White)
+                .clickable(enabled = n > 0) {
+                    val chosen = pick.sorted()
+                        .map { lines[it].second }
+                        .filter { it.isNotBlank() }
+                    selecting = false; pick = emptySet()
+                    if (chosen.isNotEmpty())
+                        onShareLines(chosen)
+                }
+                .testTag("np_lyrics_pick_share"),
+                Alignment.Center) {
+                Text(if (n == 0) "Pick a line"
+                    else "Share $n line" +
+                        if (n == 1) "" else "s",
+                    color = Color.Black, fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

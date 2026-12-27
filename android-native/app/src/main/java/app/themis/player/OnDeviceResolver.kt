@@ -41,6 +41,10 @@ object PlaybackDiag {
     @Volatile var cipherFailed: Int = 0
     @Volatile var nSolved: Int = 0
     @Volatile var altCopyUsed: Int = 0
+    // Bundle 189 PoToken mint diag (iOS POT parity).
+    @Volatile var potMintOk: Int = 0
+    @Volatile var potMintFail: Int = 0
+    @Volatile var potBreakerSkip: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -309,7 +313,7 @@ object OnDeviceResolver {
     // by every tier of a resolve, recovery re-resolve shorter.
     val RESOLVE_BUDGET_MS = 20_000L
     val RECOVERY_BUDGET_MS = 12_000L
-    private val WEB_REMIX_VERSION = "1.20241202.01.00"
+    private val WEB_REMIX_VERSION = "1.20260114.03.00"
     private val MUSIC_ORIGIN = "https://music.youtube.com"
 
     /** Per-resolve chain state: refusal class + one visitor
@@ -477,16 +481,19 @@ object OnDeviceResolver {
     private fun rotateVisitor(ctx: Context, state: ChainState) {
         if (state.rotated) return
         state.rotated = true
-        // Count once per chain; drop the identity only after
-        // 3 consecutive refused chains (iOS bundle188 parity).
+        // Count once per chain; drop the identity after 2
+        // consecutive refused chains (iOS bundle189 parity:
+        // interleaved prefetch successes reset the streak,
+        // so 3-in-a-row rarely fired).
         loginRequiredStreak++
-        if (loginRequiredStreak < 3) {
+        if (loginRequiredStreak < 2) {
             Api.logProof("visitorData LOGIN_REQUIRED streak=" +
                 loginRequiredStreak + " kept")
             return
         }
         loginRequiredStreak = 0
         visitorData = null
+        PoTokenProvider.clear()
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().remove("anonVisitorData").apply()
         Api.logProof("visitorData rotated on LOGIN_REQUIRED")
@@ -1116,8 +1123,8 @@ object OnDeviceResolver {
      *  way. A signatureCipher pick is deciphered by
      *  CipherSolver (counted seen/solved/failed); a plain
      *  pick's n= is transform-attempted, failure keeps the
-     *  original URL. Probe-gated like every tier. No PoToken
-     *  mint exists, so no GVS pot= is sent -- named gap. */
+     *  original URL. Probe-gated like every tier. Bundle
+     *  189: PoTokenProvider mints player+GVS tokens. */
     private fun attemptWebRemix(ctx: Context, videoId: String,
                                 wantItag: Int, deadline: Long,
                                 errors: MutableList<String>,
@@ -1144,6 +1151,31 @@ object OnDeviceResolver {
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
                 kotlin.random.Random.nextInt(64)]
         }.joinToString("")
+        // Bundle 189 TWO PoTokens (iOS parity; Android sent
+        // none and this tier answered UNPLAYABLE "page needs
+        // to be reloaded"): player token bound to the
+        // videoId, GVS token bound to the session
+        // visitorData. Anonymous without a player token is
+        // a proven dead request, so it fails here instead
+        // of burning the stage; signed may still answer
+        // without one, so it proceeds (named in errors).
+        val remainForMint = deadline - System.currentTimeMillis()
+        val playerPo = PoTokenProvider.token(
+            ctx, videoId, visitorData,
+            deadline - 2_500, allowMint = remainForMint > 4_000)
+        if (playerPo == null && !signed) {
+            return fail("player poToken mint failed")
+        }
+        if (playerPo == null) {
+            synchronized(errors) {
+                errors += "$tag no player poToken (signed, proceeding)"
+            }
+        }
+        val gvsPo = visitorData?.let { vd ->
+            PoTokenProvider.token(
+                ctx, vd, vd, deadline - 2_500,
+                allowMint = deadline - System.currentTimeMillis() > 6_000)
+        }
         val body = JSONObject()
             .put("videoId", videoId)
             .put("cpn", cpn)
@@ -1153,6 +1185,10 @@ object OnDeviceResolver {
                     .put("html5Preference", "HTML5_PREF_WANTS")))
             .put("racyCheckOk", true)
             .put("contentCheckOk", true)
+        if (playerPo != null) {
+            body.put("serviceIntegrityDimensions",
+                JSONObject().put("poToken", playerPo))
+        }
         val builder = Request.Builder()
             .url("$MUSIC_ORIGIN/youtubei/v1/player?prettyPrint=false")
             .post(body.toString()
@@ -1243,7 +1279,7 @@ object OnDeviceResolver {
             else -> return fail("no url")
         }
         val resolved = Resolved(
-            url = link,
+            url = PoTokenProvider.withGvsToken(link, gvsPo),
             // UA only to googlevideo: the web cookie never
             // leaves the WEB_REMIX request.
             headers = mapOf("User-Agent" to SAFARI_UA),

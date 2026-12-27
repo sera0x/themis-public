@@ -1047,6 +1047,10 @@ private val TranslateLanguages = listOf(
 @Composable
 fun ShareSheet(track: Track, actions: Actions,
                startAtPoster: Boolean = false,
+               // Bundle189: lines picked in the lyrics panel;
+               // non-empty opens straight on the lyrics poster
+               // rendered from exactly those lines.
+               lyricLines: List<String> = emptyList(),
                onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1060,8 +1064,11 @@ fun ShareSheet(track: Track, actions: Actions,
     // (one tap, iOS parity); menu entries start at null.
     // Keyed on track + start stage so a reopened sheet never
     // inherits the last stage.
-    var exportKind by remember(track.videoId, startAtPoster) {
-        mutableStateOf<String?>(if (startAtPoster) "poster" else null)
+    var exportKind by remember(track.videoId, startAtPoster,
+        lyricLines) {
+        mutableStateOf<String?>(
+            if (lyricLines.isNotEmpty()) "lyrics"
+            else if (startAtPoster) "poster" else null)
     }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var exportBusy by remember { mutableStateOf(false) }
@@ -1136,7 +1143,7 @@ fun ShareSheet(track: Track, actions: Actions,
         previewBmp = withContext(Dispatchers.IO) {
             runCatching {
                 if (kind == "lyrics")
-                    renderLyricsPoster(ctx, track)
+                    renderLyricsPoster(ctx, track, lyricLines)
                 else renderSongPoster(ctx, track)
             }.getOrNull()
         }
@@ -1690,12 +1697,16 @@ private fun wrapPoster(paint: Paint, text: String, maxW: Float,
 
 private fun drawPosterLines(canvas: AndroidCanvas, paint: Paint,
                             lines: List<String>, x: Float,
-                            top: Float, gap: Float = 4f): Float {
+                            top: Float, gap: Float = 4f,
+                            centered: Boolean = false): Float {
     var y = top
     for (line in lines) {
         paint.setShadowLayer(6f, 0f, 2f,
             android.graphics.Color.argb(200, 0, 0, 0))
-        canvas.drawText(line, x, y - paint.fontMetrics.ascent, paint)
+        // Bundle189: lyrics block is centered on the 1080 card.
+        val lx = if (centered)
+            (1080f - paint.measureText(line)) / 2f else x
+        canvas.drawText(line, lx, y - paint.fontMetrics.ascent, paint)
         paint.clearShadowLayer()
         y += paint.textSize * 1.08f + gap
     }
@@ -1725,38 +1736,72 @@ fun renderSongPoster(ctx: Context, track: Track): Bitmap {
 }
 
 /** Lyrics poster: same language, gradient 980, chosen lines
- *  (first 4) Bold from 72 shrink, clean title 42 + artist 38. */
-suspend fun renderLyricsPoster(ctx: Context, track: Track): Bitmap {
-    val entry = LyricsCache.load(track)
-    val lines = (entry?.lines?.map { it.second }
-        ?.filter { it.isNotBlank() }
-        ?: entry?.plain?.lines()?.filter { it.isNotBlank() }
-        ?: emptyList()).take(4)
+ *  Bold from 72 shrink+wrap, clean title 42 + artist 38.
+ *  Bundle189: [chosen] = lines picked in the lyrics panel
+ *  (max 4 consecutive); empty falls back to the first 4 (the
+ *  share-sheet swipe path). Lyrics sit LOWER CENTERED: the
+ *  block is bottom-anchored just above the title and every
+ *  row (lyrics, title, artist) is centered on the card;
+ *  THEMIS top-left / playthemis.xyz bottom-left unchanged. */
+suspend fun renderLyricsPoster(ctx: Context, track: Track,
+        chosen: List<String> = emptyList()): Bitmap {
+    val entry = if (chosen.isEmpty())
+        LyricsCache.load(track) else null
+    val lines = chosen.filter { it.isNotBlank() }.take(4)
+        .ifEmpty {
+            (entry?.lines?.map { it.second }
+                ?.filter { it.isNotBlank() }
+                ?: entry?.plain?.lines()
+                    ?.filter { it.isNotBlank() }
+                ?: emptyList()).take(4)
+        }
     val (bmp, canvas) = posterBase(ctx, fetchArt(track, 1280), 980)
     val (bold, medium, _) = posterFonts(ctx)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     paint.color = android.graphics.Color.WHITE
     paint.typeface = bold
     val shown = lines.ifEmpty { listOf(cleanShareTitle(track.title)) }
+    // Wrap each picked line (web parity) at one common size,
+    // shrinking until the whole block fits the lower zone.
     var size = 72f
-    while (size > 36f) {
+    var rows: List<String> = shown
+    while (size > 34f) {
         paint.textSize = size
-        if (shown.all { paint.measureText(it) <= 952f }) break
+        rows = shown.flatMap { line ->
+            val out = mutableListOf<String>()
+            var cur = ""
+            for (word in line.split(Regex("\\s+"))
+                .filter { it.isNotBlank() }) {
+                val t = if (cur.isEmpty()) word else "$cur $word"
+                if (paint.measureText(t) <= 952f ||
+                    cur.isEmpty()) cur = t
+                else { out += cur; cur = word }
+            }
+            if (cur.isNotEmpty()) out += cur
+            out.ifEmpty { listOf(line) }
+        }
+        if (rows.size * (size * 1.08f + 10f) - 10f <= 600f)
+            break
         size -= 4f
     }
     paint.textSize = size
-    val linesH = shown.size * (size * 1.08f + 10f) - 10f
-    drawPosterLines(canvas, paint, shown, 64f,
-        1350f - 234f - linesH - 36f, gap = 10f)
+    val linesH = rows.size * (size * 1.08f + 10f) - 10f
+    // Bottom-anchor: block bottom at H-286, title under it.
+    drawPosterLines(canvas, paint, rows, 64f,
+        1350f - 286f - linesH, gap = 10f, centered = true)
     paint.textSize = 42f
-    canvas.drawText(ellipsize(cleanShareTitle(track.title),
-        paint, 952f), 64f, 1350f - 234f - paint.fontMetrics.ascent,
-        paint)
+    val title = ellipsize(cleanShareTitle(track.title),
+        paint, 952f)
+    canvas.drawText(title,
+        (1080f - paint.measureText(title)) / 2f,
+        1350f - 234f - paint.fontMetrics.ascent, paint)
     paint.typeface = medium
     paint.textSize = 38f
     paint.color = android.graphics.Color.rgb(220, 220, 220)
-    canvas.drawText(ellipsize(track.displayArtist, paint, 952f),
-        64f, 1350f - 180f - paint.fontMetrics.ascent, paint)
+    val artist = ellipsize(track.displayArtist, paint, 952f)
+    canvas.drawText(artist,
+        (1080f - paint.measureText(artist)) / 2f,
+        1350f - 180f - paint.fontMetrics.ascent, paint)
     return bmp
 }
 
