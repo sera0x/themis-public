@@ -439,8 +439,11 @@ struct HomeView: View {
     /// mix shelf renders once, full-width, instead of as a row
     /// card (see featureCard). Nil when the server sent no mix --
     /// no card is invented.
-    private var featureShelf: Shelf? {
-        shelves.first {
+    /// Bundle190 mixes row: every Mix shelf (genre-family +
+    /// artist clusters, Mix 01-06 from the server) in ONE
+    /// horizontal row, mixes only. Personalized per account.
+    private var mixShelves: [Shelf] {
+        shelves.filter {
             ($0.kind == "daily_mix" || $0.kind == "top_mix")
                 && !$0.items.isEmpty
         }
@@ -518,13 +521,15 @@ struct HomeView: View {
                                 identifier: "home-country-row",
                                 cardPrefix: "home-country")
                         }
-                        if homeFilter == "All" || homeFilter == "Music", let featureShelf {
-                            featureCard(featureShelf)
+                        if (homeFilter == "All" || homeFilter == "Music")
+                            && !mixShelves.isEmpty {
+                            mixesSection
                         }
                         ForEach(homeFilter == "All" || homeFilter == "Music" ? Array(sections.enumerated()) : [], id: \.offset) { _, rawSection in
-                            // The feature shelf already rendered
-                            // full-width above; never twice.
-                            let section = rawSection.filter { $0.id != featureShelf?.id }
+                            // Mixes already rendered in the mixes
+                            // row above; never twice.
+                            let mixIds = Set(mixShelves.map(\.id))
+                            let section = rawSection.filter { !mixIds.contains($0.id) }
                             if let first = section.first {
                                 if first.kind == "artist_row" {
                                     artistRowSection(first)
@@ -716,11 +721,21 @@ struct HomeView: View {
     /// white text, Preview pill (real best-part preview of the
     /// first song, owner .home), add-to-queue +, white play
     /// circle. Tapping art/title opens the shelf page.
-    private func featureCard(_ shelf: Shelf) -> some View {
-        MadeForYouCard(shelf: shelf) {
-            nav.homePath.append(shelf.id)
+    private var mixesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Your mixes", subtitle: nil)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.shelfGap) {
+                    ForEach(mixShelves) { shelf in
+                        MadeForYouCard(shelf: shelf) {
+                            nav.homePath.append(shelf.id)
+                        }
+                        .frame(width: 320)
+                    }
+                }
+                .padding(.horizontal, Theme.shelfMargin)
+            }
         }
-        .padding(.horizontal, Theme.shelfMargin)
     }
 
     /// The plain track row: Jump Back In, More like X, New for you.
