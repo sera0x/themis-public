@@ -6388,10 +6388,11 @@ fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
  *  (kind or title); with no such shelf Home shows none rather
  *  than faking one from an ordinary shelf. */
 @Composable
-fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions) {
+fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions, rowWidth: androidx.compose.ui.unit.Dp? = null) {
     val first = shelf.items.firstOrNull() ?: return
     val bg = deepTint(rememberCoverColor(first.art(480)))
-    Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 24.dp)
+    Column((if (rowWidth != null) Modifier.width(rowWidth)
+            else Modifier.padding(start = 18.dp, end = 18.dp, bottom = 24.dp))
         .clip(RoundedCornerShape(9.dp)).background(bg)
         .clickable { actions.playQueue(shelf.items, 0) }
         .padding(16.dp)
@@ -6598,7 +6599,31 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         items(if (homeFilter == "All" || homeFilter == "Music") charts else emptyList(), key = { it.key }) { row ->
             ChartRowSection(row, actions)
         }
-        itemsIndexed(if (homeFilter == "All" || homeFilter == "Music") shelves else emptyList(), key = { _, shelf -> shelf.id }) { _, shelf ->
+        // Bundle190 mixes row: Mix 01-06 only, one horizontal row.
+        val mixShelves = shelves.filter {
+            (it.kind == "daily_mix" || it.kind == "top_mix") && it.items.isNotEmpty()
+        }
+        if ((homeFilter == "All" || homeFilter == "Music") && mixShelves.isNotEmpty()) {
+            item(key = "your_mixes") {
+                Column(Modifier.padding(bottom = 24.dp)) {
+                    Text("Your mixes", color = Color.White, fontSize = 22.sp,
+                        lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        modifier = Modifier.padding(horizontal = 18.dp))
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(mixShelves, key = { it.id }) { shelf ->
+                            MadeForYouFeatureCard(shelf, actions, rowWidth = 320.dp)
+                        }
+                    }
+                }
+            }
+        }
+        itemsIndexed(if (homeFilter == "All" || homeFilter == "Music")
+            shelves.filter { it !in mixShelves } else emptyList(),
+            key = { _, shelf -> shelf.id }) { _, shelf ->
             val cardDp = shelfCardDp(
                 androidx.compose.ui.platform.LocalConfiguration.current
                     .screenWidthDp).dp
