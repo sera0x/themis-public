@@ -293,8 +293,8 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         PlaybackDiag.noteResolve("POT", "botguard page failed: \(error.localizedDescription)")
         if let c = continuation {
             continuation = nil
-            webView?.removeFromSuperview()
-            webView = nil
+            self.webView?.removeFromSuperview()
+            self.webView = nil
             c.resume(returning: nil)
         }
     }
@@ -303,8 +303,8 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         PlaybackDiag.noteResolve("POT", "botguard page failed: \(error.localizedDescription)")
         if let c = continuation {
             continuation = nil
-            webView?.removeFromSuperview()
-            webView = nil
+            self.webView?.removeFromSuperview()
+            self.webView = nil
             c.resume(returning: nil)
         }
     }
