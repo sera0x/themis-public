@@ -66,12 +66,13 @@ enum ShareLinks {
     }
 }
 
-/// Share / export — the two designs the user picked from Claude's seven
-/// concepts (2026-11-30): Concept 3 "Ink Edition" for lyrics and Concept 7
-/// "Spine" for artwork. One language: a warm paper poster, a condensed
-/// Anton title, quietly spaced type, a vertical colour row on the right.
-/// The colour row recolours the card in the preview only; the exported
-/// PNG never carries the dots.
+/// Share / export. Bundle 187 revamp (Excel Dec 27, Spotify function,
+/// THEMIS look): Share opens one glass sheet -- card preview, Song /
+/// Lyrics poster swipe, targets Copy link / Save / WhatsApp / Stories /
+/// Messages / Status. Song card is Excel's pick A full-bleed poster
+/// (cover fills the card, gradient, huge title bottom-left); lyrics
+/// card speaks the same language. No inset card, no colour dots.
+/// Playlist share uses the same sheet with the approved v4 card.
 @MainActor
 final class ShareCenter: ObservableObject {
     static let shared = ShareCenter()
@@ -86,12 +87,14 @@ final class ShareCenter: ObservableObject {
     /// Save-image feedback, same shape as copy link: check + "Saved".
     @Published var imageSaved = false
     private var savedReset: Task<Void, Never>?
-    /// The colour theme each card is currently wearing. Lyrics default to
-    /// Ink (Concept 3); artwork defaults to Paper (Concept 7).
+    /// The Wrapped card's colour theme (its designs still recolour).
     @Published var lyricsTheme: CardTheme = .ink
-    @Published var artTheme: CardTheme = .paper
     /// The Wrapped card's current design (swipe the preview to change).
     @Published var wrappedDesign: WrappedDesign = .ink
+    /// Bundle 187 song/lyrics poster swipe in the share sheet
+    /// (Excel Dec 27: no pill/dots/labels, just a swipe hint).
+    enum ShareMode { case song, lyrics }
+    @Published var shareMode: ShareMode = .song
 
     /// Plain lyrics text by video id, filled in the background when a
     /// track starts so Share lyrics opens at once instead of fetching.
@@ -127,41 +130,113 @@ final class ShareCenter: ObservableObject {
         return nil
     }
 
+    /// Card/sheet title: strip upload noise ("- Official Video",
+    /// "(Official Audio)", "[Lyric Video]"...) so the card names the
+    /// song, not the upload. Excel Dec 27 screenshot card read
+    /// "Hello (Smells Like Teen Spirit) - Official Video".
+    nonisolated static func cleanShareTitle(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespaces)
+        let noise = ["official music video", "official video", "official audio",
+                     "official lyric video", "lyric video", "official visualizer",
+                     "official visualiser", "music video", "audio only"]
+        var changed = true
+        while changed {
+            changed = false
+            let lower = t.lowercased()
+            for n in noise {
+                for suffix in [" - \(n)", " – \(n)", " (\(n))", " [\(n)]", " (\(n)"] {
+                    if lower.hasSuffix(suffix) {
+                        t = String(t.dropLast(suffix.count))
+                            .trimmingCharacters(in: .whitespaces)
+                        changed = true
+                    }
+                }
+            }
+        }
+        return t.isEmpty ? raw : t
+    }
+
+    /// HD cover for export: 1280 fetch, never upscale a small cache
+    /// hit into the card. Falls back to any cached art only when the
+    /// HD fetch fails (offline share still works, honestly softer).
+    func hdArt(for track: Track) async -> UIImage? {
+        if let cached = cachedArt(for: track),
+           min(cached.cgImage?.width ?? 0, cached.cgImage?.height ?? 0) >= 768 {
+            return cached
+        }
+        if let url = track.artURL(size: 1280),
+           let (data, _) = try? await URLSession.shared.data(from: url),
+           let art = UIImage(data: data) {
+            return art
+        }
+        return cachedArt(for: track)
+    }
+
     /// THEMIS peach, still used by the toast in MainTabs.
     nonisolated static var peachSwift: Color { Color(red: 1.0, green: 0.54, blue: 0.36) }
 
     private init() {}
 
+    /// Bundle 187: one Share entry. Opens the glass sheet with the
+    /// full-bleed poster card; swipe card for lyrics poster.
     func shareArtwork(track: Track) {
         guard !busy else { return }
-        // The cover is already on the device once Now Playing has shown
-        // it: render from the cache and open the preview at once, with no
-        // "making the card..." wait. Only a cold miss downloads.
-        if let art = cachedArt(for: track),
-           let card = Self.makeArtCard(track: track, art: art, theme: artTheme) {
-            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
-            ActionCenter.shared.track = nil
-            return
-        }
+        shareMode = .song
         busy = true
         Task {
             defer { busy = false }
-            guard let url = track.artURL(size: 768),
-                  let (data, _) = try? await URLSession.shared.data(from: url),
-                  let art = UIImage(data: data) else {
+            guard let art = await hdArt(for: track) else {
                 notice = "Could not load the artwork."
                 return
             }
-            guard let card = Self.makeArtCard(track: track, art: art, theme: artTheme) else {
+            guard let card = Self.makeArtCard(track: track, art: art) else {
                 notice = "Could not make the artwork card."
                 return
             }
-            // The in-app preview page: the card first, then Save or Share
-            // from there. The action sheet closes so the preview is the
-            // thing on top.
-            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
+            let lines = await lyricLines(for: track)
+            preview = SharePreview(image: card, text: nil, track: track,
+                                   kind: .artwork, lines: lines, art: art)
             ActionCenter.shared.track = nil
         }
+    }
+
+    /// First lyric lines for the lyrics poster, cache first.
+    func lyricLines(for track: Track) async -> [String] {
+        if let videoId = track.videoId, let text = lyricsCache[videoId] {
+            return Array(text.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.prefix(4))
+        }
+        guard let videoId = track.videoId,
+              let payload = try? await API.shared.lyrics(
+                videoId: videoId, title: track.title, artist: track.artist,
+                durationMs: track.durationMs ?? 0),
+              payload.available,
+              let text = payload.plain?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return [] }
+        lyricsCache[videoId] = text
+        return Array(text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.prefix(4))
+    }
+
+    /// Swipe to the other poster: re-render the open card in place,
+    /// same full-bleed language. Lyrics with no lines says so,
+    /// stays Song.
+    func setShareMode(_ mode: ShareMode) {
+        guard let p = preview, let track = p.track else { return }
+        if mode == .lyrics, p.lines.isEmpty {
+            notice = "No lyrics for this one."
+            return
+        }
+        shareMode = mode
+        let image = mode == .lyrics
+            ? Self.makeLyricsCard(track: track, lines: p.lines, art: p.art)
+            : Self.makeArtCard(track: track, art: p.art)
+        guard let image else { return }
+        preview = SharePreview(image: image,
+                               text: mode == .lyrics ? p.lines.joined(separator: "\n") : nil,
+                               track: track, kind: .artwork, lines: p.lines, art: p.art)
     }
 
     /// Share an artist: the Spine card (cover art + name, readable on
@@ -175,55 +250,10 @@ final class ShareCenter: ObservableObject {
     /// nothing. This presents the same UIActivityViewController the
     /// track share is documented to open.
 
-    /// 9:16 story card (1080x1920), black/white, link burned in.
-    nonisolated static func makeStoryCard(track: Track, art: UIImage?) -> UIImage? {
-        let W: CGFloat = 1080, H: CGFloat = 1920
-        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { _ in
-            UIColor.black.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: W, height: H))
-            if let art {
-                let r = CGRect(x: 90, y: 360, width: 900, height: 900)
-                let scale = max(r.width / art.size.width, r.height / art.size.height)
-                let w = art.size.width * scale, h = art.size.height * scale
-                UIGraphicsGetCurrentContext()?.saveGState()
-                UIBezierPath(roundedRect: r, cornerRadius: 36).addClip()
-                art.draw(in: CGRect(x: r.minX + (r.width - w) / 2, y: r.minY + (r.height - h) / 2, width: w, height: h))
-                UIGraphicsGetCurrentContext()?.restoreGState()
-            }
-            let title = track.title as NSString
-            title.draw(in: CGRect(x: 90, y: 1320, width: 900, height: 180),
-                       withAttributes: [.font: UIFont.systemFont(ofSize: 76, weight: .bold), .foregroundColor: UIColor.white])
-            (track.artist as NSString).draw(at: CGPoint(x: 90, y: 1500),
-                       withAttributes: [.font: UIFont.systemFont(ofSize: 44, weight: .medium), .foregroundColor: UIColor(white: 0.65, alpha: 1)])
-            ("THEMIS" as NSString).draw(at: CGPoint(x: 90, y: 1740),
-                       withAttributes: [.font: UIFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: UIColor.white, .kern: 17])
-            ("playthemis.xyz" as NSString).draw(at: CGPoint(x: 90, y: 1800),
-                       withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .regular), .foregroundColor: UIColor(white: 0.55, alpha: 1)])
-        }
-    }
-
-    func shareStory(track: Track) {
-        if let art = cachedArt(for: track), let card = Self.makeStoryCard(track: track, art: art) {
-            preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
-            ActionCenter.shared.track = nil; return
-        }
-        busy = true
-        Task {
-            defer { busy = false }
-            var art: UIImage?
-            if let url = track.artURL(size: 768), let (data, _) = try? await URLSession.shared.data(from: url) {
-                art = UIImage(data: data)
-            }
-            if let card = Self.makeStoryCard(track: track, art: art) {
-                preview = SharePreview(image: card, text: nil, track: track, kind: .artwork, lines: [], art: art)
-                ActionCenter.shared.track = nil
-            }
-        }
-    }
-
     func shareArtist(name: String, art: UIImage?, artURL: URL?) {
         guard !busy else { return }
         if let art,
-           let card = Self.makeArtistCard(artist: name, art: art, theme: artTheme) {
+           let card = Self.makeArtistCard(artist: name, art: art) {
             presentArtistShare(card: card, name: name)
             return
         }
@@ -236,7 +266,7 @@ final class ShareCenter: ObservableObject {
                let image = UIImage(data: data) {
                 fetched = image
             }
-            guard let card = Self.makeArtistCard(artist: name, art: fetched, theme: artTheme) else {
+            guard let card = Self.makeArtistCard(artist: name, art: fetched) else {
                 notice = "Could not make the artist card."
                 return
             }
@@ -290,7 +320,7 @@ final class ShareCenter: ObservableObject {
             ActionCenter.shared.track = nil
             // Fetch the cover into the cache while the user picks lines,
             // so Continue finds it and renders at once.
-            if let url = track.artURL(size: 768) { ImageStore.shared.warm(url) }
+            if let url = track.artURL(size: 1280) { ImageStore.shared.warm(url) }
             return
         }
         busy = true
@@ -312,39 +342,16 @@ final class ShareCenter: ObservableObject {
                 // opens at once.
                 lyricsPicker = LyricsPickerData(track: track, text: text)
                 ActionCenter.shared.track = nil
-                if let url = track.artURL(size: 768) { ImageStore.shared.warm(url) }
+                if let url = track.artURL(size: 1280) { ImageStore.shared.warm(url) }
             } catch {
                 notice = "Could not load the lyrics."
             }
         }
     }
 
-    /// Re-render the open preview in a new colour theme (a colour dot was
-    /// tapped). The dots live in the preview only; the exported PNG never
-    /// carries them.
-    func recolourPreview(theme: CardTheme) {
-        guard let p = preview else { return }
-        let image: UIImage?
-        switch p.kind {
-        case .lyrics:
-            guard let track = p.track else { return }
-            lyricsTheme = theme
-            image = Self.makeLyricsCard(track: track, lines: p.lines, art: p.art, theme: theme)
-        case .artwork:
-            guard let track = p.track else { return }
-            artTheme = theme
-            image = Self.makeArtCard(track: track, art: p.art, theme: theme)
-        case .wrapped:
-            lyricsTheme = theme
-            image = p.wrapped.flatMap { Self.makeWrappedCard(wrapped: $0, theme: theme, design: wrappedDesign) }
-        }
-        guard let image else { return }
-        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: p.wrapped)
-    }
-
     /// Swipe the Wrapped preview to change its design: forward cycles
     /// to the next design, backward to the previous one. The design
-    /// brings its own default colours; the dots can still recolour it.
+    /// brings its own default colours.
     func cycleWrappedDesign(forward: Bool) {
         guard let p = preview, p.kind == .wrapped, let wrapped = p.wrapped else { return }
         let all = WrappedDesign.allCases
@@ -375,7 +382,7 @@ final class ShareCenter: ObservableObject {
     func copyLink() {
         // Wrapped cards have no track: copy the site link instead of
         // silently doing nothing (Excel Dec25: tap, no feedback).
-        let link = preview?.track.flatMap { ShareLinks.track($0) } ?? API.base
+        let link = preview?.playlistLink ?? preview?.track.flatMap { ShareLinks.track($0) } ?? API.base
         UIPasteboard.general.string = link.absoluteString
         notice = "Link copied."
         linkCopied = true
@@ -577,14 +584,13 @@ final class ShareCenter: ObservableObject {
                 notice = "Saved."
                 return
             }
-            guard let vc = topViewController() else { return }
-            var items: [Any] = [card]
-            if let link = ShareLinks.playlist(id: id, name: name) { items.append(link) }
-            let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
-            sheet.popoverPresentationController?.sourceView = vc.view
-            sheet.popoverPresentationController?.sourceRect = CGRect(
-                x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
-            vc.present(sheet, animated: true)
+            // Bundle 187: same glass share sheet as songs, v4 card
+            // preview + targets below. No system sheet first.
+            shareMode = .song
+            preview = SharePreview(image: card, text: nil, track: nil,
+                                   kind: .playlist, lines: [], art: art,
+                                   playlistName: name,
+                                   playlistLink: ShareLinks.playlist(id: id, name: name))
         }
     }
 
@@ -621,6 +627,22 @@ final class ShareCenter: ObservableObject {
     /// "Save image" target beside this button (and Save to
     /// Photos inside the sheet) for posting manually from
     /// Updates > Add status.
+    /// WhatsApp chat: card + link through the system sheet (user
+    /// picks WhatsApp, then the chat). Status is shareToWhatsApp
+    /// below: image only, for the "My Status" entry.
+    func shareToWhatsAppChat() {
+        guard let preview, let vc = topViewController() else { return }
+        var items: [Any] = [preview.image]
+        if let link = preview.playlistLink ?? preview.track.flatMap({ ShareLinks.track($0) }) {
+            items.append(link)
+        }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = vc.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+        vc.present(sheet, animated: true)
+    }
+
     func shareToWhatsApp() {
         guard let image = preview?.image, let vc = topViewController() else { return }
         if let url = URL(string: "whatsapp://app"),
@@ -649,7 +671,7 @@ final class ShareCenter: ObservableObject {
         guard let image = preview?.image,
               let data = image.jpegData(compressionQuality: 0.92) else { return }
         var item: [String: Any] = ["com.instagram.sharedSticker.backgroundImage": data]
-        if let track = preview?.track, let link = ShareLinks.track(track) {
+        if let link = preview?.playlistLink ?? preview?.track.flatMap({ ShareLinks.track($0) }) {
             item["com.instagram.sharedSticker.contentURL"] = link.absoluteString
         }
         UIPasteboard.general.items = [item]
@@ -957,228 +979,198 @@ extension ShareCenter {
         return total / count
     }
 
-    /// The track card: the Spine card with the track title as the
-    /// vertical title and the artist as the caption.
-    nonisolated static func makeArtCard(track: Track, art: UIImage?, theme: CardTheme) -> UIImage? {
-        makeSpineCard(title: track.title, caption: track.artist, art: art, theme: theme)
+    /// Figtree for export cards (mock A was set in Figtree), system
+    /// fallback at the same weight if registration ever misses.
+    nonisolated static func figtreeFont(size: CGFloat,
+                                        weight: UIFont.Weight) -> UIFont {
+        _ = FigtreeEmbedded.registerOnce
+        let name: String
+        switch weight {
+        case .medium: name = "Figtree-Medium"
+        case .bold, .heavy, .black, .semibold: name = "Figtree-Bold"
+        default: name = "Figtree-Regular"
+        }
+        return UIFont(name: name, size: size)
+            ?? UIFont.systemFont(ofSize: size, weight: weight)
     }
 
-    /// The artist card: the same Spine card, with the artist's name as
-    /// the vertical title and "ON THEMIS" as the caption. Same art,
-    /// same luminance-aware wordmark, so it reads on light and dark art
-    /// exactly like the track card.
-    nonisolated static func makeArtistCard(artist: String, art: UIImage?, theme: CardTheme) -> UIImage? {
-        makeSpineCard(title: artist, caption: "ON THEMIS", art: art, theme: theme)
+    /// The song card (bundle 187, Excel pick A full-bleed poster):
+    /// 1080x1350, cover fills the whole card crop-fill, black
+    /// gradient up from the bottom, THEMIS top-left, huge clean
+    /// title bottom-left, artist, playthemis.xyz. No inset card,
+    /// no colour field, no dots -- not Spotify's card.
+    nonisolated static func makeArtCard(track: Track, art: UIImage?) -> UIImage? {
+        makePosterCard(title: cleanShareTitle(track.title),
+                       caption: track.artist, art: art)
     }
 
-    /// The shared "Spine" renderer (Concept 7): artwork left 78%, full
-    /// height, aspect fill; vertical Anton title on the spine; vertical
-    /// caption bottom-right; THEMIS wordmark over the art, coloured by
-    /// sampling the art behind it so it reads on light AND dark art.
-    /// makeArtCard and makeArtistCard both render through here, so the
-    /// two cards can never drift apart.
-    nonisolated static func makeSpineCard(title: String, caption: String, art: UIImage?, theme: CardTheme) -> UIImage? {
-        let S: CGFloat = 1080
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            cg.setFillColor(theme.bg.cgColor)
-            cg.fill(CGRect(x: 0, y: 0, width: S, height: S))
-            let fg = theme.fg
-            // Artwork: left 78%, full height, aspect fill, no radius.
-            let artW: CGFloat = S * 0.78
-            let artRect = CGRect(x: 0, y: 0, width: artW, height: S)
-            // The rect the art is actually drawn into (aspect fill can
-            // overflow artRect): the readability sampling below maps
-            // card coordinates through this rect.
-            let artDrawRect: CGRect
-            if let art {
-                let scale = max(artRect.width / art.size.width, artRect.height / art.size.height)
-                let w = art.size.width * scale, h = art.size.height * scale
-                let x = artRect.minX + (artRect.width - w) / 2
-                let y = artRect.minY + (artRect.height - h) / 2
-                artDrawRect = CGRect(x: x, y: y, width: w, height: h)
-                // (1.17dn) Clip to the art rect: aspect fill used to
-                // overflow into the spine, so the spine title sat on
-                // black art instead of the cream spine (black on
-                // black). The spine stays the theme background now.
-                cg.saveGState()
-                cg.clip(to: artRect)
-                art.draw(in: artDrawRect)
-                cg.restoreGState()
-            } else {
-                artDrawRect = artRect
-                // (the else body below still fills the dark placeholder)
-                cg.setFillColor(UIColor(white: 0.1, alpha: 1).cgColor)
-                cg.fill(artRect)
+    /// Artist card, same poster language: name, "ON THEMIS".
+    nonisolated static func makeArtistCard(artist: String, art: UIImage?) -> UIImage? {
+        makePosterCard(title: artist, caption: "ON THEMIS", art: art)
+    }
+
+    /// Full-bleed cover + bottom gradient shared by song, artist
+    /// and lyrics cards. Gradient: 620pt tall (lyrics taller),
+    /// black alpha to 245/255 at the foot, ease pow 1.5 -- the
+    /// exact curve of the approved mock.
+    nonisolated static func drawPosterBase(cg: CGContext, W: CGFloat,
+                                           H: CGFloat, art: UIImage?,
+                                           gradientH: CGFloat = 620) {
+        cg.setFillColor(UIColor.black.cgColor)
+        cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        if let art {
+            let scale = max(W / art.size.width, H / art.size.height)
+            let w = art.size.width * scale, h = art.size.height * scale
+            cg.saveGState()
+            cg.clip(to: CGRect(x: 0, y: 0, width: W, height: H))
+            art.draw(in: CGRect(x: (W - w) / 2, y: (H - h) / 2,
+                                width: w, height: h))
+            cg.restoreGState()
+        }
+        cg.saveGState()
+        cg.clip(to: CGRect(x: 0, y: H - gradientH, width: W, height: gradientH))
+        let strips = 62
+        for i in 0..<strips {
+            let t = CGFloat(i) / CGFloat(strips - 1)
+            cg.setFillColor(UIColor.black
+                .withAlphaComponent(245.0 / 255.0 * pow(t, 1.5)).cgColor)
+            cg.fill(CGRect(x: 0, y: H - gradientH + gradientH * CGFloat(i) / CGFloat(strips),
+                           width: W, height: gradientH / CGFloat(strips) + 1))
+        }
+        cg.restoreGState()
+        ("T H E M I S" as NSString).draw(
+            at: CGPoint(x: 64, y: 56),
+            withAttributes: [.font: figtreeFont(size: 36, weight: .bold),
+                             .foregroundColor: UIColor.white,
+                             .shadow: posterShadow()])
+        ("playthemis.xyz" as NSString).draw(
+            at: CGPoint(x: 64, y: H - 72),
+            withAttributes: [.font: figtreeFont(size: 32, weight: .medium),
+                             .foregroundColor: UIColor(white: 0.65, alpha: 1)])
+    }
+
+    nonisolated static func posterShadow() -> NSShadow {
+        let sh = NSShadow()
+        sh.shadowColor = UIColor.black.withAlphaComponent(0.55)
+        sh.shadowBlurRadius = 12
+        sh.shadowOffset = CGSize(width: 0, height: 2)
+        return sh
+    }
+
+    /// Wrap/shrink title like the mock: start 104, up to 3 lines
+    /// in 952pt, shrink 6pt steps. Returns font + measured height.
+    nonisolated static func posterTitle(_ title: String, width: CGFloat,
+                                        start: CGFloat = 104,
+                                        maxLines: Int = 3) -> (UIFont, CGFloat) {
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        var size = start
+        while size > 40 {
+            let font = figtreeFont(size: size, weight: .bold)
+            let rect = (title as NSString).boundingRect(
+                with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font, .paragraphStyle: para], context: nil)
+            if rect.height <= font.lineHeight * CGFloat(maxLines) + 4 {
+                return (font, ceil(rect.height))
             }
-            // Title, vertical (top to bottom), Anton. Fit it into the
-            // height: shrink in 4 px steps if longer than 950 px.
-            let displayTitle = (title.isEmpty ? "Untitled" : title).uppercased()
-            var titleSize: CGFloat = 119
-            var titleFont = antonFont(size: titleSize)
-            while titleSize > 60,
-                  (displayTitle as NSString).size(withAttributes: [.font: titleFont]).width > 950 {
-                titleSize -= 4
-                titleFont = antonFont(size: titleSize)
-            }
-            // The spine runs sit on the flat theme background: the
-            // theme ink, unless that pair does not contrast -- then the
-            // colour that does. All six shipped pairs pass, so this
-            // changes nothing today; it is the guarantee for any
-            // future theme.
-            let spineFG = Self.readableColor(preferred: fg, on: theme.bg)
-            cg.saveGState()
-            cg.translateBy(x: 875, y: 65)
-            cg.rotate(by: .pi / 2)
-            (displayTitle as NSString).draw(at: CGPoint(x: 0, y: 0),
-                                     withAttributes: [.font: titleFont, .foregroundColor: spineFG])
-            cg.restoreGState()
-            // Artist caption, vertical, bottom-right.
-            let displayCaption = (caption.isEmpty ? "Unknown artist" : caption).uppercased()
-            let capAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 19, weight: .medium),
-                .foregroundColor: spineFG,
-                .kern: 19 * 0.3,
-            ]
-            let capW = (displayCaption as NSString).size(withAttributes: capAttrs).width
-            cg.saveGState()
-            cg.translateBy(x: 875, y: S - 65)
-            cg.rotate(by: .pi / 2)
-            (displayCaption as NSString).draw(at: CGPoint(x: -capW, y: 0), withAttributes: capAttrs)
-            cg.restoreGState()
-            // (build 62) Wordmark, HORIZONTAL, bottom-left OVER the
-            // art -- the one run on this card that sits on the artwork,
-            // not on the flat spine. It used to run vertical up the left
-            // edge ("Themis text still vertical"). Hardcoded white on a
-            // light cover (Moody Orange's cream art) was unreadable, so
-            // sample the art behind the run and take whichever of black
-            // / white contrasts with it. The run occupies
-            // x 33...(33+wmW), y (S-54-wmH)...(S-54).
-            let wm = "THEMIS" as NSString
-            let wmFont = UIFont.systemFont(ofSize: 24, weight: .bold)
-            let wmSize = wm.size(withAttributes: [.font: wmFont, .kern: 24 * 0.5])
-            let wmW = wmSize.width
-            let wmH = wmSize.height
-            let wmRegion = CGRect(x: 33 - 8, y: S - 54 - wmH - 8, width: wmW + 16, height: wmH + 16)
-            // No art: the dark placeholder underneath, so white reads.
-            let wmLum = art.map { Self.sampledLuminance(of: $0, artRect: artRect,
-                                                        drawRect: artDrawRect, region: wmRegion) } ?? 0.1
-            let wmColor = Self.readableColor(preferred: .white, onLuminance: wmLum)
-            let wmAttrs: [NSAttributedString.Key: Any] = [
-                .font: wmFont,
-                .foregroundColor: wmColor,
-                .kern: 24 * 0.5,
-            ]
-            // (1.17dn) Scrim behind the run, in the tone opposite
-            // the sampled colour, so the run reads even if the
-            // sampled patch was the wrong part of the art.
-            let wmScrim = wmColor == .white
-                ? UIColor.black.withAlphaComponent(0.5)
-                : UIColor.white.withAlphaComponent(0.55)
-            cg.saveGState()
-            cg.setFillColor(wmScrim.cgColor)
-            cg.fill(CGRect(x: 33 - 8, y: S - 54 - wmH - 8, width: wmW + 16, height: wmH + 16))
-            cg.restoreGState()
-            wm.draw(at: CGPoint(x: 33, y: S - 54 - wmH), withAttributes: wmAttrs)
+            size -= 6
+        }
+        let font = figtreeFont(size: size, weight: .bold)
+        return (font, font.lineHeight * CGFloat(maxLines))
+    }
+
+    nonisolated static func makePosterCard(title: String, caption: String,
+                                           art: UIImage?) -> UIImage? {
+        let W: CGFloat = 1080, H: CGFloat = 1350
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H),
+                                       format: format).image { ctx in
+            drawPosterBase(cg: ctx.cgContext, W: W, H: H, art: art)
+            let left: CGFloat = 64, textW: CGFloat = W - 128
+            let display = title.isEmpty ? "Untitled" : title
+            let (font, titleH) = posterTitle(display, width: textW)
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byWordWrapping
+            let titleY = H - 150 - titleH - 84
+            (display as NSString).draw(
+                in: CGRect(x: left, y: titleY, width: textW, height: titleH + 8),
+                withAttributes: [.font: font, .foregroundColor: UIColor.white,
+                                 .paragraphStyle: para, .shadow: posterShadow()])
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            ((caption.isEmpty ? "Unknown artist" : caption) as NSString).draw(
+                in: CGRect(x: left, y: titleY + titleH + 22, width: textW, height: 58),
+                withAttributes: [.font: figtreeFont(size: 46, weight: .medium),
+                                 .foregroundColor: UIColor(white: 0.86, alpha: 1),
+                                 .paragraphStyle: trunc, .shadow: posterShadow()])
         }
     }
 
-    /// Concept 3 "Ink Edition": 1080x1350. The theme background (Ink
-    /// black by default), a huge Anton title, the artist in spaced caps,
-    /// the chosen lyric lines in spaced semibold caps, the artwork small
-    /// at the bottom-left with title and artist beside it, the THEMIS
-    /// wordmark bottom-right. The colour row is preview-only; the
-    /// exported PNG never carries it.
-    nonisolated static func makeLyricsCard(track: Track, lines: [String], art: UIImage?, theme: CardTheme) -> UIImage? {
+    /// Lyrics card, same full-bleed poster language as the song
+    /// card: cover fills 1080x1350, taller gradient, chosen lines
+    /// huge bottom-left, clean title + artist under, THEMIS
+    /// top-left, playthemis.xyz. No inset, no colour field.
+    nonisolated static func makeLyricsCard(track: Track, lines: [String],
+                                           art: UIImage?) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
-        // The body rect fits ~4 lyric lines (each wraps to ~2 visual
-        // lines at 36px / 2.05 line-height in 700px). Cap here too so a
-        // card can never overflow into the artwork, whatever the caller
-        // passes.
-        let clean = Array(lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
+        let clean = Array(lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.prefix(4))
         guard !clean.isEmpty else { return nil }
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            cg.setFillColor(theme.bg.cgColor)
-            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            let fg = theme.fg
-            // Title: Anton, 259 px, fit-to-width (shrink 4 px steps if
-            // wider than 760 px, min 150 px).
-            let title = (track.title.isEmpty ? "Untitled" : track.title).uppercased()
-            var titleSize: CGFloat = 259
-            var titleFont = antonFont(size: titleSize)
-            while titleSize > 150,
-                  (title as NSString).size(withAttributes: [.font: titleFont]).width > 760 {
-                titleSize -= 4
-                titleFont = antonFont(size: titleSize)
-            }
-            (title as NSString).draw(
-                in: CGRect(x: 76, y: 70, width: 928, height: 260),
-                withAttributes: [.font: titleFont, .foregroundColor: fg])
-            // Artist caption: 22 px medium, tracking +0.3 em, uppercase.
-            let artist = (track.artist.isEmpty ? "Unknown artist" : track.artist).uppercased()
-            (artist as NSString).draw(
-                in: CGRect(x: 80, y: 313, width: 920, height: 30),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .medium),
-                                 .foregroundColor: fg,
-                                 .kern: 22 * 0.3])
-            // Lyric lines: 36 px semibold, uppercase, tracking +0.24 em,
-            // line-height 2.05, left aligned, max width 700 px.
-            let body = clean.map { $0.uppercased() }.joined(separator: "\n")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H),
+                                       format: format).image { ctx in
+            drawPosterBase(cg: ctx.cgContext, W: W, H: H, art: art,
+                           gradientH: 980)
+            let left: CGFloat = 64, textW: CGFloat = W - 128
             let para = NSMutableParagraphStyle()
-            para.alignment = .left
             para.lineBreakMode = .byWordWrapping
-            para.lineHeightMultiple = 2.05
-            (body as NSString).draw(
-                in: CGRect(x: 80, y: 497, width: 700, height: 600),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 36, weight: .semibold),
-                                 .foregroundColor: fg,
-                                 .kern: 36 * 0.24,
-                                 .paragraphStyle: para])
-            // Artwork, 130x130, bottom-left, radius 9.
-            let artRect = CGRect(x: 80, y: H - 76 - 130, width: 130, height: 130)
-            let artClip = UIBezierPath(roundedRect: artRect, cornerRadius: 9)
-            cg.saveGState()
-            artClip.addClip()
-            if let art {
-                art.draw(in: artRect)
-            } else {
-                cg.setFillColor(fg.withAlphaComponent(0.25).cgColor)
-                cg.fill(artRect)
+            para.lineSpacing = 10
+            let body = clean.joined(separator: "\n")
+            var size: CGFloat = 72
+            var font = figtreeFont(size: size, weight: .bold)
+            var rect = (body as NSString).boundingRect(
+                with: CGSize(width: textW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font, .paragraphStyle: para], context: nil)
+            while size > 40, rect.height > 560 {
+                size -= 6
+                font = figtreeFont(size: size, weight: .bold)
+                rect = (body as NSString).boundingRect(
+                    with: CGSize(width: textW, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: font, .paragraphStyle: para], context: nil)
             }
-            cg.restoreGState()
-            // Meta beside the art: title and artist, 22 px medium,
-            // tracking +0.24 em, uppercase, vertically centred with it.
-            let metaAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 22, weight: .medium),
-                .foregroundColor: fg,
-                .kern: 22 * 0.24,
-            ]
-            let blockTop = H - 76 - 130
-            (title as NSString).draw(in: CGRect(x: 243, y: blockTop + 28, width: 700, height: 30),
-                                     withAttributes: metaAttrs)
-            (artist as NSString).draw(in: CGRect(x: 243, y: blockTop + 65, width: 700, height: 30),
-                                      withAttributes: metaAttrs)
-            // Wordmark, bottom-right.
-            let wm = "THEMIS" as NSString
-            let wmAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 24, weight: .bold),
-                .foregroundColor: fg,
-                .kern: 24 * 0.5,
-            ]
-            let wmW = wm.size(withAttributes: wmAttrs).width
-            wm.draw(in: CGRect(x: W - 65 - wmW, y: H - 76 - 24, width: wmW, height: 30),
-                    withAttributes: wmAttrs)
+            let bodyH = ceil(rect.height)
+            let metaY = H - 150 - 84
+            (body as NSString).draw(
+                in: CGRect(x: left, y: metaY - bodyH - 36, width: textW,
+                           height: bodyH + 8),
+                withAttributes: [.font: font, .foregroundColor: UIColor.white,
+                                 .paragraphStyle: para, .shadow: posterShadow()])
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            let title = cleanShareTitle(track.title.isEmpty ? "Untitled" : track.title)
+            (title as NSString).draw(
+                in: CGRect(x: left, y: metaY, width: textW, height: 52),
+                withAttributes: [.font: figtreeFont(size: 42, weight: .bold),
+                                 .foregroundColor: UIColor.white,
+                                 .paragraphStyle: trunc, .shadow: posterShadow()])
+            ((track.artist.isEmpty ? "Unknown artist" : track.artist) as NSString).draw(
+                in: CGRect(x: left, y: metaY + 54, width: textW, height: 48),
+                withAttributes: [.font: figtreeFont(size: 38, weight: .medium),
+                                 .foregroundColor: UIColor(white: 0.86, alpha: 1),
+                                 .paragraphStyle: trunc, .shadow: posterShadow()])
         }
     }
 }
 
 /// One card to preview, on the in-app share page. `lines` and `art` are
-/// kept so a colour-dot tap can re-render the card in the new theme.
+/// kept so the poster swipe can re-render in place.
 struct SharePreview: Identifiable {
-    enum Kind { case artwork, lyrics, wrapped }
+    enum Kind { case artwork, lyrics, wrapped, playlist }
     let id = UUID()
     var image: UIImage
     let text: String?
@@ -1187,9 +1179,12 @@ struct SharePreview: Identifiable {
     let lines: [String]
     let art: UIImage?
     let wrapped: WrappedPayload?
+    let playlistName: String?
+    let playlistLink: URL?
 
     init(image: UIImage, text: String?, track: Track?, kind: Kind,
-         lines: [String], art: UIImage?, wrapped: WrappedPayload? = nil) {
+         lines: [String], art: UIImage?, wrapped: WrappedPayload? = nil,
+         playlistName: String? = nil, playlistLink: URL? = nil) {
         self.image = image
         self.text = text
         self.track = track
@@ -1197,6 +1192,8 @@ struct SharePreview: Identifiable {
         self.lines = lines
         self.art = art
         self.wrapped = wrapped
+        self.playlistName = playlistName
+        self.playlistLink = playlistLink
     }
 }
 
@@ -1278,7 +1275,7 @@ struct LyricsPickerView: View {
                     // picker opened, so this is a cache hit and the card
                     // renders at once. No download, no "Making the card...".
                     let art = share.cachedArt(for: data.track)
-                    if let card = ShareCenter.makeLyricsCard(track: data.track, lines: chosen, art: art, theme: share.lyricsTheme) {
+                    if let card = ShareCenter.makeLyricsCard(track: data.track, lines: chosen, art: art) {
                         let header = "\(data.track.title)\n\(data.track.artist)\n\n"
                         share.preview = SharePreview(image: card, text: header + chosen.joined(separator: "\n"),
                                                      track: data.track, kind: .lyrics, lines: chosen, art: art)
@@ -1320,11 +1317,14 @@ struct SharePreviewView: View {
     @StateObject private var share = ShareCenter.shared
     @State private var showMessages = false
 
-    /// The theme the open card is wearing, and the one a dot tap sets.
-    private var theme: CardTheme {
-        // Lyrics and Wrapped both store their colour in lyricsTheme;
-        // only the artwork card uses artTheme.
-        preview.kind == .artwork ? share.artTheme : share.lyricsTheme
+    private var captionTitle: String {
+        if let name = preview.playlistName { return name }
+        if let track = preview.track { return ShareCenter.cleanShareTitle(track.title) }
+        return "Your Wrapped"
+    }
+    private var captionSub: String {
+        if preview.kind == .playlist { return "Playlist · playthemis.xyz" }
+        return preview.track?.artist ?? "THEMIS"
     }
 
     var body: some View {
@@ -1339,83 +1339,78 @@ struct SharePreviewView: View {
                         .fill(Theme.hairline)
                         .frame(width: 36, height: 4)
                         .padding(.top, 10)
-                    // The card, with the vertical colour row on its right
-                    // edge (preview only — the exported PNG never has it).
-                    ZStack(alignment: .trailing) {
-                        Image(uiImage: preview.image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: min(UIScreen.main.bounds.width - 120, 300))
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
-                            // Wrapped only: swipe left/right to change the
-                            // design, like flipping through the concepts.
-                            .gesture(
-                                DragGesture(minimumDistance: 30)
-                                    .onEnded { value in
-                                        guard preview.kind == .wrapped else { return }
-                                        if abs(value.translation.width) > 30 {
-                                            share.cycleWrappedDesign(forward: value.translation.width < 0)
-                                        }
+                    // Card preview, sharp edges like the exported
+                    // poster -- no inset rounding, no colour dots.
+                    Image(uiImage: preview.image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: preview.kind == .playlist ? 380 : 330)
+                        .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+                        .padding(.top, 16)
+                        .gesture(
+                            DragGesture(minimumDistance: 30)
+                                .onEnded { value in
+                                    guard abs(value.translation.width) > 30 else { return }
+                                    let forward = value.translation.width < 0
+                                    switch preview.kind {
+                                    case .wrapped:
+                                        share.cycleWrappedDesign(forward: forward)
+                                    case .artwork:
+                                        // Swipe left = Lyrics poster,
+                                        // swipe right = Song poster.
+                                        share.setShareMode(forward ? .lyrics : .song)
+                                    default:
+                                        break
                                     }
-                            )
-                        VStack(spacing: 14) {
-                            ForEach(CardTheme.all, id: \.name) { t in
-                                Button { share.recolourPreview(theme: t) } label: {
-                                    Circle()
-                                        .fill(t.bgColor)
-                                        .frame(width: 20, height: 20)
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                        .overlay(Circle().stroke(Color.primary.opacity(0.35), lineWidth: 1))
-                                        .overlay(
-                                            Circle()
-                                                .stroke(Color.primary, lineWidth: 2)
-                                                .padding(-3)
-                                                .opacity(t == theme ? 1 : 0)
-                                        )
                                 }
-                                .buttonStyle(PlainHit())
-                                .accessibilityLabel(t.name)
-                            }
-                        }
-                        .padding(.trailing, 10)
-                    }
-                    .padding(.top, 16)
+                        )
                     if preview.kind == .wrapped {
                         Text("Design · \(share.wrappedDesign.name) — swipe the card to change")
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.dim)
                             .padding(.top, 14)
                     }
-                    Text(preview.track?.title ?? "Your Wrapped")
+                    // Song / Lyrics posters: swipe the card. No
+                    // pill, no dots, no Song/Lyrics labels -- just
+                    // tell them to swipe (Excel Dec 27).
+                    if preview.kind == .artwork {
+                        Text(share.shareMode == .song
+                             ? "Swipe for lyrics" : "Swipe for song")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.top, 14)
+                    }
+                    Text(captionTitle)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
-                        .padding(.top, 14)
-                    Text(preview.track?.artist ?? "THEMIS")
+                        .padding(.top, 12)
+                        .padding(.horizontal, 16)
+                    Text(captionSub)
                         .font(.system(size: 13.5))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
                         .padding(.top, 2)
-                    // The share targets. Brand targets wear their real
-                    // colours: WhatsApp green, the Instagram gradient,
-                    // iMessage green — the white brand glyph on top is
-                    // the real logo, not a handmade outline.
-                    HStack(spacing: 18) {
+                    // Targets: Copy link / Save / WhatsApp / Stories /
+                    // Messages / Status. Brand glyphs real assets.
+                    HStack(spacing: 8) {
                         target(share.linkCopied ? "Copied" : "Copy link", share.linkCopied ? .checkmark : .link) { share.copyLink() }
-                        target(share.imageSaved ? "Saved" : "Save image", share.imageSaved ? .checkmark : .download_outline) { share.savePreviewImage() }
+                        target(share.imageSaved ? "Saved" : "Save", share.imageSaved ? .checkmark : .download_outline) { share.savePreviewImage() }
                         brandTarget("WhatsApp", "WhatsAppGlyph",
                                background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),
-                               foreground: .white) { share.shareToWhatsApp() }
+                               foreground: .white) { share.shareToWhatsAppChat() }
                         brandTarget("Stories", "InstagramGlyph",
                                background: AnyView(Circle().fill(instagramGradient)),
                                foreground: .white) { share.shareToInstagramStories() }
                         target("Messages", .chatbubble_outline,
                                background: AnyView(Circle().fill(Color(red: 0.204, green: 0.780, blue: 0.349))),
                                foreground: .white) { showMessages = true }
+                        brandTarget("Status", "WhatsAppGlyph",
+                               background: AnyView(Circle().fill(Color(red: 0.145, green: 0.827, blue: 0.400))),
+                               foreground: .white) { share.shareToWhatsApp() }
                     }
-                    .padding(.top, 20)
+                    .padding(.top, 18)
+                    .padding(.horizontal, 8)
                     if let notice = share.notice {
                         Text(notice)
                             .font(.system(size: 12.5))
@@ -1431,7 +1426,10 @@ struct SharePreviewView: View {
                         .padding(.bottom, 8)
                 }
                 .frame(maxWidth: UIScreen.main.bounds.width - 24)
-                .background(Theme.bg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                // Liquid Glass panel in Glass mode, flat Classic.
+                .barGlass(RoundedRectangle(cornerRadius: 28, style: .continuous),
+                          glassOpacity: 0.82,
+                          classicFill: Theme.bg)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
@@ -1439,7 +1437,8 @@ struct SharePreviewView: View {
         .sheet(isPresented: $showMessages) {
             if MFMessageComposeViewController.canSendText() {
                 MessageComposer(image: preview.image,
-                                body: preview.track.flatMap { ShareLinks.track($0)?.absoluteString })
+                                body: (preview.playlistLink
+                                       ?? preview.track.flatMap { ShareLinks.track($0) })?.absoluteString)
             }
         }
     }
@@ -1470,10 +1469,10 @@ struct SharePreviewView: View {
                     .scaledToFit()
                     .frame(width: 22, height: 22)
                     .foregroundStyle(foreground)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
                     .background(background)
                 Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
             }
@@ -1489,10 +1488,10 @@ struct SharePreviewView: View {
             VStack(spacing: 6) {
                 WebIcon(name: icon, size: 22)
                     .foregroundStyle(foreground)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
                     .background(background)
                 Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
             }

@@ -12,7 +12,19 @@ enum PlaybackRoute {
     static let key = "themis.phoneFirst"
 
     static var phoneFirst: Bool {
-        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        get {
+            // Bundle 187: the Settings switch was removed in
+            // build164, so a stale persisted OFF has no UI to
+            // undo it and strands playback + Discover preview
+            // on the bot-walled server proxy (only downloads
+            // play in a wave, Excel Dec 27). Device-first with
+            // proxy fallback is the shipped contract: default
+            // ON wins, the stale OFF is dropped.
+            if UserDefaults.standard.object(forKey: key) as? Bool == false {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            return true
+        }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }

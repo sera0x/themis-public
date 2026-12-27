@@ -398,13 +398,10 @@ struct TrackMenuModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            // Bundle 186: share first.
+            // Bundle 187: one Share, glass sheet inside.
             Button {
                 share.shareArtwork(track: track)
-            } label: { Label("Share artwork", systemImage: "photo") }
-            Button {
-                share.shareLyrics(track: track)
-            } label: { Label("Share lyrics", systemImage: "doc.text") }
+            } label: { Label("Share", systemImage: "square.and.arrow.up") }
             Button {
                 Player.shared.playNext(track)
                 ToastCenter.shared.show("Playing next.")

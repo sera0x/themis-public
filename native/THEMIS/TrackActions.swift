@@ -190,7 +190,7 @@ struct TrackActionSheet: View {
                     .frame(width: 46, height: 46)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
+                    Text(ShareCenter.cleanShareTitle(track.title))
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
@@ -202,26 +202,24 @@ struct TrackActionSheet: View {
                 .frame(minWidth: 0, maxWidth: .infinity)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            // Bundle 187: glass header row inside the glass sheet
+            // (flat surface in Classic via barGlass).
+            .barGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
+                      glassOpacity: 0.55,
+                      classicFill: Theme.surface)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
 
             ScrollView {
                 VStack(spacing: 0) {
-                    // Bundle 186 (Excel Dec 27): share rows first.
-                    row(.image_outline, "Share artwork", nil) {
+                    // Bundle 187: one Share row. It opens the glass
+                    // share sheet -- card preview, song/lyrics swipe,
+                    // targets below. Full-bleed poster card.
+                    row(.share_outline, "Share", nil) {
                         share.shareArtwork(track: track)
-                    }
-                    row(.image_outline, "Share story card", nil) {
-                        share.shareStory(track: track)
-                    }
-                    if lyricsAvail.state(for: track) != .noLyrics {
-                        let lstate = lyricsAvail.state(for: track)
-                        row(.document_text_outline, "Share lyrics",
-                            lstate != .hasLyrics ? "Checking for lyrics…" : nil,
-                            disabled: lstate != .hasLyrics) {
-                            share.shareLyrics(track: track)
-                        }
                     }
                     row(.link, "Copy link", "playthemis.xyz/s/track") {
                         if let link = ShareLinks.track(track) {

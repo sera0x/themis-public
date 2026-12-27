@@ -199,17 +199,11 @@ struct DiscoverView: View {
                             Text(track.artist).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.75), radius: 10, x: 0, y: 2)
                         }
-                        // Dark capsule behind the artist line: readable
-                        // even where the artwork itself is near-white
-                        // (LUCKI ft. Babyface Ray case).
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        // Bundle 185 glass audit: controlGlass at
-                        // the same black 0.62 this pill already
-                        // needed over near-white art, now + clear
-                        // glass in Glass mode and flat #242424 in
-                        // Classic; was black 0.62 in both modes.
-                        .controlGlass(Capsule(), glassOpacity: 0.62)
-                        .shadow(color: .black.opacity(0.6), radius: 10, x: 0, y: 3)
+                        .contentShape(Rectangle())
+                        // Bundle 187 (Excel Dec 27): borderless --
+                        // no capsule/glass behind the artist line.
+                        // The bottom scrim + text shadow carry
+                        // legibility over bright art instead.
                     }
                     // Bundle 185: no "Trending now #n" pill on the
                     // art (Excel Dec 26, clean art). Chart rank
@@ -217,14 +211,15 @@ struct DiscoverView: View {
                     Text(track.title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                         .shadow(color: .black.opacity(0.75), radius: 12, x: 0, y: 2)
                     if player.previewTrackId == track.id {
+                        // Bundle 187: plain text, no white pill.
                         Text("Previewing")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Color.white, in: Capsule())
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.75), radius: 8, x: 0, y: 2)
                             .accessibilityIdentifier("discover-previewing")
                     }
-                    FollowedByText(artist: track.artist, pill: true)
+                    // Bundle 187: pill: false = no capsule/stroke.
+                    FollowedByText(artist: track.artist, pill: false)
                     if let friends = likedFriends[track.id], !friends.isEmpty {
                         HStack(spacing: 8) {
                             HStack(spacing: -8) {
@@ -240,7 +235,6 @@ struct DiscoverView: View {
                                         }
                                     }
                                     .frame(width: 26, height: 26)
-                                    .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
                                 }
                             }
                             Text("Your friends also liked this")
@@ -260,7 +254,7 @@ struct DiscoverView: View {
             VStack(spacing: 12) {
                 railButton(icon: player.current?.id == track.id && player.isPlaying ? "pause.fill" : "play.fill",
                            label: player.current?.id == track.id && player.isPlaying ? "Pause" : "Play",
-                           active: true, id: "discover-play") { playFromStart(track) }
+                           active: true, id: "discover-play", filled: true) { playFromStart(track) }
                 railButton(icon: LibraryState.shared.isLiked(track) ? "heart.fill" : "heart", label: "Like", active: LibraryState.shared.isLiked(track), id: "discover-like") { Task { await LibraryState.shared.toggleLike(track) } }
                 railButton(icon: "square.and.arrow.up", label: "Share", active: false, id: "discover-share") { ShareCenter.shared.shareArtwork(track: track) }
                 railButton(icon: "ellipsis", label: "More", active: false, id: "discover-more") { ActionCenter.shared.present(track) }
@@ -272,13 +266,20 @@ struct DiscoverView: View {
         .trackMenu(track)
     }
 
-    private func railButton(icon: String, label: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
+    private func railButton(icon: String, label: String, active: Bool, id: String, filled: Bool = false, action: @escaping () -> Void) -> some View {
+        // Bundle 187 (Excel Dec 27): Play/Pause keeps the white
+        // circle (black glyph); Like/Share/More are borderless
+        // -- no circle background/border, icon + label with
+        // shadow only. Artist name and Previewing likewise
+        // have no capsule/pill. 44pt frame is the tap target.
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(active ? .black : .white)
+                Image(systemName: icon).font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(filled ? .black : .white)
+                    .shadow(color: .black.opacity(filled ? 0 : 0.55), radius: 6, x: 0, y: 2)
                     .frame(width: 44, height: 44)
-                    .background(active ? Color.white : Color.white.opacity(0.18), in: Circle())
+                    .background { if filled { Circle().fill(.white) } }
+                    .contentShape(Rectangle())
                 Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
             }

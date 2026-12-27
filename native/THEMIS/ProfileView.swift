@@ -56,6 +56,19 @@ struct ProfileView: View {
                                 .foregroundStyle(Theme.dim)
                         }
                         Spacer()
+                        // Bundle 187: Settings gear on You too --
+                        // avatar -> You landed here with no way
+                        // onward to Settings (nothing set
+                        // showSettings). Plain icon, no disc.
+                        Button { nav.showSettings = true } label: {
+                            WebIcon(name: .settings_outline, size: 22)
+                                .foregroundStyle(Theme.text)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .accessibilityIdentifier("profile-settings")
+                        .accessibilityLabel("Settings")
                     }
                     .padding(.horizontal, 16)
                     HStack(spacing: 24) {
@@ -235,6 +248,9 @@ struct ProfileView: View {
             // No root backHidden: build 126/127 shots proved it creates a second bar on pushes.
             .navigationDestination(isPresented: $nav.showNotifications) {
                 NotificationsView()
+            }
+            .navigationDestination(isPresented: $nav.showRecents) {
+                RecentsView()
             }
             .refreshable { await load() }
         }
@@ -580,6 +596,68 @@ struct RecapView: View {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+/// Bundle 187 drawer Recents: full listening history (the profile
+/// shows 3 days; this is all of it), tap plays, long-press menu.
+struct RecentsView: View {
+    @State private var history: [HistoryDay] = []
+    @State private var player = Player.shared
+    @State private var loading = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if loading {
+                    Text("Loading…").font(.themis(14)).foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 16)
+                } else if history.isEmpty {
+                    Text("No plays yet — listen a little and your recents will build themselves.")
+                        .font(.themis(14)).foregroundStyle(Theme.dim)
+                        .padding(.horizontal, 16)
+                }
+                ForEach(history, id: \.date) { day in
+                    Text(day.date).font(.themis(13, weight: .semibold))
+                        .foregroundStyle(Theme.dim).padding(.horizontal, 16)
+                    ForEach(day.tracks, id: \.track.id) { entry in
+                        Button { player.play([entry.track]) } label: {
+                            HStack(spacing: 12) {
+                                Artwork(url: entry.track.artURL(size: 160),
+                                        fallbacks: entry.track.artFallbacks)
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ShareCenter.cleanShareTitle(entry.track.title))
+                                        .font(.themis(14, weight: .semibold))
+                                        .foregroundStyle(Theme.text).lineLimit(1)
+                                    Text(entry.track.artist).font(.themis(12))
+                                        .foregroundStyle(Theme.dim).lineLimit(1)
+                                }
+                                Spacer()
+                                if entry.plays > 1 {
+                                    Text("×\(entry.plays)")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(Theme.dim)
+                                }
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainHit())
+                        .trackMenu(entry.track)
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .screenBackground()
+        .navigationTitle("Recents").navigationBarTitleDisplayMode(.inline)
+        .pushedDetailChrome()
+        .task {
+            history = (try? await API.shared.history()) ?? []
+            loading = false
         }
     }
 }

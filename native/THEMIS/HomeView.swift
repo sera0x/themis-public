@@ -41,10 +41,14 @@ struct HomeView: View {
     // "Made from what you actually play." Top row = avatar +
     // THEMIS filter chips All/Music/Blend/Circle (no Podcasts/
     // Audiobooks/Premium/Wrapped/green); content starts right
-    // below. Avatar -> You (Settings lives there).
+    // below. Avatar -> You. Bundle 187 (Excel Dec 27, "no way
+    // to Settings"): the 185 row dropped the floating gear and
+    // nothing anywhere set showSettings, so Settings was
+    // unreachable. Plain gear at the row's trailing end (no
+    // disc, Spotify-style) opens the Settings sheet directly.
     private var heroSection: some View {
         HStack(spacing: 10) {
-            Button { nav.tab = .you } label: {
+            Button { nav.showProfileDrawer = true } label: {
                 AvatarCircle(
                     picture: session.me?.picture,
                     initial: String((session.me?.displayName ?? "?")
@@ -53,7 +57,7 @@ struct HomeView: View {
             }
             .buttonStyle(PlainHit())
             .accessibilityIdentifier("home-avatar")
-            .accessibilityLabel("Your profile and settings")
+            .accessibilityLabel("Profile menu")
             ForEach(["All", "Music", "Blend", "Circle"], id: \.self) { chip in
                 Button { homeFilter = chip } label: {
                     Text(chip)
@@ -69,6 +73,15 @@ struct HomeView: View {
                 .accessibilityIdentifier("home-chip-\(chip.lowercased())")
             }
             Spacer(minLength: 0)
+            Button { nav.showSettings = true } label: {
+                WebIcon(name: .settings_outline, size: 22)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("home-settings")
+            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, Theme.shelfMargin)
     }

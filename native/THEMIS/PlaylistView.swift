@@ -319,7 +319,7 @@ struct PlaylistView: View {
                         // Bundle 182: Share and Like-all moved here
                         // from circles in the Play/Shuffle row, which
                         // squeezed Shuffle (Claude crowding verdict).
-                        // Bundle 186: playlist export art first.
+                        // Bundle 187: Share opens glass sheet, v4 card inside.
                         Button {
                             ShareCenter.shared.sharePlaylistArt(
                                 id: playlistId,
@@ -327,7 +327,7 @@ struct PlaylistView: View {
                                 tracks: tracks, saveOnly: false,
                                 coverURL: PlaylistCoverView.uploadedCoverURL(cover))
                         } label: {
-                            Label { Text("Share playlist art") } icon: {
+                            Label { Text("Share") } icon: {
                                 WebIcon(name: .image_outline, size: 16)
                             }
                         }

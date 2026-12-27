@@ -481,6 +481,8 @@ final class Player {
     private var quietResumeGeneration: Int?
     private var quietResumeChainActive = false
     private var quietResumeChainToken = 0
+    /// Bundle 187: one dead-item re-resolve per owed-resume epoch.
+    private var resumeReloadTried = false
     private var ensureOpenScheduledGeneration: Int?
     /// Video/other-app takeover watch (Excel 2026-12-23: "I can't
     /// watch a video as long as a song is playing, I gotta press
@@ -1548,6 +1550,7 @@ final class Player {
         otherAudioDucked = false
         resumeAfterInterruption = true
         resumeRetries = 0
+        resumeReloadTried = false
         playbackIntent = true
         cancelCrossfade()
         player.pause()
@@ -2389,6 +2392,18 @@ final class Player {
             lastError = nil
             ensureQueueHorizon(reason: "resume-queue-retry")
         }
+        // Bundle 187: explicit play on a cold proxy item that
+        // never became ready (bot-wall 503 sits .unknown, never
+        // .failed) must reload device-first, not play() the
+        // dead item. A ready proxy item plays instantly as-is.
+        if currentItemIsProxy,
+           player.currentItem?.status != .readyToPlay,
+           player.timeControlStatus != .playing {
+            if position > 1 { pendingResumeAt = max(0, position - 1) }
+            retryCount = 0
+            loadCurrent(autoplay: true)
+            return
+        }
         if player.currentItem?.status == .failed || lastError != nil {
             // The last attempt failed: retry the resolve from scratch,
             // resuming from the paused position instead of 0.
@@ -2674,8 +2689,21 @@ final class Player {
               !userStopped, !isPlaying else { return }
         let generation = bumpAudioGeneration()
         resumeRetries = 0
-        scheduleQuietResume(generation: generation,
-                            delays: [0.6, 3.5, 9.0])
+        resumeReloadTried = false
+        // Bundle 187 (Excel Dec 27, WhatsApp Status): returning
+        // to THEMIS is the listener choosing THEMIS again, so
+        // resume AT ONCE when no primary audio sounds -- the
+        // old 0.6s + 3.5s double-quiet confirm meant ~4s of
+        // silence and he tapped play first. An idle WhatsApp
+        // session (isOtherAudioPlaying, no primary hint) must
+        // not block this. Primary audio still sounding (call /
+        // another player) keeps the bounded quiet watch.
+        if !primaryOtherAudioIsSounding {
+            attemptResume(generation: generation, foreground: true)
+        } else {
+            scheduleQuietResume(generation: generation,
+                                delays: [0.6, 3.5, 9.0])
+        }
     }
 
     /// One bounded resume attempt for an owed interruption.
@@ -2685,12 +2713,44 @@ final class Player {
     /// exactly the fight Excel reported. Other audio sounding at
     /// attempt time is never activated over; it yields to one
     /// more bounded quiet watch inside the same attempt cap.
-    private func attemptResume(generation: Int) {
+    private func attemptResume(generation: Int, foreground: Bool = false) {
         guard generation == audioGeneration, resumeAfterInterruption,
               userPlayedThisLaunch, hasTrack, !userStopped else { return }
-        guard resumeRetries < 3 else { return }
+        guard resumeRetries < 3 else {
+            // Cap reached: say so honestly instead of sitting
+            // paused with a play icon and no reason (187).
+            if !isPlaying {
+                lastError = "Couldn't resume — tap play to try again"
+                ToastCenter.shared.show(lastError ?? "")
+            }
+            return
+        }
         resumeRetries += 1
-        if anyOtherAudioIsSounding {
+        // Bundle 187: a parked stream item can be dead by the
+        // time the other app finishes (proxy 503 in a bot-wall
+        // wave, expired direct URL, item .failed). Playing it
+        // again three times never works -- that is "only my
+        // downloaded songs play" (local files survive the park,
+        // streams do not). Re-resolve on-device once, from the
+        // parked position; loadCurrent's failure path shows
+        // the honest error if that also fails.
+        let queueOnlyError = lastError == "Couldn't load more songs — tap play to try again"
+        if !resumeReloadTried, installedTrackId == current?.id,
+           player.currentItem == nil
+            || player.currentItem?.status == .failed
+            || (lastError != nil && !queueOnlyError) {
+            resumeReloadTried = true
+            resumeAfterInterruption = false
+            if position > 1 { pendingResumeAt = max(0, position - 1) }
+            retryCount = 0
+            midSongRetryCount = 0
+            midSongRetrying = false
+            PlaybackDiag.bump("resume-reload")
+            loadCurrent(autoplay: true)
+            return
+        }
+        if foreground ? primaryOtherAudioIsSounding
+                      : anyOtherAudioIsSounding {
             quietResumeChainActive = false
             scheduleQuietResume(generation: generation,
                                 delays: [4.0, 10.0])
@@ -2706,7 +2766,18 @@ final class Player {
         resetStallClock()
         // Bundle 185: never resurrect an item that is not the
         // current track (switch resolve in flight).
-        guard installedTrackId == current?.id else { return }
+        guard installedTrackId == current?.id else {
+            // Item is not the current track (switch resolve in
+            // flight or dropped): reload the current track
+            // rather than return silent with the resume owed.
+            if !resumeReloadTried {
+                resumeReloadTried = true
+                resumeAfterInterruption = false
+                if position > 1 { pendingResumeAt = max(0, position - 1) }
+                loadCurrent(autoplay: true)
+            }
+            return
+        }
         player.volume = targetVolume
         player.play()
         isPlaying = player.timeControlStatus == .playing
@@ -2726,6 +2797,19 @@ final class Player {
                self.player.timeControlStatus == .paused {
                 self.isPlaying = false
                 self.isLoading = false
+                // Bundle 187: play() on a parked item that will
+                // not start = dead stream. One re-resolve beats
+                // retrying the same item until the cap.
+                if !self.resumeReloadTried, self.resumeRetries >= 2 {
+                    self.resumeReloadTried = true
+                    self.resumeAfterInterruption = false
+                    if self.position > 1 {
+                        self.pendingResumeAt = max(0, self.position - 1)
+                    }
+                    PlaybackDiag.bump("resume-reload")
+                    self.loadCurrent(autoplay: true)
+                    return
+                }
                 self.retryResumeLater(generation: generation)
             } else {
                 self.resumeAfterInterruption = false
@@ -2869,19 +2953,13 @@ final class Player {
                 }
                 return
             }
+            // Bundle 187: NO 3.5s proxy safety net. Dec 27 the
+            // server proxy bot-walled all day (/audio 503 x188,
+            // 200 x0); installing it at 3.5s discarded the later
+            // direct resolve and Discover previewed silence.
+            // Direct first; proxy only after resolve fails.
             final class Installed { var done = false }
             let installed = Installed()
-            if let proxy {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 3_500_000_000)
-                    guard let self, self.previewToken == token, !installed.done else { return }
-                    let start = await hookTask.value
-                    guard self.previewToken == token, !installed.done else { return }
-                    installed.done = true
-                    self.previewStartSeconds = start
-                    self.installRecapPreview(url: proxy, headers: nil, start: start, token: token)
-                }
-            }
             if let direct = await OnDeviceResolver.resolve(videoId: videoId, quality: quality, title: track.title, artist: track.artist, durationSec: (track.durationMs ?? 0) / 1000) {
                 // Remember it for the real queue either way.
                 self.prefetchedURLs[videoId] = (direct.url, direct.headers)
@@ -4196,13 +4274,46 @@ final class Player {
                                             headers: cachedHeaders, quality: quality)
                     }
                 }
-                // Bundle 186: NO phone-resolve race behind the
-                // preload. The 185 race swapped the item when the
-                // direct URL landed -- including while a play tap
-                // was still buffering (status not yet .playing) --
-                // discarding the buffered proxy and re-seeking, a
-                // second buffer wait. Resolve runs only if the
-                // proxy item actually fails (handleFailure).
+                // Bundle 187 (Excel Dec 27: 185 played, 186 did
+                // not): 186 removed the direct race behind the
+                // cold proxy preload and relied on handleFailure.
+                // In a bot-wall wave the proxy item sits
+                // .unknown/buffering without ever entering
+                // .failed, so nothing resolved direct and only
+                // downloads played. Race direct again, but swap
+                // ONLY if the proxy item is not readyToPlay and
+                // not playing when direct lands -- a buffered
+                // proxy (the 186 instant-resume win) is never
+                // discarded mid-tap (the 185 second-wait bug).
+                if self.currentItemIsProxy {
+                    let gen = generation
+                    self.coldResolveInFlight = true
+                    self.coldResolveTask = Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        defer { self.coldResolveInFlight = false }
+                        guard let direct = await OnDeviceResolver.resolve(
+                            videoId: videoId, quality: quality,
+                            title: track.title, artist: track.artist,
+                            durationSec: (track.durationMs ?? 0) / 1000)
+                        else { return }
+                        guard gen == self.loadGeneration,
+                              self.current?.id == trackId,
+                              self.installedTrackId == trackId else { return }
+                        self.prefetchedURLs[videoId] = (direct.url, direct.headers)
+                        let proxyReady = self.player.currentItem?.status == .readyToPlay
+                        if self.currentItemIsProxy, !proxyReady,
+                           self.player.timeControlStatus != .playing {
+                            PlaybackDiag.bump("cold-proxy-dead-direct-swap")
+                            let wantPlay = (autoplay || self.playbackIntent)
+                                && !self.userStopped
+                            self.setCurrentItem(url: direct.url, track: track,
+                                                autoplay: wantPlay,
+                                                headers: direct.headers)
+                            self.watchDirect(track: track, autoplay: wantPlay,
+                                             proxy: nil, generation: gen)
+                        }
+                    }
+                }
                 // Build 156: no timed proxy fallback behind a cached
                 // URL. If it fails, handleFailure device-resolves
                 // direct at once, else skips with a toast -- never

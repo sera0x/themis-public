@@ -21,6 +21,10 @@ final class Navigation {
     /// open and can show a back button instead of the settings gear.
     var homePath: [String] = []
     var showSettings = false
+    /// Bundle 187: avatar tap opens the side drawer (profile /
+    /// recents / updates / settings), Spotify function, THEMIS look.
+    var showProfileDrawer = false
+    var showRecents = false
     var showDJ = false
     /// Bundle 178: Circle room screen + Blend page, presented
     /// as MainTabs overlays exactly like DJ was. `blendId`
@@ -126,7 +130,9 @@ struct GlassTopBar: View {
                 // Bundle185 (Excel Dec 26): Home carries its own
                 // top row (avatar + All/Music/Blend/Circle chips)
                 // in the scroll content; no floating gear/avatar
-                // duplicate. Settings via avatar -> You.
+                // duplicate. Bundle 187: that row carries its own
+                // plain gear -> Settings (avatar -> You alone
+                // left Settings unreachable).
                 Spacer(minLength: 0)
             } else {
                 // No settings gear here: it lives on Home alone.
@@ -165,12 +171,12 @@ struct GlassTopBar: View {
                 // it, two icons doing one job.
                 Button {
                     searchFocused = false
-                    nav.tab = .you
+                    nav.showProfileDrawer = true
                 } label: {
                     avatar
                 }
                 .buttonStyle(PlainHit())
-                .accessibilityLabel("Your profile")
+                .accessibilityLabel("Profile menu")
             }
         }
         .padding(.horizontal, 14)
@@ -331,5 +337,106 @@ extension View {
             // above the bar (b124 chat, b127-129 everywhere).
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+}
+
+/// Bundle 187 profile drawer: avatar tap slides this in from the
+/// left over a dimmed page. View profile / Recents / Updates /
+/// Settings and privacy -- every row is a real destination.
+/// No "Add account": multi-account does not exist yet, a dead
+/// row would be a lie. Glass in Glass mode (barGlass), flat
+/// Classic fallback, same treatment as the share sheets.
+struct ProfileDrawerView: View {
+    @State private var nav = Navigation.shared
+    @State private var session = Session.shared
+    @State private var badges = MessageBadges.shared
+
+    private var name: String { session.me?.displayName ?? session.me?.username ?? "Listener" }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { nav.showProfileDrawer = false }
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    nav.showProfileDrawer = false
+                    nav.tab = .you
+                } label: {
+                    HStack(spacing: 14) {
+                        AvatarCircle(picture: session.me?.picture,
+                                     initial: String(name.prefix(1)).uppercased())
+                            .scaleEffect(1.8)
+                            .frame(width: 62, height: 62)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).font(.themis(20, weight: .bold))
+                                .foregroundStyle(Theme.text).lineLimit(1)
+                            Text("View profile").font(.themis(13.5))
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("drawer-view-profile")
+                Divider().overlay(Theme.hairline).padding(.vertical, 18)
+                row("clock.arrow.circlepath", "Recents", "Listening history", "drawer-recents") {
+                    nav.showProfileDrawer = false
+                    nav.tab = .you
+                    nav.showRecents = true
+                }
+                row("bell", "Updates", "Notifications", "drawer-updates",
+                    badge: badges.totalBadge > 0 ? badges.badgeText : nil) {
+                    nav.showProfileDrawer = false
+                    nav.tab = .you
+                    nav.showNotifications = true
+                }
+                row("gearshape", "Settings and privacy", nil, "drawer-settings") {
+                    nav.showProfileDrawer = false
+                    nav.showSettings = true
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 64)
+            .padding(.bottom, 28)
+            .frame(width: min(UIScreen.main.bounds.width * 0.82, 340))
+            .frame(maxHeight: .infinity, alignment: .top)
+            .barGlass(RoundedRectangle(cornerRadius: 0, style: .continuous),
+                      glassOpacity: 0.88,
+                      classicFill: Theme.surface)
+            .ignoresSafeArea(edges: .vertical)
+        }
+    }
+
+    private func row(_ icon: String, _ title: String, _ sub: String?,
+                     _ id: String, badge: String? = nil,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.themis(17, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    if let sub {
+                        Text(sub).font(.themis(12.5)).foregroundStyle(Theme.dim)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let badge {
+                    Text(badge).font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 6).frame(minHeight: 18)
+                        .background(Color.white, in: Capsule())
+                }
+            }
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier(id)
     }
 }
