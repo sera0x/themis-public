@@ -81,8 +81,15 @@ enum OnDeviceResolver {
     private static let vrVersion = "1.65.10"
     private static let vrUA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private static let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15"
-    private static let visionVersion = "1.02"
-    private static let visionUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    // Bundle194: SimpMusic/PipePipe VISIONOS shapes (patterns
+    // only, own code). PipePipe: 1.02 / RealityDevice14,1 /
+    // 25.6.0.23O471, UA country empty, gl GB, googleapis host,
+    // fresh visitor_id per request. BravePipe: 1.04 /
+    // RealityDevice17,1 / 26.6.0.23O770, UA "; GB)", www host.
+    private static let visionPipeVersion = "1.02"
+    private static let visionPipeUA = "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; )"
+    private static let visionBraveVersion = "1.04"
+    private static let visionBraveUA = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; GB)"
 
     // 1.17dr: the resolve used to wait for a full YouTube watch page (a
     // megabyte on 3G, 15 s timeout) BEFORE the small player request, then
@@ -93,7 +100,7 @@ enum OnDeviceResolver {
     private static let state = NSLock()
     private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
-    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.193")
+    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.194")
     /// Last videoDetails seen per videoId (any attempt, even a
     /// refused one): alternate-copy fallback title/artist/duration
     /// when the caller did not pass them (build 170).
@@ -337,8 +344,56 @@ enum OnDeviceResolver {
             }
         }
         prewarmPoToken()
+        // Bundle194 WEB_REMIX supplement (SimpMusic pattern):
+        // signed-in WEB_REMIX runs in parallel with the plain
+        // VISIONOS hedge and its formats are scanned first --
+        // a signed win (141) is preferred over a plain win.
+        var supplement: Task<Resolved?, Never>? = nil
+        if wantItag != -133, budget >= 12 {
+            let supDeadline = stage(0.82, 16.5)
+            supplement = Task {
+                await signedAttempt(videoId: videoId, wantItag: wantItag,
+                                    deadline: supDeadline, allowMint: true)
+            }
+        }
         var result = await plainHedge(videoId: videoId, wantItag: wantItag,
                                      deadline: stage(0.5, 10))
+        var supplementSettled = supplement == nil
+        if let supplement {
+            if result == nil {
+                // Plain refused: brief wait for the supplement,
+                // then cancel so REMIXPO/alt keep their budget.
+                let sup = await withTaskGroup(of: Resolved?.self) { group in
+                    group.addTask { await supplement.value }
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds: 4_000_000_000)
+                        return nil
+                    }
+                    let first = await group.next() ?? nil
+                    group.cancelAll()
+                    return first
+                }
+                if let sup { result = sup; supplementSettled = true }
+                else { supplement.cancel() }
+            } else if result!.itag < 141 {
+                // Brief grace for a higher signed rendition;
+                // never hold a playable plain URL hostage.
+                let grace = await withTaskGroup(of: Resolved?.self) { group in
+                    group.addTask { await supplement.value }
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        return nil
+                    }
+                    let first = await group.next() ?? nil
+                    group.cancelAll()
+                    return first
+                }
+                if let grace, grace.itag > result!.itag { result = grace }
+                supplement.cancel()
+            } else {
+                supplement.cancel()
+            }
+        }
         if result != nil {
             altSearch?.cancel()
             // Warm the session PO token in the background (once
@@ -380,7 +435,8 @@ enum OnDeviceResolver {
         } else {
             altSearch?.cancel()
         }
-        if result == nil, wantItag != -133, deadline.timeIntervalSinceNow > 4 {
+        if result == nil, wantItag != -133, !supplementSettled,
+           deadline.timeIntervalSinceNow > 4 {
             result = await signedAttempt(videoId: videoId, wantItag: wantItag,
                                          deadline: deadline,
                                          allowMint: budget >= 12)
@@ -423,7 +479,7 @@ enum OnDeviceResolver {
     /// plain clients and drops TVSIMPLY (dead without a PO
     /// token, see header). tvSimply stays in the enum only so
     /// old diag keys/counters keep their meaning.
-    enum Client { case vision, webRemixPo, tvSimply, androidVR, webRemixSigned }
+    enum Client { case visionPipe, visionBrave, webRemixPo, tvSimply, androidVR, webRemixSigned }
 
     /// One tier end to end: player request + tail probe. A
     /// probe refusal (403/404/410 -- the VR class in build187:
@@ -447,7 +503,7 @@ enum OnDeviceResolver {
             // CACHED session token only (timeout 0: no fresh
             // setup on this path; prewarm keeps it ready) and
             // re-probe ONCE before the other-rendition retry.
-            if client == .vision || client == .androidVR,
+            if client == .visionPipe || client == .visionBrave || client == .androidVR,
                !Task.isCancelled, deadline.timeIntervalSinceNow > 3,
                let withPot = await appendingCachedSessionPot(first, deadline: deadline),
                await probe(withPot, deadline: deadline) == .pass {
@@ -511,12 +567,23 @@ enum OnDeviceResolver {
         return await withTaskGroup(of: Resolved?.self) { group in
             group.addTask {
                 let r = await tierAttempt(videoId: videoId, wantItag: wantItag,
-                                          client: .vision, deadline: deadline)
+                                          client: .visionPipe, deadline: deadline)
                 visionDone.set()
                 return r
             }
             group.addTask {
                 let until = Date().addingTimeInterval(hedgeDelay)
+                while Date() < until, !visionDone.isSet, !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                if Task.isCancelled { return nil }
+                let r = await tierAttempt(videoId: videoId, wantItag: wantItag,
+                                          client: .visionBrave, deadline: deadline)
+                visionDone.set()
+                return r
+            }
+            group.addTask {
+                let until = Date().addingTimeInterval(hedgeDelay * 2)
                 while Date() < until, !visionDone.isSet, !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
@@ -753,7 +820,7 @@ enum OnDeviceResolver {
         if let vd = extract(body, after: "\"visitorData\":\"", until: "\"") {
             if forceReplace {
                 state.withLock { visitorData = vd }
-                UserDefaults.standard.set(vd, forKey: "odr.visitorData.193")
+                UserDefaults.standard.set(vd, forKey: "odr.visitorData.194")
             } else {
                 remember(vd)
             }
@@ -772,7 +839,7 @@ enum OnDeviceResolver {
             return false
         }
         if filled {
-            UserDefaults.standard.set(vd, forKey: "odr.visitorData.193")
+            UserDefaults.standard.set(vd, forKey: "odr.visitorData.194")
         }
     }
 
@@ -823,6 +890,35 @@ enum OnDeviceResolver {
 
     // MARK: - Player request
 
+    /// Bundle194: fresh visitor id per VISIONOS request
+    /// (PipePipe/BravePipe pattern), fetched from the same
+    /// host the player call uses. Never persisted, never
+    /// shared with the PO-token binding. Nil on any failure;
+    /// caller falls back to the persistent visitor.
+    private static func freshVisitorId(host: String, clientDict: [String: Any],
+                                       ua: String, version: String,
+                                       timeout: TimeInterval) async -> String? {
+        guard timeout > 0.5,
+              let url = URL(string: "https://\(host)/youtubei/v1/visitor_id?prettyPrint=false"),
+              let data = try? JSONSerialization.data(
+                withJSONObject: ["context": ["client": clientDict]]) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("101", forHTTPHeaderField: "X-Youtube-Client-Name")
+        request.setValue(version, forHTTPHeaderField: "X-Youtube-Client-Version")
+        request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        request.setValue("en-GB", forHTTPHeaderField: "Accept-Language")
+        request.httpBody = data
+        request.timeoutInterval = timeout
+        guard let (payload, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let ctx = json["responseContext"] as? [String: Any],
+              let vd = ctx["visitorData"] as? String, !vd.isEmpty else { return nil }
+        return vd
+    }
+
     private static func attempt(videoId: String, wantItag: Int, client kind: Client,
                                 deadline: Date, allowMint: Bool = true,
                                 excludeItag: Int = 0) async -> Resolved? {
@@ -832,15 +928,24 @@ enum OnDeviceResolver {
         let nameOverride: String
         let versionOverride: String
         switch kind {
-        case .vision:
-            tag = "VISION"
+        case .visionPipe:
+            tag = "VISIONPIPE"
             clientDict0 = [
-                "clientName": "VISIONOS", "clientVersion": visionVersion,
-                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                "osName": "visionOS", "osVersion": "26.5.23O471",
-                "hl": "en", "gl": "US",
+                "clientName": "VISIONOS", "clientVersion": visionPipeVersion,
+                "deviceMake": "Apple", "deviceModel": "RealityDevice14,1",
+                "osName": "visionOS", "osVersion": "25.6.0.23O471",
+                "hl": "en", "gl": "GB",
             ]
-            uaOverride = visionUA; nameOverride = "101"; versionOverride = visionVersion
+            uaOverride = visionPipeUA; nameOverride = "101"; versionOverride = visionPipeVersion
+        case .visionBrave:
+            tag = "VISIONBRAVE"
+            clientDict0 = [
+                "clientName": "VISIONOS", "clientVersion": visionBraveVersion,
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS", "osVersion": "26.6.0.23O770",
+                "hl": "en-GB", "gl": "GB",
+            ]
+            uaOverride = visionBraveUA; nameOverride = "101"; versionOverride = visionBraveVersion
         case .webRemixPo:
             tag = "REMIXPO"
             clientDict0 = ["clientName": "WEB_REMIX", "clientVersion": webRemixVersion, "hl": "en", "gl": "US"]
@@ -864,15 +969,30 @@ enum OnDeviceResolver {
             ]
             uaOverride = vrUA; nameOverride = "28"; versionOverride = vrVersion
         }
-        let vd = state.withLock { visitorData }
+        let isVision = kind == .visionPipe || kind == .visionBrave
+        let visionHost = kind == .visionPipe
+            ? "youtubei.googleapis.com" : "www.youtube.com"
+        var vd = state.withLock { visitorData }
+        if isVision {
+            // Fresh visitor per request; persistent only as
+            // fallback when the visitor_id fetch fails.
+            let fresh = await freshVisitorId(
+                host: visionHost, clientDict: clientDict0, ua: uaOverride,
+                version: versionOverride,
+                timeout: min(3, max(0, deadline.timeIntervalSinceNow - 3)))
+            if let fresh {
+                vd = fresh
+                PlaybackDiag.bump("vision-fresh-visitor")
+            }
+        }
         var clientDict = clientDict0
         if let vd { clientDict["visitorData"] = vd }
+        let cpn = String((0..<16).map { _ in
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".randomElement()!
+        })
         var body: [String: Any] = [
             "videoId": videoId,
-            // cpn like SimpMusic/yt-dlp plain clients send.
-            "cpn": String((0..<16).map { _ in
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".randomElement()!
-            }),
+            "cpn": cpn,
             "context": ["client": clientDict],
             "playbackContext": ["contentPlaybackContext": [
                 "html5Preference": "HTML5_PREF_WANTS",
@@ -913,8 +1033,10 @@ enum OnDeviceResolver {
         }
         // Signed tier speaks to the Music host its Origin claims;
         // anonymous tiers keep the www host, unchanged.
-        let host = kind == .webRemixSigned ? "music.youtube.com" : "www.youtube.com"
-        guard let url = URL(string: "https://\(host)/youtubei/v1/player?prettyPrint=false"),
+        let host = kind == .webRemixSigned ? "music.youtube.com" : visionHost
+        let playerQuery = isVision
+            ? "prettyPrint=false&t=\(cpn)&id=\(videoId)" : "prettyPrint=false"
+        guard let url = URL(string: "https://\(host)/youtubei/v1/player?\(playerQuery)"),
               let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -922,6 +1044,10 @@ enum OnDeviceResolver {
         request.setValue(nameOverride, forHTTPHeaderField: "X-Youtube-Client-Name")
         request.setValue(versionOverride, forHTTPHeaderField: "X-Youtube-Client-Version")
         request.setValue(uaOverride, forHTTPHeaderField: "User-Agent")
+        if isVision {
+            request.setValue(kind == .visionPipe ? "en" : "en-GB",
+                             forHTTPHeaderField: "Accept-Language")
+        }
         if let vd { request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         // Build 118 root cause (Odunsi/jutsu nothing playing, app
         // fighting for control): ANDROID_VR / VISIONOS are plain
@@ -1136,6 +1262,17 @@ enum OnDeviceResolver {
         } else {
             PlaybackDiag.noteResolve(tag, "no url or signatureCipher on chosen format")
             return nil
+        }
+        // Bundle194: cpn on every stream link, same cpn as
+        // the player body (PipePipe/SimpMusic pattern).
+        do {
+            var comps = URLComponents(url: streamURL, resolvingAgainstBaseURL: false)
+            var items = comps?.queryItems ?? []
+            if !items.contains(where: { $0.name == "cpn" }) {
+                items.append(URLQueryItem(name: "cpn", value: cpn))
+                comps?.queryItems = items
+                if let withCpn = comps?.url { streamURL = withCpn }
+            }
         }
         if let pot = gvsPoToken {
             // GVS: attach the session PoToken to the stream URL.
