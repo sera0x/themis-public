@@ -92,7 +92,7 @@ final class ShareCenter: ObservableObject {
     /// The Wrapped card's colour theme (its designs still recolour).
     @Published var lyricsTheme: CardTheme = .ink
     /// The Wrapped card's current design (swipe the preview to change).
-    @Published var wrappedDesign: WrappedDesign = .ink
+    @Published var wrappedDesign: WrappedDesign = .meshBloom
     /// Bundle 187 song/lyrics poster swipe in the share sheet
     /// (Excel Dec 27: no pill/dots/labels, just a swipe hint).
     enum ShareMode { case song, lyrics }
@@ -313,15 +313,18 @@ final class ShareCenter: ObservableObject {
     /// A shareable Wrapped card, built from this listener's own plays
     /// (the Recap in Profile). Rendered once, then shown in the same
     /// preview + Save / Share flow as the other cards.
-    func shareWrapped(wrapped: WrappedPayload, title: String = "Your Wrapped") {
+    func shareWrapped(wrapped: WrappedPayload, title: String) {
         guard !busy else { return }
-        wrappedDesign = .ink
-        lyricsTheme = WrappedDesign.ink.defaultTheme
+        // Bundle199: gradient first, never Ink by default. The
+        // period title (Daily/Weekly/Monthly/Yearly Wrapped) is
+        // stored on the preview so design swipes keep it.
+        wrappedDesign = .meshBloom
+        lyricsTheme = WrappedDesign.meshBloom.defaultTheme
         guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: wrappedDesign, title: title) else {
             notice = "Could not make the Wrapped card."
             return
         }
-        preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil, wrapped: wrapped)
+        preview = SharePreview(image: card, text: nil, track: nil, kind: .wrapped, lines: [], art: nil, wrapped: wrapped, wrappedTitle: title)
     }
 
     /// Bundle189: lyrics-page share. Opens the line picker
@@ -387,8 +390,9 @@ final class ShareCenter: ObservableObject {
         // Keep the user's chosen colour: the design and the colour are
         // independent. Resetting to the design's default here is what
         // made the Wrapped card only ever show black or cream.
-        guard let image = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: next) else { return }
-        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: wrapped)
+        let title = p.wrappedTitle ?? Self.wrappedPeriodTitle(days: wrapped.days)
+        guard let image = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: next, title: title) else { return }
+        preview = SharePreview(image: image, text: p.text, track: p.track, kind: p.kind, lines: p.lines, art: p.art, wrapped: wrapped, wrappedTitle: title, playlistName: p.playlistName, playlistLink: p.playlistLink)
     }
 
     /// The top view controller, for presenting a UIKit share controller.
@@ -799,173 +803,412 @@ extension ShareCenter {
         return UIFont.systemFont(ofSize: size, weight: .black)
     }
 
-    /// Concept 7 "Spine": 1080 square. The artwork fills the left 78%
-    /// edge to edge; the title runs vertically down the right spine in
-    /// Anton, the artist caption vertical at the bottom-right, the
-    /// THEMIS wordmark vertical in white over the art at the bottom-left.
-    /// 1080x1350 Wrapped card, Ink style: plays / minutes / artists,
-    /// top 5 artists, top 5 tracks, THEMIS wordmark.
-    /// The six card designs from the share-export HTML, for the Wrapped
-    /// card only (Concept 1 is the picker, not a card). Swiping the
-    /// Wrapped preview cycles these; each brings its own default colours.
+    /// Bundle199 (Excel Dec 28): gradient-first Wrapped designs.
+    /// Cycle order: Mesh Bloom+, Signal Waves, Heat, Liquid,
+    /// Receipt, Ink last. The old cream/framed/minimal/spine and
+    /// muted 2-stop mesh designs are gone. Receipt is Wrapped-only;
+    /// the song/lyrics poster export is unchanged.
     enum WrappedDesign: CaseIterable {
-        case cream, ink, fullBleed, framed, minimal, spine, meshTeal, meshAmber, meshViolet, meshRose
+        case meshBloom, signalWaves, heat, liquid, receipt, ink
         var name: String {
             switch self {
-            case .cream: return "Cream"
+            case .meshBloom: return "Mesh Bloom+"
+            case .signalWaves: return "Signal Waves"
+            case .heat: return "Heat"
+            case .liquid: return "Liquid"
+            case .receipt: return "Receipt"
             case .ink: return "Ink"
-            case .fullBleed: return "Full-bleed"
-            case .framed: return "Framed"
-            case .minimal: return "Minimal"
-            case .spine: return "Spine"
-            case .meshTeal: return "Mesh Teal"
-            case .meshAmber: return "Mesh Amber"
-            case .meshViolet: return "Mesh Violet"
-            case .meshRose: return "Mesh Rose"
             }
         }
         var defaultTheme: CardTheme {
             switch self {
-            case .cream: return .paper
-            case .ink: return .ink
-            case .fullBleed: return .ink
-            case .framed: return .paper
-            case .minimal: return .paper
-            case .spine, .meshTeal, .meshAmber, .meshViolet, .meshRose: return .ink
+            case .receipt: return .paper
+            case .meshBloom, .signalWaves, .heat, .liquid, .ink: return .ink
             }
         }
     }
 
-    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .ink, title: String = "Your Wrapped") -> UIImage? {
+    /// Period name from the window length, so no caller can ever
+    /// fall back to a generic title: 1 = Daily, 7 = Weekly,
+    /// 30 = Monthly, 365 = Yearly Wrapped.
+    nonisolated static func wrappedPeriodTitle(days: Int) -> String {
+        switch days {
+        case 1: return "Daily Wrapped"
+        case 2...7: return "Weekly Wrapped"
+        case 8...31: return "Monthly Wrapped"
+        default: return "Yearly Wrapped"
+        }
+    }
+
+    /// Date-range sub line, e.g. "28 DEC 2026 · 1 DAY" or
+    /// "22–28 DEC 2026 · 7 DAYS".
+    nonisolated static func wrappedDateRange(days: Int) -> String {
+        let span = max(1, days)
+        let end = Date()
+        let start = Calendar.current.date(byAdding: .day, value: -(span - 1), to: end) ?? end
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "d MMM yyyy"
+        let endText = fmt.string(from: end).uppercased()
+        if span == 1 {
+            return "\(endText) · 1 DAY"
+        }
+        let cal = Calendar.current
+        let sameMonth = cal.isDate(start, equalTo: end, toGranularity: .month)
+        let startText: String
+        if sameMonth {
+            fmt.dateFormat = "d"
+            startText = fmt.string(from: start)
+        } else {
+            fmt.dateFormat = cal.isDate(start, equalTo: end, toGranularity: .year) ? "d MMM" : "d MMM yyyy"
+            startText = fmt.string(from: start).uppercased()
+        }
+        return "\(startText)–\(endText) · \(span) DAYS"
+    }
+
+    nonisolated static func uiColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+
+    nonisolated static func drawLinear(_ cg: CGContext, colors: [UIColor],
+                                       locations: [CGFloat],
+                                       start: CGPoint, end: CGPoint) {
+        guard let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                    colors: colors.map { $0.cgColor } as CFArray,
+                                    locations: locations) else { return }
+        cg.drawLinearGradient(grad, start: start, end: end, options: [])
+    }
+
+    nonisolated static func drawBloom(_ cg: CGContext, color: UIColor,
+                                      center: CGPoint, radius: CGFloat,
+                                      alpha: CGFloat) {
+        guard let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                    colors: [color.withAlphaComponent(alpha).cgColor,
+                                             color.withAlphaComponent(0).cgColor] as CFArray,
+                                    locations: [0, 1]) else { return }
+        cg.drawRadialGradient(grad, startCenter: center, startRadius: 0,
+                              endCenter: center, endRadius: radius, options: [])
+    }
+
+    /// Deterministic grain so every render of a design matches.
+    nonisolated static func drawGrain(_ cg: CGContext, W: CGFloat, H: CGFloat) {
+        var seed: UInt64 = 0x9E3779B97F4A7C15
+        func next() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((seed >> 33) % 10000) / 10000
+        }
+        for _ in 0..<2600 {
+            let white = next() > 0.5
+            cg.setFillColor(UIColor(white: white ? 1 : 0, alpha: 0.05).cgColor)
+            cg.fill(CGRect(x: next() * W, y: next() * H, width: 2, height: 2))
+        }
+    }
+
+    nonisolated static func drawWrappedBackground(_ cg: CGContext,
+                                                  design: WrappedDesign,
+                                                  theme: CardTheme,
+                                                  W: CGFloat, H: CGFloat) {
+        switch design {
+        case .meshBloom:
+            // Saturated multi-stop mesh, three blooms, grain.
+            drawLinear(cg, colors: [uiColor(0x1B0F4B), uiColor(0x6D28D9),
+                                    uiColor(0xDB2777), uiColor(0xF97316)],
+                       locations: [0, 0.38, 0.72, 1],
+                       start: CGPoint(x: 0, y: 0), end: CGPoint(x: W, y: H))
+            drawBloom(cg, color: uiColor(0x14B8A6), center: CGPoint(x: W * 0.12, y: H * 0.10), radius: W * 0.75, alpha: 0.75)
+            drawBloom(cg, color: uiColor(0xEC4899), center: CGPoint(x: W * 0.88, y: H * 0.22), radius: W * 0.80, alpha: 0.70)
+            drawBloom(cg, color: uiColor(0xF59E0B), center: CGPoint(x: W * 0.55, y: H * 0.98), radius: W * 0.85, alpha: 0.65)
+            drawGrain(cg, W: W, H: H)
+        case .signalWaves:
+            // Concentric contour bands from the top-right corner
+            // over a dark ground; the list panel stays quiet.
+            cg.setFillColor(uiColor(0x050B1F).cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let bands: [UIColor] = [uiColor(0x22D3EE), uiColor(0x2DD4BF),
+                                    uiColor(0x818CF8), uiColor(0xE879F9),
+                                    uiColor(0x38BDF8)]
+            let center = CGPoint(x: W * 1.02, y: -H * 0.04)
+            for i in 0..<26 {
+                let r = CGFloat(90 + i * 72)
+                cg.setStrokeColor(bands[i % bands.count].withAlphaComponent(0.55).cgColor)
+                cg.setLineWidth(30)
+                cg.strokeEllipse(in: CGRect(x: center.x - r, y: center.y - r * 0.82,
+                                            width: r * 2, height: r * 1.64))
+            }
+            drawBloom(cg, color: uiColor(0x0EA5E9), center: CGPoint(x: W * 0.15, y: H * 0.92), radius: W * 0.7, alpha: 0.45)
+            drawGrain(cg, W: W, H: H)
+        case .heat:
+            // Pink -> coral -> orange -> amber, gradient as atmosphere.
+            drawLinear(cg, colors: [uiColor(0xEC4899), uiColor(0xF43F5E),
+                                    uiColor(0xFB7185), uiColor(0xF97316),
+                                    uiColor(0xFBBF24)],
+                       locations: [0, 0.30, 0.52, 0.78, 1],
+                       start: CGPoint(x: 0, y: 0), end: CGPoint(x: W * 0.35, y: H))
+            drawBloom(cg, color: uiColor(0xFDE68A), center: CGPoint(x: W * 0.82, y: H * 0.08), radius: W * 0.75, alpha: 0.55)
+            drawBloom(cg, color: uiColor(0xBE123C), center: CGPoint(x: W * 0.05, y: H * 0.95), radius: W * 0.8, alpha: 0.55)
+            drawGrain(cg, W: W, H: H)
+        case .liquid:
+            // Iridescent thermal fluid: deep base, coloured blooms,
+            // thick translucent sine waves running through.
+            drawLinear(cg, colors: [uiColor(0x0B0620), uiColor(0x312E81),
+                                    uiColor(0x701A75)],
+                       locations: [0, 0.55, 1],
+                       start: CGPoint(x: 0, y: 0), end: CGPoint(x: W, y: H))
+            drawBloom(cg, color: uiColor(0x22D3EE), center: CGPoint(x: W * 0.18, y: H * 0.16), radius: W * 0.8, alpha: 0.70)
+            drawBloom(cg, color: uiColor(0xE879F9), center: CGPoint(x: W * 0.85, y: H * 0.38), radius: W * 0.85, alpha: 0.65)
+            drawBloom(cg, color: uiColor(0xA3E635), center: CGPoint(x: W * 0.30, y: H * 0.88), radius: W * 0.75, alpha: 0.45)
+            let waveColors: [UIColor] = [uiColor(0x67E8F9), uiColor(0xF0ABFC),
+                                         uiColor(0xFDE68A), uiColor(0x6EE7B7),
+                                         uiColor(0x93C5FD)]
+            for i in 0..<5 {
+                let baseY = H * (0.14 + CGFloat(i) * 0.19)
+                let amp = CGFloat(46 + i * 12)
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: -40, y: baseY))
+                var x: CGFloat = -40
+                while x <= W + 40 {
+                    let t = (x + 40) / (W + 80)
+                    let y = baseY + sin(t * .pi * 2.2 + CGFloat(i) * 1.3) * amp
+                    path.addLine(to: CGPoint(x: x, y: y))
+                    x += 24
+                }
+                cg.addPath(path)
+                cg.setStrokeColor(waveColors[i].withAlphaComponent(0.30).cgColor)
+                cg.setLineWidth(64)
+                cg.setLineCap(.round)
+                cg.strokePath()
+            }
+            drawGrain(cg, W: W, H: H)
+        case .receipt:
+            cg.setFillColor(uiColor(0x141414).cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        case .ink:
+            cg.setFillColor(theme.bg.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        }
+    }
+
+    /// Receipt design (Wrapped only): cream paper, torn zigzag
+    /// edges, monospace, THEMIS header, date/order, top tracks as
+    /// items with plays as the amount, dashed rules, TOTAL
+    /// minutes, barcode, thank-you line. Own drawing code.
+    nonisolated static func drawWrappedReceipt(_ cg: CGContext,
+                                               wrapped: WrappedPayload,
+                                               title: String,
+                                               W: CGFloat, H: CGFloat) {
+        let paper = uiColor(0xF7F1E3)
+        let ink = uiColor(0x1A1712)
+        let dim = uiColor(0x6B6252)
+        let left: CGFloat = 150, right: CGFloat = W - 150
+        let textW = right - left
+        // Paper with torn top/bottom edges.
+        let top: CGFloat = 56, bottom: CGFloat = H - 56
+        let tooth: CGFloat = 22
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 90, y: top + tooth))
+        var x: CGFloat = 90
+        var up = true
+        while x < W - 90 {
+            x = min(x + tooth, W - 90)
+            path.addLine(to: CGPoint(x: x, y: up ? top : top + tooth))
+            up.toggle()
+        }
+        path.addLine(to: CGPoint(x: W - 90, y: bottom - tooth))
+        x = W - 90
+        up = true
+        while x > 90 {
+            x = max(x - tooth, 90)
+            path.addLine(to: CGPoint(x: x, y: up ? bottom : bottom - tooth))
+            up.toggle()
+        }
+        path.closeSubpath()
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: 14), blur: 30,
+                     color: UIColor.black.withAlphaComponent(0.55).cgColor)
+        cg.addPath(path)
+        cg.setFillColor(paper.cgColor)
+        cg.fillPath()
+        cg.restoreGState()
+
+        func mono(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont {
+            UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
+        func centered(_ text: String, y: CGFloat, size: CGFloat,
+                      weight: UIFont.Weight = .regular, color: UIColor = ink,
+                      kern: CGFloat = 0) {
+            let para = NSMutableParagraphStyle()
+            para.alignment = .center
+            (text as NSString).draw(
+                in: CGRect(x: left, y: y, width: textW, height: size * 1.5),
+                withAttributes: [.font: mono(size, weight), .foregroundColor: color,
+                                 .kern: kern, .paragraphStyle: para])
+        }
+        func rule(_ y: CGFloat) {
+            cg.saveGState()
+            cg.setStrokeColor(dim.cgColor)
+            cg.setLineWidth(2)
+            cg.setLineDash(phase: 0, lengths: [9, 7])
+            cg.move(to: CGPoint(x: left, y: y))
+            cg.addLine(to: CGPoint(x: right, y: y))
+            cg.strokePath()
+            cg.restoreGState()
+        }
+        func row(_ label: String, _ amount: String, y: CGFloat,
+                 size: CGFloat = 31, weight: UIFont.Weight = .regular,
+                 color: UIColor = ink) {
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            (label as NSString).draw(
+                in: CGRect(x: left, y: y, width: textW - 150, height: size * 1.4),
+                withAttributes: [.font: mono(size, weight), .foregroundColor: color,
+                                 .paragraphStyle: trunc])
+            let para = NSMutableParagraphStyle()
+            para.alignment = .right
+            (amount as NSString).draw(
+                in: CGRect(x: right - 150, y: y, width: 150, height: size * 1.4),
+                withAttributes: [.font: mono(size, weight), .foregroundColor: color,
+                                 .paragraphStyle: para])
+        }
+
+        var y: CGFloat = 104
+        centered("THEMIS", y: y, size: 58, weight: .bold, kern: 14); y += 74
+        centered(title.uppercased(), y: y, size: 37, weight: .bold, kern: 3); y += 52
+        centered(wrappedDateRange(days: wrapped.days), y: y, size: 26, color: dim); y += 36
+        centered("ORDER #\(wrapped.days)-\(wrapped.plays)", y: y, size: 26, color: dim); y += 42
+        rule(y); y += 24
+        row("ITEM", "PLAYS", y: y, size: 25, weight: .bold, color: dim); y += 42
+        for (i, track) in wrapped.topTracks.prefix(5).enumerated() {
+            row("\(i + 1)  \(cleanShareTitle(track.title))",
+                track.playCount.map { "\($0)" } ?? "—", y: y)
+            y += 38
+            row("   \(track.artist)", "", y: y, size: 23, color: dim)
+            y += 34
+        }
+        rule(y); y += 24
+        row("TOP ARTIST", "PLAYS", y: y, size: 25, weight: .bold, color: dim); y += 42
+        for artist in wrapped.topArtists.prefix(3) {
+            row(artist.name, "\(artist.plays)", y: y)
+            y += 38
+        }
+        rule(y); y += 26
+        row("PLAYS", "\(wrapped.plays)", y: y, size: 29); y += 40
+        row("ARTISTS", "\(wrapped.uniqueArtists)", y: y, size: 29); y += 40
+        row("TOTAL MINUTES", "\(wrapped.minutes)", y: y, size: 36, weight: .bold); y += 58
+        rule(y); y += 28
+        // Barcode: bar widths from the receipt's own numbers.
+        let digits = "\(wrapped.plays)\(wrapped.minutes)\(wrapped.uniqueArtists)\(wrapped.days)"
+        var bx = W / 2 - 190
+        cg.setFillColor(ink.cgColor)
+        for ch in digits {
+            let d = CGFloat(ch.wholeNumberValue ?? 0)
+            let bw = 3 + d * 1.6
+            cg.fill(CGRect(x: bx, y: y, width: bw, height: 68))
+            bx += bw + 5 + (d.truncatingRemainder(dividingBy: 3)) * 2
+            if bx > W / 2 + 180 { break }
+        }
+        y += 88
+        centered("thank you for listening", y: y, size: 28); y += 42
+        centered("playthemis.xyz", y: y, size: 26, color: dim)
+    }
+
+    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .meshBloom, title: String) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
         return renderer.image { ctx in
             let cg = ctx.cgContext
-            cg.setFillColor(theme.bg.cgColor)
-            cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            // Bundle195: mood-card Mesh Bloom gradient options.
-            let mesh: [UIColor]? = switch design {
-            case .meshTeal: [UIColor(red:0.05,green:0.35,blue:0.32,alpha:1), UIColor(red:0.02,green:0.08,blue:0.10,alpha:1)]
-            case .meshAmber: [UIColor(red:0.55,green:0.36,blue:0.14,alpha:1), UIColor(red:0.10,green:0.06,blue:0.03,alpha:1)]
-            case .meshViolet: [UIColor(red:0.30,green:0.18,blue:0.55,alpha:1), UIColor(red:0.05,green:0.03,blue:0.12,alpha:1)]
-            case .meshRose: [UIColor(red:0.55,green:0.20,blue:0.28,alpha:1), UIColor(red:0.12,green:0.03,blue:0.06,alpha:1)]
-            default: nil
+            drawWrappedBackground(cg, design: design, theme: theme, W: W, H: H)
+            if design == .receipt {
+                drawWrappedReceipt(cg, wrapped: wrapped, title: title, W: W, H: H)
+                return
             }
-            if let mesh, let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: mesh.map { $0.cgColor } as CFArray, locations: [0, 1]) {
-                cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0),
-                                      end: CGPoint(x: W, y: H), options: [])
-                // bloom highlight, mood-card style
-                if let bloom = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: [mesh[0].withAlphaComponent(0.55).cgColor,
-                             mesh[0].withAlphaComponent(0).cgColor] as CFArray,
-                    locations: [0, 1]) {
-                    cg.drawRadialGradient(bloom, startCenter: CGPoint(x: W*0.75, y: H*0.22),
-                        startRadius: 0, endCenter: CGPoint(x: W*0.75, y: H*0.22),
-                        endRadius: W*0.85, options: [])
-                }
+            let fg: UIColor = design == .ink ? theme.fg : .white
+            let dim = fg.withAlphaComponent(0.82)
+            // Quiet dark centre behind the lists on gradient designs.
+            if design != .ink {
+                let panel = UIBezierPath(roundedRect: CGRect(x: 56, y: 300, width: W - 112, height: 855),
+                                         cornerRadius: 36)
+                cg.setFillColor(UIColor.black.withAlphaComponent(0.30).cgColor)
+                cg.addPath(panel.cgPath)
+                cg.fillPath()
             }
-            let fg = theme.fg
-            // Full-bleed: a huge low-opacity watermark behind the content.
-            if design == .fullBleed {
-                let wm = "WRAPPED" as NSString
-                let wmFont = antonFont(size: 300)
-                let wmAttrs: [NSAttributedString.Key: Any] = [
-                    .font: wmFont,
-                    .foregroundColor: fg.withAlphaComponent(0.08)]
-                let wmW = wm.size(withAttributes: wmAttrs).width
-                cg.saveGState()
-                cg.translateBy(x: W / 2, y: H / 2)
-                cg.rotate(by: -.pi / 2)
-                wm.draw(at: CGPoint(x: -wmW / 2, y: -90), withAttributes: wmAttrs)
-                cg.restoreGState()
-            }
-            // Framed: a dark hairline frame inset from the edges.
-            if design == .framed {
-                cg.setStrokeColor(fg.cgColor)
-                cg.setLineWidth(3)
-                cg.stroke(CGRect(x: 40, y: 40, width: W - 80, height: H - 80))
-            }
-            let title = title.uppercased()
-            var titleSize: CGFloat = design == .minimal ? 140 : 190
+            // Period title, big Anton, shrunk to fit one line.
+            let titleText = title.uppercased()
+            var titleSize: CGFloat = 168
             var titleFont = antonFont(size: titleSize)
-            if design == .framed {
-                titleFont = UIFont(name: "Georgia", size: titleSize) ?? antonFont(size: titleSize)
-            }
-            while titleSize > 120,
-                  (title as NSString).size(withAttributes: [.font: titleFont]).width > 920 {
+            while titleSize > 88,
+                  (titleText as NSString).size(withAttributes: [.font: titleFont]).width > 928 {
                 titleSize -= 4
                 titleFont = antonFont(size: titleSize)
             }
-            if design == .spine {
-                cg.saveGState()
-                cg.translateBy(x: W - 110, y: 70)
-                cg.rotate(by: .pi / 2)
-                (title as NSString).draw(at: CGPoint(x: 0, y: 0),
-                                        withAttributes: [.font: titleFont, .foregroundColor: fg])
-                cg.restoreGState()
-            } else {
-                (title as NSString).draw(
-                    in: CGRect(x: 76, y: 70, width: 928, height: 210),
-                    withAttributes: [.font: titleFont, .foregroundColor: fg])
-            }
-            let sub = "YOUR \(wrapped.days) DAYS IN MUSIC"
-            (sub as NSString).draw(
-                in: CGRect(x: 80, y: 300, width: 920, height: 30),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .medium),
-                                 .foregroundColor: fg, .kern: 22 * 0.3])
-            // Stats: plays / minutes / artists.
+            (titleText as NSString).draw(
+                in: CGRect(x: 76, y: 62, width: 928, height: 190),
+                withAttributes: [.font: titleFont, .foregroundColor: fg])
+            (wrappedDateRange(days: wrapped.days) as NSString).draw(
+                in: CGRect(x: 80, y: 242, width: 920, height: 32),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 23, weight: .semibold),
+                                 .foregroundColor: dim, .kern: 23 * 0.22])
+            // Stats: plays / minutes / artists. Heat blows the
+            // minutes numeral up, Wrapped-2023 style.
             let stats: [(String, String)] = [
                 ("\(wrapped.plays)", "PLAYS"),
                 ("\(wrapped.minutes)", "MINUTES"),
                 ("\(wrapped.uniqueArtists)", "ARTISTS"),
             ]
             for (i, stat) in stats.enumerated() {
-                let x = CGFloat(80 + i * 330)
+                let x = CGFloat(88 + i * 322)
+                let big = design == .heat && i == 1
                 (stat.0 as NSString).draw(
-                    in: CGRect(x: x, y: 360, width: 300, height: 80),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 64, weight: .bold),
+                    in: CGRect(x: x, y: big ? 326 : 350, width: 310, height: 110),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: big ? 94 : 64, weight: .bold),
                                      .foregroundColor: fg])
                 (stat.1 as NSString).draw(
-                    in: CGRect(x: x, y: 440, width: 300, height: 26),
+                    in: CGRect(x: x, y: 448, width: 300, height: 26),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .semibold),
-                                     .foregroundColor: fg, .kern: 20 * 0.25])
+                                     .foregroundColor: dim, .kern: 20 * 0.25])
             }
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            let rightPara = NSMutableParagraphStyle()
+            rightPara.alignment = .right
             // Top artists.
             ("TOP ARTISTS" as NSString).draw(
-                in: CGRect(x: 80, y: 520, width: 920, height: 28),
+                in: CGRect(x: 88, y: 515, width: 920, height: 28),
                 withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .bold),
-                                 .foregroundColor: fg, .kern: 22 * 0.2])
+                                 .foregroundColor: dim, .kern: 22 * 0.2])
             for (i, artist) in wrapped.topArtists.prefix(5).enumerated() {
-                let y = CGFloat(560 + i * 50)
-                let line = "\(i + 1).  \(artist.name)"
-                (line as NSString).draw(
-                    in: CGRect(x: 80, y: y, width: 700, height: 40),
+                let y = CGFloat(555 + i * 50)
+                ("\(i + 1).  \(artist.name)" as NSString).draw(
+                    in: CGRect(x: 88, y: y, width: 700, height: 40),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .semibold),
-                                     .foregroundColor: fg])
+                                     .foregroundColor: fg, .paragraphStyle: trunc])
                 ("\(artist.plays) plays" as NSString).draw(
-                    in: CGRect(x: 800, y: y + 4, width: 200, height: 32),
+                    in: CGRect(x: 792, y: y + 4, width: 200, height: 32),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 24, weight: .regular),
-                                     .foregroundColor: fg])
+                                     .foregroundColor: dim, .paragraphStyle: rightPara])
             }
             // Top tracks.
             ("TOP TRACKS" as NSString).draw(
-                in: CGRect(x: 80, y: 830, width: 920, height: 28),
+                in: CGRect(x: 88, y: 835, width: 920, height: 28),
                 withAttributes: [.font: UIFont.systemFont(ofSize: 22, weight: .bold),
-                                 .foregroundColor: fg, .kern: 22 * 0.2])
+                                 .foregroundColor: dim, .kern: 22 * 0.2])
             for (i, track) in wrapped.topTracks.prefix(5).enumerated() {
-                let y = CGFloat(870 + i * 50)
-                let line = "\(i + 1).  \(track.title)"
-                (line as NSString).draw(
-                    in: CGRect(x: 80, y: y, width: 920, height: 40),
+                let y = CGFloat(875 + i * 50)
+                ("\(i + 1).  \(cleanShareTitle(track.title)) — \(track.artist)" as NSString).draw(
+                    in: CGRect(x: 88, y: y, width: 904, height: 40),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .semibold),
-                                     .foregroundColor: fg])
+                                     .foregroundColor: fg, .paragraphStyle: trunc])
             }
-            // Wordmark.
+            // Footer.
             ("THEMIS" as NSString).draw(
-                in: CGRect(x: 80, y: 1280, width: 300, height: 30),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 24, weight: .bold),
-                                 .foregroundColor: fg, .kern: 24 * 0.3])
+                in: CGRect(x: 80, y: 1246, width: 300, height: 32),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 25, weight: .bold),
+                                 .foregroundColor: fg, .kern: 25 * 0.3])
+            ("playthemis.xyz" as NSString).draw(
+                in: CGRect(x: 700, y: 1250, width: 300, height: 30),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 23, weight: .medium),
+                                 .foregroundColor: dim, .paragraphStyle: rightPara])
         }
     }
 
@@ -1242,11 +1485,13 @@ struct SharePreview: Identifiable {
     let lines: [String]
     let art: UIImage?
     let wrapped: WrappedPayload?
+    let wrappedTitle: String?
     let playlistName: String?
     let playlistLink: URL?
 
     init(image: UIImage, text: String?, track: Track?, kind: Kind,
          lines: [String], art: UIImage?, wrapped: WrappedPayload? = nil,
+         wrappedTitle: String? = nil,
          playlistName: String? = nil, playlistLink: URL? = nil) {
         self.image = image
         self.text = text
@@ -1255,6 +1500,7 @@ struct SharePreview: Identifiable {
         self.lines = lines
         self.art = art
         self.wrapped = wrapped
+        self.wrappedTitle = wrappedTitle
         self.playlistName = playlistName
         self.playlistLink = playlistLink
     }
@@ -1416,10 +1662,17 @@ struct SharePreviewView: View {
     private var captionTitle: String {
         if let name = preview.playlistName { return name }
         if let track = preview.track { return ShareCenter.cleanShareTitle(track.title) }
-        return "Your Wrapped"
+        if let title = preview.wrappedTitle { return title }
+        if let wrapped = preview.wrapped {
+            return ShareCenter.wrappedPeriodTitle(days: wrapped.days)
+        }
+        return "THEMIS"
     }
     private var captionSub: String {
         if preview.kind == .playlist { return "Playlist · playthemis.xyz" }
+        if preview.kind == .wrapped, let wrapped = preview.wrapped {
+            return ShareCenter.wrappedDateRange(days: wrapped.days)
+        }
         return preview.track?.artist ?? "THEMIS"
     }
 
