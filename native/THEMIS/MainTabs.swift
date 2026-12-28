@@ -100,7 +100,7 @@ struct MainTabs: View {
             // liquid-glass circles, so the floating back/gear/avatar
             // sat beside the page's own back button -- two backs.
             // Removal resigns focus and leaves one back: the page's.
-            if !nav.isPushed && !nav.showDJ && !nav.showCircle && !nav.showBlend {
+            if !nav.isPushed && !nav.showDJ && !nav.showCircle && !nav.showBlend && nav.tab != .home { // Bundle196: no floating top chrome on Home at all
                 // Bundle 187 (Excel Dec 27): no scrim on Home.
                 // GlassTopBar shows nothing on Home (spacers
                 // only -- the avatar/chips row lives in the

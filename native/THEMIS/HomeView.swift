@@ -49,9 +49,23 @@ struct HomeView: View {
     /// Bundle195: dedupe chart rows (Hello twice) by video id,
     /// else normalized title+artist. Best rank wins.
     private func deduped(_ tracks: [TrendingItem]) -> [TrendingItem] {
+        // Bundle196: duplicate uploads have DIFFERENT video ids
+        // (Hello T_vF2mo5GC0 + udfCbM36dAQ), so videoId keying
+        // passed both. Identity = canonical title + lead artist:
+        // brackets/upload noise stripped, letters/digits only.
+        func canon(_ raw: String) -> String {
+            var t = raw.lowercased()
+            t = t.replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression)
+            t = t.replacingOccurrences(of: "\\[[^]]*\\]", with: " ", options: .regularExpression)
+            for w in ["official video", "official audio", "official", "lyric video", "lyrics", "visualizer", "audio", "video", "hd", "hq", "mv"] {
+                t = t.replacingOccurrences(of: w, with: " ")
+            }
+            return t.filter { $0.isLetter || $0.isNumber }
+        }
         var seen = Set<String>(); var out: [TrendingItem] = []
-        for t in tracks {
-            let key = t.videoId.isEmpty ? (t.title.lowercased() + "|" + t.artist.lowercased()) : t.videoId
+        for t in tracks.sorted(by: { $0.rank < $1.rank }) {
+            let lead = t.artist.split(separator: ",").first.map(String.init) ?? t.artist
+            let key = canon(t.title) + "|" + canon(lead)
             if seen.insert(key).inserted { out.append(t) }
         }
         return out
@@ -442,13 +456,17 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $nav.homePath) {
             ScrollView {
+                // Bundle196: profile+chips are plain scroll content,
+                // first row inside the ScrollView -- never pinned,
+                // never an overlay, scrolls away with the page.
+                VStack(alignment: .leading, spacing: 18) {
+                    if !loading && error == nil { heroSection }
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if loading {
                         skeleton
                     } else if let error {
                         ErrorNote(message: error) { Task { await load() } }
                     } else {
-                        heroSection
                         if homeFilter == "All" || homeFilter == "Music" {
                             moodSection
                         }
@@ -524,6 +542,7 @@ struct HomeView: View {
                             .padding(.vertical, 16)
                         }
                     }
+                }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 14)
