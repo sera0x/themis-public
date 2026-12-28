@@ -213,6 +213,32 @@ extension View {
             .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 
+    /// Bundle202 (Excel): build188 miniplayer pill exact.
+    /// 188's barGlass: dimmed glass, tint at glassOpacity
+    /// under clear glassEffect (iOS 26) / ultraThinMaterial
+    /// (older), Classic flat solid, hairline. Pill only --
+    /// every other surface keeps the bundle192 flat barGlass.
+    @ViewBuilder
+    func miniGlass188<S: Shape>(_ shape: S,
+                            tint: Color,
+                            glassOpacity: Double = 0.86) -> some View {
+        Group {
+            if #available(iOS 26.0, *), Theme.glass {
+                self
+                    .background(shape.fill(tint.opacity(glassOpacity)))
+                    .glassEffect(.clear, in: shape)
+            } else if Theme.glass {
+                self
+                    .background(shape.fill(tint.opacity(glassOpacity)))
+                    .background(shape.fill(Material.ultraThinMaterial))
+            } else {
+                self
+                    .background(shape.fill(tint))
+            }
+        }
+        .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+    }
+
     /// The ONE glass surface left (Excel bundle192): the ...
     /// menu panel + its header row. iOS 26 clear Liquid Glass
     /// over a dark tint in Glass appearance; older iOS one

@@ -834,12 +834,12 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity).frame(height: Theme.dockMiniHeight)
-        // Bundle201 (Excel): the PREVIOUS miniplayer pill,
-        // exact pre-197 -- solid cover-tint rounded rect
-        // radius 10, barGlass tint coverTint at 0.86, hairline
-        // kept, #1a1a1a fallback, Classic solid. The 197
-        // transparent glass capsule is reverted.
-        .barGlass(RoundedRectangle(cornerRadius: 10, style: .continuous),
+        // Bundle202 (Excel): build188 miniplayer pill exact --
+        // deep cover tint radius 10, dimmed glass at 0.86
+        // (188 barGlass), hairline, #1a1a1a fallback, Classic
+        // solid. 201 restored the shape but barGlass had been
+        // flattened solid in 192, so the glass was missing.
+        .miniGlass188(RoundedRectangle(cornerRadius: 10, style: .continuous),
                   tint: coverTint
                       ?? Color(red: 0x1A / 255, green: 0x1A / 255,
                                blue: 0x1A / 255),
