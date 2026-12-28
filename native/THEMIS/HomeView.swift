@@ -514,11 +514,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $nav.homePath) {
             ScrollView {
-                // Bundle196: profile+chips are plain scroll content,
-                // first row inside the ScrollView -- never pinned,
-                // never an overlay, scrolls away with the page.
+                // Bundle201 (Excel): profile+chips pinned at the
+                // top like the Blend "You + …" header -- they
+                // follow the scroll (overlay below), transparent
+                // with NO black block behind them, and content
+                // scrolls under. The top content margin keeps
+                // the first row clear of the pinned row at rest.
                 VStack(alignment: .leading, spacing: 18) {
-                    if !loading && error == nil { heroSection }
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if loading {
                         skeleton
@@ -617,16 +619,23 @@ struct HomeView: View {
             }
             .screenBackground()
             .scrollDismissesKeyboard(.interactively)
-            .refreshable {
+            .themisPullRefresh(topPadding: 56) {
                 await load()
                 await trending.refresh(force: true)
                 await loadBlends()
+            }
+            // Pinned header: transparent, no background fill --
+            // only the avatar and the chips themselves paint.
+            .overlay(alignment: .top) {
+                heroSection
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
             }
             // Endless Home: when the user scrolls to the bottom, fetch
             // the next few "More from <artist>" shelves instead of
             // ending the page (see homeEndlessTrigger below).
             .homeEndlessTrigger { await loadMore() }
-            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.top, 48, for: .scrollContent)
             .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
             // The floating glass bar is the header on every tab now; a system
             // navigation bar here just cost vertical space and repeated the
@@ -1238,9 +1247,19 @@ private struct ArtistCircle: View {
             VStack(spacing: 8) {
                 // Bundle 185: favorite artists at full shelf
                 // density, round art (mock 159pt round).
+                // Bundle201: artist image -> top-track cover
+                // (the videoId art at two sizes + CDN frame)
+                // -> initial letter, never a blank circle.
                 Artwork(
                     url: artist.videoId.flatMap { API.artURL(videoId: $0, size: 320) },
-                    fallbacks: []
+                    fallbacks: [
+                        artist.videoId.flatMap { API.artURL(videoId: $0, size: 480) },
+                        artist.videoId.flatMap {
+                            URL(string: "https://i.ytimg.com/vi/\($0)/hqdefault.jpg")
+                        },
+                    ],
+                    placeholderInitial: artist.name,
+                    placeholderSize: 44
                 )
                 .frame(width: width, height: width)
                 .clipShape(Circle())

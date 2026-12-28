@@ -1273,6 +1273,28 @@ final class Player {
                     self.handleFailure(nil)
                     return
                 }
+                // Bundle201 (Excel: songs cut past 1min): the
+                // stream ended at its own short length while
+                // the catalogue says the song runs much longer
+                // -- a truncated/preview stream, not a finished
+                // song. Trust the catalogue: retry the SAME
+                // track at the cut position (bounded; the even
+                // attempt takes the direct URL) before any skip.
+                // After 3 cut-short retries, advance as before,
+                // so a wrong-long catalogue row cannot wedge
+                // the queue.
+                if self.catalogueDuration > 60,
+                   self.position > 30,
+                   itemDur.isFinite, itemDur > 5,
+                   itemDur < self.catalogueDuration - 30,
+                   self.position < self.catalogueDuration - 30,
+                   !self.userStopped {
+                    if self.midSongRetryCount < 3 {
+                        PlaybackDiag.note("cut-short end itemDur=\(itemDur) catalogue=\(self.catalogueDuration) pos=\(self.position): retry same track")
+                        self.retryMidSongStall()
+                        return
+                    }
+                }
                 self.advanceAfterEnd(endedTrackId: endedId)
             }
         }
@@ -5819,6 +5841,20 @@ final class Player {
             advancingFor = nil
             PlaybackDiag.bump("end-guard-cleared")
         }
+        // Bundle201: frozen at a truncated item's end while
+        // the catalogue runs far longer is a cut-short song,
+        // not a finished one -- retry the same track at the
+        // position (cap 3) instead of advancing past it.
+        if catalogueDuration > 60, raw > 30,
+           itemDur.isFinite, itemDur > 5,
+           itemDur < catalogueDuration - 30,
+           raw < catalogueDuration - 30,
+           midSongRetryCount < 3 {
+            endFrozenSince = nil; endFrozenTrackId = nil
+            PlaybackDiag.note("end watchdog cut-short itemDur=\(itemDur) catalogue=\(catalogueDuration): retry same track")
+            retryMidSongStall()
+            return
+        }
         PlaybackDiag.bump("end-watchdog")
         PlaybackDiag.set("end-item-duration-ms",
                          itemDur.isFinite ? Int(itemDur * 1000) : 0)
@@ -6212,7 +6248,16 @@ final class Player {
         // retry a track that already ended). Uses the item's duration,
         // not the catalogue's, so it can't cut a song short.
         let _dur = player.currentItem?.duration.seconds ?? 0
-        if _dur.isFinite, _dur > 5, position >= _dur - 1.5 {
+        // Bundle201: not a finished track when the catalogue
+        // runs far past this short item (cut past 1min) --
+        // fall through to the mid-song retry below instead
+        // of advancing. Bounded there (6 attempts, then stop
+        // on the song); the end observer caps its own at 3.
+        let _cutShort = catalogueDuration > 60 && position > 30
+            && _dur.isFinite && _dur > 5
+            && _dur < catalogueDuration - 30
+            && position < catalogueDuration - 30
+        if _dur.isFinite, _dur > 5, position >= _dur - 1.5, !_cutShort {
             advanceAfterEnd(endedTrackId: current?.id)
             return
         }
@@ -6755,7 +6800,16 @@ final class Player {
                 // The audio is the ground truth for when it ends --
                 // the end observer already uses this principle. The
                 // display keeps the catalogue length.
-                let audioEnd = (itemDuration.isFinite && itemDuration > 0) ? itemDuration : self.duration
+                // Bundle201: a far-shorter item than the
+                // catalogue is a truncated stream; crossfading
+                // at its end cuts the song past 1min. Trust
+                // the catalogue then -- the natural end (and
+                // its cut-short retry) owns the advance.
+                let audioEnd = (self.catalogueDuration > 60
+                                && itemDuration.isFinite && itemDuration > 5
+                                && itemDuration < self.catalogueDuration - 30)
+                    ? self.catalogueDuration
+                    : ((itemDuration.isFinite && itemDuration > 0) ? itemDuration : self.duration)
                 if self.autoMixOn, self.position >= audioEnd - 75 {
                     self.refreshAutoMixMeta()
                 }

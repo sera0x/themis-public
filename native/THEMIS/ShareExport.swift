@@ -662,14 +662,14 @@ final class ShareCenter: ObservableObject {
     /// picks WhatsApp, then the chat). Status is shareToWhatsApp
     /// below: image only, for the "My Status" entry.
     func shareToWhatsAppChat() {
-        // Bundle195: open WhatsApp directly with link text;
-        // system sheet only as fallback (card image).
-        if let link = preview?.playlistLink ?? preview?.track.flatMap({ ShareLinks.track($0) }),
-           let wa = URL(string: "whatsapp://send?text=" + (link.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")),
-           UIApplication.shared.canOpenURL(wa) {
-            UIApplication.shared.open(wa)
-            return
-        }
+        // Bundle201 (Excel): image + link TOGETHER. Bundle195
+        // opened whatsapp://send?text=<link>, which can only
+        // carry text -- the card image was lost and WhatsApp
+        // got the link alone. The system sheet hands WhatsApp
+        // the image attachment with the link as its caption;
+        // the user picks WhatsApp, then the chat. (Status
+        // stays shareToWhatsApp below: image only, for the
+        // "My Status" entry and its audience rules.)
         guard let preview, let vc = topViewController() else { return }
         var items: [Any] = [preview.image]
         if let link = preview.playlistLink ?? preview.track.flatMap({ ShareLinks.track($0) }) {
@@ -728,7 +728,12 @@ final class ShareCenter: ObservableObject {
         guard let preview else { return }
         var shareItems: [Any] = [preview.image]
         if let text = preview.text { shareItems.append(text) }
-        if let track = preview.track, let link = ShareLinks.track(track) {
+        // Bundle201: playlist cards carry their link too --
+        // image + link together on every target, WhatsApp
+        // included (was track-only, so a playlist share was
+        // image-only here and link-only on the WhatsApp row).
+        if let link = preview.playlistLink
+            ?? preview.track.flatMap({ ShareLinks.track($0) }) {
             shareItems.append(link)
         }
         items = shareItems

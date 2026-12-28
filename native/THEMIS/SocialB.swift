@@ -257,7 +257,7 @@ struct RecsView: View {
         // over the page (build 104 general fix).
         .pushedDetailChrome()
         .task { await load() }
-        .refreshable { await load() }
+        .themisPullRefresh { await load() }
     }
 
     private func title(_ t: String) -> some View {

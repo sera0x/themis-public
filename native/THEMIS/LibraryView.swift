@@ -80,7 +80,7 @@ struct LibraryView: View {
                 .padding(.vertical, 8).padding(.bottom, 76)
             }
             .screenBackground()
-            .refreshable { await load(); await loadAlbums() }
+            .themisPullRefresh(topPadding: 62) { await load(); await loadAlbums() }
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 58, for: .scrollContent)
             .contentMargins(.bottom, Theme.dockContentInset, for: .scrollContent)
@@ -879,21 +879,68 @@ struct LibraryView: View {
     }
 }
 
-/// (FIX 9) The Artists row picture: the artist's thumbnail when the
-/// server sent one, else the letter circle the tab always had.
+/// Bundle201 (Excel: Library Artists circles blank -- emme,
+/// EBTG, DC, jnhygs): fallback chain artist image -> top
+/// track cover -> initial, with a retry, never a blank disc.
+/// The old code fed the raw server string to URL(string:) --
+/// a relative /artwork path has no host, every load failed,
+/// and Artwork had no placeholder initial, so the circle sat
+/// blank. API.mediaURL resolves relative + dkit-host paths.
 private struct FollowAvatar: View {
     let name: String
     let image: String
     /// 40pt in list rows; full column width in the Artists grid.
     var size: CGFloat = 40
+    @State private var resolved: UIImage?
+
+    private var displayImage: UIImage? {
+        if let resolved { return resolved }
+        return ImageStore.shared.cachedImage(for: API.mediaURL(image))
+    }
 
     var body: some View {
-        if let url = URL(string: image), !image.isEmpty {
-            Artwork(url: url)
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-        } else {
-            letter
+        ZStack {
+            if let displayImage {
+                Image(uiImage: displayImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+            } else {
+                letter
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: name + "|" + image) {
+            resolved = nil
+            // 1) The artist image the server sent.
+            if let hit = await ImageStore.shared.firstImage(
+                candidates: [API.mediaURL(image)], deadline: 6) {
+                if !Task.isCancelled { resolved = hit }
+                return
+            }
+            // 2) Top track cover from the artist page payload
+            //    (its image first, then the lead track's art).
+            if let detail = try? await API.shared.artist(name) {
+                let top = detail.tracks.first
+                if let hit = await ImageStore.shared.firstImage(
+                    candidates: [API.mediaURL(detail.image?.absoluteString), top?.artURL(size: 480)]
+                        + (top?.artFallbacks ?? []),
+                    deadline: 6) {
+                    if !Task.isCancelled { resolved = hit }
+                    return
+                }
+            }
+            // 3) One retry of the artist image after a beat --
+            //    a cold /artwork fill can 404 first, then land.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            if let hit = await ImageStore.shared.firstImage(
+                candidates: [API.mediaURL(image)], deadline: 6),
+               !Task.isCancelled {
+                resolved = hit
+            }
+            // 4) Still nothing: the initial letter stays.
         }
     }
 

@@ -142,17 +142,18 @@ struct MainTabs: View {
                 // Same build-103 rule: gradient pinned by alignment,
                 // never a Spacer stack over the scroll surface, and
                 // the whole scrim is touch-transparent.
-                // Bundle197: scrim shrunk to tab-bar height only
-                // (was 175pt @0.88, which blacked out everything
-                // behind the miniplayer and killed its glass).
-                // It now sits above the safe area over the solid
-                // tab bar alone, so scrolling content blurs
-                // through the transparent miniplayer capsule.
+                // Bundle201 (Excel): previous miniplayer back,
+                // scrim as before (pre-197): 175pt @0.88 behind
+                // the solid cover-tint bar.
                 LinearGradient(colors: [.clear, Color.black.opacity(0.88)],
                                startPoint: .top, endPoint: .bottom)
-                    .frame(height: Theme.dockTabHeight)
+                    // 175 = dock stack top (120 above safe area
+                    // + 34 safe) + 21 fade above it, as the old
+                    // 190 was over the floating stack (169 + 21).
+                    .frame(height: 175)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
                     .allowsHitTesting(false)
             }
 
@@ -677,6 +678,11 @@ struct MiniPlayer: View {
     /// Bundle 178: observed so the Circle chip appears/leaves
     /// with the room, not on the next player re-render.
     @State private var circle = CircleStore.shared
+    /// Bundle 185: deep tint from the current cover
+    /// (UIImage.deepTintColor), nil until art loads / on
+    /// failure -- then the bar keeps solid #1a1a1a.
+    /// Bundle201: restored with the pre-197 miniplayer.
+    @State private var coverTint: Color?
     var namespace: Namespace.ID
     var onOpen: () -> Void
 
@@ -828,19 +834,29 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity).frame(height: Theme.dockMiniHeight)
-        // Bundle197 (Excel): transparent glass capsule, like the
-        // tab pill -- menuGlass material (iOS 26 clear Liquid
-        // Glass; older iOS ultraThinMaterial + dark tint +
-        // white 0.08 hairline), tinted tab-bar #121212 at 0.55
-        // so scrolling content blurs through. Cover tint and
-        // the opaque barGlass radius-10 bar are gone. Classic
-        // appearance keeps its flat #1a1a1a fill.
-        .menuGlass(Capsule(),
-                   tint: Theme.bg,
-                   glassOpacity: 0.55,
-                   classicFill: Color(red: 0x1A / 255, green: 0x1A / 255,
-                                      blue: 0x1A / 255))
-        .modifier(PrismWarpGlass(shape: Capsule(), wash: false))
+        // Bundle201 (Excel): the PREVIOUS miniplayer pill,
+        // exact pre-197 -- solid cover-tint rounded rect
+        // radius 10, barGlass tint coverTint at 0.86, hairline
+        // kept, #1a1a1a fallback, Classic solid. The 197
+        // transparent glass capsule is reverted.
+        .barGlass(RoundedRectangle(cornerRadius: 10, style: .continuous),
+                  tint: coverTint
+                      ?? Color(red: 0x1A / 255, green: 0x1A / 255,
+                               blue: 0x1A / 255),
+                  glassOpacity: 0.86)
+        .animation(.easeInOut(duration: 0.35), value: coverTint)
+        .task(id: player.current?.id) {
+            coverTint = nil
+            guard let track = player.current else { return }
+            if let image = await ImageStore.shared.firstImage(
+                candidates: [track.artURL(size: 240)]
+                    + track.artFallbacks),
+               !Task.isCancelled,
+               player.current?.id == track.id {
+                coverTint = image.deepTintColor
+            }
+        }
+        .modifier(PrismWarpGlass(shape: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous), wash: false))
         // A horizontal swipe on the bar changes the song: left for
         // next, right for previous. Simultaneous, so it never
         // blocks the open button or the transport buttons; the
@@ -861,19 +877,17 @@ struct MiniPlayer: View {
         // top. The brighter 162 fill + faint track stay; only
         // the position reverts. Display only -- no seek on tap.
         .overlay(alignment: .bottom) {
-            // Bundle197: progress inset as its own capsule,
-            // clear of the glass pill's curved ends.
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.14))
-                    Capsule()
+                    Rectangle().fill(Color.white.opacity(0.14))
+                    Rectangle()
                         .fill(Color.white.opacity(0.9))
                         .frame(width: geo.size.width * miniProgress)
                 }
             }
             .frame(height: 2.5)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 1)
             .allowsHitTesting(false)
         }
         // No seek strip here any more: the 2pt bar above is display

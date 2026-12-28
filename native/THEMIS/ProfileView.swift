@@ -246,7 +246,7 @@ struct ProfileView: View {
             .navigationDestination(isPresented: $nav.showRecents) {
                 RecentsView()
             }
-            .refreshable { await load() }
+            .themisPullRefresh(topPadding: 62) { await load() }
         }
         .task { await load() }
         .onAppear {

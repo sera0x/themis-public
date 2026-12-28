@@ -195,7 +195,10 @@ struct BlendView: View {
     @State private var error: String?
     @State private var confirmLeave = false
     @State private var inviteCopied = false
-    @State private var showInviteShare = false
+    /// Bundle201: Invite opens this panel (copy link + code),
+    /// not the bare system share sheet.
+    @State private var showInvitePanel = false
+    @Environment(\.scenePhase) private var scenePhase
     /// Set after an accept so the new Blend opens in place.
     @State private var openedId: String?
 
@@ -235,6 +238,7 @@ struct BlendView: View {
                     .padding(.horizontal, Theme.margin)
                     .padding(.bottom, 40)
                 }
+                .themisPullRefresh { await load(silent: true) }
             } else if hubIsEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -248,6 +252,7 @@ struct BlendView: View {
                     .containerRelativeFrame(.vertical)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .themisPullRefresh { await load(silent: true) }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -256,6 +261,7 @@ struct BlendView: View {
                     .padding(.horizontal, Theme.margin)
                     .padding(.bottom, 40)
                 }
+                .themisPullRefresh { await load(silent: true) }
             }
         }
         .screenBackground()
@@ -268,19 +274,31 @@ struct BlendView: View {
         .safeAreaInset(edge: .bottom) {
             Color.clear.frame(height: player.hasTrack ? 120 : 56)
         }
-        .sheet(isPresented: $showInviteShare) {
+        .sheet(isPresented: $showInvitePanel) {
             if let inviteURL {
-                // Bundle191: code travels in the text too -- the
-                // screen says "join with invite code" but the sent
-                // message carried only the link (Excel Dec 27).
-                ActivitySheet(items: [
-                    "Blend with me on THEMIS: \(inviteURL.absoluteString)\nInvite code: \(inviteCode)",
-                ])
+                BlendInvitePanel(code: inviteCode, url: inviteURL)
+                    .preferredColorScheme(.dark)
             }
         }
         .task {
             if acceptCode.isEmpty { acceptCode = initialCode }
             await load()
+        }
+        // Bundle201: the Blend playlist shows without a manual
+        // reload -- silent refresh on every appear, on return
+        // to the foreground, and every 20s while this screen
+        // is open (partner accepting / today's list landing
+        // while the hub or an empty Blend sits on screen).
+        .onAppear { Task { await load(silent: true) } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await load(silent: true) } }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if Task.isCancelled { break }
+                await load(silent: true)
+            }
         }
         .confirmationDialog(
             "Leave this Blend? It deletes for both of you.",
@@ -304,15 +322,9 @@ struct BlendView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button { onClose() } label: {
-                WebIcon(name: .close, size: 16)
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Theme.surfaceHi))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(PlainHit())
-            .accessibilityLabel("Close Blend")
+            // Bundle201 (Excel): no X on the Blend screen. The
+            // dock stays stationed over this overlay, so a tab
+            // tap leaves; the deep-link sheet swipe-dismisses.
         }
     }
 
@@ -623,10 +635,15 @@ struct BlendView: View {
 
     // MARK: Actions
 
-    private func load() async {
-        loading = true
-        error = nil
-        defer { loading = false }
+    /// Silent reloads (appear / foreground / poll / pull) keep
+    /// what is on screen and only swap in fresh data; the
+    /// first load still shows the loader and honest errors.
+    private func load(silent: Bool = false) async {
+        if !silent {
+            loading = true
+            error = nil
+        }
+        defer { if !silent { loading = false } }
         do {
             if let activeId {
                 detail = try await API.shared.blend(id: activeId)
@@ -636,6 +653,7 @@ struct BlendView: View {
         } catch APIError.unauthorized {
             Session.shared.signOut()
         } catch let apiError as APIError {
+            if silent { return }
             // Honest error: keep the server status/detail visible
             // (2026-12-26 every load 422ed behind a generic line,
             // which hid the cause). ErrorNote already offers retry.
@@ -644,16 +662,21 @@ struct BlendView: View {
                 ? "Could not load your Blends."
                 : "Could not load your Blends. \(detail)"
         } catch {
-            self.error = "Could not load your Blends. \(error.localizedDescription)"
+            if !silent {
+                self.error = "Could not load your Blends. \(error.localizedDescription)"
+            }
         }
     }
 
-    /// One tap: make the link if needed, then straight to the
-    /// system share sheet (no make-then-share two-step).
+    /// One tap: make the link if needed, then show the invite
+    /// panel -- copy link and the code (whatever length the
+    /// server returns; short codes display as sent, old long
+    /// codes keep working) plus Share. Bundle201: the bare
+    /// share sheet hid both the link and the code.
     private func invite() async {
         guard !busy else { return }
         if inviteURL != nil {
-            showInviteShare = true
+            showInvitePanel = true
             return
         }
         busy = true
@@ -663,7 +686,7 @@ struct BlendView: View {
             inviteCode = created.code
             inviteURL = URL(string: ShareLinks.publicURL(created.url))
             if inviteURL != nil {
-                showInviteShare = true
+                showInvitePanel = true
             } else {
                 ToastCenter.shared.show("Could not make an invite link.")
             }
@@ -673,7 +696,18 @@ struct BlendView: View {
     }
 
     private func accept(code rawCode: String) async {
-        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Accept a short code, an old long code, or a whole
+        // pasted invite link (…/b/<code> or …?code=<code>).
+        var code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = code.range(of: "/b/") {
+            code = String(code[range.upperBound...])
+                .split(whereSeparator: { "/?&# \n".contains($0) })
+                .first.map(String.init) ?? code
+        } else if let range = code.range(of: "code=") {
+            code = String(code[range.upperBound...])
+                .split(whereSeparator: { "&\n ".contains($0) })
+                .first.map(String.init) ?? code
+        }
         guard !code.isEmpty, !busy else { return }
         busy = true
         defer { busy = false }
@@ -682,6 +716,13 @@ struct BlendView: View {
             openedId = created.id
             ToastCenter.shared.show("Blend created")
             await load()
+            // Bundle201: today's 50 can land a beat after the
+            // accept; keep refreshing quietly until the rows
+            // show, no manual reload.
+            for _ in 0..<4 where (detail?.tracks.isEmpty ?? true) {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await load(silent: true)
+            }
         } catch {
             ToastCenter.shared.show("Could not accept that invite.")
         }
@@ -697,6 +738,118 @@ struct BlendView: View {
             onClose()
         } catch {
             ToastCenter.shared.show("Could not leave this Blend.")
+        }
+    }
+}
+
+/// Bundle201 invite panel: tap Invite and the copy-link +
+/// code UI is right there -- code big and copyable, link
+/// copyable, Share for the system sheet. The code shown is
+/// exactly what the server returned (short or old long).
+struct BlendInvitePanel: View {
+    let code: String
+    let url: URL
+    @State private var copiedLink = false
+    @State private var copiedCode = false
+    @State private var showShare = false
+
+    private var message: String {
+        "Blend with me on THEMIS: \(url.absoluteString)\nInvite code: \(code)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                BlendMark(size: 30)
+                Text("Invite to Blend")
+                    .font(.themis(24, weight: .bold))
+                    .tracking(-0.6)
+                    .foregroundStyle(Theme.text)
+                Spacer()
+            }
+            Text("Send the link, or give them the code to enter in Blend.")
+                .font(.themis(14))
+                .foregroundStyle(Theme.dim)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("INVITE CODE")
+                    .font(.themis(11, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.dim)
+                Text(code)
+                    .font(.system(size: code.count > 12 ? 17 : 30,
+                                  weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Theme.surface,
+                        in: RoundedRectangle(cornerRadius: Theme.cardRadius,
+                                             style: .continuous))
+
+            Text(url.absoluteString)
+                .font(.themis(13))
+                .foregroundStyle(Theme.dim)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+
+            Button {
+                UIPasteboard.general.string = message
+                copiedLink = true
+                ToastCenter.shared.show("Invite link copied")
+            } label: {
+                HStack(spacing: 8) {
+                    WebIcon(name: copiedLink ? .checkmark : .copy_outline, size: 16)
+                    Text(copiedLink ? "Copied" : "Copy link")
+                        .font(.themis(16, weight: .bold))
+                }
+                .foregroundStyle(Color.black)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(PlainHit())
+            .accessibilityIdentifier("blend-copy-link")
+
+            HStack(spacing: 10) {
+                Button {
+                    UIPasteboard.general.string = code
+                    copiedCode = true
+                    ToastCenter.shared.show("Invite code copied")
+                } label: {
+                    Text(copiedCode ? "Code copied" : "Copy code")
+                        .font(.themis(15, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Theme.surfaceHi, in: Capsule())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("blend-copy-code")
+                Button { showShare = true } label: {
+                    Text("Share")
+                        .font(.themis(15, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Theme.surfaceHi, in: Capsule())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("blend-share-invite")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.bg)
+        .presentationDetents([.fraction(0.66), .large])
+        .sheet(isPresented: $showShare) {
+            ActivitySheet(items: [message])
         }
     }
 }

@@ -189,6 +189,69 @@ extension View {
     }
 }
 
+/// Bundle201 (Excel): pull-to-refresh shows the THEMIS wavy
+/// loader, not only the system spinner. The loader fades/scales
+/// in with the pull itself (iOS 18 scroll geometry; deployment
+/// target is 17, so it sits behind #available like Home's
+/// endless trigger) and stays while the refresh runs, so it is
+/// visible on the pull down and through the reload. The system
+/// refreshable action still does the work.
+struct ThemisPullRefresh: ViewModifier {
+    var topPadding: CGFloat = 14
+    let action: () async -> Void
+    @State private var pull: CGFloat = 0
+    @State private var refreshing = false
+
+    func body(content: Content) -> some View {
+        content
+            .refreshable {
+                refreshing = true
+                await action()
+                refreshing = false
+            }
+            .overlay(alignment: .top) {
+                if refreshing || pull > 10 {
+                    WavyLoader()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .barGlass(Capsule())
+                        .opacity(refreshing ? 1 : min(1, pull / 55))
+                        .scaleEffect(refreshing ? 1 : 0.7 + 0.3 * min(1, pull / 55))
+                        .padding(.top, topPadding)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("themis-pull-loader")
+                }
+            }
+            .modifier(PullOffsetReader(pull: $pull))
+    }
+}
+
+/// Reads how far the scroll view is pulled past its top.
+/// contentOffset.y rests at -contentInsets.top; pulling down
+/// drives it further negative, so pull = -(offset + inset).
+private struct PullOffsetReader: ViewModifier {
+    @Binding var pull: CGFloat
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self, of: { geo in
+                max(0, -(geo.contentOffset.y + geo.contentInsets.top))
+            }, action: { _, value in
+                pull = value
+            })
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func themisPullRefresh(topPadding: CGFloat = 14,
+                           action: @escaping () async -> Void) -> some View {
+        modifier(ThemisPullRefresh(topPadding: topPadding, action: action))
+    }
+}
+
 struct WavyLoader: View {
     var color: Color = .white
     var body: some View {

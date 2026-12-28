@@ -344,8 +344,11 @@ extension View {
 /// left over a dimmed page. View profile / Recents / Updates /
 /// Settings and privacy -- every row is a real destination.
 /// No "Add account": multi-account does not exist yet, a dead
-/// row would be a lie. Glass in Glass mode (barGlass), flat
-/// Classic fallback, same treatment as the share sheets.
+/// row would be a lie.
+/// Bundle201 (Excel): less Spotify-like, THEMIS's own look --
+/// opaque black body, a Mesh Bloom gradient band behind the
+/// avatar/name fading into the black, T H E M I S wordmark,
+/// hairline rows. Readable and opaque throughout (no glass).
 struct ProfileDrawerView: View {
     @State private var nav = Navigation.shared
     @State private var session = Session.shared
@@ -358,6 +361,11 @@ struct ProfileDrawerView: View {
             Color.black.opacity(0.72).ignoresSafeArea()
                 .onTapGesture { nav.showProfileDrawer = false }
             VStack(alignment: .leading, spacing: 0) {
+                Text("T H E M I S")
+                    .font(.themis(12, weight: .bold))
+                    .tracking(2)
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .padding(.bottom, 18)
                 Button {
                     nav.showProfileDrawer = false
                     nav.tab = .you
@@ -402,9 +410,26 @@ struct ProfileDrawerView: View {
             .padding(.bottom, 28)
             .frame(width: min(UIScreen.main.bounds.width * 0.82, 340))
             .frame(maxHeight: .infinity, alignment: .top)
-            .barGlass(RoundedRectangle(cornerRadius: 0, style: .continuous),
-                      glassOpacity: 0.88,
-                      classicFill: Color(red: 0x14/255, green: 0x14/255, blue: 0x14/255))
+            .background(alignment: .top) {
+                // Opaque black, Mesh Bloom band at the top
+                // fading down into it -- the gradient is the
+                // accent, the rows sit on plain black.
+                ZStack(alignment: .top) {
+                    Color.black
+                    GradientCover(key: session.me?.username ?? "themis-drawer")
+                        .frame(height: 300)
+                        .frame(maxWidth: .infinity)
+                        .scaleEffect(x: 1.25, y: 1)
+                        .clipped()
+                        .overlay(
+                            LinearGradient(
+                                colors: [.black.opacity(0.45), .black],
+                                startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(Theme.hairline).frame(width: 0.5)
+            }
             .ignoresSafeArea(edges: .vertical)
         }
     }

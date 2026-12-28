@@ -318,7 +318,7 @@ struct SocialListView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .pushedDetailChrome()
-        .refreshable { await load() }
+        .themisPullRefresh { await load() }
         .task { await load() }
     }
 

@@ -147,7 +147,8 @@ struct NowPlayingView: View {
                                 .font(.themis(13, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
-                                .controlGlass(Capsule())
+                                // Bundle201: bare glyph, no glass capsule.
+                                .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainHit())
@@ -949,19 +950,15 @@ struct QueueSheet: View {
     }
 }
 
-/// Web .np-icon: 40px control circle. The disc comes from the shared
-/// controlGlass (Theme.swift) -- one treatment for every glass icon,
-/// readable on light and dark art in both Glass states. No clipShape:
-/// the fill and the glass effect are already constrained to the Circle,
-/// and clipping a glassEffect view flattens its edge refraction.
+/// Bundle201 (Excel): fullscreen player icons are BARE --
+/// chevron, queue, …, lyrics, share are plain glyphs with no
+/// Liquid Glass circle behind them. A soft shadow keeps them
+/// readable on light art; the 40/48pt frames at the call
+/// sites keep the tap targets exactly as they were.
 private extension View {
     func npCircle() -> some View {
-        // (1.17do) The old branch split (liquidGlass when ON,
-        // translucent black when OFF) is what left the ON discs
-        // near-white and unreadable on light art.
         self
-            .controlGlass(Circle())
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
     }
 }
 

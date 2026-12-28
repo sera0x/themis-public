@@ -326,7 +326,8 @@ struct NowPlayingArtwork: View {
                                 .foregroundStyle(Theme.text)
                                 .opacity(art.enabled ? 1 : 0.45)
                                 .frame(width: 34, height: 34)
-                                .controlGlass(Circle())
+                                // Bundle201: bare glyph, no glass circle.
+                                .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
                         }
                         .buttonStyle(PlainHit())
                         .accessibilityLabel(art.enabled ? "Turn off animated artwork" : "Turn on animated artwork")

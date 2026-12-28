@@ -369,7 +369,7 @@ struct NotificationsView: View {
             await centre.refresh(postBanners: false)
             await centre.markSeen()
         }
-        .refreshable {
+        .themisPullRefresh {
             await badges.refresh()
             await centre.refresh(postBanners: false)
         }
