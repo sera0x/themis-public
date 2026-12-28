@@ -430,6 +430,10 @@ final class Player {
     private var statusObservation: NSKeyValueObservation?
     private var artworkToken = 0
     private var motionToken = 0
+    /// Build 200: cover-still has its OWN token. It used to ride
+    /// motionToken, so a gate flip / animated reload cancelled
+    /// the fullscreen still and left the square card.
+    private var coverStillToken = 0
     private var tickCounter = 0
     private var retryCount = 0
     /// Tracks in a row that would not play. The second one in a row stops
@@ -2358,6 +2362,12 @@ final class Player {
         saveLastPlayed()
         UserDefaults.standard.synchronize()
         publishNowPlaying(reloadWidget: true)
+        // Build 200: paused lockscreen must stay fullscreen.
+        // Publish re-asserts installed keys; if tall never landed
+        // (paused cold-restore), install the local cover still now.
+        if #available(iOS 26.0, *), let cur = current, animatedTallRank < 1 {
+            ensureCoverStillArtwork(for: cur)
+        }
     }
 
     func resume(fromPreview: Bool = false) {
@@ -2523,6 +2533,11 @@ final class Player {
         isPlaying = player.timeControlStatus == .playing
         isLoading = !isPlaying
         publishNowPlaying(reloadWidget: true)
+        // Build 200: resume re-asserts fullscreen still at once;
+        // real animated upgrades later via deferred extras.
+        if #available(iOS 26.0, *), let cur = current, animatedTallRank < 1 {
+            ensureCoverStillArtwork(for: cur)
+        }
         // Deferred extras, after audio has had first claim.
         let resumeTrack = current
         Task { @MainActor [weak self] in
@@ -4444,6 +4459,13 @@ final class Player {
         // lock screen with no animation for this track.
         publishNowPlaying(reloadWidget: true)
         loadArtwork(for: track)
+        // Build 200: still-first on EVERY load, paused included.
+        // Local encode only (no animated download), so Low
+        // Power/Low Data/Data-saver gates stay respected and a
+        // paused cold-restore is fullscreen, not square card.
+        if #available(iOS 26.0, *) {
+            ensureCoverStillArtwork(for: track)
+        }
         // Bundle 182 horizon: refill metadata as soon as a track
         // loads with <=3 upcoming, every queue kind. The PLAY
         // FIRST task below only refilled at index+1 == count and
@@ -7231,10 +7253,7 @@ final class Player {
             if #available(iOS 26.0, *),
                min(image.size.width, image.size.height) >= 768,
                self.animatedSquareRank < 2 || self.animatedTallRank < 2 {
-                let mt = self.motionToken
-                Task { [weak self] in
-                    await self?.setCoverStillArtwork(for: track, token: mt, cover: image)
-                }
+                self.ensureCoverStillArtwork(for: track, cover: image)
             }
             // The cover just landed: send it to the server channel
             // now (the track-change report had no art yet) and only
@@ -7728,9 +7747,7 @@ final class Player {
             if motionGate.lowPower { PlaybackDiag.bump("anim-gate-lowpower") }
             PlaybackDiag.noteResolve("ANIM",
                 "still: gate movingCovers=\(AnimatedArt.shared.enabled) systemLow=\(motionGate.systemLowData) appLow=\(motionGate.appLowData) dataSaver=\(motionGate.dataSaver)")
-            Task { [weak self] in
-                await self?.setCoverStillArtwork(for: track, token: token, force: true)
-            }
+            ensureCoverStillArtwork(for: track, force: true)
             return
         }
         // Known album, known real cover: install at once, before
@@ -7769,13 +7786,11 @@ final class Player {
         // known real shape is never downgraded.
         if animatedSquareRank < 2 || animatedTallRank < 2 {
             PlaybackDiag.bump("anim-still-first")
-            Task { [weak self] in
-                await self?.setCoverStillArtwork(for: track, token: token)
-            }
+            ensureCoverStillArtwork(for: track)
         }
         guard let apiURL = API.motionArtURL(artist: track.artist, album: track.album ?? "", title: track.title) else {
             PlaybackDiag.bump("anim-still-nourl")
-            Task { [weak self] in await self?.setCoverStillArtwork(for: track, token: token) }
+            ensureCoverStillArtwork(for: track)
             return
         }
         Task { [weak self] in
@@ -7808,14 +7823,14 @@ final class Player {
             guard let payload else {
                 PlaybackDiag.bump("anim-still-fetchfail")
                 if token == self.motionToken, self.current?.id == track.id {
-                    await self.setCoverStillArtwork(for: track, token: token)
+                    self.ensureCoverStillArtwork(for: track)
                 }
                 return
             }
             guard payload.available, payload.square != nil || payload.tall != nil else {
                 PlaybackDiag.bump("anim-still-nocover")
                 if token == self.motionToken, self.current?.id == track.id {
-                    await self.setCoverStillArtwork(for: track, token: token)
+                    self.ensureCoverStillArtwork(for: track)
                 }
                 return
             }
@@ -7847,7 +7862,7 @@ final class Player {
                 // cover; the payload stays remembered for next play.
                 PlaybackDiag.bump("anim-still-failed")
                 PlaybackDiag.noteResolve("ANIM", "still: no preview key=\(key)")
-                await self.setCoverStillArtwork(for: track, token: token)
+                self.ensureCoverStillArtwork(for: track)
                 return
             }
             var tallPreview = preview.centerCropped(toAspect: 3.0 / 4.0)
@@ -7903,7 +7918,7 @@ final class Player {
                 // Video not ready (first-hit transcode), not absent:
                 // still fills only empty shapes, retry keeps going
                 // and swaps upgrade-only when it lands.
-                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
+                self.ensureCoverStillArtwork(for: track, cover: preview)
                 guard token == self.motionToken, self.current?.id == track.id else { return }
                 self.retryAnimatedArtwork(for: track, key: key, payload: payload, preview: preview, token: token)
                 return
@@ -7913,7 +7928,7 @@ final class Player {
             // pairing; the real shape is untouched.
             if self.animatedSquareRank < 2 || self.animatedTallRank < 2 {
                 PlaybackDiag.bump("anim-still-oneshape")
-                await self.setCoverStillArtwork(for: track, token: token, cover: preview)
+                self.ensureCoverStillArtwork(for: track, cover: preview)
             }
         }
     }
@@ -7972,24 +7987,35 @@ final class Player {
     /// proven pairing.
     @available(iOS 26.0, *)
     private func coverStillArtworks(for track: Track, cover: UIImage)
-        async -> (square: MPMediaItemAnimatedArtwork, tall: MPMediaItemAnimatedArtwork)? {
-        guard let squareStill = CoverStillVideo.still(for: cover, aspect: 1.0),
-              let tallStill = CoverStillVideo.still(for: cover, aspect: 0.75) else { return nil }
-        // Bundle 186: key carries source resolution. The old
-        // per-track key returned the first encode forever, so a
-        // still baked from a 240/320 seed stayed low-res even
-        // after HD landed. v2 orphans those poisoned files.
+        async -> (square: MPMediaItemAnimatedArtwork?, tall: MPMediaItemAnimatedArtwork?) {
+        // Build 200: shapes independent, tall (fullscreen) first.
+        // Both-or-neither meant one failed square encode killed
+        // the tall fullscreen shape too.
         let srcPx = Int(min(cover.size.width, cover.size.height))
-        async let squareVideo = CoverStillVideo.url(for: squareStill, key: "cover-square-v2-\(srcPx)-\(track.id)")
-        async let tallVideo = CoverStillVideo.url(for: tallStill, key: "cover-tall-v2-\(srcPx)-\(track.id)")
-        let squareURL = await squareVideo
-        let tallURL = await tallVideo
-        guard let squareURL, let tallURL else { return nil }
-        // Stable per album asset, not per track (build 172): the
-        // same album's still keeps one ID across its tracks.
         let key = Self.animatedAlbumKey(for: track)
-        return (makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-square", asset: squareURL), preview: squareStill, url: squareURL),
-                makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-tall", asset: tallURL), preview: tallStill, url: tallURL))
+        var tall: MPMediaItemAnimatedArtwork?
+        if let tallStill = CoverStillVideo.still(for: cover, aspect: 0.75),
+           let tallURL = await CoverStillVideo.url(for: tallStill, key: "cover-tall-v2-\(srcPx)-\(track.id)") {
+            tall = makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-tall", asset: tallURL), preview: tallStill, url: tallURL)
+        }
+        var square: MPMediaItemAnimatedArtwork?
+        if let squareStill = CoverStillVideo.still(for: cover, aspect: 1.0),
+           let squareURL = await CoverStillVideo.url(for: squareStill, key: "cover-square-v2-\(srcPx)-\(track.id)") {
+            square = makeAnimatedArtwork(id: Self.stableArtworkID(key: key, shape: "still-square", asset: squareURL), preview: squareStill, url: squareURL)
+        }
+        return (square, tall)
+    }
+
+    /// Build 200 entry point: independent still token, so gate
+    /// flips / animated reloads (motionToken) cannot cancel the
+    /// fullscreen still. Upgrade-only install inside.
+    @available(iOS 26.0, *)
+    private func ensureCoverStillArtwork(for track: Track, cover: UIImage? = nil, force: Bool = false) {
+        coverStillToken += 1
+        let token = coverStillToken
+        Task { [weak self] in
+            await self?.setCoverStillArtwork(for: track, token: token, cover: cover, force: force)
+        }
     }
 
     /// Full-screen lock-screen art for a track with no real
@@ -8005,7 +8031,7 @@ final class Player {
     /// always replaces these keys when its load finishes.
     @available(iOS 26.0, *)
     private func setCoverStillArtwork(for track: Track, token: Int, cover knownCover: UIImage? = nil, force: Bool = false) async {
-        guard token == motionToken, current?.id == track.id else { return }
+        guard token == coverStillToken, current?.id == track.id else { return }
         // Build 172: with both real shapes known for this album a
         // still is a downgrade and never installs (force is only
         // the gate-closed path, where still is the correct state).
@@ -8033,20 +8059,21 @@ final class Player {
         if cover == nil { cover = await ImageStore.shared.image(for: track.artURL(size: 1280) /* bundle 186: one HD still, cached; Low Data gates animated, not still res */) }
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnailHD.flatMap(URL.init(string:))) }
         if cover == nil { cover = await ImageStore.shared.image(for: track.thumbnail.flatMap(URL.init(string:))) }
-        guard let cover, token == motionToken, current?.id == track.id else {
+        guard let cover, token == coverStillToken, current?.id == track.id else {
             // Build 173: a failed still must not clear whatever is
             // already installed (build 172 clearStale here nuked a
             // rank-1 still / one real shape back to the square
             // card). Leave the keys; diag says why.
-            if token == motionToken, current?.id == track.id {
+            if token == coverStillToken, current?.id == track.id {
                 PlaybackDiag.bump("anim-still-failed")
                 PlaybackDiag.noteResolve("ANIM", "still: no cover")
             }
             return
         }
-        guard let stills = await coverStillArtworks(for: track, cover: cover),
-              token == motionToken, current?.id == track.id else {
-            if token == motionToken, current?.id == track.id {
+        let stills = await coverStillArtworks(for: track, cover: cover)
+        guard stills.tall != nil || stills.square != nil,
+              token == coverStillToken, current?.id == track.id else {
+            if token == coverStillToken, current?.id == track.id {
                 PlaybackDiag.bump("anim-still-failed")
                 PlaybackDiag.noteResolve("ANIM", "still: encode failed")
             }
@@ -8056,8 +8083,8 @@ final class Player {
         // a real shape (force only from the gate-closed path).
         let key = Self.animatedAlbumKey(for: track)
         installAnimatedArtwork(key: key,
-                               square: stills.square, squareRank: 1,
-                               tall: stills.tall, tallRank: 1,
+                               square: stills.square.map { $0 as Any }, squareRank: 1,
+                               tall: stills.tall.map { $0 as Any }, tallRank: 1,
                                force: force)
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         if let item = lastArtworkItem {
