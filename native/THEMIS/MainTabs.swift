@@ -272,8 +272,8 @@ struct MainTabs: View {
                         // Bundle 187: ... menu is a Liquid Glass
                         // panel in Glass mode, flat Classic.
                         .menuGlass(RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous),
-                                   glassOpacity: 0.82,
-                                   classicFill: Theme.bg)
+                                   glassOpacity: 0.55,
+                                   classicFill: Theme.surface)
                         // The sheet's ScrollView takes all the height it is
                         // offered; 72% of the screen was still too big.
                         .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
