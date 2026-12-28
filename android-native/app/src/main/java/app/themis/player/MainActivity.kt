@@ -294,6 +294,9 @@ private val Dock = Color(0xFF121212) // bundle186: tab bar = page black (Excel D
 private val TabBarHeight = 58.dp // hairline 1 + pads 4/4 + tab 49; + nav inset inside
 private val MiniPlayerHeight = 63.dp // row 60 (48 controls + 6/6) + progress 3
 private val MiniTabGap = 8.dp // miniplayer bottom to tab-bar top, as before
+// Bundle197: miniplayer is a capsule (transparent tab pill,
+// iOS parity), not the radius-10 cover-tinted card.
+private val CapsuleShape = RoundedCornerShape(percent = 50)
 private val Highlight = Color(0xFF242424)
 private val TextPrimary = Color(0xFFFFFFFF)
 private val TextSecondary = Color(0xFFAAAAAA)
@@ -1360,6 +1363,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ThemisAppearance.init(this)
         Api.init(this)
+        // Bundle197: disk lyrics cache dir (instant panel
+        // open after process death, no spinner when cached).
+        LyricsCache.init(this)
         // Background notification poll (messages/shares/follows);
         // the in-app 15s poll below covers the foreground.
         NotificationCentre.scheduleWorker(this)
@@ -2943,6 +2949,14 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             player.controller?.addMediaItems(
                                 toAppend.map { mediaItemOf(it) })
                             landed = true
+                            // Bundle197: refill may have just
+                            // supplied the next track -- warm
+                            // current + next lyrics now, not
+                            // on the lyrics tap.
+                            LyricsCache.prefetchIn(scope,
+                                listOfNotNull(player.current,
+                                    player.queue.getOrNull(
+                                        player.index + 1)))
                         }
                     }
                     appended = if (landed) toAppend.size else 0
@@ -3303,10 +3317,28 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 LocalImports.isLocal(it) }
             ?.let { Api.prepare(it) }
         Api.logProof("playQueue n=${playable.size} start=$startIdx id=${playable[startIdx].videoId}")
+        // Bundle197: warm current + next lyrics at play
+        // time (memory + disk), so the panel opens instantly
+        // without waiting for the full player to compose.
+        LyricsCache.prefetchIn(scope, listOfNotNull(
+            playable.getOrNull(startIdx),
+            playable.getOrNull(startIdx + 1)))
         // No immediate generic append after a chosen list (that tail
         // was the unrelated jump). Refill fires only when upcoming
         // runs low, artist-context first -- see maybeRefillQueue.
         if (player.refillEnabled) maybeRefillQueue()
+    }
+
+    // Bundle197: every track change (auto-advance, next/
+    // prev, seek-to-queue) and every next-track change
+    // (refill append, queue edit/reorder) re-warms current
+    // + next lyrics. Keyed on both ids, deduped inside
+    // LyricsCache, so this never double-fetches.
+    LaunchedEffect(player.current?.videoId,
+        player.queue.getOrNull(player.index + 1)?.videoId) {
+        LyricsCache.prefetchIn(scope, listOfNotNull(
+            player.current,
+            player.queue.getOrNull(player.index + 1)))
     }
 
     // Catalogue duration missing on the playing track (stream would
@@ -4380,19 +4412,23 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onDjSwitch: (() -> Unit)? = null) {
     val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
-    // Bundle185: miniplayer tinted deep from the current cover
-    // (mock token: radius 10, inset 10). Glass makes the tint
-    // translucent with a hairline; Classic keeps it solid.
-    // Controls unchanged.
-    val tint = deepTint(rememberCoverColor(
-        LocalImports.coverUri(t.videoId) ?: Downloads.coverUri(t.videoId)
-            ?: t.art(240)))
+    // Bundle197 (iOS parity): capsule transparent tab pill.
+    // No cover tint: Dock #121212 at alpha 0.55 + white
+    // 0.08 hairline in Glass, solid Dock in Classic, so
+    // content scrolls visibly under the stationed pill.
+    // Stationing unchanged: root overlay above the tab
+    // bar on every screen except chat thread / Recap,
+    // full player covers it. Controls unchanged.
+    val glass = ThemisAppearance.glass
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-            .shadow(16.dp, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
-            .themisSurface(RoundedCornerShape(10.dp), tint,
-                alpha = 0.86f, lighten = 0.10f)
+            .shadow(16.dp, CapsuleShape)
+            .clip(CapsuleShape)
+            .background(if (glass) Dock.copy(alpha = 0.55f)
+                        else Dock)
+            .border(1.dp,
+                if (glass) Color.White.copy(alpha = 0.08f)
+                else Color.Transparent, CapsuleShape)
             // Bar tap is detectTapGestures (no indication), so the
             // press feel is explicit: a 0.99 settle, no haptic
             // (iPhone mini bar is PlainHit; its controls haptic).
@@ -4434,7 +4470,9 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
             .testTag("mini_player"),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+        // 14dp sides: capsule curve eats the corners, the
+        // old 10dp card inset left cover/controls on it.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(LocalImports.coverUri(t.videoId)
             ?: Downloads.coverUri(t.videoId) ?: t.art(240),
@@ -4507,14 +4545,16 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     modifier = Modifier.size(20.dp))
             }
         }
-        // Progress restored to the bottom edge (Excel 2026-12-22:
-        // 0.5.13 polish moved it up; down/bottom is the place).
-        // 3dp kept so the rounded clip does not eat it at small
-        // fractions.
-        Box(Modifier.fillMaxWidth().height(3.dp)
+        // Progress at the bottom (Excel 2026-12-22), inset
+        // 20dp each side with rounded ends (bundle197):
+        // edge-to-edge ran under the capsule curve and its
+        // ends were clipped away at small fractions.
+        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+            .height(3.dp).clip(RoundedCornerShape(99.dp))
             .background(Color.White.copy(alpha = 0.22f))
             .testTag("mini_progress")) {
             Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
+                .clip(RoundedCornerShape(99.dp))
                 .background(Color.White))
         }
     }
@@ -12944,13 +12984,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 SettingsAvatarEdit(me, actions)
                 Spacer(Modifier.height(18.dp))
                 // Appearance (bundle192, iOS parity): glass
-                // only on the ... menus; everything else is
-                // solid in both modes. Classic makes even the
-                // menus solid. Android keeps its own B/W
-                // design either way.
+                // on the ... menus and (bundle197) the
+                // capsule miniplayer; everything else solid
+                // in both modes. Classic makes even those
+                // solid. Android keeps its own B/W design.
                 Text("Appearance", color = Color.White,
                     fontWeight = FontWeight.Medium)
-                Text("Glass only on menus. Classic is solid.",
+                Text("Glass on menus and the miniplayer. Classic is solid.",
                     color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -15272,10 +15312,14 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
 
 /** Lyrics preload cache. Root cause of the slow lyrics button:
  *  the fetch only started when LyricsPanel first composed, i.e.
- *  after the tap. Now Discover (on settle) and Now Playing (on
- *  show / track change, current + next) warm this cache, and the
- *  panel renders from it instantly. One in-flight fetch per song;
- *  failures are not cached, so a later tap can retry. */
+ *  after the tap. Bundle197: warmed at play time, on every
+ *  track/next change and on queue refill (current + next),
+ *  plus Discover settle and Now Playing show; memory AND
+ *  disk (filesDir/lyrics-cache, raw endpoint JSON), so the
+ *  panel renders instantly with no spinner even after
+ *  process death. One in-flight fetch per song; failures
+ *  and plain not_found misses are not cached, so a later
+ *  tap can retry. */
 /** iPhone TranslateLanguage.allCases, same order. The
  *  server takes the language name (max 10 chars;
  *  "Portuguese" is exactly 10). Bundle193: chosen in
@@ -15298,12 +15342,94 @@ object LyricsCache {
         val translationsLang: String = "")
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
-    fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
+    private var diskDir: File? = null
+
+    fun init(ctx: Context) {
+        diskDir = File(ctx.filesDir, "lyrics-cache")
+            .apply { mkdirs() }
+    }
+
+    private fun diskFile(vid: String): File? = diskDir?.let {
+        File(it, vid.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            + ".json")
+    }
+
+    private fun parse(o: JSONObject): Entry {
+        val arr = o.optJSONArray("lines")
+        val out = mutableListOf<Pair<Long, String>>()
+        val meanings = mutableListOf<String?>()
+        if (arr != null) for (i in 0 until arr.length()) {
+            val l = arr.optJSONObject(i) ?: continue
+            val text = l.optString("text")
+            if (text.isNotBlank()) {
+                out += l.optDouble(
+                    "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
+                meanings += l.optString("meaning")
+                    .ifBlank { null }
+            }
+        }
+        return Entry(out, o.optString("plain").ifBlank { null },
+            o.optString("label").ifBlank { null },
+            o.optString("no_lyrics_reason").ifBlank { null },
+            meanings)
+    }
+
+    private fun remember(vid: String, entry: Entry) {
+        if (cache.size >= 40 && vid !in cache)
+            cache.keys.firstOrNull()?.let { cache.remove(it) }
+        cache[vid] = entry
+    }
+
+    /** Disk hit promotes to memory. Synchronous small-file
+     *  read: peek() runs in LyricsPanel composition and a
+     *  cached song must render on the first frame, no
+     *  spinner. A miss is one exists() check; a hit is
+     *  memory-served from then on. */
+    private fun readDisk(vid: String): Entry? {
+        val f = diskFile(vid) ?: return null
+        if (!f.isFile) return null
+        val entry = runCatching {
+            parse(JSONObject(f.readText()))
+        }.getOrNull() ?: run { f.delete(); return null }
+        if (entry.reason == "not_found") {
+            f.delete(); return null
+        }
+        remember(vid, entry)
+        return entry
+    }
+
+    private fun writeDisk(vid: String, o: JSONObject) {
+        val f = diskFile(vid) ?: return
+        runCatching {
+            f.writeText(o.toString())
+            // Bound disk: keep the newest 200 songs.
+            val files = diskDir?.listFiles()
+                ?.sortedBy { it.lastModified() } ?: return
+            if (files.size > 200)
+                files.take(files.size - 200)
+                    .forEach { it.delete() }
+        }
+    }
+
+    /** Warm [tracks] (current + next) in order on [scope];
+     *  already-cached songs cost a map/disk check only. */
+    fun prefetchIn(scope: CoroutineScope, tracks: List<Track>) {
+        val todo = tracks.distinctBy { it.videoId }
+            .filter { !it.videoId.isNullOrBlank() &&
+                !LocalImports.isLocal(it.videoId) }
+        if (todo.isEmpty()) return
+        scope.launch { for (t in todo) load(t) }
+    }
+
+    fun peek(videoId: String?): Entry? = videoId?.let {
+        cache[it] ?: readDisk(it)
+    }
 
     suspend fun load(track: Track): Entry? {
         val vid = track.videoId?.takeIf { it.isNotBlank() } ?: return null
         if (LocalImports.isLocal(vid)) return null
         cache[vid]?.let { return it }
+        readDisk(vid)?.let { return it }
         // Another caller (preload) is already fetching: wait for it
         // instead of firing a duplicate request.
         var waited = 0
@@ -15320,25 +15446,12 @@ object LyricsCache {
                 "artist" to track.displayArtist,
                 "duration_ms" to (track.durationMs ?: 0L).toString(),
             ))
-            val arr = o.optJSONArray("lines")
-            val out = mutableListOf<Pair<Long, String>>()
-            val meanings = mutableListOf<String?>()
-            if (arr != null) for (i in 0 until arr.length()) {
-                val l = arr.optJSONObject(i) ?: continue
-                val text = l.optString("text")
-                if (text.isNotBlank()) {
-                    out += l.optDouble(
-                        "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
-                    meanings += l.optString("meaning")
-                        .ifBlank { null }
-                }
-            }
-            val entry = Entry(out, o.optString("plain").ifBlank { null }, o.optString("label").ifBlank { null }, o.optString("no_lyrics_reason").ifBlank { null }, meanings)
-            // Bound the cache: a long session must not grow forever.
-            // Never session-cache a plain miss: instrumental classification upgrades it.
+            val entry = parse(o)
+            // Never cache a plain miss (memory or disk):
+            // instrumental classification upgrades it.
             if (entry.reason != "not_found") {
-                if (cache.size >= 40) cache.keys.firstOrNull()?.let { cache.remove(it) }
-                cache[vid] = entry
+                remember(vid, entry)
+                writeDisk(vid, o)
             }
             return entry
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {

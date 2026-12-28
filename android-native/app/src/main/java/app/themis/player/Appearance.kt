@@ -5,8 +5,11 @@ package app.themis.player
 // OWN B/W design -- no Material You/dynamic colour, outline
 // Kubai icons, docked tab bar.
 // Bundle192 (Excel pick, iOS parity): glass ONLY on the ...
-// (dropdown) menus, no glass elsewhere. Every other chrome
-// surface -- search fields, tab bar, miniplayer, composer,
+// (dropdown) menus, no glass elsewhere. Bundle197 adds one
+// exception: the capsule miniplayer (Dock alpha 0.55 +
+// hairline in Glass, solid Dock in Classic, in
+// MainActivity.MiniPlayer). Every other chrome
+// surface -- search fields, tab bar, composer,
 // chips/toggles, sheets/dialogs -- is solid in both modes;
 // the Glass/Classic setting now only decides whether the
 // ... menus are translucent glass or solid.
