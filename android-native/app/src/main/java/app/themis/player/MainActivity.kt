@@ -538,6 +538,44 @@ fun loadRecent7d(ctx: android.content.Context): MutableMap<String, MutableList<D
     return out
 }
 
+/** Artist spacing for shuffled / recommended / artist-radio
+ *  queues (0.5.45): the same artist waits at least [minGap]
+ *  other songs before playing again, so no back-to-back artist
+ *  runs. Stable greedy reorder: relative order is kept except
+ *  a too-soon repeat is deferred behind later artists.
+ *  [seedArtists] are the artists just before this list (current
+ *  track / queue tail), oldest first. When every remaining song
+ *  breaks the gap (e.g. a single-artist queue) the song whose
+ *  artist played longest ago goes next -- spacing relaxes only
+ *  where it is impossible. Explicit album/playlist order never
+ *  passes through here: playQueue itself is untouched. */
+fun spaceArtists(tracks: List<Track>,
+                 seedArtists: List<String> = emptyList(),
+                 minGap: Int = 3): List<Track> {
+    if (tracks.size <= 1 || minGap <= 0) return tracks
+    val remaining = tracks.toMutableList()
+    val placed = mutableListOf<String>()
+    placed += seedArtists.map { it.lowercase() }
+    val out = mutableListOf<Track>()
+    while (remaining.isNotEmpty()) {
+        val recent = placed.takeLast(minGap).toSet()
+        var pick = remaining.indexOfFirst {
+            it.displayArtist.lowercase() !in recent }
+        if (pick < 0) {
+            // Unavoidable repeat: longest-ago artist first.
+            pick = remaining.indices.maxByOrNull { i ->
+                val a = remaining[i].displayArtist.lowercase()
+                val last = placed.lastIndexOf(a)
+                if (last < 0) Int.MAX_VALUE else placed.size - last
+            } ?: 0
+        }
+        val next = remaining.removeAt(pick)
+        out += next
+        placed += next.displayArtist.lowercase()
+    }
+    return out
+}
+
 fun recordRecent7d(ctx: android.content.Context, t: Track) {
     val store = loadRecent7d(ctx)
     val now = System.currentTimeMillis() / 1000.0
@@ -2970,6 +3008,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     }
                     if (di < pickedDiscovery.size) toAppend += pickedDiscovery[di++]
                 }
+                // Artist spacing: no artist repeats within 3
+                // other songs across the queue tail into this
+                // recommended batch.
+                val spacedAppend = spaceArtists(toAppend,
+                    player.queue.takeLast(3)
+                        .map { it.displayArtist })
+                toAppend.clear(); toAppend += spacedAppend
                 Api.logProof(
                     "familiar70/30 familiar=${pickedFamiliar.size} " +
                         "discovery=${pickedDiscovery.size} room=$room")
@@ -5169,7 +5214,8 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                             // Bundle198 reshuffle: shuffle only
                             // upcoming; current + history stay.
                             val from = player.index + 1
-                            val shuffled = rest.shuffled()
+                            val shuffled = spaceArtists(rest.shuffled(),
+                                listOfNotNull(player.current?.displayArtist))
                             player.queue =
                                 player.queue.take(from) + shuffled
                             val c = player.controller
@@ -9588,7 +9634,7 @@ fun PlayAllRow(tracks: List<Track>, actions: Actions) {
                 Spacer(Modifier.width(6.dp)); Text("Play", maxLines = 1, softWrap = false)
             }
             OutlinedButton(
-                onClick = { actions.playQueue(tracks.shuffled(), 0) },
+                onClick = { actions.playQueue(spaceArtists(tracks.shuffled()), 0) },
                 Modifier.weight(1f).height(48.dp),
             ) {
                 Icon(KubaiIcons.Shuffle, null, modifier = Modifier.size(20.dp))
@@ -10305,7 +10351,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                             val radio = runCatching {
                                 Api.artistRadio(displayName, actions.userId, emptyList())
                             }.getOrDefault(emptyList())
-                            if (radio.isNotEmpty()) actions.playQueueContext(radio, 0, displayName)
+                            if (radio.isNotEmpty()) actions.playQueueContext(spaceArtists(radio), 0, displayName)
                             else actions.toast("Radio is not available for $displayName yet")
                         }
                     }.testTag("artist_radio"),
@@ -10363,7 +10409,8 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillBtn("Shuffle", modifier = Modifier.weight(1f)
                         .testTag("artist_shuffle")) {
-                        actions.playQueueContext(tracks.shuffled(), 0,
+                        actions.playQueueContext(
+                            spaceArtists(tracks.shuffled()), 0,
                             displayName)
                     }
                     var makingMix by remember {
