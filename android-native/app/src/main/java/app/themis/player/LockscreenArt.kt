@@ -23,11 +23,21 @@ import okhttp3.Request
  */
 object LockscreenArt {
     @Volatile private var lastMediaId: String? = null
+    @Volatile private var lastWallpaperId: Int = -1
 
     fun applyIfEnabled(ctx: Context, artworkUri: String?, mediaId: String?) {
         if (!Api.lockArtWallpaper) return
         if (artworkUri.isNullOrBlank() || mediaId.isNullOrBlank()) return
-        if (mediaId == lastMediaId) return
+        // Bundle200 re-assert: same track is skipped only while
+        // our wallpaper is still the lock wallpaper. If the user
+        // (or another app) changed it, pause/resume/metadata
+        // re-asserts the cover instead of staying square/stale.
+        if (mediaId == lastMediaId && lastWallpaperId >= 0 &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            runCatching {
+                WallpaperManager.getInstance(ctx)
+                    .getWallpaperId(WallpaperManager.FLAG_LOCK)
+            }.getOrDefault(-1) == lastWallpaperId) return
         lastMediaId = mediaId
         val appCtx = ctx.applicationContext
         Thread {
@@ -65,6 +75,7 @@ object LockscreenArt {
             return -1
         }
         val id = wm.setBitmap(full, null, true, WallpaperManager.FLAG_LOCK)
+        lastWallpaperId = id
         Api.logProof("lock art wallpaper set id=$id media=$mediaId")
         return id
     }

@@ -401,6 +401,15 @@ class PlaybackService : MediaSessionService() {
                 lastIsPlaying = isPlaying
                 if (isPlaying) finishCold("playing")
                 NowPlayingWidget.publish(this@PlaybackService, p)
+                // Bundle200 parity (iOS still-first + pause/resume
+                // re-assert): full-screen lock art must hold paused
+                // and playing, and turning the toggle on mid-track
+                // applies on the next pause/resume. No-op when off
+                // or already applied for this track/wallpaper.
+                LockscreenArt.applyIfEnabled(this@PlaybackService,
+                    p.currentMediaItem?.mediaMetadata?.artworkUri
+                        ?.toString(),
+                    p.currentMediaItem?.mediaId)
             }
 
             override fun onPlayWhenReadyChanged(
@@ -458,6 +467,12 @@ class PlaybackService : MediaSessionService() {
                 // Late metadata (title/art) must reach the widget,
                 // not just track transitions.
                 NowPlayingWidget.publish(this@PlaybackService, p)
+                // Paused cold-restore: artwork metadata can land
+                // after the transition, so re-assert lock art here
+                // too (bundle200 still-first, paused included).
+                LockscreenArt.applyIfEnabled(this@PlaybackService,
+                    metadata.artworkUri?.toString(),
+                    p.currentMediaItem?.mediaId)
             }
 
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
@@ -1210,9 +1225,13 @@ private class ResolvingDataSource(
 }
 
 /** Media3 BitmapLoader through Api's authenticated OkHttp client
- *  (session cookie jar), centre-cropped square at 1280 for the
- *  lockscreen / full-screen art. Cached by URI; launcher art is the
- *  fallback so the notification never renders icon-only. */
+ *  (session cookie jar), centre-cropped TALL 3:4 at 960x1280 for
+ *  the lockscreen / full-screen art (bundle200 parity with the
+ *  iOS tall shape; square art rendered as a small card). The
+ *  media session asks for this bitmap on metadata publish, paused
+ *  cold-restore included, so full-screen art never waits for
+ *  playback. Cached by URI; launcher art is the fallback so the
+ *  notification never renders icon-only. */
 @UnstableApi
 private class ThemisBitmapLoader(
     private val ctx: android.content.Context,
@@ -1227,7 +1246,7 @@ private class ThemisBitmapLoader(
             val bmp = runCatching {
                 BitmapFactory.decodeByteArray(data, 0, data.size)
             }.getOrNull()
-            if (bmp != null) future.set(square1280(bmp))
+            if (bmp != null) future.set(fullscreenArt(bmp))
             else future.setException(
                 IllegalArgumentException("undecodable artwork"))
         }.apply { isDaemon = true }.start()
@@ -1243,7 +1262,7 @@ private class ThemisBitmapLoader(
                 .immediateFuture(
                     runCatching {
                         uri.path?.let { BitmapFactory.decodeFile(it) }
-                    }.getOrNull()?.let { square1280(it) }
+                    }.getOrNull()?.let { fullscreenArt(it) }
                         ?: fallback())
         }
         cache.get(key)?.let {
@@ -1261,7 +1280,7 @@ private class ThemisBitmapLoader(
                         }
                     }
             }.getOrNull()
-            val out = bmp?.let { square1280(it) } ?: fallback()
+            val out = bmp?.let { fullscreenArt(it) } ?: fallback()
             if (out != null) {
                 cache.put(key, out)
                 future.set(out)
@@ -1275,14 +1294,31 @@ private class ThemisBitmapLoader(
 
     private fun fallback(): Bitmap? = runCatching {
         BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
-            ?.let { square1280(it) }
+            ?.let { fullscreenArt(it) }
     }.getOrNull()
 
-    private fun square1280(src: Bitmap): Bitmap {
-        val side = minOf(src.width, src.height).coerceAtLeast(1)
-        val cropped = Bitmap.createBitmap(src,
-            (src.width - side) / 2, (src.height - side) / 2, side, side)
-        return if (side == 1280) cropped
-            else Bitmap.createScaledBitmap(cropped, 1280, 1280, true)
+    /** Centre-crop (fill, never stretch) to tall 3:4, scaled to
+     *  960x1280. A square 1280 cover crops to exactly 960x1280,
+     *  so no upscale blur on the normal path. */
+    private fun fullscreenArt(src: Bitmap): Bitmap {
+        val targetW = 960
+        val targetH = 1280
+        val target = targetW.toFloat() / targetH.toFloat()
+        val cur = src.width.toFloat() / src.height.toFloat()
+        val cropped = if (cur > target) {
+            val cw = (src.height * target).toInt()
+                .coerceIn(1, src.width)
+            Bitmap.createBitmap(src, (src.width - cw) / 2, 0,
+                cw, src.height)
+        } else {
+            val ch = (src.width / target).toInt()
+                .coerceIn(1, src.height)
+            Bitmap.createBitmap(src, 0, (src.height - ch) / 2,
+                src.width, ch)
+        }
+        return if (cropped.width == targetW &&
+            cropped.height == targetH) cropped
+            else Bitmap.createScaledBitmap(cropped,
+                targetW, targetH, true)
     }
 }
