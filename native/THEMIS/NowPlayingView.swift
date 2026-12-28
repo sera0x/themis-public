@@ -721,6 +721,7 @@ struct NowPlayingView: View {
 /// so no red minus circles and no custom drop delegate).
 struct QueueSheet: View {
     @State private var player = Player.shared
+    @State private var showEqualiser = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -828,6 +829,17 @@ struct QueueSheet: View {
                     HStack {
                         Text(rest.isEmpty ? "Up next" : "Up next · \(rest.count)")
                         Spacer()
+                        if rest.count > 1 {
+                            // Bundle198 queue reshuffle (Up Next
+                            // only; picks stay first).
+                            Button("Reshuffle") {
+                                Haptics.light()
+                                player.reshuffleUpcoming()
+                            }
+                            .font(.themis(13, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                            .accessibilityIdentifier("queue-reshuffle")
+                        }
                         if !rest.isEmpty {
                             Button("Clear") { player.clearQueue() }
                                 .font(.themis(13, weight: .bold))
@@ -836,7 +848,57 @@ struct QueueSheet: View {
                         }
                     }
                 }
+                // Bundle198: sleep timer + sound where the
+                // listener already is (Settings keeps the full
+                // rows; EQ/normalise existed only there).
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            sleepChip("Off", on: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
+                                player.cancelSleep()
+                            }
+                            ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                                sleepChip("\(minutes)m", on: isSleeping(minutes)) {
+                                    player.sleep(minutes: minutes)
+                                }
+                            }
+                            sleepChip("End of track", on: player.sleepAtTrackEnd) {
+                                player.sleepAtEndOfTrack()
+                            }
+                        }
+                    }
+                    if let remaining = player.sleepRemaining {
+                        Text("Pausing in \(TrackRow.clock(remaining))")
+                            .font(.themis(13))
+                            .foregroundStyle(Theme.dim)
+                    }
+                } header: {
+                    Text("Sleep timer")
+                }
+                Section {
+                    Button { showEqualiser = true } label: {
+                        HStack {
+                            Text("Equaliser")
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("Presets and five bands")
+                                .font(.themis(13))
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    Toggle("Normalise volume", isOn: Binding(
+                        get: { player.normaliseOn },
+                        set: { player.normaliseOn = $0 }))
+                    Toggle("Private session", isOn: Binding(
+                        get: { PrivateSession.shared.isOn },
+                        set: { PrivateSession.shared.isOn = $0 }))
+                } header: {
+                    Text("Sound & privacy")
+                } footer: {
+                    Text("Private session: plays don't count toward your taste, history or profile.")
+                }
             }
+            .sheet(isPresented: $showEqualiser) { EqualiserView() }
             .navigationTitle("Up next")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -855,6 +917,27 @@ struct QueueSheet: View {
         // loading moment, not the final state. Append-only;
         // rows appear in place when the fetch lands.
         .onAppear { player.ensureQueueHorizon(reason: "queue-sheet") }
+    }
+
+    private func isSleeping(_ minutes: Int) -> Bool {
+        guard let until = player.sleepUntil else { return false }
+        return abs(until.timeIntervalSinceNow - Double(minutes * 60)) < 90
+    }
+
+    private func sleepChip(_ title: String, on: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Text(title)
+                .font(.themis(13, weight: .semibold))
+                .foregroundStyle(on ? Theme.bg : Theme.text)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(on ? Theme.accent : Theme.surface, in: Capsule())
+        }
+        .buttonStyle(PlainHit())
     }
 }
 
@@ -882,7 +965,9 @@ struct LyricsPanel: View {
     /// Bundle191: artwork wash colour; nil = black ground.
     var wash: Color? = nil
     @State private var player = Player.shared
-    @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?, translation: String?, meaning: String?)] = []
+    @State private var lines: [(start: Double, text: String, words: [(text: String, start: Double, end: Double)]?, translation: String?, meaning: String?, confidence: String?)] = []
+    /// Bundle198 meanings quality footer (server-reported model/quality, nil = hidden).
+    @State private var meaningsQualityLine: String?
     @State private var plain: String? = nil
     @State private var loading = true
     /// The language a translation is loading into right now, if any.
@@ -976,10 +1061,19 @@ struct LyricsPanel: View {
                                         .foregroundStyle(active ? Theme.text : Theme.faint)
                                 }
                                 if lyricsSettings.meaningsOn, let meaning = line.meaning, expandedMeaning == i {
-                                    Text("Meaning")
-                                        .font(.themis(11, weight: .bold))
-                                        .foregroundStyle(Theme.dim.opacity(0.7))
-                                        .textCase(.uppercase)
+                                    HStack(spacing: 6) {
+                                        Text("Meaning")
+                                            .font(.themis(11, weight: .bold))
+                                            .foregroundStyle(Theme.dim.opacity(0.7))
+                                            .textCase(.uppercase)
+                                        // Bundle198: per-line confidence,
+                                        // only when the server sends it.
+                                        if let confidence = line.confidence {
+                                            Text(confidence)
+                                                .font(.themis(11, weight: .medium))
+                                                .foregroundStyle(Theme.dim.opacity(0.7))
+                                        }
+                                    }
                                     Text(meaning)
                                         .font(.themis(14))
                                         .foregroundStyle(Theme.dim)
@@ -1089,6 +1183,16 @@ struct LyricsPanel: View {
                         .padding(.top, 4)
                     }
                     if lines.contains(where: { $0.translation != nil || $0.meaning != nil }) {
+                        // Bundle198: server-reported meanings
+                        // model/quality, shown only when sent.
+                        if let meaningsQualityLine {
+                            Text(meaningsQualityLine)
+                                .font(.themis(12))
+                                .foregroundStyle(Theme.dim.opacity(0.7))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 4)
+                                .accessibilityIdentifier("lyrics-meanings-quality")
+                        }
                         Text("Translations & meanings are AI-generated and may be wrong.")
                             .font(.themis(12))
                             .foregroundStyle(Theme.dim.opacity(0.7))
@@ -1232,6 +1336,7 @@ struct LyricsPanel: View {
         if !silent {
             lines = []
             plain = nil
+            meaningsQualityLine = nil
             expandedMeaning = nil
             meaningsFailed = false
         }
@@ -1305,6 +1410,7 @@ struct LyricsPanel: View {
             LyricsAvailability.shared.record(
                 videoId: vid,
                 hasLyrics: payload.available && (!payload.lines.isEmpty || !(payload.plain ?? "").isEmpty))
+            meaningsQualityLine = payload.meaningsQualityLine
             if payload.available, !payload.lines.isEmpty {
                 plain = nil
                 // Bundle195 sync: LRC timed to original recording;
@@ -1318,7 +1424,8 @@ struct LyricsPanel: View {
                     .filter { !$0.text.isEmpty }
                     .map { (start: $0.startMs / 1000 * scale, text: $0.text,
                             words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000 * scale, end: $0.endMs / 1000 * scale) },
-                            translation: $0.translation, meaning: $0.meaning) }
+                            translation: $0.translation, meaning: $0.meaning,
+                                confidence: $0.meaningConfidenceLabel) }
                     .sorted { $0.start < $1.start }
                 reloadGeneration += 1
             } else if let text = payload.plain, !text.isEmpty {

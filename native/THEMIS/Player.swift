@@ -1810,7 +1810,7 @@ final class Player {
         playbackIntent = true
         userStopped = false
         let blocked = Set(UserDefaults.standard.stringArray(forKey: "dontRecommend") ?? [])
-        let playable = tracks.filter { $0.isPlayable && !blocked.contains($0.id) && !blocked.contains($0.videoId ?? "") }
+        let playable = HiddenSongs.visible(tracks.filter { $0.isPlayable && !blocked.contains($0.id) && !blocked.contains($0.videoId ?? "") })
         guard !playable.isEmpty else { return }
         // The user chose this music: flow is no longer driving.
         isAutomixing = false
@@ -3677,7 +3677,7 @@ final class Player {
         // ONLY when nothing else survived and the queue is about to
         // run out. Strangers and derivative mismatches never relax.
         var starvation: [Track] = []
-        for track in tracks where track.isPlayable && !track.artist.isUnknownArtist {
+        for track in tracks where track.isPlayable && !track.artist.isUnknownArtist && !HiddenSongs.isHidden(track) {
             let sameArtist = !bypassArtist.isEmpty
                 && track.displayArtist.lowercased() == bypassArtist
             let serverGated = !(track.gate ?? "").isEmpty
@@ -5343,8 +5343,11 @@ final class Player {
             resume()
             return
         }
-        guard API.sessionToken() != nil,
-              let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
+        // Bundle198 cold cache: the last queue restores even
+        // with no session token (expired login / offline cold
+        // start) -- paused, downloads playable, never a blank
+        // miniplayer. loadCurrent still gates streaming.
+        guard let data = UserDefaults.standard.data(forKey: Self.savedQueueKey),
               let saved = try? JSONDecoder().decode([Track].self, from: data),
               !saved.isEmpty else { return }
         // Keep the saved catalogue durations (sanitised at decode:
@@ -5507,6 +5510,40 @@ final class Player {
         if let cur, let i = queue.firstIndex(where: { $0.id == cur }) { index = i }
         publishNowPlaying(reloadWidget: true)
     }
+    /// Bundle198 hide song: local, reversible, filters queue +
+    /// refill + explicit lists (HiddenSongs). Current song is
+    /// never yanked mid-play; it just never comes back.
+    func setHidden(_ track: Track, _ hidden: Bool) {
+        HiddenSongs.setHidden(track, hidden)
+        if hidden {
+            let cur = current?.id
+            queue.removeAll { $0.id == track.id && $0.id != cur }
+            if let cur, let i = queue.firstIndex(where: { $0.id == cur }) { index = i }
+            userQueuedIds.formIntersection(queue.map { $0.id })
+            saveLastPlayed()
+            publishNowPlaying(reloadWidget: true)
+            ensureQueueHorizon(reason: "hide-song")
+        }
+    }
+
+    /// Bundle198 queue reshuffle: re-roll Up Next only. Current
+    /// song, played history and the listener's own queued picks
+    /// (kept first, in order) never move.
+    func reshuffleUpcoming() {
+        guard index + 1 < queue.count else { return }
+        let head = Array(queue[...index])
+        let rest = Array(queue[(index + 1)...])
+        let picks = rest.filter { userQueuedIds.contains($0.id) }
+        var others = rest.filter { !userQueuedIds.contains($0.id) }
+        guard others.count > 1 else { return }
+        others.shuffle()
+        queue = head + picks + others
+        if isShuffled { originalQueue = queue }
+        saveLastPlayed()
+        publishNowPlaying()
+        preloadLyricsAroundCurrent()
+    }
+
     func clearQueue() {
         guard index + 1 < queue.count else { return }
         queue.removeSubrange((index + 1)...)
@@ -6333,6 +6370,13 @@ final class Player {
         if !downloads.queuePaused {
             for item in downloads.failedItems { downloads.retry(item.videoId) }
         }
+        // Bundle198 offline refill: reconnect tops the queue
+        // horizon back up, re-warms lyrics for the whole queue
+        // and nudges the download queue. Only songs the user
+        // already queued/downloaded -- never auto-top-songs.
+        downloads.nudgeQueue()
+        ensureQueueHorizon(reason: "connectivity-restored")
+        preloadLyricsAroundCurrent()
         guard awaitingConnectivity, !userStopped, current != nil,
               !isPlaying else { return }
         awaitingConnectivity = false
@@ -6814,17 +6858,28 @@ final class Player {
         // the plain payload is still stored alongside as the
         // instant fallback. Cache/in-flight dedupe makes repeat
         // calls on every queue refill/edit free.
-        let cur = current
-        let next = queue.indices.contains(index + 1) ? queue[index + 1] : nil
-        guard cur != nil || next != nil else { return }
+        // Bundle198: prefetch lyrics for the WHOLE queue, not
+        // just current+next -- any skip, shuffle or queue tap
+        // lands on a song whose panel is already instant.
+        // Current+next first in parallel (the imminent songs),
+        // the rest sequentially at utility priority so a long
+        // queue never hammers the provider chain or playback.
+        // Cache + in-flight dedupe make repeat calls free.
+        let upcoming = Array(queue.dropFirst(max(0, index)))
+        guard !upcoming.isEmpty else { return }
+        let head = Array(upcoming.prefix(2))
+        let tail = Array(upcoming.dropFirst(2))
         Task {
             await withTaskGroup(of: Void.self) { group in
-                if let cur {
-                    group.addTask { await LyricsAvailability.shared.preload(track: cur) }
+                for track in head {
+                    group.addTask { await LyricsAvailability.shared.preload(track: track) }
                 }
-                if let next, next.id != cur?.id {
-                    group.addTask { await LyricsAvailability.shared.preload(track: next) }
-                }
+            }
+        }
+        guard !tail.isEmpty else { return }
+        Task(priority: .utility) {
+            for track in tail {
+                await LyricsAvailability.shared.preload(track: track)
             }
         }
     }
@@ -6942,6 +6997,12 @@ final class Player {
     private func reportNowPlayingToServer(track: Track, isPlaying: Bool,
                                           position: Double, duration: Double,
                                           reloadWidgetAfter: Bool = false) {
+        // Bundle198 private session: presence never leaves the
+        // phone (profile bubble, Circle, widget server copy).
+        if PrivateSession.suppressesSignals {
+            if reloadWidgetAfter { WidgetCenter.shared.reloadAllTimelines() }
+            return
+        }
         guard let deviceId = UIDevice.current.identifierForVendor?.uuidString else {
             if reloadWidgetAfter { WidgetCenter.shared.reloadAllTimelines() }
             return

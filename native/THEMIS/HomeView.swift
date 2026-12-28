@@ -209,6 +209,64 @@ struct HomeView: View {
         .frame(width: moodCardWidth, alignment: .leading)
     }
 
+    /// Bundle198 Blend/Circle surfaces: one always-visible
+    /// entry row (invite counts ride along), same overlays the
+    /// mood card and Blend shelf open.
+    private var blendCircleRow: some View {
+        HStack(spacing: Theme.shelfGap) {
+            if FeatureFlags.blendEnabled {
+                Button {
+                    nav.blendId = nil
+                    nav.showBlend = true
+                } label: {
+                    HStack(spacing: 10) {
+                        GradientCover(key: "blend")
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Blend")
+                                .font(.themis(15, weight: .bold))
+                                .foregroundStyle(Theme.text)
+                            Text(pendingBlends > 0
+                                 ? "\(pendingBlends) invite\(pendingBlends == 1 ? "" : "s") waiting"
+                                 : "You + a friend, daily")
+                                .font(.themis(12.5))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-blend-entry")
+            }
+            if FeatureFlags.circleEnabled {
+                Button { nav.showCircle = true } label: {
+                    HStack(spacing: 10) {
+                        GradientCover(key: "circle")
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Circle")
+                                .font(.themis(15, weight: .bold))
+                                .foregroundStyle(Theme.text)
+                            Text("Listen together")
+                                .font(.themis(12.5))
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
+                .accessibilityIdentifier("home-circle-entry")
+            }
+        }
+        .padding(.horizontal, Theme.shelfMargin)
+    }
+
     /// Your Blends shelf (bundle 178): one card per Blend
     /// (25 from you + 25 from your partner, daily), then the
     /// invite card. Always present when Blend is on, even
@@ -479,6 +537,16 @@ struct HomeView: View {
                         if FeatureFlags.blendEnabled
                             && (homeFilter == "All" || homeFilter == "Blend") {
                             blendsSection
+                        }
+                        // Bundle198: Release Radar + Daylist row,
+                        // and a Blend/Circle entry row that is
+                        // always reachable (not only inside the
+                        // mood row / Blend shelf).
+                        if homeFilter == "All" || homeFilter == "Music" {
+                            RadarDaylistRow()
+                        }
+                        if homeFilter == "All" {
+                            blendCircleRow
                         }
                         // The three chart rows, in order. Each hides
                         // when its chart is empty.

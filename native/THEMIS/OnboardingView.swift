@@ -102,6 +102,28 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 20)
 
+            // Bundle198 polish: pick progress + removable chips,
+            // so the 2-3 rule is visible without reading counts.
+            HStack(spacing: 6) {
+                ForEach(0..<Self.maxPicks, id: \.self) { i in
+                    Capsule()
+                        .fill(i < selected.count ? Theme.accent : Theme.surfaceHi)
+                        .frame(height: 4)
+                }
+            }
+            .padding(.bottom, 12)
+            .accessibilityLabel("\(selected.count) of \(Self.minPicks) artists picked")
+            if !pickedNames.isEmpty {
+                FlowChips(items: pickedNames) { name in
+                    let key = name.lowercased()
+                    selected.remove(key)
+                    displayNames.removeValue(forKey: key)
+                    pickOrder.removeAll { $0 == key }
+                    notice = nil
+                }
+                .padding(.bottom, 12)
+            }
+
             searchField
                 .padding(.bottom, 16)
 
@@ -202,7 +224,9 @@ struct OnboardingView: View {
                     if saving {
                         EqBars(color: Theme.bg, height: 12)
                     } else {
-                        Text("Start listening")
+                        Text(canContinue
+                             ? "Start listening"
+                             : "Pick \(Self.minPicks - selected.count) more")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Theme.bg)
                     }
@@ -366,6 +390,7 @@ struct OnboardingView: View {
             }
         }
         .buttonStyle(PlainHit())
+        .accessibilityLabel("\(artist.name)\(isSelected ? ", selected" : "")")
         .opacity(!isSelected && selected.count >= Self.maxPicks ? 0.45 : 1)
     }
 
@@ -394,6 +419,7 @@ struct OnboardingView: View {
     }
 
     private func toggle(_ artist: ExploreArtist) {
+        Haptics.light()
         let key = artist.name.lowercased()
         if selected.contains(key) {
             selected.remove(key)

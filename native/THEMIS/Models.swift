@@ -1720,9 +1720,76 @@ struct LyricsPayload: Codable {
     let instrumental: Bool?
     let noLyricsReason: String?
     let label: String?
+    /// Bundle198 meanings quality (server-optional): when the
+    /// meanings model improves, the server can say so and the
+    /// panel shows it. Every spelling the server might use is
+    /// accepted; absent = today's display, unchanged.
+    let meaningsModel: String?
+    let meaningsQuality: String?
+    let meaningsVersion: String?
+
     enum CodingKeys: String, CodingKey {
         case available, synced, lines, plain, instrumental, label
         case noLyricsReason = "no_lyrics_reason"
+        case meaningsModel = "meanings_model"
+        case meaningModel = "meaning_model"
+        case model
+        case meaningsQuality = "meanings_quality"
+        case meaningQuality = "meaning_quality"
+        case quality
+        case meaningsVersion = "meanings_version"
+        case meaningVersion = "meaning_version"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = (try? c.decode(Bool.self, forKey: .available)) ?? false
+        synced = (try? c.decode(Bool.self, forKey: .synced)) ?? false
+        lines = (try? c.decode([LyricLine].self, forKey: .lines)) ?? []
+        plain = try? c.decodeIfPresent(String.self, forKey: .plain)
+        instrumental = try? c.decodeIfPresent(Bool.self, forKey: .instrumental)
+        noLyricsReason = try? c.decodeIfPresent(String.self, forKey: .noLyricsReason)
+        label = try? c.decodeIfPresent(String.self, forKey: .label)
+        meaningsModel = (try? c.decodeIfPresent(String.self, forKey: .meaningsModel))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .meaningModel))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .model)) ?? nil
+        meaningsQuality = (try? c.decodeIfPresent(String.self, forKey: .meaningsQuality))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .meaningQuality))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .quality)) ?? nil
+        if let v = try? c.decodeIfPresent(String.self, forKey: .meaningsVersion) {
+            meaningsVersion = v
+        } else if let v = try? c.decodeIfPresent(Int.self, forKey: .meaningsVersion) {
+            meaningsVersion = String(v)
+        } else if let v = try? c.decodeIfPresent(String.self, forKey: .meaningVersion) {
+            meaningsVersion = v
+        } else {
+            meaningsVersion = nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(available, forKey: .available)
+        try c.encode(synced, forKey: .synced)
+        try c.encode(lines, forKey: .lines)
+        try c.encodeIfPresent(plain, forKey: .plain)
+        try c.encodeIfPresent(instrumental, forKey: .instrumental)
+        try c.encodeIfPresent(noLyricsReason, forKey: .noLyricsReason)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(meaningsModel, forKey: .meaningsModel)
+        try c.encodeIfPresent(meaningsQuality, forKey: .meaningsQuality)
+        try c.encodeIfPresent(meaningsVersion, forKey: .meaningsVersion)
+    }
+
+    /// "Meanings · <model> · <quality>" footer, only when the
+    /// server actually reports a model/quality. Never invented.
+    var meaningsQualityLine: String? {
+        let parts = [meaningsModel, meaningsQuality,
+                     meaningsVersion.map { "v\($0)" }]
+            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        return "Meanings · " + parts.joined(separator: " · ")
     }
 
     struct LyricLine: Codable {
@@ -1738,6 +1805,45 @@ struct LyricsPayload: Codable {
         /// labels them AI-generated.
         let translation: String?
         let meaning: String?
+        /// Bundle198 per-line meaning confidence (0...1 or
+        /// 0...100), server-optional. Shown as High/Medium/Low
+        /// beside the expanded meaning; absent = no chip.
+        let meaningConfidence: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case startMs, text, words, translation, meaning
+            case meaningConfidence = "meaning_confidence"
+            case confidence
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            startMs = (try? c.decode(Double.self, forKey: .startMs)) ?? 0
+            text = (try? c.decode(String.self, forKey: .text)) ?? ""
+            words = try? c.decodeIfPresent([LyricWord].self, forKey: .words)
+            translation = try? c.decodeIfPresent(String.self, forKey: .translation)
+            meaning = try? c.decodeIfPresent(String.self, forKey: .meaning)
+            meaningConfidence = (try? c.decodeIfPresent(Double.self, forKey: .meaningConfidence))
+                ?? (try? c.decodeIfPresent(Double.self, forKey: .confidence)) ?? nil
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(startMs, forKey: .startMs)
+            try c.encode(text, forKey: .text)
+            try c.encodeIfPresent(words, forKey: .words)
+            try c.encodeIfPresent(translation, forKey: .translation)
+            try c.encodeIfPresent(meaning, forKey: .meaning)
+            try c.encodeIfPresent(meaningConfidence, forKey: .meaningConfidence)
+        }
+
+        var meaningConfidenceLabel: String? {
+            guard let raw = meaningConfidence else { return nil }
+            let v = raw > 1 ? raw / 100 : raw
+            if v >= 0.8 { return "High confidence" }
+            if v >= 0.5 { return "Medium confidence" }
+            return "Low confidence"
+        }
     }
 
     struct LyricWord: Codable {
@@ -1752,6 +1858,11 @@ struct LyricsPayload: Codable {
 struct SimilarArtist: Decodable {
     let name: String
     let thumbnail: String?
+
+    init(name: String, thumbnail: String?) {
+        self.name = name.themisArtist
+        self.thumbnail = thumbnail
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

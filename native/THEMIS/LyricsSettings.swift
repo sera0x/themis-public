@@ -160,6 +160,17 @@ final class LyricsAvailability {
             return hit
         }
         if let hit = diskPayload(forKey: key) {
+            // Bundle198: meanings payloads expire after 7 days
+            // so a better server meanings model actually reaches
+            // songs already cached on disk. Plain lyrics never
+            // expire -- the words do not change.
+            if meanings, let url = diskURL(forKey: key),
+               let modified = (try? url.resourceValues(
+                   forKeys: [.contentModificationDateKey]))?
+                   .contentModificationDate,
+               Date().timeIntervalSince(modified) > 7 * 24 * 3600 {
+                return nil
+            }
             payloadCache[key] = hit
             return hit
         }

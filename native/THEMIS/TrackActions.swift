@@ -268,6 +268,21 @@ struct TrackActionSheet: View {
                             ToastCenter.shared.show("Downloading…")
                         }
                     }
+                    // Bundle198 hide song (local + reversible,
+                    // distinct from the taste signal below).
+                    if HiddenSongs.isHidden(track) {
+                        row(.checkmark_circle, "Unhide this song", "Show it again everywhere") {
+                            player.setHidden(track, false)
+                            ToastCenter.shared.show("Song unhidden")
+                            ActionCenter.shared.track = nil
+                        }
+                    } else {
+                        row(.close_circle_outline, "Hide this song", "Stops showing in queues and lists") {
+                            player.setHidden(track, true)
+                            ToastCenter.shared.show("Song hidden")
+                            ActionCenter.shared.track = nil
+                        }
+                    }
                     row(.close_circle_outline, "Don't recommend this song", nil) {
                         player.dontRecommend(track)
                         ToastCenter.shared.show("Won't recommend this song")

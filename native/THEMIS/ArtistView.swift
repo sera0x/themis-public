@@ -599,6 +599,15 @@ struct ArtistView: View {
         if extras.followerCount > 0 { followerCount = extras.followerCount }
         if extras.monthlyListeners > 0 { monthlyListeners = extras.monthlyListeners }
         if !extras.similar.isEmpty { similar = extras.similar }
+        // Bundle198: similar row must not vanish when the
+        // detail payload has none -- names endpoint fills it.
+        if similar.isEmpty,
+           let names = try? await API.shared.similarArtists(artist: name, limit: 10),
+           !names.isEmpty {
+            similar = names
+                .filter { $0.lowercased() != name.lowercased() }
+                .map { SimilarArtist(name: $0, thumbnail: nil) }
+        }
         if heroImage == nil { heroImage = extras.image }
         let extraTracks = extras.tracks.filter(\.isPlayable)
         if extraTracks.count > tracks.count { tracks = extraTracks }

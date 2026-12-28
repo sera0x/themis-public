@@ -1295,6 +1295,9 @@ final class API: @unchecked Sendable {
 
     private func markEvent(_ track: Track, eventType: String, msPlayed: Int,
                            learnedDurationMs: Int? = nil, metadata: [String: Any]? = nil) {
+        // Bundle198 private session: no play/skip/impression
+        // signal leaves the phone while it is on.
+        guard !PrivateSession.suppressesSignals else { return }
         guard let videoId = track.videoId else { return }
         // Send the title/artist/duration the app already knows, so the
         // server never mints a "Track <video id>" / "API Artist" stub for

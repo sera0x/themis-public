@@ -60,6 +60,22 @@ struct SearchView: View {
                             Text("Check the spelling, or try an artist or a song title.")
                                 .font(.themis(14))
                                 .foregroundStyle(Theme.dim)
+                            // Bundle198 fuzzy "Did you mean":
+                            // closest known names, one tap to retry.
+                            let guesses = FuzzySearch.ranked(
+                                query: nav.query,
+                                candidates: suggestions.map(\.text) + recent
+                                    + genres.map(\.genre)
+                                    + recentTracks.flatMap { [$0.artist, $0.title] })
+                            if !guesses.isEmpty {
+                                Text("Did you mean")
+                                    .font(.themis(13, weight: .bold))
+                                    .foregroundStyle(Theme.dim)
+                                    .padding(.top, 6)
+                                FlowChips(items: guesses) { guess in
+                                    nav.query = guess
+                                }
+                            }
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
@@ -164,9 +180,11 @@ struct SearchView: View {
     /// Recent searches matching the query plus live suggestions, in the
     /// mod's order: your own recent searches first, then catalogue hits.
     private var suggestionRows: [(text: String, recent: Bool)] {
-        let q = nav.query.lowercased()
+        // Bundle198 fuzzy: a typo still surfaces your recent
+        // searches ("temz" -> "Tems"), ranked closest first.
         var rows: [(text: String, recent: Bool)] = []
-        for item in recent where item.lowercased().contains(q) {
+        for item in FuzzySearch.ranked(query: nav.query,
+                                       candidates: recent, limit: 4) {
             rows.append((item, true))
         }
         for sug in suggestions where !rows.contains(where: { $0.text.lowercased() == sug.text.lowercased() }) {

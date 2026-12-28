@@ -32,6 +32,8 @@ struct SettingsView: View {
     @State private var countryNotice: String?
     @State private var showArtist = false
     @State private var diagRefresh = 0
+    @State private var diagSending = false
+    @State private var diagNotice: String?
     // Bundle 185: profile image editable only here in Settings.
     @State private var showAvatarSource = false
     @State private var showAvatarLibrary = false
@@ -484,6 +486,22 @@ struct SettingsView: View {
                         .frame(minHeight: 48)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text)
+                    // Bundle198 one-tap diagnostics send:
+                    // counts-only upload now + summary copied
+                    // for a support message.
+                    Button(diagSending ? "Sending…" : "Send diagnostics") {
+                        diagSending = true
+                        DiagnosticsSend.send { ok in
+                            diagSending = false
+                            diagNotice = ok
+                                ? "Sent. Summary also copied."
+                                : "Could not send — summary copied instead."
+                        }
+                    }
+                    .disabled(diagSending)
+                    .frame(minHeight: 48)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
                     Button("Reset counters") {
                         PlaybackDiag.reset()
                         diagRefresh += 1
@@ -491,6 +509,11 @@ struct SettingsView: View {
                     .frame(minHeight: 48)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
+                }
+                if let diagNotice {
+                    Text(diagNotice)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
                 }
             }
             .padding(14)
@@ -601,6 +624,11 @@ struct SettingsView: View {
                     divider
                     djTalkRow
                 }
+                divider
+                toggleRow(icon: .moon, title: "Private session",
+                          subtitle: "Plays don't count toward taste, history or your profile (6 hours max)",
+                          isOn: Binding(get: { PrivateSession.shared.isOn },
+                                        set: { PrivateSession.shared.isOn = $0 }))
                 divider
                 toggleRow(icon: .checkmark, title: "Normalise volume",
                           subtitle: "Match loudness across tracks",
