@@ -2191,14 +2191,21 @@ struct NoteClipPicker: View {
                 let winW = max(28, w * CGFloat(duration / total))
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 10).fill(Theme.surface)
-                    ForEach(Array(lyricLines.enumerated()), id: \.offset) { _, line in
-                        Rectangle().fill(Color.white.opacity(0.25))
-                            .frame(width: 2, height: 14)
-                            .offset(x: w * CGFloat(line.start / total))
+                    // Bundle195 waveform bars (deterministic per
+                    // song, lyric-density shaped); selection in
+                    // THEMIS accent, not IG gradient.
+                    ForEach(0..<72, id: \.self) { i in
+                        let frac = Double(i) / 72
+                        let seed = abs(sin(Double(track.id.hashValue % 997) + Double(i) * 1.7))
+                        let density = lyricLines.contains { abs($0.start / total - frac) < 0.03 } ? 1.0 : 0.55
+                        let inWindow = frac * total >= start && frac * total < start + duration
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(inWindow ? Theme.accent : Color.white.opacity(0.35))
+                            .frame(width: 3, height: 8 + 34 * seed * density)
+                            .offset(x: w * CGFloat(frac))
                     }
-                    // Filled window, no border ring (neat rule).
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.white.opacity(0.22))
+                        .stroke(Theme.accent, lineWidth: 2)
                         .frame(width: winW)
                         .offset(x: min(x, w - winW))
                     if previewing {
@@ -2219,7 +2226,7 @@ struct NoteClipPicker: View {
                 Text("Length").font(.system(size: 13)).foregroundStyle(Theme.dim)
                     .frame(width: 52, alignment: .leading)
                 Slider(value: $duration, in: 5...30, step: 1)
-                    .tint(.white)
+                    .tint(Theme.accent)
                     .accessibilityIdentifier("note_clip_duration")
                 Text("\(Int(duration))s").font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)

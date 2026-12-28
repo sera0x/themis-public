@@ -244,6 +244,8 @@ struct NowPlayingView: View {
         // YouTube: the sign-in is a modal here, not the old 12pt link
         // under the times that was easy to miss.
         .onChange(of: player.youTubePromptEpisode) { _, _ in maybeShowYouTubePrompt() }
+        // Bundle195: lyrics left open must not stay over new song.
+        .onChange(of: track?.id) { _, _ in showLyrics = false }
         .task { await library.refresh() }
         .task(id: track?.id) {
             // Fetch the cover even when animation is off: the toggle
@@ -1012,7 +1014,7 @@ struct LyricsPanel: View {
                             .onChange(of: active) { _, now in
                                 if now {
                                     withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) {
-                                        proxy.scrollTo(i, anchor: .center)
+                                        proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.68))
                                     }
                                 }
                             }
@@ -1099,7 +1101,7 @@ struct LyricsPanel: View {
             .onChange(of: reloadGeneration) { _, _ in
                 if let i = lines.lastIndex(where: { $0.start <= player.position }) {
                     withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) {
-                        proxy.scrollTo(i, anchor: .center)
+                        proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.68))
                     }
                 }
             }
@@ -1157,11 +1159,11 @@ struct LyricsPanel: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.themis(12, weight: .bold))
+                Text(title).font(.themis(11, weight: .bold))
             }
             .foregroundStyle(on ? Color.white : Color.white.opacity(0.65))
             .padding(.horizontal, 10)
-            .frame(minHeight: 32)
+            .frame(minHeight: 28)
                 .background {
                     if let wash {
                         Capsule().fill(wash.opacity(on ? 0.38 : 0.18))
@@ -1284,10 +1286,17 @@ struct LyricsPanel: View {
                 hasLyrics: payload.available && (!payload.lines.isEmpty || !(payload.plain ?? "").isEmpty))
             if payload.available, !payload.lines.isEmpty {
                 plain = nil
+                // Bundle195 sync: LRC timed to original recording;
+                // a shorter cover (Hello 2:46) highlighted lines
+                // minutes early. Scale timestamps to track length
+                // when they overrun it.
+                let lastStart = payload.lines.map { $0.startMs / 1000 }.max() ?? 0
+                let trackDur = Double(track.durationMs ?? 0) / 1000
+                let scale = (trackDur > 30 && lastStart > trackDur) ? trackDur / lastStart : 1.0
                 lines = payload.lines
                     .filter { !$0.text.isEmpty }
-                    .map { (start: $0.startMs / 1000, text: $0.text,
-                            words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000, end: $0.endMs / 1000) },
+                    .map { (start: $0.startMs / 1000 * scale, text: $0.text,
+                            words: $0.words?.map { (text: $0.text, start: $0.startMs / 1000 * scale, end: $0.endMs / 1000 * scale) },
                             translation: $0.translation, meaning: $0.meaning) }
                     .sorted { $0.start < $1.start }
                 reloadGeneration += 1

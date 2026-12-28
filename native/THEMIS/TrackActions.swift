@@ -207,7 +207,7 @@ struct TrackActionSheet: View {
             // Bundle 187: glass header row -- bundle 188 keeps
             // glass here only (flat surface in Classic via barGlass).
             .menuGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
-                       glassOpacity: 0.55,
+                       glassOpacity: 0.82,
                        classicFill: Theme.surface)
             .padding(.horizontal, 14)
             .padding(.top, 14)
@@ -331,6 +331,8 @@ struct TrackActionSheet: View {
         // the screen; the header truncates inside it.
         .frame(maxWidth: UIScreen.main.bounds.width - 16)
         .background(Theme.bg)
+        // Bundle195: same glass material as ... menu.
+        .presentationBackground { Color.clear.menuGlass(Rectangle()) }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .preferredColorScheme(.dark)

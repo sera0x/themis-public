@@ -332,10 +332,10 @@ enum RecapPeriod: Int, CaseIterable, Identifiable {
     }
     var subtitle: String {
         switch self {
-        case .today: return "Your day in music"
-        case .week: return "Your week in music"
-        case .month: return "Your month in music"
-        case .year: return "Your year in music"
+        case .today: return "Daily Wrapped"
+        case .week: return "Weekly Wrapped"
+        case .month: return "Monthly Wrapped"
+        case .year: return "Yearly Wrapped"
         }
     }
 }
@@ -397,7 +397,7 @@ struct RecapView: View {
                             Text(period.subtitle)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.dim)
-                            Text("Recap")
+                            Text(period.subtitle)
                                 .font(.system(size: 30, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text("\(wrapped.plays) plays · \(wrapped.minutes) minutes · \(wrapped.uniqueArtists) artists")
@@ -424,10 +424,10 @@ struct RecapView: View {
                                 dismiss()
                                 Task {
                                     try? await Task.sleep(nanoseconds: 400_000_000)
-                                    ShareCenter.shared.shareWrapped(wrapped: wrapped)
+                                    ShareCenter.shared.shareWrapped(wrapped: wrapped, title: period.subtitle)
                                 }
                             } label: {
-                                Label(period == .week ? "Share your week" : "Share your Wrapped", systemImage: "square.and.arrow.up")
+                                Label("Share your \(period.subtitle)", systemImage: "square.and.arrow.up")
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(Theme.text)
                                     .padding(.horizontal, 14)

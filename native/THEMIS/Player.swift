@@ -123,9 +123,20 @@ final class Player {
             guard let vid = track?.videoId, autoMixMeta[vid] == nil,
                   !autoMixMetaWanted.contains(vid) else { continue }
             autoMixMetaWanted.insert(vid)
+            if loudnessCache[vid] == nil {
+                Task { @MainActor in
+                    if let f = await API.shared.loudness(videoId: vid) {
+                        self.loudnessCache[vid] = Float(max(0.25, min(3.0, f)))
+                    }
+                }
+            }
             Task { @MainActor in
                 if let meta = try? await API.shared.automixMeta(videoId: vid) {
                     self.autoMixMeta[vid] = meta
+                } else {
+                    // Bundle195: failed meta fetch retries next
+                    // refresh (was wanted-forever, no retry).
+                    self.autoMixMetaWanted.remove(vid)
                 }
             }
         }
@@ -1015,6 +1026,7 @@ final class Player {
     /// (different upload, trailing silence) — the clock, scrubber and end-of-track must never run past this.
     private var catalogueDuration: Double = 0
     private var loudnessFactor: Float = 1
+    private var loudnessCache: [String: Float] = [:]
     private var fadeTask: Task<Void, Never>?
     var isShuffled = false
     enum RepeatMode { case off, all, one }
@@ -1940,6 +1952,8 @@ final class Player {
     /// Like/full-listen entry point: top up the tail seeded from
     /// the track playing now.
     func topUpFromCurrent(reason: String) {
+        // Bundle195: FlowMix OFF = no refill, both platforms.
+        guard flowMixOn else { return }
         guard !circleGuestMode else { return }
         guard let cur = current, let vid = cur.videoId else { return }
         print("[THEMIS-QUEUE] topup trigger=\(reason) seed=\(cur.displayTitle) — \(cur.displayArtist)")
@@ -3863,6 +3877,12 @@ final class Player {
         let speedTarget = dj ? AutoMix.speedRatio(cur: currentAutoMixMeta, next: nextAutoMixMeta) : 1
         let plan = dj ? autoMixPlan?.startingAt(Int64(position * 1000)) : nil
         let startVolume = manualVolume ?? loudnessFactor
+        // Bundle195 same-album guard (Metrolist/SimpMusic keep-
+        // albums-continuous): album-sequenced tracks hard-cut.
+        if dj, let a = current?.album, let b = nextTrack.album,
+           !a.isEmpty, a == b { return }
+        // Incoming loudness during fade, not only after.
+        let incomingVolume = manualVolume ?? loudnessCache[nextTrack.videoId ?? ""] ?? startVolume
         incoming.volume = 0
         // The dur-30 warm-up already put this track's item on the idle
         // player and let it buffer. Use it when it matches; only build
@@ -3946,9 +3966,11 @@ final class Player {
                 if dj {
                     // SimpMusic DJ sigmoid: both near full at the
                     // ends, steep swap in the middle.
+                    // Bundle195 equal-power cos/sin (theirs):
+                    // sigmoid dipped both to 0.5 mid-fade.
                     let curve = AutoMix.sigmoid(Float(k))
-                    outgoing.volume = startVolume * (1 - curve)
-                    incoming.volume = startVolume * curve
+                    outgoing.volume = startVolume * Float(cos(Double(k) * .pi / 2))
+                    incoming.volume = incomingVolume * Float(sin(Double(k) * .pi / 2))
                     LiveAudio.shared.lpfCutoffHz = AutoMix.exponentialInterpolate(
                         start: AutoMix.lpfStartHz, end: AutoMix.lpfEndHz, t: curve)
                     LiveAudio.shared.hpfCutoffHz = AutoMix.exponentialInterpolate(
@@ -3960,8 +3982,8 @@ final class Player {
                     outgoing.rate = Float(self.playbackRate)
                         * AutoMix.rampedRatio(target: speedTarget, progress: Float(k))
                 } else {
-                    outgoing.volume = startVolume * Float(1 - k)
-                    incoming.volume = startVolume * Float(k)
+                    outgoing.volume = startVolume * Float(cos(k * .pi / 2))
+                    incoming.volume = incomingVolume * Float(sin(k * .pi / 2))
                 }
             }
             if Task.isCancelled { return }
@@ -5925,6 +5947,7 @@ final class Player {
             // caps the gain at +9 dB (factor ~2.82), so 3.0 covers its
             // full range without adding clipping risk.
             self.loudnessFactor = Float(max(0.25, min(3.0, factor)))
+            self.loudnessCache[videoId] = self.loudnessFactor
             if self.manualVolume == nil {
                 // Duck-aware: a loudness landing under a DJ line
                 // must not slam music back to full volume. Retarget

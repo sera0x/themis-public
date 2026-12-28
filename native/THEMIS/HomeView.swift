@@ -46,6 +46,16 @@ struct HomeView: View {
     // nothing anywhere set showSettings, so Settings was
     // unreachable. Plain gear at the row's trailing end (no
     // disc, Spotify-style) opens the Settings sheet directly.
+    /// Bundle195: dedupe chart rows (Hello twice) by video id,
+    /// else normalized title+artist. Best rank wins.
+    private func deduped(_ tracks: [Track]) -> [Track] {
+        var seen = Set<String>(); var out: [Track] = []
+        for t in tracks {
+            let key = t.videoId ?? (t.title.lowercased() + "|" + t.artist.lowercased())
+            if seen.insert(key).inserted { out.append(t) }
+        }
+        return out
+    }
     private var heroSection: some View {
         HStack(spacing: 10) {
             Button { nav.showProfileDrawer = true } label: {
@@ -458,7 +468,7 @@ struct HomeView: View {
                             chartSection(
                                 title: "Trending now on THEMIS",
                                 subtitle: "Last 24 hours · on THEMIS",
-                                items: trending.items,
+                                items: deduped(trending.items),
                                 identifier: "home-trending-row",
                                 cardPrefix: "home-trending")
                         }
@@ -466,7 +476,7 @@ struct HomeView: View {
                             chartSection(
                                 title: "Trending now",
                                 subtitle: "Around the world",
-                                items: trending.globalItems,
+                                items: deduped(trending.globalItems),
                                 identifier: "home-global-row",
                                 cardPrefix: "home-global")
                         }
@@ -476,7 +486,7 @@ struct HomeView: View {
                                     ?? trending.countryName.map { "Top \($0) hits" }
                                     ?? "Top hits",
                                 subtitle: nil,
-                                items: trending.countryItems,
+                                items: deduped(trending.countryItems),
                                 identifier: "home-country-row",
                                 cardPrefix: "home-country")
                         }
@@ -523,6 +533,7 @@ struct HomeView: View {
             .refreshable {
                 await load()
                 await trending.refresh(force: true)
+                await loadBlends()
             }
             // Endless Home: when the user scrolls to the bottom, fetch
             // the next few "More from <artist>" shelves instead of
@@ -547,6 +558,7 @@ struct HomeView: View {
         // a slow or missing chart must not delay Home.
         .task { await trending.refresh() }
         .task { await loadBlends() }
+        .onAppear { Task { await loadBlends() } }
         // A Home feature-card preview must not keep playing
         // under another tab (owner-scoped, bundle 183 rule).
         .onDisappear { player.stopSongPreview(owner: .home) }

@@ -313,11 +313,11 @@ final class ShareCenter: ObservableObject {
     /// A shareable Wrapped card, built from this listener's own plays
     /// (the Recap in Profile). Rendered once, then shown in the same
     /// preview + Save / Share flow as the other cards.
-    func shareWrapped(wrapped: WrappedPayload) {
+    func shareWrapped(wrapped: WrappedPayload, title: String = "Your Wrapped") {
         guard !busy else { return }
         wrappedDesign = .ink
         lyricsTheme = WrappedDesign.ink.defaultTheme
-        guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: wrappedDesign) else {
+        guard let card = Self.makeWrappedCard(wrapped: wrapped, theme: lyricsTheme, design: wrappedDesign, title: title) else {
             notice = "Could not make the Wrapped card."
             return
         }
@@ -658,6 +658,14 @@ final class ShareCenter: ObservableObject {
     /// picks WhatsApp, then the chat). Status is shareToWhatsApp
     /// below: image only, for the "My Status" entry.
     func shareToWhatsAppChat() {
+        // Bundle195: open WhatsApp directly with link text;
+        // system sheet only as fallback (card image).
+        if let link = preview?.playlistLink ?? preview?.track.flatMap({ ShareLinks.track($0) }),
+           let wa = URL(string: "whatsapp://send?text=" + (link.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")),
+           UIApplication.shared.canOpenURL(wa) {
+            UIApplication.shared.open(wa)
+            return
+        }
         guard let preview, let vc = topViewController() else { return }
         var items: [Any] = [preview.image]
         if let link = preview.playlistLink ?? preview.track.flatMap({ ShareLinks.track($0) }) {
@@ -801,7 +809,7 @@ extension ShareCenter {
     /// card only (Concept 1 is the picker, not a card). Swiping the
     /// Wrapped preview cycles these; each brings its own default colours.
     enum WrappedDesign: CaseIterable {
-        case cream, ink, fullBleed, framed, minimal, spine
+        case cream, ink, fullBleed, framed, minimal, spine, meshTeal, meshAmber, meshViolet, meshRose
         var name: String {
             switch self {
             case .cream: return "Cream"
@@ -810,6 +818,10 @@ extension ShareCenter {
             case .framed: return "Framed"
             case .minimal: return "Minimal"
             case .spine: return "Spine"
+            case .meshTeal: return "Mesh Teal"
+            case .meshAmber: return "Mesh Amber"
+            case .meshViolet: return "Mesh Violet"
+            case .meshRose: return "Mesh Rose"
             }
         }
         var defaultTheme: CardTheme {
@@ -819,18 +831,40 @@ extension ShareCenter {
             case .fullBleed: return .ink
             case .framed: return .paper
             case .minimal: return .paper
-            case .spine: return .ink
+            case .spine, .meshTeal, .meshAmber, .meshViolet, .meshRose: return .ink
             }
         }
     }
 
-    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .ink) -> UIImage? {
+    nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .ink, title: String = "Your Wrapped") -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
         return renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setFillColor(theme.bg.cgColor)
             cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            // Bundle195: mood-card Mesh Bloom gradient options.
+            let mesh: [UIColor]? = switch design {
+            case .meshTeal: [UIColor(red:0.05,green:0.35,blue:0.32,alpha:1), UIColor(red:0.02,green:0.08,blue:0.10,alpha:1)]
+            case .meshAmber: [UIColor(red:0.55,green:0.36,blue:0.14,alpha:1), UIColor(red:0.10,green:0.06,blue:0.03,alpha:1)]
+            case .meshViolet: [UIColor(red:0.30,green:0.18,blue:0.55,alpha:1), UIColor(red:0.05,green:0.03,blue:0.12,alpha:1)]
+            case .meshRose: [UIColor(red:0.55,green:0.20,blue:0.28,alpha:1), UIColor(red:0.12,green:0.03,blue:0.06,alpha:1)]
+            default: nil
+            }
+            if let mesh, let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: mesh.map { $0.cgColor } as CFArray, locations: [0, 1]) {
+                cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0),
+                                      end: CGPoint(x: W, y: H), options: [])
+                // bloom highlight, mood-card style
+                if let bloom = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [mesh[0].withAlphaComponent(0.55).cgColor,
+                             mesh[0].withAlphaComponent(0).cgColor] as CFArray,
+                    locations: [0, 1]) {
+                    cg.drawRadialGradient(bloom, startCenter: CGPoint(x: W*0.75, y: H*0.22),
+                        startRadius: 0, endCenter: CGPoint(x: W*0.75, y: H*0.22),
+                        endRadius: W*0.85, options: [])
+                }
+            }
             let fg = theme.fg
             // Full-bleed: a huge low-opacity watermark behind the content.
             if design == .fullBleed {
@@ -852,7 +886,7 @@ extension ShareCenter {
                 cg.setLineWidth(3)
                 cg.stroke(CGRect(x: 40, y: 40, width: W - 80, height: H - 80))
             }
-            let title = "YOUR WRAPPED"
+            let title = title.uppercased()
             var titleSize: CGFloat = design == .minimal ? 140 : 190
             var titleFont = antonFont(size: titleSize)
             if design == .framed {
