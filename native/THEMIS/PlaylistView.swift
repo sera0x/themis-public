@@ -280,7 +280,7 @@ struct PlaylistView: View {
 
                 Button {
                     guard !tracks.isEmpty else { return }
-                    let shuffled = tracks.shuffled()
+                    let shuffled = Player.artistSpaced(tracks.shuffled())
                     player.play(shuffled, startAt: 0)
                     showNowPlaying = true
                 } label: {

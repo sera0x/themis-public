@@ -419,7 +419,7 @@ struct ArtistView: View {
             HStack(spacing: 12) {
                 Button {
                     guard !tracks.isEmpty else { return }
-                    player.play(tracks.shuffled(), startAt: 0, artist: name)
+                    player.play(Player.artistSpaced(tracks.shuffled()), startAt: 0, artist: name)
                     showNowPlaying = true
                 } label: {
                     HStack(spacing: 7) {
@@ -778,7 +778,7 @@ struct ReleaseView: View {
                         }
                         Button {
                             guard !songs.isEmpty else { return }
-                            player.play(songs.shuffled(), startAt: 0, artist: songs.first?.artist); showNowPlaying = true
+                            player.play(Player.artistSpaced(songs.shuffled()), startAt: 0, artist: songs.first?.artist); showNowPlaying = true
                         } label: {
                             Text("Shuffle").font(.themis(15, weight: .bold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(.white)

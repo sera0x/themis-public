@@ -3179,6 +3179,51 @@ final class Player {
         stopRecapPreview(owner: owner)
     }
 
+
+    /// Bundle199 artist spacing (Excel Dec 28, Mk.gee runs):
+    /// in a client-built queue (shuffle / recommendations /
+    /// artist radio) the same artist must have at least 3 other
+    /// songs before they play again. Greedy interchange: take
+    /// the earliest remaining song whose artist is clear of the
+    /// gap; when every remaining song would break it (a
+    /// one-artist list), take the artist idle longest -- best
+    /// effort, and no song is ever dropped. Explicit ordered
+    /// playback (album/playlist Play, user queue picks, manual
+    /// reorder) never passes through here.
+    nonisolated static func artistSpaced(_ tracks: [Track],
+                                         after history: [Track] = [],
+                                         minGap: Int = 3) -> [Track] {
+        func artistKey(_ t: Track) -> String {
+            t.displayArtist.themisArtist.lowercased()
+        }
+        var lastPos: [String: Int] = [:]
+        for (i, t) in history.enumerated() {
+            lastPos[artistKey(t)] = i - history.count
+        }
+        var remaining = tracks
+        var out: [Track] = []
+        out.reserveCapacity(tracks.count)
+        while !remaining.isEmpty {
+            let pos = out.count
+            var pick = remaining.firstIndex {
+                pos - (lastPos[artistKey($0)] ?? Int.min / 2) > minGap
+            }
+            if pick == nil {
+                // Nothing clears the gap: longest-idle artist
+                // first, earliest in the list breaks ties.
+                var bestGap = Int.min
+                for (i, t) in remaining.enumerated() {
+                    let gap = pos - (lastPos[artistKey(t)] ?? Int.min / 2)
+                    if gap > bestGap { bestGap = gap; pick = i }
+                }
+            }
+            let track = remaining.remove(at: pick ?? 0)
+            lastPos[artistKey(track)] = pos
+            out.append(track)
+        }
+        return out
+    }
+
     func toggleShuffle() {
         isShuffled.toggle()
         if isShuffled {
@@ -3186,6 +3231,7 @@ final class Player {
             let cur = current
             var rest = queue; if !rest.isEmpty { rest.remove(at: index) }
             rest.shuffle()
+            rest = Self.artistSpaced(rest, after: cur.map { [$0] } ?? [])
             queue = (cur.map { [$0] } ?? []) + rest; index = 0
             // Shuffle only reorders what comes next. The song playing
             // now keeps playing — tapping shuffle must never change
@@ -3805,7 +3851,10 @@ final class Player {
                 interleaved.append(pickedDiscovery[di]); di += 1
             }
         }
-        fresh = interleaved
+        // Bundle199: interchange the refill so no artist repeats
+        // inside 3 other songs, counting the queue tail it
+        // appends to. Existing upcoming order is untouched.
+        fresh = Self.artistSpaced(interleaved, after: queue)
         print("[THEMIS-QUEUE] familiar70/30 familiar=\(pickedFamiliar.count) discovery=\(pickedDiscovery.count) room=\(room)")
         guard !fresh.isEmpty else { return 0 }
         queue.append(contentsOf: fresh)
@@ -5537,6 +5586,7 @@ final class Player {
         var others = rest.filter { !userQueuedIds.contains($0.id) }
         guard others.count > 1 else { return }
         others.shuffle()
+        others = Self.artistSpaced(others, after: head + picks)
         queue = head + picks + others
         if isShuffled { originalQueue = queue }
         saveLastPlayed()

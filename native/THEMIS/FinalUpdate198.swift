@@ -376,7 +376,7 @@ enum SmartFallback {
     static func songs() async -> [Track] {
         if let liked = try? await API.shared.likedTracks() {
             let out = HiddenSongs.visible(liked.filter { $0.isPlayable })
-            if !out.isEmpty { return Array(out.shuffled().prefix(30)) }
+            if !out.isEmpty { return Array(Player.artistSpaced(out.shuffled()).prefix(30)) }
         }
         if let feed = try? await API.shared.feed(
             userId: Session.shared.userId, section: "home") {
