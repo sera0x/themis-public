@@ -70,6 +70,14 @@ struct NowPlayingView: View {
                 topBar
                 stage
 
+                // Bundle198: Translate/Meaning pills in a
+                // reserved row ABOVE the title, outside the
+                // lyrics viewport -- never overlaying a lyric
+                // line (ROCKMAN screenshot).
+                if showLyrics || vSize == .compact {
+                    LyricsPillRow(wash: player.followArtworkColors ? wash : nil)
+                        .padding(.top, 8)
+                }
 
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -1211,23 +1219,9 @@ struct LyricsPanel: View {
             }
             }
         }
-        // Bundle191: Translate + Meaning both visible, low in
-        // the thumb zone (were buried in the ... menu). Coloured
-        // wash: translucent tinted pill, slim tinted border, no
-        // white border. Black ground: plain text, no pill/border.
-        .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                lyricsPill("Translate", icon: "character.bubble", on: lyricsSettings.translateOn) {
-                    lyricsSettings.translateOn.toggle()
-                }
-                lyricsPill("Meaning", icon: "text.book.closed", on: lyricsSettings.meaningsOn) {
-                    lyricsSettings.meaningsOn.toggle()
-                }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 2)
-        }
+        // Bundle198: pills moved OUT of the panel into a
+        // reserved row above the title (LyricsPillRow) -- the
+        // bottom safe-area inset obstructed the active lyric.
         .overlay(alignment: .topLeading) {
             // Loading overlays the scroll instead of sitting inside
             // it: inserting/removing a row at the top shifted every
@@ -1256,33 +1250,6 @@ struct LyricsPanel: View {
             Task { await load(silent: true) }
         }
         .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
-    }
-
-    private func lyricsPill(_ title: String, icon: String, on: Bool,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.themis(11, weight: .bold))
-            }
-            .foregroundStyle(on ? Color.white : Color.white.opacity(0.65))
-            .padding(.horizontal, 10)
-            .frame(minHeight: 28)
-                .background {
-                    if let wash {
-                        Capsule().fill(wash.opacity(on ? 0.38 : 0.18))
-                    }
-                }
-                .overlay {
-                    if let wash {
-                        Capsule().stroke(wash.opacity(0.45), lineWidth: 1)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PlainHit())
-        .accessibilityIdentifier("lyrics-\(title.lowercased())-pill")
-        .accessibilityLabel("\(title) \(on ? "on" : "off")")
     }
 
     /// Build one AttributedString for a lyric line from REAL word

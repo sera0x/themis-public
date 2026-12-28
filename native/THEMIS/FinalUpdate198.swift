@@ -322,3 +322,71 @@ struct FlowChips: View {
         }
     }
 }
+
+/// Translate / Meaning pills in a RESERVED row: layout space
+/// between the lyrics viewport and the title, never an overlay
+/// or safe-area inset over the words (ROCKMAN screenshot: the
+/// bottom inset sat on the active lyric line).
+struct LyricsPillRow: View {
+    var wash: Color? = nil
+    @State private var settings = LyricsSettings.shared
+    var body: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            pill("Translate", icon: "character.bubble", on: settings.translateOn) {
+                settings.translateOn.toggle()
+            }
+            pill("Meaning", icon: "text.book.closed", on: settings.meaningsOn) {
+                settings.meaningsOn.toggle()
+            }
+        }
+        .frame(height: 36)
+        .accessibilityIdentifier("lyrics-pill-row")
+    }
+    private func pill(_ title: String, icon: String, on: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.themis(11, weight: .bold))
+            }
+            .foregroundStyle(on ? Color.white : Color.white.opacity(0.65))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .background {
+                if let wash { Capsule().fill(wash.opacity(on ? 0.38 : 0.18)) }
+            }
+            .overlay {
+                if let wash { Capsule().stroke(wash.opacity(0.45), lineWidth: 1) }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PlainHit())
+        .accessibilityIdentifier("lyrics-\(title.lowercased())-pill")
+        .accessibilityLabel("\(title) \(on ? "on" : "off")")
+    }
+}
+
+/// Rediscover (and any smart list) empty-state fallback, client
+/// only: an empty server list must never be a blank screen.
+/// Liked songs first (Rediscover is your own taste coming back),
+/// then the home feed, then trending. Hidden songs stay hidden.
+enum SmartFallback {
+    @MainActor
+    static func songs() async -> [Track] {
+        if let liked = try? await API.shared.likedTracks() {
+            let out = HiddenSongs.visible(liked.filter { $0.isPlayable })
+            if !out.isEmpty { return Array(out.shuffled().prefix(30)) }
+        }
+        if let feed = try? await API.shared.feed(
+            userId: Session.shared.userId, section: "home") {
+            let out = HiddenSongs.visible(feed.filter { $0.isPlayable })
+            if !out.isEmpty { return out }
+        }
+        if let trending = try? await API.shared.trending(limit: 30) {
+            return HiddenSongs.visible(
+                trending.filter { $0.isPlayable }.map { $0.track })
+        }
+        return []
+    }
+}

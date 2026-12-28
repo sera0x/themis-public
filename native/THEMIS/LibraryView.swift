@@ -481,7 +481,10 @@ struct LibraryView: View {
             defer { playingCard = nil }
             do {
                 let detail = try await API.shared.smartPlaylist(key: smart.key)
-                let tracks = detail.items.filter { $0.isPlayable }
+                var tracks = detail.items.filter { $0.isPlayable }
+                // Bundle198 Rediscover empty fix: client songs
+                // fallback instead of a dead toast.
+                if tracks.isEmpty { tracks = await SmartFallback.songs() }
                 if tracks.isEmpty {
                     ToastCenter.shared.show("No songs in \(smart.name) yet.")
                 } else {
@@ -1045,6 +1048,7 @@ struct SmartPlaylistView: View {
     @State private var tracks: [Track] = []
     @State private var loading = true
     @State private var loadError: String?
+    @State private var usingFallback = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1082,6 +1086,13 @@ struct SmartPlaylistView: View {
                     }
                     .padding(.horizontal, Theme.margin)
                     .padding(.bottom, 8)
+                    if usingFallback && !tracks.isEmpty {
+                        Text("From your liked songs while \(smart.name) fills up.")
+                            .font(.themis(13))
+                            .foregroundStyle(Theme.dim)
+                            .padding(.horizontal, Theme.margin)
+                            .padding(.bottom, 8)
+                    }
                     if loading {
                         SkeletonTracks(count: 6)
                     } else if tracks.isEmpty {
@@ -1143,10 +1154,21 @@ struct SmartPlaylistView: View {
         loading = tracks.isEmpty
         do {
             let detail = try await API.shared.smartPlaylist(key: smart.key)
-            tracks = detail.items
+            tracks = detail.items.filter { $0.isPlayable }
             loadError = nil
         } catch {
             if tracks.isEmpty { loadError = "Could not load \(smart.name)." }
+        }
+        // Bundle198 Rediscover empty fix: never a blank sheet --
+        // client songs fallback (liked -> feed -> trending),
+        // labelled as fallback above the list.
+        if tracks.isEmpty {
+            let fallback = await SmartFallback.songs()
+            if !fallback.isEmpty {
+                tracks = fallback
+                usingFallback = true
+                loadError = nil
+            }
         }
         loading = false
     }
