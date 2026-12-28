@@ -73,6 +73,20 @@ class PlaybackService : MediaSessionService() {
     private var lastIsPlaying = false
     private var focusLostDuringClaim = false
     private val catalogueDurCache = mutableMapOf<String, Long>()
+    // Bundle195 AutoMix dual deck (Metrolist shape, own code):
+    // second ExoPlayer prepared fade+12s early with a queue
+    // copy, equal-power ramp, session swap at fade end,
+    // hard-cut fallback when the deck is not ready.
+    private var dataSourceFactory: DefaultDataSource.Factory? = null
+    private var deck: ExoPlayer? = null
+    private var deckKey: String? = null
+    private var fadeActive = false
+    private var fadeStartAtMs = 0L
+    private var fadeDurationMs = 0L
+    private var fadeAudioEndMs = 0L
+    private var fadeBaseVolume = 1f
+    private var fadeOutgoingIndex = -1
+    private var fadeBpmNote = ""
 
     private fun catalogueDurMs(p: Player): Long {
         val item = p.currentMediaItem ?: return 0L
@@ -301,7 +315,11 @@ class PlaybackService : MediaSessionService() {
                 // Resume seek verification + end watchdog run
                 // every second, independent of the UI poll.
                 serviceResumeSeek(p)
-                evaluateEnd(p)
+                // During an AutoMix fade the outgoing deck is
+                // supposed to reach its end; the end watchdog
+                // must not seek it to next under the blend.
+                if (!fadeActive) evaluateEnd(p)
+                autoMixTick(p)
                 if (p.isPlaying && tickCount % 5 == 0) {
                     Api.logProof(
                         "pos=${p.currentPosition} dur=${p.duration} " +
@@ -312,6 +330,567 @@ class PlaybackService : MediaSessionService() {
             }
             handler.postDelayed(this, 1000)
         }
+    }
+
+
+    @OptIn(UnstableApi::class)
+    private fun buildPlayer(handleAudioFocus: Boolean): ExoPlayer =
+        ExoPlayer.Builder(this)
+            .setRenderersFactory(ParityRenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                dataSourceFactory!!))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                handleAudioFocus,
+            )
+            .setHandleAudioBecomingNoisy(handleAudioFocus)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+    private fun attachPlayerListener(p: ExoPlayer) {
+        p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (session?.player !== p) return
+                if (state == Player.STATE_READY) {
+                    retries = 0
+                    awaitingNetwork = false
+                    // Cold load landed inside its deadline; the
+                    // claim re-asserts if focus was lost mid-load
+                    // (item ready but paused was the pause+play
+                    // bug -- the claim stays fresh while loading).
+                    finishCold("ready")
+                    serviceResumeSeek(p)
+                    val id = p.currentMediaItem?.mediaId
+                    if (!p.playWhenReady &&
+                        focusLostDuringClaim &&
+                        coldGuard.claimExplicit &&
+                        !coldGuard.userPausedAfterClaim &&
+                        coldGuard.claimId == id &&
+                        coldGuard.claimAgeMs(
+                            System.currentTimeMillis()) <=
+                            ColdPolicy.TOTAL_MS) {
+                        Api.logProof("cold claim re-assert play " +
+                            "id=$id")
+                        p.play()
+                    }
+                    focusLostDuringClaim = false
+                    // Diag must not keep showing a stale 2004 after
+                    // playback recovered.
+                    if (PlaybackDiag.lastExoError.isNotBlank()) {
+                        PlaybackDiag.lastExoError = ""
+                        PlaybackDiag.save(this@PlaybackService)
+                    }
+                }
+                // Ready/ended flips the widget PLAYING/PAUSED truth
+                // and re-saves queue+position for resume.
+                if (state == Player.STATE_READY ||
+                    state == Player.STATE_ENDED) {
+                    NowPlayingWidget.publish(
+                        this@PlaybackService, p,
+                        playingOverride = if (state == Player.STATE_ENDED)
+                            false else null)
+                }
+                Api.logProof("state=$state pos=${p.currentPosition} id=${p.currentMediaItem?.mediaId}")
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (session?.player !== p) return
+                lastIsPlaying = isPlaying
+                if (isPlaying) finishCold("playing")
+                NowPlayingWidget.publish(this@PlaybackService, p)
+            }
+
+            override fun onPlayWhenReadyChanged(
+                playWhenReady: Boolean, reason: Int) {
+                if (session?.player !== p) return
+                val now = System.currentTimeMillis()
+                val id = p.currentMediaItem?.mediaId
+                if (playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    // Explicit tap: claim stays fresh while its
+                    // load is in flight. Other-audio-at-tap is
+                    // sampled only when we were not the ones
+                    // sounding.
+                    val musicActive = runCatching {
+                        getSystemService(AudioManager::class.java)
+                            ?.isMusicActive == true
+                    }.getOrDefault(false)
+                    coldGuard.claim(id, now, explicit = true,
+                        musicActive = musicActive && !lastIsPlaying)
+                    focusLostDuringClaim = false
+                    if (p.currentPosition < 1_000 &&
+                        p.playbackState != Player.STATE_READY) {
+                        beginCold(p)
+                    }
+                } else if (!playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    coldGuard.userPaused()
+                    // Pause position committed immediately.
+                    NowPlayingWidget.publishPosition(
+                        this@PlaybackService, p)
+                } else if (!playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
+                    coldGuard.claimFresh(now, id,
+                        loadInFlight = coldGuard.active)) {
+                    focusLostDuringClaim = true
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo, reason: Int) {
+                if (session?.player !== p) return
+                // Seek / transition position persisted (commit)
+                // so force-close resumes where the listener is.
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    NowPlayingWidget.publishPosition(
+                        this@PlaybackService, p)
+                }
+            }
+
+            override fun onMediaMetadataChanged(
+                metadata: androidx.media3.common.MediaMetadata,
+            ) {
+                if (session?.player !== p) return
+                // Late metadata (title/art) must reach the widget,
+                // not just track transitions.
+                NowPlayingWidget.publish(this@PlaybackService, p)
+            }
+
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                if (session?.player !== p) return
+                retries = 0
+                val now = System.currentTimeMillis()
+                // Track change cancels the previous track's
+                // in-flight resolve loser and its cold deadline.
+                val prevColdId = coldGuard.coldId
+                if (prevColdId != null &&
+                    prevColdId != item?.mediaId) {
+                    OnDeviceResolver.cancelResolve(
+                        prevColdId, Api.quality)
+                    finishCold("transition")
+                }
+                // A pending resume seek for another track is
+                // stale once the listener moves on.
+                if (ResumeSeekState.pending?.id != item?.mediaId) {
+                    ResumeSeekState.clear()
+                }
+                // Explicit tap (UI/widget registered it) vs
+                // auto-advance claim: only the tap blocks
+                // yielding, and only against audio that was
+                // already sounding at tap time.
+                if (ExplicitClaimState.consume(item?.mediaId, now)) {
+                    coldGuard.claim(item?.mediaId, now,
+                        explicit = true,
+                        musicActive =
+                            ExplicitClaimState.musicActiveAtTap)
+                    focusLostDuringClaim = false
+                } else if (p.playWhenReady) {
+                    coldGuard.claim(item?.mediaId, now,
+                        explicit = false, musicActive = false)
+                }
+                if (p.playWhenReady &&
+                    p.currentPosition < 1_000) {
+                    beginCold(p)
+                }
+                NowPlayingWidget.publish(this@PlaybackService, p)
+                // Opt-in full-screen lock art (default off): cover
+                // becomes the lock wallpaper. No-op when off.
+                LockscreenArt.applyIfEnabled(this@PlaybackService,
+                    item?.mediaMetadata?.artworkUri?.toString(),
+                    item?.mediaId)
+                Api.logProof("transition reason=$reason id=${item?.mediaId} idx=${p.currentMediaItemIndex}")
+                // Preload/resolve the next track while this one plays.
+                val next = p.currentMediaItemIndex + 1
+                if (next < p.mediaItemCount) {
+                    p.getMediaItemAt(next).mediaId.takeIf { it.isNotBlank() }
+                        ?.takeUnless { Downloads.isDownloaded(it) }
+                        ?.let { Api.prepare(it) }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (session?.player !== p) {
+                    // Incoming deck failed before the swap:
+                    // abort the blend, hard cut stays honest.
+                    if (p === deck) abortCrossfade("deck error ${error.errorCode}")
+                    return
+                }
+                Api.logProof("error code=${error.errorCode} msg=${error.message}")
+                // Network-class failure: if the bounded retries
+                // below exhaust while still offline, connectivity
+                // returning must resume this song by itself.
+                if (error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED)) {
+                    awaitingNetwork = true
+                }
+                PlaybackDiag.lastExoError =
+                    "ExoPlayer ${error.errorCode} ${error.errorCodeName}"
+                PlaybackDiag.save(this@PlaybackService)
+                // The HTTP refusal may be wrapped (2004
+                // BAD_HTTP_STATUS with the response code in the
+                // cause chain); walk the chain, not just .cause.
+                var cause: Throwable? = error.cause
+                while (cause != null &&
+                    cause !is HttpDataSource.InvalidResponseCodeException) {
+                    cause = cause.cause
+                }
+                if (cause is HttpDataSource.InvalidResponseCodeException &&
+                    cause.responseCode == 401 &&
+                    p.currentMediaItem?.localConfiguration?.uri
+                        ?.host?.contains("googlevideo") != true
+                ) {
+                    // Session died mid-playback: stop and route to login.
+                    p.pause()
+                    Api.onUnauthorized()
+                    return
+                }
+                // Refused stream URL (403/404/410): the cached
+                // googlevideo URL is dead. Evict it and re-resolve
+                // with the other client on the retry instead of
+                // re-opening the same cached URL (the old retry
+                // loop did that 3x). The probe in the resolver
+                // should catch most of these before playback; this
+                // covers URLs refused after the probe passed.
+                if (cause is HttpDataSource.InvalidResponseCodeException &&
+                    cause.responseCode in setOf(403, 404, 410) &&
+                    retries < 3
+                ) {
+                    retries++
+                    val videoId = p.currentMediaItem
+                        ?.localConfiguration?.uri
+                        ?.getQueryParameter("video_id")
+                        ?: p.currentMediaItem?.mediaId
+                    val evicted = videoId?.takeIf { it.isNotBlank() }
+                        ?.let { OnDeviceResolver.evict(it, Api.quality) }
+                    Api.logProof("refused HTTP ${cause.responseCode} " +
+                        "evicted=$evicted id=$videoId retry=$retries")
+                    val pos = p.currentPosition
+                    handler.postDelayed({
+                        if (session?.player === p) {
+                            p.seekTo(p.currentMediaItemIndex, pos)
+                            p.prepare()
+                            p.play()
+                        }
+                    }, 1000L * retries)
+                    return
+                }
+                // Resume-seek failure: re-seek to the saved
+                // position, NEVER to 0 -- the seek-0 fallback
+                // below was the force-close restart-from-start
+                // bug. Attempts exhausted = honest pause with
+                // the saved position still protected in prefs.
+                val pendingResume = ResumeSeekState.pending
+                if (pendingResume != null &&
+                    pendingResume.id ==
+                        p.currentMediaItem?.mediaId) {
+                    if (pendingResume.attempts <
+                        ResumePolicy.MAX_SEEK_ATTEMPTS) {
+                        pendingResume.attempts++
+                        pendingResume.seekIssued = true
+                        Api.logProof("resume seek error retry " +
+                            "id=${pendingResume.id} " +
+                            "target=${pendingResume.targetPosMs} " +
+                            "attempt=${pendingResume.attempts}")
+                        handler.postDelayed({
+                            if (session?.player === p) {
+                                p.seekTo(
+                                    p.currentMediaItemIndex,
+                                    pendingResume.targetPosMs)
+                                p.prepare()
+                                if (!pendingResume.playIntent)
+                                    p.pause()
+                            }
+                        }, 600L)
+                    } else {
+                        PlaybackDiag.resumeSeekFail++
+                        PlaybackDiag.save(this@PlaybackService)
+                        ResumeSeekState.clear(pendingResume.id)
+                        p.pause()
+                    }
+                    return
+                }
+                // Cold deadline bounds error retries: no retry
+                // chain may stack past the single 35 s deadline;
+                // expiry in the ticker owns the honest skip.
+                if (coldGuard.active &&
+                    coldGuard.ageMs(System.currentTimeMillis()) >=
+                        ColdPolicy.TOTAL_MS) {
+                    Api.logProof("cold error past deadline, " +
+                        "no retry id=${coldGuard.coldId}")
+                    return
+                }
+                // Seek-into-stream failure (hook seek): fall back to 0
+                // once so the song actually plays instead of dying at
+                // a fake position.
+                if (retries == 0 && p.currentPosition > 5_000) {
+                    retries++
+                    handler.postDelayed({
+                        if (session?.player === p) {
+                            p.seekTo(p.currentMediaItemIndex, 0L)
+                            p.prepare(); p.play()
+                        }
+                    }, 600L)
+                    return
+                }
+                if (retries < 3) {
+                    retries++
+                    val pos = p.currentPosition
+                    handler.postDelayed({
+                        if (session?.player === p) {
+                            p.seekTo(p.currentMediaItemIndex, pos)
+                            p.prepare()
+                            p.play()
+                        }
+                    }, 3000L * retries)
+                }
+            }
+        })
+    }
+
+    private fun bindFocusResume(p: Player) {
+        focusResume?.detach()
+        focusResume = AudioFocusResume(
+            this, p,
+            yieldAllowed = {
+                coldGuard.yieldAllowed(
+                    System.currentTimeMillis(),
+                    p.currentMediaItem?.mediaId,
+                    loadInFlight = coldGuard.active,
+                    musicActiveNow = runCatching {
+                        getSystemService(AudioManager::class.java)
+                            ?.isMusicActive == true
+                    }.getOrDefault(false),
+                )
+            },
+            onYielded = {
+                if (coldGuard.active ||
+                    coldGuard.claimAgeMs(
+                        System.currentTimeMillis()) <=
+                        ColdPolicy.TOTAL_MS) {
+                    PlaybackDiag.coldYielded++
+                    PlaybackDiag.save(this)
+                }
+            },
+        ).also { it.attach() }
+    }
+
+    /** track_json extras of a queue item (bpm/camelot/duration). */
+    private fun itemJson(item: MediaItem?): JSONObject? =
+        runCatching {
+            JSONObject(item?.mediaMetadata?.extras
+                ?.getString("track_json").orEmpty())
+        }.getOrNull()
+
+    private fun releaseDeck() {
+        deck?.let { runCatching { it.stop() }; it.release() }
+        deck = null; deckKey = null
+    }
+
+    /** Abort a prepared/running blend: incoming deck dies,
+     *  outgoing volume restored, natural hard cut takes over. */
+    private fun abortCrossfade(reason: String) {
+        val wasActive = fadeActive
+        fadeActive = false; AutoMixState.active = false
+        handler.removeCallbacks(fadeRamp)
+        releaseDeck()
+        if (wasActive) session?.player?.let {
+            if (it.volume != fadeBaseVolume)
+                it.volume = fadeBaseVolume }
+        if (wasActive) Api.logProof(
+            "[THEMIS-MIX] automix aborted: $reason")
+    }
+
+    private val fadeRamp = object : Runnable {
+        override fun run() {
+            val out = session?.player ?: return
+            val inc = deck ?: return
+            if (!fadeActive) return
+            // User/focus pause, track change, seek-back or the
+            // toggle going off mid-fade: abort honestly, never
+            // fade to silence or keep two decks running.
+            when {
+                !Api.autoMixOn -> return abortCrossfade("toggled off")
+                !out.playWhenReady ->
+                    return abortCrossfade("outgoing paused")
+                out.currentMediaItemIndex != fadeOutgoingIndex ->
+                    return abortCrossfade("outgoing track changed")
+                out.currentPosition <
+                    fadeAudioEndMs - fadeDurationMs - 4_000 ->
+                    return abortCrossfade("seeked back")
+            }
+            val t = ((System.currentTimeMillis() - fadeStartAtMs)
+                .toFloat() / fadeDurationMs).coerceIn(0f, 1f)
+            // Equal-power: cos out / sin in, no midpoint dip.
+            val angle = t * (Math.PI / 2).toFloat()
+            out.volume = fadeBaseVolume * kotlin.math.cos(angle)
+            inc.volume = fadeBaseVolume * kotlin.math.sin(angle)
+            if (t >= 1f) finishCrossfade(out, inc)
+            else handler.postDelayed(this, 50)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun finishCrossfade(out: Player, inc: ExoPlayer) {
+        fadeActive = false; AutoMixState.active = false
+        handler.removeCallbacks(fadeRamp)
+        // Sync queue tail appended (FlowMix refill) after the
+        // deck copy was made, plus repeat/shuffle as they are
+        // now, so the swap loses nothing.
+        if (out.mediaItemCount > inc.mediaItemCount) {
+            val tail = (inc.mediaItemCount until out.mediaItemCount)
+                .map { out.getMediaItemAt(it) }
+            inc.addMediaItems(tail)
+        }
+        inc.repeatMode = out.repeatMode
+        inc.shuffleModeEnabled = out.shuffleModeEnabled
+        out.pause()
+        session?.setPlayer(inc)
+        // The deck was built focus-free so it could sound
+        // alongside the outgoing track; now it owns playback,
+        // so it takes audio focus + becoming-noisy over.
+        inc.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(), true)
+        inc.setHandleAudioBecomingNoisy(true)
+        inc.volume = fadeBaseVolume
+        ParityAudio.audioSessionId = inc.audioSessionId
+        bindFocusResume(inc)
+        val doneId = inc.currentMediaItem?.mediaId
+        val doneIdx = inc.currentMediaItemIndex
+        deck = null; deckKey = null
+        if (out !== inc) out.release()
+        retries = 0
+        NowPlayingWidget.publish(this, inc)
+        LockscreenArt.applyIfEnabled(this,
+            inc.currentMediaItem?.mediaMetadata?.artworkUri
+                ?.toString(), doneId)
+        // Warm the track after this one, like a transition does.
+        val next = doneIdx + 1
+        if (next < inc.mediaItemCount) {
+            inc.getMediaItemAt(next).mediaId
+                .takeIf { it.isNotBlank() }
+                ?.takeUnless { Downloads.isDownloaded(it) }
+                ?.let { Api.prepare(it) }
+        }
+        Api.logProof("[THEMIS-MIX] automix crossfade done " +
+            "fadeMs=$fadeDurationMs $fadeBpmNote id=$doneId " +
+            "idx=$doneIdx queue=${inc.mediaItemCount}")
+    }
+
+    /** 1s service tick: prepare the incoming deck fade+12s
+     *  before the audio end, start the ramp at fade start.
+     *  Guards (iOS parity): AutoMix on, playing, repeat-one
+     *  never blends, same-album sequenced tracks never blend,
+     *  short tracks (<20s either side, or <30s audio end)
+     *  excluded, deck not ready in time = hard cut. */
+    @OptIn(UnstableApi::class)
+    private fun autoMixTick(p: Player) {
+        if (fadeActive) return
+        if (!Api.autoMixOn || !p.isPlaying ||
+            p.repeatMode == Player.REPEAT_MODE_ONE) {
+            if (deck != null) releaseDeck()
+            return
+        }
+        val nextIdx = p.nextMediaItemIndex
+        if (nextIdx == C.INDEX_UNSET ||
+            nextIdx == p.currentMediaItemIndex) {
+            if (deck != null) releaseDeck()
+            return
+        }
+        val curItem = p.currentMediaItem ?: return
+        val nextItem = p.getMediaItemAt(nextIdx)
+        // Same-album guard: album-sequenced tracks play as the
+        // album made them (Metrolist/SimpMusic keep-continuous).
+        val curAlbum = curItem.mediaMetadata.albumTitle
+            ?.toString()?.trim().orEmpty()
+        val nextAlbum = nextItem.mediaMetadata.albumTitle
+            ?.toString()?.trim().orEmpty()
+        if (curAlbum.isNotEmpty() && curAlbum == nextAlbum) {
+            if (deck != null) releaseDeck()
+            return
+        }
+        val catDur = catalogueDurMs(p)
+        val streamDur = p.duration.takeIf { it > 0 } ?: 0L
+        val audioEnd = when {
+            catDur >= 15_000 && streamDur > 0 ->
+                minOf(catDur, streamDur)
+            catDur >= 15_000 -> catDur
+            else -> streamDur
+        }
+        if (audioEnd <= 30_000) return
+        val nextDur = itemJson(nextItem)
+            ?.optLong("duration_ms", 0L) ?: 0L
+        if (nextDur in 1..20_000) return
+        val curJson = itemJson(curItem)
+        val nextJson = itemJson(nextItem)
+        fun bpmOf(o: JSONObject?): Int? =
+            o?.optInt("bpm", 0)?.takeIf { it > 0 }
+        val curBpm = bpmOf(curJson)
+        val nextBpm = bpmOf(nextJson)
+        var fadeMs = AutoMixMath.durationMs(curBpm, nextBpm,
+            curJson?.optString("camelot")?.ifBlank { null },
+            nextJson?.optString("camelot")?.ifBlank { null })
+        // Never eat more than a third of the outgoing track.
+        fadeMs = minOf(fadeMs, audioEnd / 3)
+        if (fadeMs < 3_000) return
+        val remain = audioEnd - p.currentPosition.coerceAtLeast(0)
+        val key = "${curItem.mediaId}|$nextIdx|${nextItem.mediaId}"
+        if (remain > fadeMs + 12_000) {
+            if (deck != null && deckKey != key) releaseDeck()
+            return
+        }
+        if (deck == null || deckKey != key) {
+            releaseDeck()
+            val inc = buildPlayer(handleAudioFocus = false)
+            attachPlayerListener(inc)
+            val items = (0 until p.mediaItemCount)
+                .map { p.getMediaItemAt(it) }
+            inc.setMediaItems(items, nextIdx, 0L)
+            inc.repeatMode = p.repeatMode
+            inc.shuffleModeEnabled = p.shuffleModeEnabled
+            inc.volume = 0f
+            inc.playWhenReady = false
+            inc.prepare()
+            deck = inc; deckKey = key
+            fadeBpmNote = "bpm=$curBpm->$nextBpm"
+            Api.logProof("[THEMIS-MIX] automix deck prepared " +
+                "remain=$remain fadeMs=$fadeMs $fadeBpmNote " +
+                "next=${nextItem.mediaId}")
+        }
+        if (remain > fadeMs) return
+        val inc = deck ?: return
+        if (inc.playbackState != Player.STATE_READY) {
+            // Not ready: give it until the last 1.5s, then the
+            // natural hard cut owns the transition.
+            if (remain <= 1_500) {
+                Api.logProof("[THEMIS-MIX] automix deck not " +
+                    "ready remain=$remain state=" +
+                    "${inc.playbackState}; hard cut")
+                releaseDeck()
+            }
+            return
+        }
+        fadeDurationMs = remain.coerceAtLeast(1_000)
+        fadeAudioEndMs = audioEnd
+        fadeOutgoingIndex = p.currentMediaItemIndex
+        fadeBaseVolume = p.volume.takeIf { it > 0f } ?: 1f
+        fadeStartAtMs = System.currentTimeMillis()
+        fadeActive = true; AutoMixState.active = true
+        inc.volume = 0f
+        inc.play()
+        handler.post(fadeRamp)
+        Api.logProof("[THEMIS-MIX] automix crossfade start " +
+            "fadeMs=$fadeDurationMs $fadeBpmNote " +
+            "from=${curItem.mediaId} to=${nextItem.mediaId}")
     }
 
     @UnstableApi
@@ -367,313 +946,13 @@ class PlaybackService : MediaSessionService() {
             ResolvingDataSource(this@PlaybackService,
                 upstream, streamUpstream)
         }
-        val dataSourceFactory = DefaultDataSource.Factory(
+        dataSourceFactory = DefaultDataSource.Factory(
             this, resolvingFactory)
-        val player = ExoPlayer.Builder(this)
-            .setRenderersFactory(ParityRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
+        val player = buildPlayer(handleAudioFocus = true)
         // Visualizer FFT taps this session (parity12).
         ParityAudio.audioSessionId = player.audioSessionId
 
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) {
-                    retries = 0
-                    awaitingNetwork = false
-                    // Cold load landed inside its deadline; the
-                    // claim re-asserts if focus was lost mid-load
-                    // (item ready but paused was the pause+play
-                    // bug -- the claim stays fresh while loading).
-                    finishCold("ready")
-                    serviceResumeSeek(player)
-                    val id = player.currentMediaItem?.mediaId
-                    if (!player.playWhenReady &&
-                        focusLostDuringClaim &&
-                        coldGuard.claimExplicit &&
-                        !coldGuard.userPausedAfterClaim &&
-                        coldGuard.claimId == id &&
-                        coldGuard.claimAgeMs(
-                            System.currentTimeMillis()) <=
-                            ColdPolicy.TOTAL_MS) {
-                        Api.logProof("cold claim re-assert play " +
-                            "id=$id")
-                        player.play()
-                    }
-                    focusLostDuringClaim = false
-                    // Diag must not keep showing a stale 2004 after
-                    // playback recovered.
-                    if (PlaybackDiag.lastExoError.isNotBlank()) {
-                        PlaybackDiag.lastExoError = ""
-                        PlaybackDiag.save(this@PlaybackService)
-                    }
-                }
-                // Ready/ended flips the widget PLAYING/PAUSED truth
-                // and re-saves queue+position for resume.
-                if (state == Player.STATE_READY ||
-                    state == Player.STATE_ENDED) {
-                    NowPlayingWidget.publish(
-                        this@PlaybackService, player,
-                        playingOverride = if (state == Player.STATE_ENDED)
-                            false else null)
-                }
-                Api.logProof("state=$state pos=${player.currentPosition} id=${player.currentMediaItem?.mediaId}")
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                lastIsPlaying = isPlaying
-                if (isPlaying) finishCold("playing")
-                NowPlayingWidget.publish(this@PlaybackService, player)
-            }
-
-            override fun onPlayWhenReadyChanged(
-                playWhenReady: Boolean, reason: Int) {
-                val now = System.currentTimeMillis()
-                val id = player.currentMediaItem?.mediaId
-                if (playWhenReady &&
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                    // Explicit tap: claim stays fresh while its
-                    // load is in flight. Other-audio-at-tap is
-                    // sampled only when we were not the ones
-                    // sounding.
-                    val musicActive = runCatching {
-                        getSystemService(AudioManager::class.java)
-                            ?.isMusicActive == true
-                    }.getOrDefault(false)
-                    coldGuard.claim(id, now, explicit = true,
-                        musicActive = musicActive && !lastIsPlaying)
-                    focusLostDuringClaim = false
-                    if (player.currentPosition < 1_000 &&
-                        player.playbackState != Player.STATE_READY) {
-                        beginCold(player)
-                    }
-                } else if (!playWhenReady &&
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                    coldGuard.userPaused()
-                    // Pause position committed immediately.
-                    NowPlayingWidget.publishPosition(
-                        this@PlaybackService, player)
-                } else if (!playWhenReady &&
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
-                    coldGuard.claimFresh(now, id,
-                        loadInFlight = coldGuard.active)) {
-                    focusLostDuringClaim = true
-                }
-            }
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo, reason: Int) {
-                // Seek / transition position persisted (commit)
-                // so force-close resumes where the listener is.
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    NowPlayingWidget.publishPosition(
-                        this@PlaybackService, player)
-                }
-            }
-
-            override fun onMediaMetadataChanged(
-                metadata: androidx.media3.common.MediaMetadata,
-            ) {
-                // Late metadata (title/art) must reach the widget,
-                // not just track transitions.
-                NowPlayingWidget.publish(this@PlaybackService, player)
-            }
-
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                retries = 0
-                val now = System.currentTimeMillis()
-                // Track change cancels the previous track's
-                // in-flight resolve loser and its cold deadline.
-                val prevColdId = coldGuard.coldId
-                if (prevColdId != null &&
-                    prevColdId != item?.mediaId) {
-                    OnDeviceResolver.cancelResolve(
-                        prevColdId, Api.quality)
-                    finishCold("transition")
-                }
-                // A pending resume seek for another track is
-                // stale once the listener moves on.
-                if (ResumeSeekState.pending?.id != item?.mediaId) {
-                    ResumeSeekState.clear()
-                }
-                // Explicit tap (UI/widget registered it) vs
-                // auto-advance claim: only the tap blocks
-                // yielding, and only against audio that was
-                // already sounding at tap time.
-                if (ExplicitClaimState.consume(item?.mediaId, now)) {
-                    coldGuard.claim(item?.mediaId, now,
-                        explicit = true,
-                        musicActive =
-                            ExplicitClaimState.musicActiveAtTap)
-                    focusLostDuringClaim = false
-                } else if (player.playWhenReady) {
-                    coldGuard.claim(item?.mediaId, now,
-                        explicit = false, musicActive = false)
-                }
-                if (player.playWhenReady &&
-                    player.currentPosition < 1_000) {
-                    beginCold(player)
-                }
-                NowPlayingWidget.publish(this@PlaybackService, player)
-                // Opt-in full-screen lock art (default off): cover
-                // becomes the lock wallpaper. No-op when off.
-                LockscreenArt.applyIfEnabled(this@PlaybackService,
-                    item?.mediaMetadata?.artworkUri?.toString(),
-                    item?.mediaId)
-                Api.logProof("transition reason=$reason id=${item?.mediaId} idx=${player.currentMediaItemIndex}")
-                // Preload/resolve the next track while this one plays.
-                val next = player.currentMediaItemIndex + 1
-                if (next < player.mediaItemCount) {
-                    player.getMediaItemAt(next).mediaId.takeIf { it.isNotBlank() }
-                        ?.takeUnless { Downloads.isDownloaded(it) }
-                        ?.let { Api.prepare(it) }
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                Api.logProof("error code=${error.errorCode} msg=${error.message}")
-                // Network-class failure: if the bounded retries
-                // below exhaust while still offline, connectivity
-                // returning must resume this song by itself.
-                if (error.errorCode in setOf(
-                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED)) {
-                    awaitingNetwork = true
-                }
-                PlaybackDiag.lastExoError =
-                    "ExoPlayer ${error.errorCode} ${error.errorCodeName}"
-                PlaybackDiag.save(this@PlaybackService)
-                // The HTTP refusal may be wrapped (2004
-                // BAD_HTTP_STATUS with the response code in the
-                // cause chain); walk the chain, not just .cause.
-                var cause: Throwable? = error.cause
-                while (cause != null &&
-                    cause !is HttpDataSource.InvalidResponseCodeException) {
-                    cause = cause.cause
-                }
-                if (cause is HttpDataSource.InvalidResponseCodeException &&
-                    cause.responseCode == 401 &&
-                    player.currentMediaItem?.localConfiguration?.uri
-                        ?.host?.contains("googlevideo") != true
-                ) {
-                    // Session died mid-playback: stop and route to login.
-                    player.pause()
-                    Api.onUnauthorized()
-                    return
-                }
-                // Refused stream URL (403/404/410): the cached
-                // googlevideo URL is dead. Evict it and re-resolve
-                // with the other client on the retry instead of
-                // re-opening the same cached URL (the old retry
-                // loop did that 3x). The probe in the resolver
-                // should catch most of these before playback; this
-                // covers URLs refused after the probe passed.
-                if (cause is HttpDataSource.InvalidResponseCodeException &&
-                    cause.responseCode in setOf(403, 404, 410) &&
-                    retries < 3
-                ) {
-                    retries++
-                    val videoId = player.currentMediaItem
-                        ?.localConfiguration?.uri
-                        ?.getQueryParameter("video_id")
-                        ?: player.currentMediaItem?.mediaId
-                    val evicted = videoId?.takeIf { it.isNotBlank() }
-                        ?.let { OnDeviceResolver.evict(it, Api.quality) }
-                    Api.logProof("refused HTTP ${cause.responseCode} " +
-                        "evicted=$evicted id=$videoId retry=$retries")
-                    val pos = player.currentPosition
-                    handler.postDelayed({
-                        if (session != null) {
-                            player.seekTo(player.currentMediaItemIndex, pos)
-                            player.prepare()
-                            player.play()
-                        }
-                    }, 1000L * retries)
-                    return
-                }
-                // Resume-seek failure: re-seek to the saved
-                // position, NEVER to 0 -- the seek-0 fallback
-                // below was the force-close restart-from-start
-                // bug. Attempts exhausted = honest pause with
-                // the saved position still protected in prefs.
-                val pendingResume = ResumeSeekState.pending
-                if (pendingResume != null &&
-                    pendingResume.id ==
-                        player.currentMediaItem?.mediaId) {
-                    if (pendingResume.attempts <
-                        ResumePolicy.MAX_SEEK_ATTEMPTS) {
-                        pendingResume.attempts++
-                        pendingResume.seekIssued = true
-                        Api.logProof("resume seek error retry " +
-                            "id=${pendingResume.id} " +
-                            "target=${pendingResume.targetPosMs} " +
-                            "attempt=${pendingResume.attempts}")
-                        handler.postDelayed({
-                            if (session != null) {
-                                player.seekTo(
-                                    player.currentMediaItemIndex,
-                                    pendingResume.targetPosMs)
-                                player.prepare()
-                                if (!pendingResume.playIntent)
-                                    player.pause()
-                            }
-                        }, 600L)
-                    } else {
-                        PlaybackDiag.resumeSeekFail++
-                        PlaybackDiag.save(this@PlaybackService)
-                        ResumeSeekState.clear(pendingResume.id)
-                        player.pause()
-                    }
-                    return
-                }
-                // Cold deadline bounds error retries: no retry
-                // chain may stack past the single 35 s deadline;
-                // expiry in the ticker owns the honest skip.
-                if (coldGuard.active &&
-                    coldGuard.ageMs(System.currentTimeMillis()) >=
-                        ColdPolicy.TOTAL_MS) {
-                    Api.logProof("cold error past deadline, " +
-                        "no retry id=${coldGuard.coldId}")
-                    return
-                }
-                // Seek-into-stream failure (hook seek): fall back to 0
-                // once so the song actually plays instead of dying at
-                // a fake position.
-                if (retries == 0 && player.currentPosition > 5_000) {
-                    retries++
-                    handler.postDelayed({
-                        if (session != null) {
-                            player.seekTo(player.currentMediaItemIndex, 0L)
-                            player.prepare(); player.play()
-                        }
-                    }, 600L)
-                    return
-                }
-                if (retries < 3) {
-                    retries++
-                    val pos = player.currentPosition
-                    handler.postDelayed({
-                        if (session != null) {
-                            player.seekTo(player.currentMediaItemIndex, pos)
-                            player.prepare()
-                            player.play()
-                        }
-                    }, 3000L * retries)
-                }
-            }
-        })
+        attachPlayerListener(player)
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -681,29 +960,7 @@ class PlaybackService : MediaSessionService() {
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        focusResume = AudioFocusResume(
-            this, player,
-            yieldAllowed = {
-                coldGuard.yieldAllowed(
-                    System.currentTimeMillis(),
-                    player.currentMediaItem?.mediaId,
-                    loadInFlight = coldGuard.active,
-                    musicActiveNow = runCatching {
-                        getSystemService(AudioManager::class.java)
-                            ?.isMusicActive == true
-                    }.getOrDefault(false),
-                )
-            },
-            onYielded = {
-                if (coldGuard.active ||
-                    coldGuard.claimAgeMs(
-                        System.currentTimeMillis()) <=
-                        ColdPolicy.TOTAL_MS) {
-                    PlaybackDiag.coldYielded++
-                    PlaybackDiag.save(this)
-                }
-            },
-        ).also { it.attach() }
+        bindFocusResume(player)
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             // Authenticated 1280 artwork for lockscreen/full art:
@@ -728,6 +985,7 @@ class PlaybackService : MediaSessionService() {
                     if (!awaitingNetwork) return@post
                     awaitingNetwork = false
                     retries = 0
+                    val player = session?.player ?: return@post
                     if (player.mediaItemCount == 0) return@post
                     // Reload the held song at its position -- what
                     // Next/Previous was doing by hand. Play only if
@@ -772,6 +1030,8 @@ class PlaybackService : MediaSessionService() {
         // Widget keeps the last track, paused.
         session?.player?.let { NowPlayingWidget.publish(this, it, playingOverride = false) }
         handler.removeCallbacksAndMessages(null)
+        deck?.release(); deck = null; deckKey = null
+        fadeActive = false; AutoMixState.active = false
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

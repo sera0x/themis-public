@@ -1808,14 +1808,24 @@ fun sharePosterToTarget(ctx: Context, bmp: Bitmap, caption: String,
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (pkg != null) setPackage(pkg)
     }
-    return runCatching {
-        if (pkg != null &&
-            intent.resolveActivity(ctx.packageManager) != null) {
-            ctx.startActivity(intent)
-        } else {
-            ctx.startActivity(
-                Intent.createChooser(intent, "Share"))
+    // Bundle195: WhatsApp (and the other named targets) open
+    // DIRECTLY. The old resolveActivity gate fell back to a
+    // chooser wrapping the package-restricted intent, which
+    // read as "WhatsApp share opens the share sheet". Try the
+    // direct intent first (explicit URI grant for the target
+    // package); only a real failure falls back to a chooser
+    // with the package restriction cleared.
+    if (pkg != null) {
+        runCatching {
+            ctx.grantUriPermission(pkg, uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        val direct = runCatching { ctx.startActivity(intent) }
+        if (direct.isSuccess) return true
+        intent.setPackage(null)
+    }
+    return runCatching {
+        ctx.startActivity(Intent.createChooser(intent, "Share"))
         true
     }.getOrDefault(false)
 }
@@ -2570,4 +2580,97 @@ fun CoSignRow(track: Track, actions: Actions) {
             actions.toggleLike(track)
         }
     }
+}
+
+/** Bundle195 Wrapped export gradients, mood-card style: the
+ *  same two-colour diagonal language as the Home mood cards
+ *  (Slow Morning / Locked In / Night Drive / Heartbreak /
+ *  Gym Mode / Afrobeats Heat), picked by swatch before export. */
+val WrappedGradients: List<Pair<Int, Int>> = listOf(
+    android.graphics.Color.rgb(0xF2, 0xC0, 0x78) to
+        android.graphics.Color.rgb(0xB8, 0x5C, 0x38),
+    android.graphics.Color.rgb(0x5B, 0x7B, 0xF0) to
+        android.graphics.Color.rgb(0x14, 0x14, 0x3C),
+    android.graphics.Color.rgb(0x3A, 0x3A, 0x7A) to
+        android.graphics.Color.rgb(0x8A, 0x8A, 0xD0),
+    android.graphics.Color.rgb(0xFF, 0x5C, 0x8A) to
+        android.graphics.Color.rgb(0x57, 0x12, 0x2E),
+    android.graphics.Color.rgb(0xFF, 0xC8, 0x1E) to
+        android.graphics.Color.rgb(0xC2, 0x3A, 0x12),
+    android.graphics.Color.rgb(0x1F, 0xA8, 0x5C) to
+        android.graphics.Color.rgb(0x0B, 0x4A, 0x2E),
+)
+
+/** Daily/Weekly Wrapped export card 1080x1350: mood gradient
+ *  ground, dark anchor for text, minutes hero, top artist /
+ *  top song, THEMIS + playthemis.xyz. */
+fun renderWrappedCard(ctx: Context, title: String,
+                      minutes: Int, plays: Int,
+                      topArtist: String, topTrack: String,
+                      gradientIndex: Int): Bitmap {
+    val w = 1080; val h = 1350
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val (a, b) = WrappedGradients[
+        gradientIndex.mod(WrappedGradients.size)]
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, w.toFloat(), h.toFloat(),
+        intArrayOf(a, b), null,
+        android.graphics.Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = android.graphics.LinearGradient(
+        0f, h * 0.35f, 0f, h.toFloat(),
+        intArrayOf(android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.argb(215, 5, 5, 5)),
+        null, android.graphics.Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = null
+    val (bold, medium, _) = posterFonts(ctx)
+    paint.color = android.graphics.Color.WHITE
+    paint.typeface = bold
+    paint.textSize = 36f
+    canvas.drawText("T H E M I S", 64f,
+        56f - paint.fontMetrics.ascent, paint)
+    paint.textSize = 44f
+    canvas.drawText(title.uppercase(), 64f,
+        190f - paint.fontMetrics.ascent, paint)
+    paint.textSize = 150f
+    canvas.drawText("$minutes", 64f,
+        560f - paint.fontMetrics.ascent, paint)
+    paint.typeface = medium
+    paint.textSize = 44f
+    canvas.drawText("minutes listened · $plays plays", 64f,
+        640f - paint.fontMetrics.ascent, paint)
+    var y = 800f
+    if (topArtist.isNotBlank()) {
+        paint.textSize = 36f
+        paint.color = android.graphics.Color.rgb(220, 220, 220)
+        canvas.drawText("TOP ARTIST", 64f,
+            y - paint.fontMetrics.ascent, paint)
+        paint.typeface = bold
+        paint.color = android.graphics.Color.WHITE
+        paint.textSize = 64f
+        canvas.drawText(ellipsize(topArtist, paint, 952f), 64f,
+            y + 78f - paint.fontMetrics.ascent, paint)
+        y += 220f
+    }
+    if (topTrack.isNotBlank()) {
+        paint.typeface = medium
+        paint.textSize = 36f
+        paint.color = android.graphics.Color.rgb(220, 220, 220)
+        canvas.drawText("TOP SONG", 64f,
+            y - paint.fontMetrics.ascent, paint)
+        paint.typeface = bold
+        paint.color = android.graphics.Color.WHITE
+        paint.textSize = 64f
+        canvas.drawText(ellipsize(topTrack, paint, 952f), 64f,
+            y + 78f - paint.fontMetrics.ascent, paint)
+    }
+    paint.typeface = medium
+    paint.textSize = 32f
+    paint.color = android.graphics.Color.rgb(200, 200, 200)
+    canvas.drawText("playthemis.xyz", 64f,
+        (h - 72) - paint.fontMetrics.ascent, paint)
+    return bmp
 }

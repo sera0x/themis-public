@@ -265,8 +265,11 @@ fun NoteClipPicker(
                 modifier = Modifier.testTag("note_clip_range"))
         }
         Spacer(Modifier.height(10.dp))
-        // Timeline: lyric ticks + filled clip window, drag to move.
-        Box(Modifier.fillMaxWidth().height(44.dp)
+        // Bundle195 waveform picker: bars across the whole
+        // track (deterministic per song, lyric-density shaped
+        // where lines exist), the chosen window in the THEMIS
+        // accent, lyrics beneath. Drag/tap moves the window.
+        Box(Modifier.fillMaxWidth().height(56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF1C1C21))
             .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
@@ -291,24 +294,51 @@ fun NoteClipPicker(
                 }
             }
             .testTag("note_clip_timeline")) {
-            Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
-                lines.forEach { (at, _) ->
-                    val x = size.width *
-                        (at.toFloat() / totalMs).coerceIn(0f, 1f)
-                    drawLine(Color.White.copy(alpha = 0.35f),
-                        Offset(x, size.height * 0.30f),
-                        Offset(x, size.height * 0.70f),
-                        strokeWidth = 2f)
-                }
-            }
             val leftFrac = start.toFloat() / totalMs
             val widthFrac =
                 (clipDurationMs.toFloat() / totalMs).coerceIn(0.02f, 1f)
+            Canvas(Modifier.fillMaxWidth().fillMaxHeight()
+                .testTag("note_clip_waveform")) {
+                // ~72 bars; height from a stable per-song hash
+                // shaped by nearby lyric lines (denser singing
+                // = taller), never random per recompose.
+                val bars = 72
+                val seedBase = (track.videoId ?: track.id)
+                    .hashCode()
+                val barW = size.width / bars
+                for (i in 0 until bars) {
+                    val frac = (i + 0.5f) / bars
+                    val atMs = (frac * totalMs).toLong()
+                    val nearLines = lines.count {
+                        kotlin.math.abs(it.first - atMs) <
+                            totalMs / bars * 2 }
+                    val hash = kotlin.math.abs(
+                        (seedBase * 31 + i * 2654435761L.toInt())
+                            % 100) / 100f
+                    val hFrac = (0.22f + hash * 0.45f +
+                        minOf(nearLines, 3) * 0.11f)
+                        .coerceIn(0.15f, 0.95f)
+                    val inWindow = frac >= leftFrac &&
+                        frac <= leftFrac + widthFrac
+                    // THEMIS accent selection: accent bars in
+                    // the window, dim bars outside.
+                    drawLine(
+                        if (inWindow) Color(0xFFF5F5F7)
+                        else Color.White.copy(alpha = 0.28f),
+                        Offset(barW * (i + 0.5f),
+                            size.height * (0.5f - hFrac / 2)),
+                        Offset(barW * (i + 0.5f),
+                            size.height * (0.5f + hFrac / 2)),
+                        strokeWidth = barW * 0.55f,
+                        cap = androidx.compose.ui.graphics
+                            .StrokeCap.Round)
+                }
+            }
             Box(Modifier.fillMaxHeight()
                 .offset { IntOffset(
                     (leftFrac * widthPx).toInt(), 0) }
                 .fillMaxWidth(widthFrac)
-                .background(Color.White.copy(alpha = 0.22f))
+                .background(Color(0xFFF5F5F7).copy(alpha = 0.10f))
                 .testTag("note_clip_window"))
             // Playhead while previewing.
             if (clipPlayer.videoId == track.videoId) {
@@ -334,8 +364,8 @@ fun NoteClipPicker(
                 },
                 valueRange = 5f..30f, steps = 24,
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
+                    thumbColor = Color(0xFFF5F5F7),
+                    activeTrackColor = Color(0xFFF5F5F7),
                     inactiveTrackColor = Color(0xFF2A2A2E)),
                 modifier = Modifier.weight(1f)
                     .testTag("note_clip_length"))

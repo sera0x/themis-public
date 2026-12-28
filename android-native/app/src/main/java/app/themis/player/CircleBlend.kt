@@ -647,18 +647,23 @@ fun BlendMark(size: androidx.compose.ui.unit.Dp = 24.dp) {
  *  the invite entry lives in You/Blend screen instead. */
 @Composable
 fun BlendHomeShelf(
+    refreshKey: Int = 0,
     onOpenBlend: (String) -> Unit,
     onInvite: () -> Unit,
 ) {
     var blends by remember { mutableStateOf<List<BlendSummary>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    // Bundle195: refresh on appear (every composition entry,
+    // e.g. scrolling back / returning to Home) and on Home
+    // pull-to-refresh (refreshKey bump). A refresh failure
+    // keeps the last good list instead of lying empty.
+    LaunchedEffect(refreshKey) {
         // A failed load is not "No Blends yet" (2026-12-26: every
         // Blend load 422ed server-side and this shelf lied empty).
         runCatching { Api.blendList() }
-            .onSuccess { blends = it }
-            .onFailure { failed = true }
+            .onSuccess { blends = it; failed = false }
+            .onFailure { if (blends.isEmpty()) failed = true }
         loaded = true
     }
     if (!loaded) return

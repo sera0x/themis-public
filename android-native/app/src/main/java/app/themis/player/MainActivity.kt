@@ -2286,7 +2286,6 @@ class PlayerUi {
     // Bundle191: explicit artist shelf pinned (artist page
     // Play/Radio) vs FlowMix driving refill. Restore never pins.
     var contextPinned: Boolean = false
-    var blending by mutableStateOf(false)
     var lastPrefetchAt: Long = 0L
     var refillInFlight: Boolean = false
     var queueGeneration: Int = 0
@@ -2710,12 +2709,15 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         if (forceSeed == null && !player.refillEnabled) return
         if (player.index < 0 || player.queue.isEmpty()) return
         val upcoming = player.queue.size - 1 - player.index
-        // Horizon 10, refill at 3: keep 10 upcoming, fetch only
-        // when 3 or fewer remain, APPEND to the tail -- the
+        // Bundle195 FlowMix unify (iOS parity): refill when
+        // fewer than 10 upcoming remain (was <=3, which could
+        // land the next track after the AutoMix prefetch
+        // window on short tracks). APPEND to the tail -- the
         // existing upcoming list is never cleared or reordered.
         // Like/full-listen (forceSeed) may append a small seeded
-        // batch even above the horizon.
-        if (forceSeed == null && upcoming > 3) return
+        // batch even above the horizon. FlowMix OFF = no
+        // refill at all (gate above, both platforms).
+        if (forceSeed == null && upcoming >= 10) return
         // Empty refill: back off instead of hammering every poll.
         if (forceSeed == null && player.index == player.lastRefillEmptyIndex &&
             System.currentTimeMillis() - player.lastRefillEmptyAt < 30_000) return
@@ -3048,7 +3050,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // Repeat-one restarts THIS track at the cap (it used to
             // seek next / pause, breaking repeat-one); repeat-all
             // wraps; off pauses at the end of the queue.
-            if (catDur >= 15_000 && streamDur > catDur + 3_000 && c.isPlaying &&
+            if (!AutoMixState.active &&
+                catDur >= 15_000 && streamDur > catDur + 3_000 && c.isPlaying &&
                 c.currentPosition >= catDur - 250 &&
                 System.currentTimeMillis() - lastCapAt > 2_000) {
                 lastCapAt = System.currentTimeMillis()
@@ -3170,15 +3173,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             if (curId == lastId) lastRawPos = rawPos
             if (limitNow > 0) lastLimit = limitNow
             lastPos = player.position
-            // Bundle191 AutoMix (Android had the pref, no engine):
-            // fade the tail into the next song. Gates checked vs
-            // iOS: no crossfade setting exists here to kill it;
-            // trigger uses the RAW playhead against the real
-            // audio end (catalogue cap or stream end, whichever
-            // ends the track) -- never the capped display
-            // position; next-track prefetch starts at end-75s
-            // and RETRIES every 15s (a failed resolve never
-            // poisons the blend).
+            // Bundle195 AutoMix: the real dual-deck crossfade
+            // lives in PlaybackService (second ExoPlayer,
+            // equal-power, session swap). The old 6s volume
+            // dip is gone. This poll only keeps the next-track
+            // resolve warm from end-75s, retrying every 15s so
+            // a failed resolve never poisons the blend.
             run {
                 val audioEnd = when {
                     catDur >= 15_000 && streamDur > 0 ->
@@ -3188,7 +3188,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 val nextId = player.queue
                     .getOrNull(player.index + 1)?.videoId
-                val fadeMs = 6_000L
                 if (Api.autoMixOn && c.isPlaying && audioEnd > 30_000 &&
                     nextId != null && c.repeatMode != Player.REPEAT_MODE_ONE) {
                     val remain = audioEnd - rawPos
@@ -3201,30 +3200,6 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             !LocalImports.isLocal(nextId))
                             Api.prepare(nextId)
                     }
-                    when {
-                        remain in 1..fadeMs -> {
-                            player.blending = true
-                            c.volume = (0.15f + 0.85f *
-                                (remain.toFloat() / fadeMs))
-                                .coerceIn(0.15f, 1f)
-                        }
-                        rawPos < fadeMs && player.blending -> {
-                            // Head of the next song: ramp back up.
-                            val v = (0.15f + 0.85f *
-                                (rawPos.toFloat() / fadeMs))
-                                .coerceIn(0.15f, 1f)
-                            c.volume = v
-                            if (rawPos > fadeMs - 600) {
-                                c.volume = 1f
-                                player.blending = false
-                                Api.logProof("[THEMIS-MIX] automix blend done")
-                            }
-                        }
-                        else -> if (c.volume != 1f && !player.blending)
-                            c.volume = 1f
-                    }
-                } else if (c.volume != 1f) {
-                    c.volume = 1f; player.blending = false
                 }
             }
             delay(500)
@@ -3269,7 +3244,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Local queue = the imported list itself; refill stays
         // off so playback never jumps from a file on this phone
         // to catalogue songs unasked.
-        player.refillEnabled = appendFlow && Api.flowMixOn &&
+        // FlowMix on/off is read live in maybeRefillQueue, so
+        // toggling it in Settings mid-queue works both ways;
+        // refillEnabled only records this queue may refill.
+        player.refillEnabled = appendFlow &&
             !LocalImports.isLocal(seedTrack.videoId)
         player.contextPinned = isUsableArtistName(contextArtist)
         player.lastRefillEmptyAt = 0L
@@ -4841,7 +4819,12 @@ fun AddToPlaylistSheet(track: Track, actions: Actions, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ThemisAppearance.sheetFill(CardRaised),
+        // Bundle195 glass match: add-to-playlist sheet uses
+        // the exact ... menu material (menuFill #1A1A1A@0.82
+        // in Glass, solid CardRaised in Classic), same as the
+        // track-actions panel -- was solid sheetFill, so the
+        // two surfaces read as different materials.
+        containerColor = ThemisAppearance.menuFill(CardRaised),
         contentColor = Color.White,
         // Dim the screen behind the sheet so the sheet reads as
         // the foreground surface (explicit, not theme-default).
@@ -6580,6 +6563,7 @@ fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions, rowWidth: androidx.com
 }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun HomeScreen(me: JSONObject, actions: Actions) {
     var shelves by remember { mutableStateOf<List<Shelf>>(emptyList()) }
     var charts by remember { mutableStateOf<List<ChartRow>>(emptyList()) }
@@ -6595,6 +6579,10 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     val wash = rememberCoverColor(
         shelves.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.art(240))
 
+    // Bundle195: pull-to-refresh on Home; the Blend row
+    // reloads with it (refreshKey) and on appear.
+    var refreshing by remember { mutableStateOf(false) }
+    var blendRefresh by remember { mutableIntStateOf(0) }
     fun load() {
         loading = true; error = ""
         scope.launch {
@@ -6602,6 +6590,10 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 .onSuccess { shelves = honestShelves(it, actions.ownArtists); if (shelves.isEmpty()) error = "Nothing here yet — like some songs and follow artists." }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load your home." }
             loading = false
+            refreshing = false
+        }
+        scope.launch {
+            runCatching { Api.chartsHome() }.onSuccess { charts = it.rows }
         }
     }
     LaunchedEffect(Unit) {
@@ -6624,15 +6616,33 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     val headerDp = with(androidx.compose.ui.platform.LocalDensity.current) {
         headerH.toDp()
     }
+    // Bundle195: profile+chips row scrolls away (not sticky)
+    // and the wash goes with it -- the fixed wash layer used
+    // to stay pinned behind the status bar while the row
+    // scrolled under it. Wash alpha/height now follow the
+    // list scroll until the header is gone.
+    val homeListState = rememberLazyListState()
+    val headerScrollPx = if (homeListState.firstVisibleItemIndex == 0)
+        homeListState.firstVisibleItemScrollOffset else headerH
+    val washFrac = if (headerH > 0)
+        (1f - headerScrollPx.toFloat() / headerH).coerceIn(0f, 1f)
+        else 0f
     Box(Modifier.fillMaxSize()) {
-        // Wash layer outside the LazyColumn (which clips its
-        // items): drawn up behind the transparent status bar.
-        if (headerH > 0) Box(Modifier.fillMaxWidth()
-            .height(headerDp + statusTopDp)
+        if (headerH > 0 && washFrac > 0f) Box(Modifier.fillMaxWidth()
+            .height((headerDp + statusTopDp) * washFrac)
             .offset(y = -statusTopDp)
             .background(Brush.verticalGradient(
-                listOf(wash.copy(alpha = 0.55f), Bg))))
-    LazyColumn(Modifier.fillMaxSize()) {
+                listOf(wash.copy(alpha = 0.55f * washFrac), Bg))))
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            blendRefresh++
+            load()
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+    LazyColumn(state = homeListState, modifier = Modifier.fillMaxSize()) {
         item {
             // Palette wash header: ambient cover colour fading into Bg.
             Box(Modifier.fillMaxWidth()
@@ -6730,6 +6740,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         }
         if (ThemisFlags.BLEND_ENABLED && (homeFilter == "All" || homeFilter == "Blend")) item(key = "blend_shelf") {
             BlendHomeShelf(
+                refreshKey = blendRefresh,
                 onOpenBlend = {
                     actions.openDest(Dest.BlendPlaylist(it))
                 },
@@ -6894,6 +6905,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
     }
     }
 }
@@ -12811,7 +12823,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
                     .background(Hairline))
-                GroupRow("Your Recap", "Your listening, wrapped") {
+                GroupRow("Your Wrapped", "Daily and weekly, your listening wrapped") {
                     actions.openDest(Dest.Recap)
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
@@ -13995,7 +14007,19 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
-    var days by remember { mutableIntStateOf(30) }
+    var days by remember { mutableIntStateOf(7) }
+    var wrappedGradient by remember { mutableIntStateOf(0) }
+    val wrappedTitle = when (days) {
+        1 -> "Daily Wrapped"
+        7 -> "Weekly Wrapped"
+        else -> "Your Wrapped"
+    }
+    val wrappedPeriod = when (days) {
+        1 -> "Today"
+        7 -> "Last 7 days"
+        365 -> "Last year"
+        else -> "Last $days days"
+    }
     var page by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -14004,7 +14028,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         scope.launch {
             runCatching { Api.get("wrapped", mapOf("days" to d.toString())) }
                 .onSuccess { data = it }
-                .onFailure { error = (it as? ApiException)?.message ?: "Could not load your Recap." }
+                .onFailure { error = (it as? ApiException)?.message ?: "Could not load your Wrapped." }
             loading = false
         }
     }
@@ -14041,16 +14065,16 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         if (data != null) { delay(4500); if (page < pages - 1) page++ }
     }
     if (showStory && data != null) {
-        RecapStory(data!!, "Last $days days", actions) {
+        RecapStory(data!!, wrappedPeriod, actions) {
             showStory = false
         }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
-        item { ScreenTitle("Your Recap", "Last $days days", onBack) }
+        item { ScreenTitle(wrappedTitle, wrappedPeriod, onBack) }
         item {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (d in listOf(30, 90, 365)) {
+                for (d in listOf(1, 7, 30, 90, 365)) {
                     FilterChip(selected = days == d, onClick = { days = d },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Color.White,
@@ -14058,7 +14082,9 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                             containerColor = ThemisAppearance.fill(Highlight,
                                 alpha = 0.66f, lighten = 0.18f), labelColor = Color.White),
                         border = null,
-                        label = { Text(if (d == 365) "Year" else "${d}d") })
+                        label = { Text(when (d) {
+                            1 -> "Daily"; 7 -> "Weekly"
+                            365 -> "Year"; else -> "${d}d" }) })
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -14136,6 +14162,117 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                     }
                 }
                 Spacer(Modifier.height(20.dp))
+            }
+            item {
+                // Bundle195 Wrapped export: mood-card gradient
+                // options, preview, then the same share targets
+                // as every poster (WhatsApp opens directly).
+                val ctx = LocalContext.current
+                val grad = WrappedGradients[wrappedGradient]
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("Export your $wrappedTitle",
+                        color = Color.White, fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().aspectRatio(1080f / 1350f)
+                        .heightIn(max = 420.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(
+                            Color(grad.first), Color(grad.second))))
+                        .testTag("wrapped_export_preview")) {
+                        Box(Modifier.fillMaxSize()
+                            .background(Brush.verticalGradient(listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.84f)))))
+                        Column(Modifier.fillMaxSize()
+                            .padding(20.dp)) {
+                            Text("T H E M I S", color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(10.dp))
+                            Text(wrappedTitle.uppercase(),
+                                color = Color.White, fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("${o.optInt("minutes")}",
+                                color = Color.White, fontSize = 54.sp,
+                                fontWeight = FontWeight.Bold)
+                            Text("minutes listened · " +
+                                "${o.optInt("plays")} plays",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 14.sp)
+                            topArtists.firstOrNull()?.let {
+                                Spacer(Modifier.height(12.dp))
+                                Text("Top artist · ${it.first}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            topTracks.firstOrNull()?.let {
+                                Text("Top song · ${cleanTitle(it.title)}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement =
+                        Arrangement.spacedBy(10.dp)) {
+                        WrappedGradients.forEachIndexed { i, pair ->
+                            Box(Modifier.size(40.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(
+                                    listOf(Color(pair.first),
+                                        Color(pair.second))))
+                                .border(
+                                    if (i == wrappedGradient) 2.dp
+                                    else 1.dp,
+                                    if (i == wrappedGradient)
+                                        Color.White
+                                    else Color.White.copy(alpha = 0.25f),
+                                    CircleShape)
+                                .clickable { wrappedGradient = i }
+                                .testTag("wrapped_gradient_$i"))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    PosterTargets(saved = false, enabled = true) { target ->
+                        scope.launch {
+                            val bmp = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    renderWrappedCard(ctx, wrappedTitle,
+                                        o.optInt("minutes"),
+                                        o.optInt("plays"),
+                                        topArtists.firstOrNull()?.first
+                                            ?: "",
+                                        topTracks.firstOrNull()
+                                            ?.let { cleanTitle(it.title) }
+                                            ?: "",
+                                        wrappedGradient)
+                                }.getOrNull()
+                            }
+                            if (bmp == null) {
+                                actions.toast(
+                                    "Could not make that image. Try again.")
+                            } else {
+                                val ok = withContext(Dispatchers.IO) {
+                                    sharePosterToTarget(ctx, bmp,
+                                        "$wrappedTitle on THEMIS",
+                                        "https://playthemis.xyz",
+                                        target)
+                                }
+                                if (!ok) actions.toast(
+                                    "Could not share that image")
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
             }
             if (topArtists.isNotEmpty()) {
                 item { SectionHeader("Top artists") }
@@ -14742,6 +14879,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
                             // Tap a synced line: seek + play from there.
                             LyricsPanel(track, player.position,
+                                playing = player.playing,
                                 bgTint = wash,
                                 onShareLines = { picked ->
                                     lyricsShareLines = picked
@@ -15322,6 +15460,7 @@ internal fun toggleLyricPick(pick: Set<Int>, i: Int,
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LyricsPanel(track: Track, positionMs: Long,
+                playing: Boolean = false,
                 bgTint: Color = Color.Black,
                 onShareLines: (List<String>) -> Unit = {},
                 onSeekPlay: (Long) -> Unit = {}) {
@@ -15356,7 +15495,11 @@ fun LyricsPanel(track: Track, positionMs: Long,
     val scope = rememberCoroutineScope()
     var status by remember(track.videoId) {
         mutableStateOf(if (cached != null) (if (cached.lines.isEmpty() && cached.plain == null) cached.label ?: "No lyrics for this one." else "") else "Loading lyrics…") }
-    val listState = rememberLazyListState()
+    // Bundle195: scroll state resets on every new track --
+    // the unkeyed state carried the old song's scroll offset
+    // into the new lyrics.
+    val listState = remember(track.videoId) {
+        androidx.compose.foundation.lazy.LazyListState() }
 
     LaunchedEffect(track.videoId) {
         if (LyricsCache.peek(track.videoId) != null) return@LaunchedEffect
@@ -15400,7 +15543,32 @@ fun LyricsPanel(track: Track, positionMs: Long,
         }
     }
 
-    val active = lines.indexOfLast { it.first <= positionMs }
+    // Bundle195 sync offset fix (general, Hello included):
+    // positionMs arrives on the 500ms UI poll, so the active
+    // line lagged the voice by up to half a second. Anchor
+    // to each poll value and interpolate locally at 100ms
+    // while playing; paused/seek re-anchors instantly.
+    var anchorPos by remember(track.videoId) {
+        mutableLongStateOf(positionMs) }
+    var anchorAt by remember(track.videoId) {
+        mutableLongStateOf(System.currentTimeMillis()) }
+    var tickNow by remember(track.videoId) {
+        mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(positionMs, playing) {
+        anchorPos = positionMs
+        anchorAt = System.currentTimeMillis()
+        tickNow = anchorAt
+    }
+    LaunchedEffect(playing, track.videoId) {
+        while (playing) {
+            delay(100)
+            tickNow = System.currentTimeMillis()
+        }
+    }
+    val syncedPos = if (playing)
+        anchorPos + (tickNow - anchorAt).coerceAtLeast(0L)
+        else positionMs
+    val active = lines.indexOfLast { it.first <= syncedPos }
     // Bundle189 select-lines share (web/iOS parity): Share pill
     // enters picking with the current line + next 3 preselected;
     // taps then pick (never seek), Cancel / Share N bar below.
@@ -15511,7 +15679,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
                           tag: String, onTap: () -> Unit) {
                 val fg = if (on) Color.White
                     else Color.White.copy(alpha = 0.75f)
-                Box(Modifier.height(32.dp)
+                Box(Modifier.height(28.dp)
                     .then(if (colored) Modifier
                         .clip(RoundedCornerShape(99.dp))
                         .background(bgTint.copy(
@@ -15525,10 +15693,10 @@ fun LyricsPanel(track: Track, positionMs: Long,
                     Row(verticalAlignment =
                             Alignment.CenterVertically) {
                         Icon(icon, null, tint = fg,
-                            modifier = Modifier.size(13.dp))
+                            modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(label, color = fg,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold)
                     }
                 }
@@ -15606,9 +15774,12 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                     i == active -> Color.White
                                     else -> Dim
                                 },
+                                // Bundle195: text lower --
+                                // iOS sizes exact (18 inactive
+                                // / 24 active, was 20/24).
                                 fontSize = if (!selecting &&
-                                    i == active) 24.sp else 20.sp,
-                                lineHeight = 30.sp,
+                                    i == active) 24.sp else 18.sp,
+                                lineHeight = 27.sp,
                                 fontWeight = if (i == active ||
                                     (selecting && i in pick))
                                     FontWeight.Bold

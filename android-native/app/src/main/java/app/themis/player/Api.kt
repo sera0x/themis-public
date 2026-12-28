@@ -1469,7 +1469,10 @@ object Api {
         for (i in 0 until arr.length()) {
             arr.optJSONObject(i)?.let { TrendingItem.from(it, i)?.let(out::add) }
         }
+        // Bundle195: dedupe Trending duplicates (same video
+        // charting twice) -- first/best rank wins.
         val sorted = out.sortedBy { it.rank }
+            .distinctBy { it.track.videoId ?: it.track.id }
         if (sorted.isNotEmpty()) { trendingCache = sorted; trendingCacheAt = now }
         return sorted
     }
@@ -1508,7 +1511,9 @@ object Api {
             return ChartRow(
                 key = key,
                 title = section.optString("title").ifBlank { fallbackTitle },
-                items = items.sortedBy { it.rank },
+                // Dedupe chart duplicates, best rank wins.
+                items = items.sortedBy { it.rank }
+                    .distinctBy { it.track.videoId ?: it.track.id },
             )
         }
         val rows = listOfNotNull(
