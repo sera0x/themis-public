@@ -448,7 +448,10 @@ struct ChatView: View {
             // No markRead here — the snapshot must survive the visit.
             if didLoad, toHandle == nil { Task { await load() } }
         }
-        .sheet(isPresented: $showComposer) { composer.sheetDock() }
+        // Bundle198: Notes Post is a modal -- dock hidden, Post
+        // owns the bottom safe area (screenshot: miniplayer
+        // title overlapped the Post button).
+        .sheet(isPresented: $showComposer) { composer }
         .sheet(item: $openedNote) { note in
             SongNoteSheet(note: note, onChangeSong: note.isSelf == true ? {
                 // Own note: Change song swaps this sheet for the
@@ -463,7 +466,6 @@ struct ChatView: View {
                     showComposer = true
                 }
             } : nil)
-                .sheetDock()
                 .preferredColorScheme(.dark)
         }
     }
@@ -757,8 +759,19 @@ struct ChatView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                // Post sits in the thumb zone above the stationed
-                // dock, not up in the toolbar (neat placement).
+                if !noteError.isEmpty {
+                    Text(noteError).font(.system(size: 13))
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("note_error")
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 16)
+            .screenBackground()
+            .navigationTitle("Share a song")
+            .navigationBarTitleDisplayMode(.inline)
+            // Bundle198: Post in a reserved bottom safe-area
+            // row -- layout space, never under the miniplayer.
+            .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
                     Text("Visible for 24 hours.")
                         .font(.system(size: 12)).foregroundStyle(Theme.dim)
@@ -785,18 +798,11 @@ struct ChatView: View {
                     .accessibilityIdentifier("note_post")
                 }
                 .frame(maxWidth: .infinity)
-                if !noteError.isEmpty {
-                    Text(noteError).font(.system(size: 13))
-                        .foregroundStyle(.red)
-                        .accessibilityIdentifier("note_error")
-                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+                .background(Theme.bg)
             }
-            .padding(.horizontal, 20).padding(.top, 16)
-            // Clear the stationed sheet dock (mini + tab = 120).
-            .padding(.bottom, 132)
-            .screenBackground()
-            .navigationTitle("Share a song")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { showComposer = false }
@@ -2063,8 +2069,7 @@ struct SongNoteSheet: View {
                 }
             }
             .padding(.horizontal, 20).padding(.top, 16)
-            // Actions clear the stationed sheet dock (120).
-            .padding(.bottom, 132)
+            .padding(.bottom, 24)
             .screenBackground()
             .navigationTitle(note.hasSong ? "Shared song" : "Note")
             .navigationBarTitleDisplayMode(.inline)
