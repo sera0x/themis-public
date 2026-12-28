@@ -10,13 +10,20 @@ on:
       - ".github/workflows/ios-native.yml"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: write
 
 jobs:
   ipa:
     name: Build unsigned native IPA
-    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -24,10 +31,10 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Toolchain
-        run: |
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i iphoneos || true
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/pip
+          key: pip-fonttools-v1
 
       - name: Install xcodegen
         run: brew install xcodegen
@@ -52,6 +59,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             archive 2>&1 | tee "$GITHUB_WORKSPACE/archive.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
@@ -98,57 +106,10 @@ jobs:
           name: themis-native-ipa
           path: out/*.ipa
           if-no-files-found: error
+          compression-level: 1
 
-      # 1.17ds: screenshot pass + playback test. Runs AFTER the IPA is
-      # packaged and uploaded, with continue-on-error, so a flaky
-      # simulator test can never block the build. Screenshots are
-      # pulled out of the .xcresult and uploaded as their own artifact.
-      - name: UI tests (screenshots + playback)
-        continue-on-error: true
-        env:
-          # Plain env vars do NOT reach the XCTest runner (Xcode 16.3+):
-          # only TEST_RUNNER_-prefixed vars are passed, prefix stripped.
-          TEST_RUNNER_THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
-          TEST_RUNNER_THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
-          TEST_RUNNER_THEMIS_TEST_GOOGLE_USER: ${{ secrets.THEMIS_TEST_GOOGLE_USER }}
-          TEST_RUNNER_THEMIS_TEST_GOOGLE_PASSWORD: ${{ secrets.THEMIS_TEST_GOOGLE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cd native
-          xcodebuild -list -project THEMIS.xcodeproj || true
-          xcrun simctl list devices available | head -30
-          SIMID=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)
-          xcrun simctl boot "$SIMID" || true
-          mkdir -p ../screenshots
-          (xcrun simctl io "$SIMID" recordVideo --codec=h264 ../screenshots/simulator-recording.mp4 & echo $! > /tmp/rec.pid) || true
-          xcodebuild test \
-            -project THEMIS.xcodeproj \
-            -scheme THEMIS \
-            -configuration Release \
-            -destination "platform=iOS Simulator,id=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)" \
-            -only-testing THEMISUITests \
-            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || true
-          kill -INT $(cat /tmp/rec.pid) 2>/dev/null || true; sleep 3; ls -lh ../screenshots/ || true
-          # Trimmed, compressed, verified recording: keep last 240s (app action, not boot), 720p.
-          if command -v ffmpeg >/dev/null && [ -f ../screenshots/simulator-recording.mp4 ]; then
-            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ../screenshots/simulator-recording.mp4 || echo 0)
-            start=$(python3 -c "d=float('$dur' or 0); print(max(0,d-240))")
-            ffmpeg -y -ss "$start" -i ../screenshots/simulator-recording.mp4 -vf scale=720:-2 -c:v libx264 -crf 28 -preset veryfast -an ../screenshots/simulator-recording-trimmed.mp4 || true
-            ffmpeg -y -i ../screenshots/simulator-recording-trimmed.mp4 -vf "fps=1/30,scale=360:-1,tile=4x2" -frames:v 1 ../screenshots/recording-contact-sheet.jpg || true
-            rm -f ../screenshots/simulator-recording.mp4
-          fi
-          ls -lh ../screenshots/ || true
-          mkdir -p "$GITHUB_WORKSPACE/screenshots"
-          if [ -d "$RUNNER_TEMP/TestResults.xcresult" ]; then
-            python3 scripts/extract_screenshots.py "$RUNNER_TEMP/TestResults.xcresult" "$GITHUB_WORKSPACE/screenshots" || true
-          fi
-          ls -la "$GITHUB_WORKSPACE/screenshots" || true
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: themis-screenshots
-          path: screenshots/*
-          if-no-files-found: warn
+      # Screenshot/UI-test pass removed 2026-12-27 (Excel order):
+      # compile + IPA artifact only, no simulator screenshots.
 
       - name: Attach IPA to the tag's release
         if: startsWith(github.ref, 'refs/tags/native-v')
