@@ -14974,40 +14974,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         shareSheet = true
                     }
                 }
-                // Bundle191: AutoMix/FlowMix visible plain-text
-                // toggles low in the player (was Settings-only /
-                // invisible). No capsule, no border, 48dp targets.
-                var autoMixUi by remember { mutableStateOf(Api.autoMixOn) }
-                var flowMixUi by remember { mutableStateOf(Api.flowMixOn) }
-                Row(Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (player.blending) "AutoMix \u00b7 blending"
-                        else "AutoMix ${if (autoMixUi) "on" else "off"}",
-                        color = if (autoMixUi) Color.White else Dim,
-                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable {
-                            autoMixUi = !autoMixUi
-                            Api.autoMixOn = autoMixUi
-                            if (!autoMixUi) {
-                                player.controller?.volume = 1f
-                                player.blending = false
-                            }
-                            Api.logProof("[THEMIS-MIX] automix=$autoMixUi")
-                        }.padding(horizontal = 14.dp, vertical = 14.dp)
-                        .testTag("np_automix_toggle"))
-                    Text("FlowMix ${if (flowMixUi) "on" else "off"}",
-                        color = if (flowMixUi) Color.White else Dim,
-                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable {
-                            flowMixUi = !flowMixUi
-                            Api.flowMixOn = flowMixUi
-                            player.refillEnabled = flowMixUi &&
-                                player.queue.isNotEmpty()
-                            Api.logProof("[THEMIS-MIX] flowmix=$flowMixUi")
-                        }.padding(horizontal = 14.dp, vertical = 14.dp)
-                        .testTag("np_flowmix_toggle"))
-                }
+                // Bundle193: AutoMix/FlowMix labels removed
+                // from the player -- both live in Settings
+                // only (settings_automix/flowmix_switch).
                 // Parity12: visualizer, co-sign, sleep timer, share card.
                 if (ParityAudio.visualizerOn) {
                     Spacer(Modifier.height(10.dp))
@@ -15397,62 +15366,48 @@ fun LyricsPanel(track: Track, positionMs: Long,
             }
         }
         if (lines.isNotEmpty()) {
-            // Bundle191: Translate + Meaning both visible pills.
-            // Colored bg: translucent tint pill, slim tinted
-            // border, never white. Black bg: plain text.
+            // Bundle193: Translate + Meaning smaller pills
+            // with icons, moved right to a reserved row
+            // below the lyrics (never an overlay, so no
+            // lyric line is covered -- iOS safeAreaInset
+            // parity). Colored bg: translucent tint pill,
+            // slim tinted border, never white. Black bg:
+            // plain text. Readable off state: white 0.75,
+            // not Dim.
             val colored = bgTint.red + bgTint.green +
                 bgTint.blue > 0.12f
             @Composable
-            fun LyricPill(label: String, on: Boolean,
+            fun LyricPill(label: String, icon: ImageVector,
+                          on: Boolean,
                           tag: String, onTap: () -> Unit) {
-                Box(Modifier.height(36.dp)
+                val fg = if (on) Color.White
+                    else Color.White.copy(alpha = 0.75f)
+                Box(Modifier.height(32.dp)
                     .then(if (colored) Modifier
                         .clip(RoundedCornerShape(99.dp))
                         .background(bgTint.copy(
-                            alpha = if (on) 0.55f else 0.30f))
-                        .border(1.dp, bgTint.copy(alpha = 0.65f),
+                            alpha = if (on) 0.38f else 0.18f))
+                        .border(1.dp, bgTint.copy(alpha = 0.45f),
                             RoundedCornerShape(99.dp))
                         else Modifier)
                     .clickable { onTap() }
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 10.dp)
                     .testTag(tag), Alignment.Center) {
-                    Text(label,
-                        color = if (on) Color.White else Dim,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium)
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LyricPill("Translate", translateOn,
-                    "np_lyrics_translate") {
-                    translateOn = !translateOn
-                    if (translateOn &&
-                        translations.none { it != null }) {
-                        scope.launch {
-                            translations =
-                                LyricsCache.loadTranslations(track)
-                        }
-                    }
-                }
-                LyricPill("Meaning", meaningOn,
-                    "np_lyrics_meaning") {
-                    meaningOn = !meaningOn
-                    if (meaningOn &&
-                        meanings.none { it != null }) {
-                        scope.launch {
-                            val loaded =
-                                LyricsCache.loadMeanings(track)
-                            if (loaded.any { it != null })
-                                meanings = loaded
-                        }
+                    Row(verticalAlignment =
+                            Alignment.CenterVertically) {
+                        Icon(icon, null, tint = fg,
+                            modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(label, color = fg,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold)
                     }
                 }
             }
             LazyColumn(state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .testTag("np_lyrics_list"),
-                contentPadding = PaddingValues(bottom = 120.dp)) {
+                contentPadding = PaddingValues(bottom = 24.dp)) {
                 itemsIndexed(lines) { i, (startMs, text) ->
                     val meaning = meanings.getOrNull(i)
                     Column(
@@ -15584,6 +15539,42 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 modifier = Modifier
                                     .testTag(
                                         "lyric_meaning_text_$i"))
+                        }
+                    }
+                }
+            }
+            // Bundle193 reserved pill row: in the Column
+            // flow under the list (list weight shrinks),
+            // right-aligned -- lyrics scroll above it,
+            // never under it. Hidden while picking lines
+            // (the Cancel/Share bar owns the bottom then).
+            if (!selecting) Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 2.dp),
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically) {
+                LyricPill("Translate", KubaiIcons.MessageCircle,
+                    translateOn, "np_lyrics_translate") {
+                    translateOn = !translateOn
+                    if (translateOn &&
+                        translations.none { it != null }) {
+                        scope.launch {
+                            translations =
+                                LyricsCache.loadTranslations(track)
+                        }
+                    }
+                }
+                LyricPill("Meaning", KubaiIcons.Library,
+                    meaningOn, "np_lyrics_meaning") {
+                    meaningOn = !meaningOn
+                    if (meaningOn &&
+                        meanings.none { it != null }) {
+                        scope.launch {
+                            val loaded =
+                                LyricsCache.loadMeanings(track)
+                            if (loaded.any { it != null })
+                                meanings = loaded
                         }
                     }
                 }
