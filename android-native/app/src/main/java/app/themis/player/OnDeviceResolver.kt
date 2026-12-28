@@ -599,11 +599,12 @@ object OnDeviceResolver {
             .putInt("probeRefusalStreak", 0).apply()
     }
 
-    /** Bundle193 signed-tier breaker (10 min, persisted):
-     *  a refused signed WEB_REMIX attempt must not be
-     *  retried song after song against the user's own
+    /** Bundle193 signed-tier breaker (iOS parity,
+     *  persisted): 3 consecutive signed WEB_REMIX
+     *  refusals skip the tier for 10 min instead of
+     *  retrying song after song against the user's own
      *  session. Plain/anonymous tiers are unaffected and
-     *  a signed success closes it. */
+     *  a signed success resets the streak. */
     private fun signedBreakerOpen(ctx: Context): Boolean {
         val until = ctx.getSharedPreferences("themis_diag",
             Context.MODE_PRIVATE)
@@ -612,17 +613,27 @@ object OnDeviceResolver {
     }
 
     private fun openSignedBreaker(ctx: Context, why: String) {
-        ctx.getSharedPreferences("themis_diag",
-            Context.MODE_PRIVATE).edit()
-            .putLong("signedBreakerUntilMs",
-                System.currentTimeMillis() + 10 * 60_000L)
-            .apply()
-        Api.logProof("signed breaker open 10m ($why)")
+        val prefs = ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE)
+        val streak = prefs.getInt("signedRefusalStreak", 0) + 1
+        if (streak >= 3) {
+            prefs.edit().putInt("signedRefusalStreak", 0)
+                .putLong("signedBreakerUntilMs",
+                    System.currentTimeMillis() + 10 * 60_000L)
+                .apply()
+            Api.logProof("signed breaker open 10m after " +
+                "3 refusals ($why)")
+        } else {
+            prefs.edit()
+                .putInt("signedRefusalStreak", streak).apply()
+            Api.logProof("signed refusal streak=$streak ($why)")
+        }
     }
 
     private fun closeSignedBreaker(ctx: Context) {
         ctx.getSharedPreferences("themis_diag",
             Context.MODE_PRIVATE).edit()
+            .putInt("signedRefusalStreak", 0)
             .remove("signedBreakerUntilMs").apply()
     }
 
