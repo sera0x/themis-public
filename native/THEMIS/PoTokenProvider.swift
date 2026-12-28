@@ -165,7 +165,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     private func setup(clientName: String, clientVersion: String,
                        visitorData: String?, deadline: Date) async -> Bool {
-        let gen = generation
+        let setupGen = generation
         // 1. BotGuard challenge.
         guard let attURL = URL(string: "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false") else { return false }
         var req = URLRequest(url: attURL)
@@ -267,7 +267,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             PlaybackDiag.noteResolve("POT", "minter init JS failed: \(error.localizedDescription)")
             return false
         }
-        guard gen == generation else {
+        guard setupGen == generation else {
             PlaybackDiag.noteResolve("POT", "setup discarded: visitor rotated mid-setup")
             return false
         }
