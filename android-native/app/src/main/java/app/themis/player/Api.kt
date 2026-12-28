@@ -1511,9 +1511,19 @@ object Api {
             return ChartRow(
                 key = key,
                 title = section.optString("title").ifBlank { fallbackTitle },
-                // Dedupe chart duplicates, best rank wins.
+                // Bundle196: duplicate uploads have different
+                // video ids; identity = canonical title+lead
+                // artist (brackets/upload noise stripped).
                 items = items.sortedBy { it.rank }
-                    .distinctBy { it.track.videoId ?: it.track.id },
+                    .distinctBy {
+                        fun canon(raw: String) = raw.lowercase()
+                            .replace(Regex("\\([^)]*\\)"), " ")
+                            .replace(Regex("\\[[^]]*\\]"), " ")
+                            .replace(Regex("\\b(official|video|audio|lyrics?|visualizer|hd|hq|mv)\\b"), " ")
+                            .filter { c -> c.isLetterOrDigit() }
+                        canon(it.track.title) + "|" +
+                            canon(it.track.artist.substringBefore(","))
+                    },
             )
         }
         val rows = listOfNotNull(
