@@ -12967,7 +12967,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
                     .background(Hairline))
-                GroupRow("Your Wrapped", "Daily and weekly, your listening wrapped") {
+                GroupRow("Wrapped", "Daily, weekly, monthly and yearly") {
                     actions.openDest(Dest.Recap)
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp)
@@ -14157,14 +14157,19 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var days by remember { mutableIntStateOf(7) }
     var wrappedGradient by remember { mutableIntStateOf(0) }
+    // Period name is the title on every design and in the
+    // caption; it never falls back to a generic Wrapped label.
     val wrappedTitle = when (days) {
         1 -> "Daily Wrapped"
         7 -> "Weekly Wrapped"
-        else -> "Your Wrapped"
+        30 -> "Monthly Wrapped"
+        365 -> "Yearly Wrapped"
+        else -> "Wrapped"
     }
     val wrappedPeriod = when (days) {
         1 -> "Today"
         7 -> "Last 7 days"
+        30 -> "Last 30 days"
         365 -> "Last year"
         else -> "Last $days days"
     }
@@ -14176,7 +14181,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         scope.launch {
             runCatching { Api.get("wrapped", mapOf("days" to d.toString())) }
                 .onSuccess { data = it }
-                .onFailure { error = (it as? ApiException)?.message ?: "Could not load your Wrapped." }
+                .onFailure { error = (it as? ApiException)?.message ?: "Could not load Wrapped." }
             loading = false
         }
     }
@@ -14232,7 +14237,8 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
                         border = null,
                         label = { Text(when (d) {
                             1 -> "Daily"; 7 -> "Weekly"
-                            365 -> "Year"; else -> "${d}d" }) })
+                            30 -> "Monthly"; 365 -> "Yearly"
+                            else -> "${d}d" }) })
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -14312,13 +14318,14 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                 Spacer(Modifier.height(20.dp))
             }
             item {
-                // Bundle195 Wrapped export: mood-card gradient
-                // options, preview, then the same share targets
-                // as every poster (WhatsApp opens directly).
+                // Wrapped export (0.5.45): gradient-first
+                // designs Mesh Bloom+ / Signal Waves / Heat /
+                // Liquid / Receipt / Ink, preview, then the
+                // same share targets as every poster.
                 val ctx = LocalContext.current
                 val grad = WrappedGradients[wrappedGradient]
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    Text("Export your $wrappedTitle",
+                    Text("Export $wrappedTitle",
                         color = Color.White, fontSize = 18.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
@@ -14331,23 +14338,23 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                         Box(Modifier.fillMaxSize()
                             .background(Brush.verticalGradient(listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.84f)))))
+                                if (wrappedGradient == 4) Color.Transparent else Color.Black.copy(alpha = 0.84f)))))
                         Column(Modifier.fillMaxSize()
                             .padding(20.dp)) {
-                            Text("T H E M I S", color = Color.White,
+                            Text("T H E M I S", color = if (wrappedGradient == 4) Color(0xFF1A1712) else Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(10.dp))
                             Text(wrappedTitle.uppercase(),
-                                color = Color.White, fontSize = 16.sp,
+                                color = if (wrappedGradient == 4) Color(0xFF1A1712) else Color.White, fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Text("${o.optInt("minutes")}",
-                                color = Color.White, fontSize = 54.sp,
+                                color = if (wrappedGradient == 4) Color(0xFF1A1712) else Color.White, fontSize = 54.sp,
                                 fontWeight = FontWeight.Bold)
                             Text("minutes listened · " +
                                 "${o.optInt("plays")} plays",
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = if (wrappedGradient == 4) Color(0xFF1A1712) else Color.White.copy(alpha = 0.85f),
                                 fontSize = 14.sp)
                             topArtists.firstOrNull()?.let {
                                 Spacer(Modifier.height(12.dp))
@@ -14369,23 +14376,40 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement =
-                        Arrangement.spacedBy(10.dp)) {
-                        WrappedGradients.forEachIndexed { i, pair ->
-                            Box(Modifier.size(40.dp)
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(
-                                    listOf(Color(pair.first),
-                                        Color(pair.second))))
-                                .border(
-                                    if (i == wrappedGradient) 2.dp
-                                    else 1.dp,
-                                    if (i == wrappedGradient)
-                                        Color.White
-                                    else Color.White.copy(alpha = 0.25f),
-                                    CircleShape)
-                                .clickable { wrappedGradient = i }
-                                .testTag("wrapped_gradient_$i"))
+                    Row(Modifier.horizontalScroll(
+                        rememberScrollState()),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(10.dp)) {
+                        WrappedDesignNames.forEachIndexed { i, name ->
+                            val pair = WrappedGradients[i]
+                            Column(horizontalAlignment =
+                                Alignment.CenterHorizontally) {
+                                Box(Modifier.size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(
+                                        listOf(Color(pair.first),
+                                            Color(pair.second))))
+                                    .border(
+                                        if (i == wrappedGradient) 2.dp
+                                        else 1.dp,
+                                        if (i == wrappedGradient)
+                                            Color.White
+                                        else Color.White.copy(
+                                            alpha = 0.25f),
+                                        CircleShape)
+                                    .clickable {
+                                        wrappedGradient = i }
+                                    .testTag("wrapped_design_$i"))
+                                Spacer(Modifier.height(6.dp))
+                                Text(name,
+                                    color = if (i == wrappedGradient)
+                                        Color.White else Dim,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (
+                                        i == wrappedGradient)
+                                        FontWeight.Bold
+                                    else FontWeight.Normal)
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -14393,6 +14417,18 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                         scope.launch {
                             val bmp = withContext(Dispatchers.IO) {
                                 runCatching {
+                                    val trackPlays = buildList {
+                                        val arr = o.optJSONArray(
+                                            "top_tracks")
+                                        if (arr != null) for (
+                                            j in 0 until arr.length()) {
+                                            val t = arr.optJSONObject(j)
+                                                ?: continue
+                                            add(cleanTitle(
+                                                t.optString("title")) to
+                                                t.optInt("plays"))
+                                        }
+                                    }
                                     renderWrappedCard(ctx, wrappedTitle,
                                         o.optInt("minutes"),
                                         o.optInt("plays"),
@@ -14401,7 +14437,11 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                                         topTracks.firstOrNull()
                                             ?.let { cleanTitle(it.title) }
                                             ?: "",
-                                        wrappedGradient)
+                                        wrappedGradient,
+                                        periodLabel = wrappedPeriod,
+                                        topArtists = topArtists.take(5)
+                                            .map { it.first to it.second },
+                                        topTracks = trackPlays.take(5))
                                 }.getOrNull()
                             }
                             if (bmp == null) {

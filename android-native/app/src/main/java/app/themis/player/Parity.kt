@@ -535,6 +535,8 @@ fun ParityAudioSettings() {
 }
 
 /** Sleep timer picker (iPhone: 15/30/45/60 + end of track + off). */
+@OptIn(androidx.compose.foundation.layout
+    .ExperimentalLayoutApi::class)
 @Composable
 fun SleepTimerDialog(onDismiss: () -> Unit) {
     AlertDialog(
@@ -544,8 +546,6 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
             fontWeight = FontWeight.Bold) },
         text = {
             // Bundle198 sleep chips: one-tap durations.
-            @OptIn(androidx.compose.foundation.layout
-                .ExperimentalLayoutApi::class)
             androidx.compose.foundation.layout.FlowRow(
                 Modifier.testTag("sleep_timer_sheet"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2606,95 +2606,429 @@ fun CoSignRow(track: Track, actions: Actions) {
     }
 }
 
-/** Bundle195 Wrapped export gradients, mood-card style: the
- *  same two-colour diagonal language as the Home mood cards
- *  (Slow Morning / Locked In / Night Drive / Heartbreak /
- *  Gym Mode / Afrobeats Heat), picked by swatch before export. */
+/** Wrapped export designs (0.5.45), gradient-first cycle:
+ *  Mesh Bloom+, Signal Waves, Heat, Liquid, Receipt, Ink last.
+ *  Default index 0 is a saturated gradient, never a plain card.
+ *  Receipt is Wrapped-only; the song export / app design is
+ *  untouched. Own drawing code throughout. */
+val WrappedDesignNames: List<String> = listOf(
+    "Mesh Bloom+", "Signal Waves", "Heat", "Liquid",
+    "Receipt", "Ink")
+
+/** Swatch / preview colours per design, same order. */
 val WrappedGradients: List<Pair<Int, Int>> = listOf(
-    android.graphics.Color.rgb(0xF2, 0xC0, 0x78) to
-        android.graphics.Color.rgb(0xB8, 0x5C, 0x38),
-    android.graphics.Color.rgb(0x5B, 0x7B, 0xF0) to
-        android.graphics.Color.rgb(0x14, 0x14, 0x3C),
-    android.graphics.Color.rgb(0x3A, 0x3A, 0x7A) to
-        android.graphics.Color.rgb(0x8A, 0x8A, 0xD0),
-    android.graphics.Color.rgb(0xFF, 0x5C, 0x8A) to
-        android.graphics.Color.rgb(0x57, 0x12, 0x2E),
-    android.graphics.Color.rgb(0xFF, 0xC8, 0x1E) to
-        android.graphics.Color.rgb(0xC2, 0x3A, 0x12),
-    android.graphics.Color.rgb(0x1F, 0xA8, 0x5C) to
-        android.graphics.Color.rgb(0x0B, 0x4A, 0x2E),
+    android.graphics.Color.rgb(0x7C, 0x3A, 0xED) to
+        android.graphics.Color.rgb(0xF5, 0x9E, 0x0B),
+    android.graphics.Color.rgb(0x0E, 0x2A, 0x5C) to
+        android.graphics.Color.rgb(0x22, 0xD3, 0xEE),
+    android.graphics.Color.rgb(0xEC, 0x48, 0x99) to
+        android.graphics.Color.rgb(0xF9, 0x73, 0x16),
+    android.graphics.Color.rgb(0x14, 0xB8, 0xA6) to
+        android.graphics.Color.rgb(0xA8, 0x55, 0xF7),
+    android.graphics.Color.rgb(0xF7, 0xF0, 0xDC) to
+        android.graphics.Color.rgb(0xE8, 0xDD, 0xC4),
+    android.graphics.Color.rgb(0x0A, 0x0A, 0x0A) to
+        android.graphics.Color.rgb(0x2A, 0x2A, 0x2E),
 )
 
-/** Daily/Weekly Wrapped export card 1080x1350: mood gradient
- *  ground, dark anchor for text, minutes hero, top artist /
- *  top song, THEMIS + playthemis.xyz. */
-fun renderWrappedCard(ctx: Context, title: String,
-                      minutes: Int, plays: Int,
-                      topArtist: String, topTrack: String,
-                      gradientIndex: Int): Bitmap {
+private fun wrappedLinear(canvas: AndroidCanvas, paint: Paint,
+                          w: Int, h: Int, colors: IntArray) {
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, w.toFloat(), h.toFloat(), colors, null,
+        android.graphics.Shader.TileMode.CLAMP)
+    paint.style = Paint.Style.FILL
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = null
+}
+
+private fun wrappedBloom(canvas: AndroidCanvas, paint: Paint,
+                         cx: Float, cy: Float, radius: Float,
+                         color: Int) {
+    val fade = android.graphics.Color.argb(0,
+        android.graphics.Color.red(color),
+        android.graphics.Color.green(color),
+        android.graphics.Color.blue(color))
+    paint.shader = android.graphics.RadialGradient(
+        cx, cy, radius, intArrayOf(color, fade), null,
+        android.graphics.Shader.TileMode.CLAMP)
+    paint.style = Paint.Style.FILL
+    canvas.drawCircle(cx, cy, radius, paint)
+    paint.shader = null
+}
+
+private fun wrappedGrain(canvas: AndroidCanvas, paint: Paint,
+                         w: Int, h: Int) {
+    // Deterministic speckle so every export of the same card
+    // looks identical; no random state.
+    paint.style = Paint.Style.FILL
+    var seed = 0x2545F491
+    for (i in 0 until 900) {
+        seed = seed * 1103515245 + 12345
+        val x = ((seed ushr 8) and 0xFFFF) / 65535f * w
+        seed = seed * 1103515245 + 12345
+        val y = ((seed ushr 8) and 0xFFFF) / 65535f * h
+        paint.color = android.graphics.Color.argb(
+            if (i % 2 == 0) 26 else 16, 255, 255, 255)
+        canvas.drawCircle(x, y, 1.6f, paint)
+    }
+}
+
+private fun wrappedGround(canvas: AndroidCanvas, paint: Paint,
+                          w: Int, h: Int, design: Int) {
+    val rgb = { r: Int, g: Int, b: Int ->
+        android.graphics.Color.rgb(r, g, b) }
+    when (design) {
+        1 -> {
+            // Signal Waves: deep navy, warped contour bands
+            // radiating from the top-right corner.
+            canvas.drawColor(rgb(0x07, 0x14, 0x33))
+            paint.style = Paint.Style.STROKE
+            val bandColors = intArrayOf(
+                rgb(0x22, 0xD3, 0xEE), rgb(0x38, 0xBD, 0xF8),
+                rgb(0x81, 0x8C, 0xF8), rgb(0xE8, 0x79, 0xF9),
+                rgb(0xFB, 0x71, 0x85))
+            for (i in 0 until 26) {
+                val base = 90f + i * 62f
+                paint.color = bandColors[i % bandColors.size]
+                paint.alpha = 150 - (i * 3).coerceAtMost(90)
+                paint.strokeWidth = 16f
+                val path = android.graphics.Path()
+                var step = 0
+                while (step <= 48) {
+                    val t = step / 48f
+                    val ang = Math.PI * (0.5 + t)
+                    val warp = 26f * kotlin.math.sin(
+                        t * 9.0 + i * 0.7).toFloat()
+                    val r = base + warp
+                    val x = w + (r * kotlin.math.cos(ang)).toFloat()
+                    val y = (r * kotlin.math.sin(ang)).toFloat()
+                    if (step == 0) path.moveTo(x, y)
+                    else path.lineTo(x, y)
+                    step++
+                }
+                canvas.drawPath(path, paint)
+            }
+            paint.alpha = 255
+            paint.style = Paint.Style.FILL
+        }
+        2 -> {
+            // Heat: pink -> coral -> orange -> amber.
+            wrappedLinear(canvas, paint, w, h, intArrayOf(
+                rgb(0xDB, 0x27, 0x77), rgb(0xF4, 0x3F, 0x5E),
+                rgb(0xF9, 0x73, 0x16), rgb(0xFB, 0xBF, 0x24)))
+            wrappedBloom(canvas, paint, w * 0.85f, h * 0.12f,
+                560f, android.graphics.Color.argb(
+                    150, 0xFF, 0xE0, 0x8A))
+            wrappedBloom(canvas, paint, w * 0.05f, h * 0.95f,
+                520f, android.graphics.Color.argb(
+                    130, 0x9D, 0x17, 0x4D))
+        }
+        3 -> {
+            // Liquid: iridescent teal / violet / pink fluid.
+            wrappedLinear(canvas, paint, w, h, intArrayOf(
+                rgb(0x0F, 0x76, 0x6E), rgb(0x14, 0xB8, 0xA6),
+                rgb(0x63, 0x66, 0xF1), rgb(0xD9, 0x46, 0xEF),
+                rgb(0xF4, 0x72, 0xB6)))
+            wrappedBloom(canvas, paint, w * 0.2f, h * 0.18f,
+                620f, android.graphics.Color.argb(
+                    170, 0x5E, 0xEA, 0xD4))
+            wrappedBloom(canvas, paint, w * 0.9f, h * 0.55f,
+                580f, android.graphics.Color.argb(
+                    160, 0xC0, 0x84, 0xFC))
+            wrappedBloom(canvas, paint, w * 0.35f, h * 1.02f,
+                560f, android.graphics.Color.argb(
+                    150, 0xFB, 0x71, 0x85))
+            // Holographic sheen band.
+            paint.shader = android.graphics.LinearGradient(
+                0f, h * 0.3f, w.toFloat(), h * 0.62f,
+                intArrayOf(
+                    android.graphics.Color.argb(0, 255, 255, 255),
+                    android.graphics.Color.argb(70, 255, 255, 255),
+                    android.graphics.Color.argb(0, 255, 255, 255)),
+                null, android.graphics.Shader.TileMode.CLAMP)
+            paint.style = Paint.Style.FILL
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+            paint.shader = null
+        }
+        5 -> {
+            // Ink: plain black, last in the cycle.
+            canvas.drawColor(rgb(0x05, 0x05, 0x05))
+        }
+        else -> {
+            // Mesh Bloom+ (default): saturated multi-stop mesh,
+            // three radial blooms, grain.
+            wrappedLinear(canvas, paint, w, h, intArrayOf(
+                rgb(0x4C, 0x1D, 0x95), rgb(0x7C, 0x3A, 0xED),
+                rgb(0xDB, 0x27, 0x77), rgb(0xF5, 0x9E, 0x0B)))
+            wrappedBloom(canvas, paint, w * 0.88f, h * 0.1f,
+                600f, android.graphics.Color.argb(
+                    190, 0xFB, 0x92, 0x3C))
+            wrappedBloom(canvas, paint, w * 0.08f, h * 0.42f,
+                540f, android.graphics.Color.argb(
+                    170, 0xEC, 0x48, 0x99))
+            wrappedBloom(canvas, paint, w * 0.75f, h * 1.0f,
+                620f, android.graphics.Color.argb(
+                    160, 0x0E, 0xA5, 0xE9))
+        }
+    }
+    if (design != 5) wrappedGrain(canvas, paint, w, h)
+    // Quiet dark centre so the lists stay legible over colour.
+    paint.shader = android.graphics.LinearGradient(
+        0f, h * 0.42f, 0f, h.toFloat(),
+        intArrayOf(android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.argb(205, 5, 5, 8)),
+        null, android.graphics.Shader.TileMode.CLAMP)
+    paint.style = Paint.Style.FILL
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = null
+}
+
+/** Receipt Wrapped (own code, receipt pattern): cream paper,
+ *  torn zigzag edges, monospace, items with plays as the
+ *  amount, dashed rules, TOTAL minutes, barcode. */
+private fun renderWrappedReceipt(ctx: Context, title: String,
+                                 periodLabel: String,
+                                 minutes: Int, plays: Int,
+                                 artists: List<Pair<String, Int>>,
+                                 tracks: List<Pair<String, Int>>):
+        Bitmap {
     val w = 1080; val h = 1350
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
-    val (a, b) = WrappedGradients[
-        gradientIndex.mod(WrappedGradients.size)]
+    canvas.drawColor(android.graphics.Color.rgb(0x11, 0x11, 0x13))
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.shader = android.graphics.LinearGradient(
-        0f, 0f, w.toFloat(), h.toFloat(),
-        intArrayOf(a, b), null,
-        android.graphics.Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-    paint.shader = android.graphics.LinearGradient(
-        0f, h * 0.35f, 0f, h.toFloat(),
-        intArrayOf(android.graphics.Color.TRANSPARENT,
-            android.graphics.Color.argb(215, 5, 5, 5)),
-        null, android.graphics.Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-    paint.shader = null
+    val left = 110f; val right = w - 110f
+    val top = 70f; val bottom = h - 70f
+    // Paper with zigzag torn top/bottom edges.
+    val paper = android.graphics.Path()
+    val tooth = 26f
+    paper.moveTo(left, top + tooth)
+    var x = left
+    var up = true
+    while (x < right) {
+        x = (x + tooth).coerceAtMost(right)
+        paper.lineTo(x, if (up) top else top + tooth)
+        up = !up
+    }
+    paper.lineTo(right, bottom - tooth)
+    x = right; up = true
+    while (x > left) {
+        x = (x - tooth).coerceAtLeast(left)
+        paper.lineTo(x, if (up) bottom else bottom - tooth)
+        up = !up
+    }
+    paper.close()
+    paint.style = Paint.Style.FILL
+    paint.color = android.graphics.Color.rgb(0xF7, 0xF0, 0xDC)
+    canvas.drawPath(paper, paint)
+    val ink = android.graphics.Color.rgb(0x1A, 0x17, 0x12)
+    val mono = android.graphics.Typeface.MONOSPACE
+    val monoBold = android.graphics.Typeface.create(
+        mono, android.graphics.Typeface.BOLD)
+    paint.color = ink
+    paint.textAlign = Paint.Align.CENTER
+    paint.typeface = monoBold
+    paint.textSize = 64f
+    canvas.drawText("THEMIS", w / 2f,
+        190f - paint.fontMetrics.ascent, paint)
+    paint.typeface = mono
+    paint.textSize = 34f
+    canvas.drawText(title.uppercase(), w / 2f,
+        252f - paint.fontMetrics.ascent, paint)
+    if (periodLabel.isNotBlank()) {
+        paint.textSize = 30f
+        canvas.drawText(periodLabel.uppercase(), w / 2f,
+            300f - paint.fontMetrics.ascent, paint)
+    }
+    val cal = java.util.Calendar.getInstance()
+    val months = arrayOf("JAN", "FEB", "MAR", "APR", "MAY",
+        "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+    val date = "%02d %s %d".format(
+        cal.get(java.util.Calendar.DAY_OF_MONTH),
+        months[cal.get(java.util.Calendar.MONTH)],
+        cal.get(java.util.Calendar.YEAR))
+    paint.textSize = 30f
+    canvas.drawText("$date  ·  ORDER #${1000 + (plays % 9000)}",
+        w / 2f, 348f - paint.fontMetrics.ascent, paint)
+    fun dashed(y: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.pathEffect = android.graphics.DashPathEffect(
+            floatArrayOf(14f, 10f), 0f)
+        canvas.drawLine(left + 56f, y, right - 56f, y, paint)
+        paint.pathEffect = null
+        paint.style = Paint.Style.FILL
+    }
+    fun itemRow(y: Float, label: String, amount: String) {
+        paint.textAlign = Paint.Align.LEFT
+        paint.typeface = mono
+        paint.textSize = 36f
+        val amountWidth = paint.measureText(amount)
+        canvas.drawText(
+            ellipsize(label, paint,
+                right - left - 112f - amountWidth - 24f),
+            left + 56f, y - paint.fontMetrics.ascent, paint)
+        paint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(amount, right - 56f,
+            y - paint.fontMetrics.ascent, paint)
+        paint.textAlign = Paint.Align.CENTER
+    }
+    var y = 400f
+    dashed(y); y += 34f
+    paint.typeface = monoBold
+    paint.textSize = 32f
+    paint.textAlign = Paint.Align.LEFT
+    canvas.drawText("TOP TRACKS", left + 56f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textAlign = Paint.Align.RIGHT
+    canvas.drawText("PLAYS", right - 56f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textAlign = Paint.Align.CENTER
+    y += 58f
+    for ((name, count) in tracks.take(5)) {
+        itemRow(y, name.uppercase(), count.toString()); y += 54f
+    }
+    if (tracks.isEmpty()) { itemRow(y, "NO PLAYS YET", "0"); y += 54f }
+    y += 10f; dashed(y); y += 34f
+    paint.typeface = monoBold
+    paint.textSize = 32f
+    paint.textAlign = Paint.Align.LEFT
+    canvas.drawText("TOP ARTISTS", left + 56f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textAlign = Paint.Align.CENTER
+    y += 58f
+    for ((name, count) in artists.take(5)) {
+        itemRow(y, name.uppercase(), count.toString()); y += 54f
+    }
+    if (artists.isEmpty()) { itemRow(y, "NO PLAYS YET", "0"); y += 54f }
+    y += 10f; dashed(y); y += 40f
+    paint.typeface = monoBold
+    paint.textSize = 46f
+    paint.textAlign = Paint.Align.LEFT
+    canvas.drawText("TOTAL", left + 56f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textAlign = Paint.Align.RIGHT
+    canvas.drawText("$minutes MIN", right - 56f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textAlign = Paint.Align.CENTER
+    y += 62f
+    paint.typeface = mono
+    paint.textSize = 32f
+    canvas.drawText("$plays plays", w / 2f,
+        y - paint.fontMetrics.ascent, paint)
+    y += 52f
+    // Barcode: deterministic bar widths from the totals.
+    var bx = w / 2f - 230f
+    var seed = minutes * 31 + plays * 7 + 17
+    paint.color = ink
+    while (bx < w / 2f + 220f) {
+        seed = seed * 1103515245 + 12345
+        val bw = 3f + ((seed ushr 9) and 0x7).toFloat()
+        if (((seed ushr 5) and 1) == 0)
+            canvas.drawRect(bx, y, bx + bw, y + 92f, paint)
+        bx += bw + 4f
+    }
+    y += 140f
+    paint.textSize = 34f
+    canvas.drawText("thank you for listening", w / 2f,
+        y - paint.fontMetrics.ascent, paint)
+    paint.textSize = 30f
+    canvas.drawText("playthemis.xyz", w / 2f,
+        y + 52f - paint.fontMetrics.ascent, paint)
+    return bmp
+}
+
+/** Wrapped export card 1080x1350. [title] is the period name
+ *  (Daily/Weekly/Monthly/Yearly Wrapped) and is used as-is on
+ *  every design, Receipt included. [gradientIndex] selects the
+ *  design in [WrappedDesignNames] order. */
+fun renderWrappedCard(ctx: Context, title: String,
+                      minutes: Int, plays: Int,
+                      topArtist: String, topTrack: String,
+                      gradientIndex: Int,
+                      periodLabel: String = "",
+                      topArtists: List<Pair<String, Int>> =
+                          emptyList(),
+                      topTracks: List<Pair<String, Int>> =
+                          emptyList()): Bitmap {
+    val design = gradientIndex.mod(WrappedDesignNames.size)
+    val artists = topArtists.ifEmpty {
+        if (topArtist.isBlank()) emptyList()
+        else listOf(topArtist to plays) }
+    val tracks = topTracks.ifEmpty {
+        if (topTrack.isBlank()) emptyList()
+        else listOf(topTrack to plays) }
+    if (design == 4) return renderWrappedReceipt(
+        ctx, title, periodLabel, minutes, plays, artists, tracks)
+    val w = 1080; val h = 1350
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    wrappedGround(canvas, paint, w, h, design)
     val (bold, medium, _) = posterFonts(ctx)
+    paint.style = Paint.Style.FILL
     paint.color = android.graphics.Color.WHITE
     paint.typeface = bold
     paint.textSize = 36f
     canvas.drawText("T H E M I S", 64f,
-        56f - paint.fontMetrics.ascent, paint)
-    paint.textSize = 44f
-    canvas.drawText(title.uppercase(), 64f,
-        190f - paint.fontMetrics.ascent, paint)
-    paint.textSize = 150f
-    canvas.drawText("$minutes", 64f,
-        560f - paint.fontMetrics.ascent, paint)
+        64f - paint.fontMetrics.ascent, paint)
+    paint.textSize = 76f
+    canvas.drawText(
+        ellipsize(title.uppercase(), paint, 952f), 64f,
+        150f - paint.fontMetrics.ascent, paint)
+    if (periodLabel.isNotBlank()) {
+        paint.typeface = medium
+        paint.textSize = 36f
+        paint.color = android.graphics.Color.argb(220, 255, 255, 255)
+        canvas.drawText(periodLabel.uppercase(), 64f,
+            222f - paint.fontMetrics.ascent, paint)
+    }
+    // Minutes hero: biggest on Heat, large everywhere.
+    paint.typeface = bold
+    paint.color = android.graphics.Color.WHITE
+    paint.textSize = if (design == 2) 300f else 210f
+    canvas.drawText("$minutes", 60f,
+        (if (design == 2) 330f else 350f) -
+            paint.fontMetrics.ascent, paint)
     paint.typeface = medium
     paint.textSize = 44f
     canvas.drawText("minutes listened · $plays plays", 64f,
-        640f - paint.fontMetrics.ascent, paint)
-    var y = 800f
-    if (topArtist.isNotBlank()) {
-        paint.textSize = 36f
-        paint.color = android.graphics.Color.rgb(220, 220, 220)
-        canvas.drawText("TOP ARTIST", 64f,
-            y - paint.fontMetrics.ascent, paint)
-        paint.typeface = bold
-        paint.color = android.graphics.Color.WHITE
-        paint.textSize = 64f
-        canvas.drawText(ellipsize(topArtist, paint, 952f), 64f,
-            y + 78f - paint.fontMetrics.ascent, paint)
-        y += 220f
-    }
-    if (topTrack.isNotBlank()) {
+        (if (design == 2) 700f else 640f) -
+            paint.fontMetrics.ascent, paint)
+    var y = if (design == 2) 790f else 730f
+    fun listBlock(heading: String,
+                  rows: List<Pair<String, Int>>) {
+        if (rows.isEmpty()) return
         paint.typeface = medium
-        paint.textSize = 36f
-        paint.color = android.graphics.Color.rgb(220, 220, 220)
-        canvas.drawText("TOP SONG", 64f,
+        paint.textSize = 32f
+        paint.color = android.graphics.Color.argb(205, 255, 255, 255)
+        canvas.drawText(heading, 64f,
             y - paint.fontMetrics.ascent, paint)
-        paint.typeface = bold
-        paint.color = android.graphics.Color.WHITE
-        paint.textSize = 64f
-        canvas.drawText(ellipsize(topTrack, paint, 952f), 64f,
-            y + 78f - paint.fontMetrics.ascent, paint)
+        y += 56f
+        for ((name, count) in rows.take(5)) {
+            paint.typeface = bold
+            paint.textSize = 44f
+            paint.color = android.graphics.Color.WHITE
+            val countText = count.toString()
+            val countWidth = paint.measureText(countText)
+            canvas.drawText(
+                ellipsize(name, paint, 952f - countWidth - 28f),
+                64f, y - paint.fontMetrics.ascent, paint)
+            paint.typeface = medium
+            paint.color =
+                android.graphics.Color.argb(215, 255, 255, 255)
+            canvas.drawText(countText, 1016f - countWidth,
+                y - paint.fontMetrics.ascent, paint)
+            y += 62f
+        }
+        y += 26f
     }
+    listBlock("TOP ARTISTS", artists)
+    listBlock("TOP SONGS", tracks)
     paint.typeface = medium
     paint.textSize = 32f
-    paint.color = android.graphics.Color.rgb(200, 200, 200)
+    paint.color = android.graphics.Color.argb(215, 255, 255, 255)
     canvas.drawText("playthemis.xyz", 64f,
-        (h - 72) - paint.fontMetrics.ascent, paint)
+        (h - 64) - paint.fontMetrics.ascent, paint)
     return bmp
 }

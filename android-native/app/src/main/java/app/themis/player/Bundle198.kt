@@ -124,8 +124,8 @@ object Parity198 {
             }
             val bands = eq.numberOfBands.toInt().coerceAtLeast(1)
             val range = eq.bandLevelRange
-            val lo = range.getOrElse(0) { -1500 }.toInt()
-            val hi = range.getOrElse(1) { 1500 }.toInt()
+            val lo = if (range.isNotEmpty()) range[0].toInt() else -1500
+            val hi = if (range.size > 1) range[1].toInt() else 1500
             for (b in 0 until bands) {
                 val pos = if (bands == 1) 0f
                     else b.toFloat() / (bands - 1) * (curve.size - 1)
