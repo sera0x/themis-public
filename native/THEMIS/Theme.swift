@@ -181,98 +181,47 @@ extension View {
     /// so the glyph reads on light AND dark art; the clear-glass layer
     /// still applies when Glass is ON, so it reads as glass, not as a
     /// solid disc.
-    @ViewBuilder
+    /// Bundle192 (Excel: glass only on the ... menu, nowhere
+    /// else): control discs/pills are flat solid #242424 in both
+    /// appearances -- white glyph reads on light/dark art, no
+    /// glassEffect, no material. Slim translucent edge kept.
     func controlGlass<S: Shape>(_ shape: S, glassOpacity: Double = 0.45) -> some View {
-        Group {
-            if #available(iOS 26.0, *), Theme.glass {
-                self
-                    .background(shape.fill(Color.black.opacity(glassOpacity)))
-                    .glassEffect(.clear, in: shape)
-            } else if Theme.glass {
-                // Older iOS glass: translucent dark fill, no
-                // material -- these discs come in rows (player
-                // extraRow) and stacked blurs are the perf cap.
-                // The 0.25 stroke below carries the glass edge.
-                self
-                    .background(shape.fill(Color.black.opacity(glassOpacity)))
-            } else {
-                // Classic is flat, discs included (bundle 185
-                // glass audit): solid #242424, white glyph on
-                // top reads on light and dark art alike.
-                self
-                    .background(shape.fill(Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)))
-            }
-        }
-        // Bundle191: slim translucent edge, no white border
-        // slapped on coloured surfaces.
-        .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
+        self
+            .background(shape.fill(Color(red: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255)))
+            .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
     }
 
-    /// Light frosted fill, now only the in-flow login card
-    /// (bundle 185 glass audit moved every floating surface to
-    /// barGlass/controlGlass: this white 0.18 body has no blur
-    /// on older iOS and washes white text out over light
-    /// content). In-flow over the screen wash there is nothing
-    /// behind the card to blur, so the fill + clear glass on
-    /// iOS 26 / hairline on older iOS is the whole treatment;
-    /// Classic is the flat surface.
-    @ViewBuilder
+    /// Bundle192: login card flat surface + hairline, no glass.
     func liquidGlass<S: Shape>(_ shape: S) -> some View {
-        Group {
-            if #available(iOS 26.0, *), Theme.glass {
-                // Clear native Liquid Glass with a white body underneath:
-                // 1.17dd's 0.08 fill still read as too glossy and too
-                // see-through. The 0.18 fill gives the glass real
-                // substance -- frosted, not shiny -- without blur
-                // (.regular / .ultraThinMaterial stay out; the user
-                // still wants clear glass, just not a bare window).
-                self
-                    .background(shape.fill(Color.white.opacity(0.18)))
-                    .glassEffect(.clear, in: shape)
-            } else if Theme.glass {
-                // No glassEffect here (older iOS): no material at all,
-                // just a white fill and the hairline, so the surface
-                // reads frosted instead of see-through.
-                self
-                    .background(shape.fill(Color.white.opacity(0.18)))
-                    .overlay(shape.stroke(Theme.glassLine, lineWidth: 1))
-            } else {
-                self
-                    .background(shape.fill(Theme.surface))
-                    .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
-            }
-        }
-        // Prism Warp is only a near-invisible top wash on the lens
-        // now: the white edge stroke is gone (1.17dd, the user could
-        // still see the white line). No painted overlay on top -- an
-        // overlay both fakes the effect and eats touches (it covered
-        // the tab bar, so Home/Discover/Search/Library/You stopped
-        // tapping). The glass is clear; the system does the prism.
+        self
+            .background(shape.fill(Theme.surface))
+            .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 
-    /// Floating chrome that sits over scrolling content: the tab
-    /// bar, mini player, toast/download/offline pills, and (via
-    /// fieldGlass) the search field. It follows Appearance
-    /// (bundle 185, Excel Dec 26 on build 184: "Search bar isnt
-    /// glass?" -- the field shared bundle 182's solid-everywhere
-    /// bottom-bar fill, so Glass and Classic looked identical).
-    ///
-    /// Glass is dimmed glass, never a bare window: bundle 182's
-    /// readability verdict stands, list text must not read
-    /// through. iOS 26: the dark tint at `glassOpacity` under
-    /// clear glassEffect (edge refraction/prism, tint carries
-    /// contrast). Older iOS: one ultraThinMaterial (the blur)
-    /// under the same tint -- one material per surface, never
-    /// stacked. Classic: flat solid (`classicFill`, default the
-    /// tint itself) with the hairline, no blur, no refraction.
-    /// The top/bottom scrims behind the bars dim what is behind
-    /// them further, so these opacities are the floor, not the
-    /// whole contrast story.
-    @ViewBuilder
+    /// Bundle192: floating chrome (mini player, toast, pills,
+    /// search field via fieldGlass, drawer) is flat solid now --
+    /// no glassEffect, no blur material anywhere but the
+    /// ... menu (menuGlass below). Fill = classicFill ?? tint,
+    /// the old Classic fill, so contrast over scrolling content
+    /// only improves.
     func barGlass<S: Shape>(_ shape: S,
                             tint: Color = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255),
                             glassOpacity: Double = 0.78,
                             classicFill: Color? = nil) -> some View {
+        self
+            .background(shape.fill(classicFill ?? tint))
+            .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    /// The ONE glass surface left (Excel bundle192): the ...
+    /// menu panel + its header row. iOS 26 clear Liquid Glass
+    /// over a dark tint in Glass appearance; older iOS one
+    /// ultraThinMaterial under the tint; Classic flat.
+    @ViewBuilder
+    func menuGlass<S: Shape>(_ shape: S,
+                             tint: Color = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255),
+                             glassOpacity: Double = 0.82,
+                             classicFill: Color? = nil) -> some View {
         Group {
             if #available(iOS 26.0, *), Theme.glass {
                 self
@@ -290,11 +239,7 @@ extension View {
         .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 
-    /// The search field: lighter than the bottom bars (the web
-    /// --glass token, #1a1a1a at 0.62) because TopScrim already
-    /// dims the content behind it and the typed text is white;
-    /// Classic is flat #242424 so the field still stands off
-    /// the #121212 ground.
+    /// Search field: flat #242424 (bundle192, was barGlass).
     func fieldGlass<S: Shape>(_ shape: S) -> some View {
         barGlass(shape,
                  glassOpacity: 0.62,
@@ -315,20 +260,8 @@ extension View {
     }
 
     func screenBackground() -> some View {
-        background(
-            ZStack {
-                Theme.bg
-                if Theme.glass {
-                    // A soft top wash is what makes the translucent panels
-                    // read as glass instead of flat grey. Kept faint
-                    // (0.04): the wash itself is part of the gloss the
-                    // user is pushing back on.
-                    RadialGradient(colors: [Color.white.opacity(0.04), .clear],
-                                   center: .top, startRadius: 10, endRadius: 620)
-                }
-            }
-            .ignoresSafeArea()
-        )
+        // Bundle192: plain ground, no glass wash.
+        background(Theme.bg.ignoresSafeArea())
     }
 }
 

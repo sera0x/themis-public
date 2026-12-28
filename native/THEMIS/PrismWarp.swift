@@ -18,28 +18,9 @@ struct PrismWarpGlass<S: InsettableShape>: ViewModifier {
     var wash: Bool = true
 
     func body(content: Content) -> some View {
+        // Bundle192: glass only on the ... menu -- prism wash
+        // removed everywhere; modifier kept as a no-op so call
+        // sites stay untouched.
         content
-            // Near-invisible top wash: a soft white wash spreading from
-            // the top across the surface. Only where the rim is behind
-            // the content; elsewhere it would veil text and icons.
-            // 0.02 is a hint of light, not an edge -- there is no
-            // stroke anywhere in this modifier any more. (1.17dg: the
-            // 0.04 wash was still part of the gloss the user reported.)
-            .overlay {
-                if Theme.glass, wash {
-                    shape
-                        .fill(
-                            LinearGradient(
-                                gradient: Gradient(colors: [
-                                    Color.white.opacity(0.02),
-                                    Color.white.opacity(0.0)
-                                ]),
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
     }
 }

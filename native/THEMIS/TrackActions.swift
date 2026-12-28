@@ -206,9 +206,9 @@ struct TrackActionSheet: View {
             .padding(.vertical, 12)
             // Bundle 187: glass header row -- bundle 188 keeps
             // glass here only (flat surface in Classic via barGlass).
-            .barGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
-                      glassOpacity: 0.55,
-                      classicFill: Theme.surface)
+            .menuGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
+                       glassOpacity: 0.55,
+                       classicFill: Theme.surface)
             .padding(.horizontal, 14)
             .padding(.top, 14)
             .padding(.bottom, 8)

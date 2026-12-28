@@ -271,9 +271,9 @@ struct MainTabs: View {
                     TrackActionSheet(track: track)
                         // Bundle 187: ... menu is a Liquid Glass
                         // panel in Glass mode, flat Classic.
-                        .barGlass(RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous),
-                                  glassOpacity: 0.82,
-                                  classicFill: Theme.bg)
+                        .menuGlass(RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous),
+                                   glassOpacity: 0.82,
+                                   classicFill: Theme.bg)
                         // The sheet's ScrollView takes all the height it is
                         // offered; 72% of the screen was still too big.
                         .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
@@ -366,8 +366,15 @@ struct MainTabs: View {
         }
         .animation(.easeOut(duration: 0.22), value: player.hasTrack)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: downloads.hasPending)
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showNowPlaying)
-        .animation(.easeOut(duration: 0.25), value: nav.showProfileDrawer)
+        .animation(Transitions.player, value: showNowPlaying)
+        .animation(Transitions.sheet, value: nav.showProfileDrawer)
+        // Bundle192: overlay sheets/toast actually animate now
+        // (transitions existed with nothing driving them, so
+        // the ... menu/share/lyrics picker snapped in).
+        .animation(Transitions.sheet, value: actions.track?.id)
+        .animation(Transitions.sheet, value: share.preview?.id)
+        .animation(Transitions.sheet, value: share.lyricsPicker?.id)
+        .animation(Transitions.sheet, value: ToastCenter.shared.message)
         .onOpenURL { url in
             if handleDeepLink(url) { return }
             guard url.scheme == "themis" else { return }

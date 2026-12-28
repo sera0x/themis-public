@@ -11,6 +11,17 @@ import UIKit
 ///   viewIn .34s opacity 0 + translateY(12px) -> rest
 ///   rowIn  .3s  opacity 0 + translateY(7px) -> rest, 18ms stagger
 
+/// Bundle192 (Excel pick): one tasteful transition set --
+/// sheet/player/tab, no bounce, no jank. Springs are critically
+/// damped-ish (0.9+) so panels settle once instead of wobbling;
+/// tab is a short ease, not a slide. Reduce Motion still wins
+/// in the modifiers below; system sheets keep system motion.
+enum Transitions {
+    static let sheet = Animation.spring(response: 0.38, dampingFraction: 0.92)
+    static let player = Animation.spring(response: 0.45, dampingFraction: 0.90)
+    static let tab = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.28)
+}
+
 /// Haptics, one place: a light tap when a control is pressed, so the
 /// app answers the finger even before the screen changes.
 enum Haptics {
@@ -115,11 +126,11 @@ struct ViewEnter<T: Equatable>: ViewModifier {
             } keyframes: { _ in
                 KeyframeTrack(\.opacity) {
                     LinearKeyframe(0, duration: 0.001)
-                    CubicKeyframe(1, duration: 0.34)
+                    CubicKeyframe(1, duration: 0.28)
                 }
                 KeyframeTrack(\.offset) {
-                    LinearKeyframe(12, duration: 0.001)
-                    CubicKeyframe(0, duration: 0.34)
+                    LinearKeyframe(8, duration: 0.001)
+                    CubicKeyframe(0, duration: 0.28)
                 }
             }
         }
