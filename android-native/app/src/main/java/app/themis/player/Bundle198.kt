@@ -281,7 +281,7 @@ private fun tracksFrom(o: JSONObject): List<Track> =
         .filter { it.playable }
         .distinctBy { it.videoId }
 
-/** Release Radar + Daylist rows (personal/* routes) and the
+/** Release Radar + Daylist rows (personal routes) and the
  *  Rediscover fallback (smart/rediscover, then listening
  *  history) when Home shelves do not already carry them.
  *  Additive: a failed/empty fetch renders nothing. */
