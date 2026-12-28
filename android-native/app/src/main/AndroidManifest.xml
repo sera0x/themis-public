@@ -54,7 +54,7 @@
             <!-- Share links https://playthemis.xyz/s/… (bundle185
                  primary) and https://themis.dkit.name.ng/s/… (kept
                  for links already shared). Bundle191: autoVerify ON
-                 -- stable release signer exists (CN=THEMIS) and
+                 stable release signer exists (CN=THEMIS) and
                  assetlinks.json carries it, so https taps open
                  the app directly instead of the landing page. -->
             <intent-filter android:autoVerify="true">
