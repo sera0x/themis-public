@@ -44,7 +44,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.pager.VerticalPager
@@ -109,6 +119,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.window.Dialog
@@ -2348,6 +2359,11 @@ fun fmtApproxDuration(ms: Long): String {
     }
 }
 
+/** Bundle192 Material transition key: the visible screen
+ *  (tab, or pushed Dest + stack depth for direction). */
+private data class ScreenKey(val dest: Dest?, val tab: String,
+                             val depth: Int)
+
 @Composable
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                openInboxSignal: Int = 0, chatProofDemo: Boolean = false,
@@ -3747,6 +3763,49 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         Box(Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(bottom = bottomPad)) {
+            // Bundle192 Material transitions (Excel pick):
+            // tab switch = M3 fade-through (outgoing fade,
+            // incoming fade + scale from 0.92); Dest push/pop
+            // = M3 shared-axis X (slide + fade, direction by
+            // stack depth). Sheets/menus/dialogs keep their
+            // Material defaults.
+            AnimatedContent(
+                targetState = ScreenKey(d, tab, destStack.size),
+                transitionSpec = {
+                    val hierarchical =
+                        initialState.dest != null ||
+                            targetState.dest != null
+                    if (hierarchical) {
+                        val forward =
+                            targetState.depth >= initialState.depth
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(
+                            tween(300, easing = FastOutSlowInEasing)
+                        ) { full -> dir * full / 4 } +
+                            fadeIn(tween(300,
+                                easing = FastOutSlowInEasing)))
+                            .togetherWith(
+                                slideOutHorizontally(
+                                    tween(300,
+                                        easing = FastOutSlowInEasing)
+                                ) { full -> -dir * full / 4 } +
+                                    fadeOut(tween(300,
+                                        easing = FastOutSlowInEasing)))
+                    } else {
+                        (fadeIn(tween(210, delayMillis = 90,
+                            easing = FastOutSlowInEasing)) +
+                            scaleIn(tween(210, delayMillis = 90,
+                                easing = FastOutSlowInEasing),
+                                initialScale = 0.92f))
+                            .togetherWith(
+                                fadeOut(tween(90,
+                                    easing = FastOutSlowInEasing)))
+                    }
+                },
+                label = "screenTransition",
+            ) { key ->
+            val d = key.dest
+            val tab = key.tab
             when {
                 d is Dest.Artist -> ArtistScreen(d.name, actions) { popDest() }
                 d is Dest.Playlist -> PlaylistScreen(d.id, d.name, actions) { popDest() }
@@ -3793,6 +3852,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     ) { inboxThreadOpen = it }
                 }
                 else -> YouScreen(me, actions, social, socialRevealed, player, onSignOut)
+            }
             }
         }
         if (showYouTube) {
@@ -3948,15 +4008,27 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
     }
 
-    if (showPlayer) {
+    // Bundle192 Material transition: full player rises
+    // from the miniplayer edge (shared-axis Y slide + fade)
+    // and drops back on close; size/content unchanged.
+    AnimatedVisibility(
+        visible = showPlayer,
+        enter = slideInVertically(
+            tween(300, easing = FastOutSlowInEasing)) { it } +
+            fadeIn(tween(300, easing = FastOutSlowInEasing)),
+        exit = slideOutVertically(
+            tween(300, easing = FastOutSlowInEasing)) { it } +
+            fadeOut(tween(300, easing = FastOutSlowInEasing)),
+        label = "playerTransition",
+    ) {
         NowPlayingScreen(player, actions, onClose = { showPlayer = false })
     }
 }
 
 /** Bundle187 profile drawer: avatar tap opens a left drawer over
- *  a dimmed page (~82% width, max 340dp). Glass = translucent
- *  tint + hairline (no backdrop-blur lib on Android); Classic =
- *  flat solid. Rows are all real destinations; no Add account
+ *  a dimmed page (~82% width, max 340dp), flat solid
+ *  (bundle192: glass only on ... menus). Rows are all real
+ *  destinations; no Add account
  *  until multi-account is real in the drawer. */
 @Composable
 fun ProfileDrawer(me: JSONObject, social: SocialMe?,
@@ -3976,10 +4048,8 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
             .testTag("profile_drawer_scrim"))
         Column(Modifier.fillMaxHeight()
             .widthIn(max = 340.dp).fillMaxWidth(0.82f)
-            .then(if (ThemisAppearance.glass)
-                Modifier.themisSurface(RoundedCornerShape(0.dp),
-                    CardRaised, alpha = 0.92f, lighten = 0.08f)
-            else Modifier.background(CardRaised))
+            // Bundle192: drawer solid -- glass is ... menus only.
+            .background(CardRaised)
             .windowInsetsPadding(WindowInsets.statusBars)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -4653,7 +4723,7 @@ fun TrackRow(
                     modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
-                containerColor = ThemisAppearance.sheetFill(CardRaised), shape = RoundedCornerShape(16.dp)) {
+                containerColor = ThemisAppearance.menuFill(CardRaised), shape = RoundedCornerShape(16.dp)) {
                 // Bundle187: single Share row first (glass sheet in
                 // Glass, flat in Classic via sheetFill); copy/send/
                 // artwork/lyrics live inside Share.
@@ -7464,7 +7534,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                 fontWeight = FontWeight.Medium, style = ArtTextStyle)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
-                            containerColor = ThemisAppearance.sheetFill(CardRaised),
+                            containerColor = ThemisAppearance.menuFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
                             // Bundle187: single Share row first.
                             DropdownMenuItem(text = { Text("Share", color = Color.White) },
@@ -8314,7 +8384,7 @@ fun LibraryScreen(actions: Actions) {
                     }
                     DropdownMenu(expanded = showPlusMenu,
                         onDismissRequest = { showPlusMenu = false },
-                        containerColor = ThemisAppearance.sheetFill(CardRaised),
+                        containerColor = ThemisAppearance.menuFill(CardRaised),
                         shape = RoundedCornerShape(16.dp)) {
                         DropdownMenuItem(
                             text = { Text("New playlist", color = Color.White) },
@@ -9592,7 +9662,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                         DropdownMenu(expanded = coverMenu,
                             onDismissRequest = { coverMenu = false },
                             containerColor = ThemisAppearance
-                                .sheetFill(CardRaised),
+                                .menuFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
                             DropdownMenuItem(
                                 text = { Text("Upload photo", color = Color.White) },
@@ -9636,7 +9706,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                     }
                     DropdownMenu(expanded = shareMenu,
                         onDismissRequest = { shareMenu = false },
-                        containerColor = ThemisAppearance.sheetFill(CardRaised),
+                        containerColor = ThemisAppearance.menuFill(CardRaised),
                         shape = RoundedCornerShape(16.dp)) {
                         // Bundle187: Share opens the share sheet;
                         // Save playlist art stays a direct row.
@@ -11787,7 +11857,7 @@ private fun ChatThread(
                 }
                 DropdownMenu(expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
-                    containerColor = ThemisAppearance.sheetFill(CardRaised),
+                    containerColor = ThemisAppearance.menuFill(CardRaised),
                     shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(
                         text = { Text("View profile",
@@ -12323,7 +12393,7 @@ private fun ChatBubble(msg: ChatMessage, isSelf: Boolean, otherName: String,
                 DropdownMenu(expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                     containerColor = ThemisAppearance
-                        .sheetFill(CardRaised),
+                        .menuFill(CardRaised),
                     shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(
                         text = { Text("Reply") },
@@ -12857,13 +12927,14 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Spacer(Modifier.height(12.dp))
                 SettingsAvatarEdit(me, actions)
                 Spacer(Modifier.height(18.dp))
-                // Appearance (bundle185, iOS parity): Glass =
-                // translucent search bar, tab bar, miniplayer,
-                // composer, chips and sheets; Classic = solid.
-                // Android keeps its own B/W design either way.
+                // Appearance (bundle192, iOS parity): glass
+                // only on the ... menus; everything else is
+                // solid in both modes. Classic makes even the
+                // menus solid. Android keeps its own B/W
+                // design either way.
                 Text("Appearance", color = Color.White,
                     fontWeight = FontWeight.Medium)
-                Text("Glass is translucent. Classic is solid.",
+                Text("Glass only on menus. Classic is solid.",
                     color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -13380,7 +13451,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                     }
                     DropdownMenu(expanded = profileMenu,
                         onDismissRequest = { profileMenu = false },
-                        containerColor = ThemisAppearance.sheetFill(CardRaised),
+                        containerColor = ThemisAppearance.menuFill(CardRaised),
                         shape = RoundedCornerShape(16.dp)) {
                         DropdownMenuItem(
                             text = { Text("Report @$handle",
@@ -14506,7 +14577,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
                             size = 40, iconSize = 20) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
-                            containerColor = ThemisAppearance.sheetFill(CardRaised),
+                            containerColor = ThemisAppearance.menuFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
                             // Bundle187: single Share row first.
                             DropdownMenuItem(text = { Text("Share", color = Color.White) },

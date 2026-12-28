@@ -3,11 +3,13 @@ package app.themis.player
 // Bundle185 (Excel Dec 26: "Search bar isnt glass?"): Android
 // Appearance, parity with iOS Glass/Classic. Android keeps its
 // OWN B/W design -- no Material You/dynamic colour, outline
-// Kubai icons, docked tab bar -- Glass only changes chrome
-// surfaces (search fields, tab bar, miniplayer, composer,
-// chips/toggles, sheets/dialogs/menus) from solid to a
-// translucent tint with a white hairline border. Classic is
-// the previous solid look, pixel for pixel.
+// Kubai icons, docked tab bar.
+// Bundle192 (Excel pick, iOS parity): glass ONLY on the ...
+// (dropdown) menus, no glass elsewhere. Every other chrome
+// surface -- search fields, tab bar, miniplayer, composer,
+// chips/toggles, sheets/dialogs -- is solid in both modes;
+// the Glass/Classic setting now only decides whether the
+// ... menus are translucent glass or solid.
 //
 // No backdrop blur: there is no haze/backdrop library in the
 // build and Compose Modifier.blur blurs a surface's own
@@ -55,26 +57,32 @@ object ThemisAppearance {
             .apply()
     }
 
-    /** Fill for a chrome surface: Classic returns [classic]
-     *  untouched; Glass lightens it toward white by [lighten]
-     *  and drops it to [alpha] so content shows through. */
+    /** Fill for a chrome surface. Bundle192: solid always --
+     *  glass lives only on the ... menus ([menuFill]), so
+     *  [classic] is returned untouched in both modes. The
+     *  alpha/lighten params stay for call-site compatibility. */
     fun fill(classic: Color, alpha: Float = 0.78f,
-             lighten: Float = 0.16f): Color {
+             lighten: Float = 0.16f): Color = classic
+
+    /** Sheets/dialogs: solid (bundle192, no glass elsewhere). */
+    fun sheetFill(classic: Color): Color = classic
+
+    /** The one glass surface left (bundle192, iOS Liquid
+     *  Glass only on ... parity): dropdown menus get the
+     *  translucent lightened tint when Glass is selected,
+     *  solid [classic] in Classic. Alpha stays high so menu
+     *  text keeps contrast over artwork. */
+    fun menuFill(classic: Color): Color {
         if (!glass) return classic
-        fun ch(c: Float) = c + (1f - c) * lighten
+        fun ch(c: Float) = c + (1f - c) * 0.16f
         return Color(ch(classic.red), ch(classic.green),
-            ch(classic.blue), alpha)
+            ch(classic.blue), 0.88f)
     }
 
-    /** Sheets/dialogs/menus: only lightly translucent -- they
-     *  sit over a dark scrim and carry dense text. */
-    fun sheetFill(classic: Color): Color =
-        fill(classic, alpha = 0.92f, lighten = 0.08f)
-
-    /** Hairline that sells the glass edge. Transparent in
-     *  Classic unless the surface already had a border. */
+    /** Border for a chrome surface: the surface's own classic
+     *  border, no glass hairline (bundle192). */
     fun borderColor(classic: Color = Color.Transparent): Color =
-        if (glass) Color.White.copy(alpha = 0.16f) else classic
+        classic
 }
 
 /** Background + glass hairline for a shaped chrome surface.
@@ -90,12 +98,10 @@ fun Modifier.themisSurface(
     .background(ThemisAppearance.fill(classic, alpha, lighten))
     .border(1.dp, ThemisAppearance.borderColor(classicBorder), shape)
 
-/** For controls that are bare in Classic (no fill at all):
- *  Glass adds a faint tint + hairline, Classic stays bare. */
+/** For controls that are bare (no fill at all): bare in
+ *  both modes since bundle192 -- glass is ... menus only. */
 fun Modifier.glassOnlySurface(shape: Shape): Modifier = this
-    .background(
-        if (ThemisAppearance.glass) Color.White.copy(alpha = 0.08f)
-        else Color.Transparent)
+    .background(Color.Transparent)
     .border(1.dp, ThemisAppearance.borderColor(), shape)
 
 /** Outlined field in the Appearance: translucent tinted
@@ -114,7 +120,8 @@ fun ThemisOutlinedTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
-    val glass = ThemisAppearance.glass
+    // Bundle192: fields are solid -- glass is ... menus only.
+    val glass = false
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
