@@ -1360,6 +1360,9 @@ object Api {
         val vid = track.videoId ?: return
         // Local listening is not catalogue taste; never report it.
         if (LocalImports.isLocal(vid)) return
+        // Bundle198 private session: listening is not recorded.
+        if (::prefs.isInitialized &&
+            prefs.getBoolean("private_session", false)) return
         val body = JSONObject().apply {
             put("track_id", track.id); put("video_id", vid)
             put("event_type", type); put("ms_played", msPlayed)

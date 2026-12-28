@@ -543,32 +543,56 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
         title = { Text("Sleep timer", color = Color.White,
             fontWeight = FontWeight.Bold) },
         text = {
-            Column(Modifier.testTag("sleep_timer_sheet")) {
-                for (m in listOf(15, 30, 45, 60)) {
-                    Text("$m minutes", color = Color.White, fontSize = 16.sp,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable {
-                                ParityAudio.setSleepMinutes(m); onDismiss()
-                            }
-                            .padding(vertical = 12.dp)
-                            .testTag("sleep_$m"))
-                }
-                Text("End of track", color = Color.White, fontSize = 16.sp,
-                    modifier = Modifier.fillMaxWidth()
+            // Bundle198 sleep chips: one-tap durations.
+            @OptIn(androidx.compose.foundation.layout
+                .ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.testTag("sleep_timer_sheet"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in listOf(5, 10, 15, 30, 45, 60)) {
+                    val selected = ParityAudio.sleepLabel ==
+                        "Sleep in ${m}m"
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(if (selected) Color.White
+                            else PHighlight)
                         .clickable {
-                            ParityAudio.setSleepAtTrackEnd(); onDismiss()
+                            ParityAudio.setSleepMinutes(m); onDismiss()
                         }
-                        .padding(vertical = 12.dp)
-                        .testTag("sleep_track_end"))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("sleep_$m")) {
+                        Text("${m}m",
+                            color = if (selected) Color.Black
+                                else Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium)
+                    }
+                }
+                Box(Modifier.clip(RoundedCornerShape(99.dp))
+                    .background(if (ParityAudio.sleepAtTrackEnd)
+                        Color.White else PHighlight)
+                    .clickable {
+                        ParityAudio.setSleepAtTrackEnd(); onDismiss()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("sleep_track_end")) {
+                    Text("End of track",
+                        color = if (ParityAudio.sleepAtTrackEnd)
+                            Color.Black else Color.White,
+                        fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
                 if (ParityAudio.sleepUntilMs > 0 ||
                     ParityAudio.sleepAtTrackEnd) {
-                    Text("Turn off", color = PDim, fontSize = 16.sp,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable {
-                                ParityAudio.clearSleep(); onDismiss()
-                            }
-                            .padding(vertical = 12.dp)
-                            .testTag("sleep_off"))
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(PHighlight)
+                        .clickable {
+                            ParityAudio.clearSleep(); onDismiss()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("sleep_off")) {
+                        Text("Turn off", color = PDim, fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         },

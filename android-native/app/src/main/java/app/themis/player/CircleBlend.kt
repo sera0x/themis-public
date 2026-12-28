@@ -81,7 +81,26 @@ private val CHairline = Color(0xFF242424)
  *  Same square footprint as mood cards; caller passes size via
  *  modifier. No fake member counts: copy is the feature, plain. */
 @Composable
-fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun CircleHomeCard(modifier: Modifier = Modifier,
+                   refreshKey: Int = 0, onClick: () -> Unit) {
+    // Bundle198: Circle row refreshes its live state on
+    // appear / Home pull-to-refresh / every 60s on screen.
+    var circleSub by remember {
+        mutableStateOf("listen together, live") }
+    LaunchedEffect(refreshKey) {
+        while (true) {
+            runCatching { Api.get("circle/state") }
+                .onSuccess { o ->
+                    val room = o.optJSONObject("room")
+                    val members = room?.optJSONArray("members")
+                        ?.length() ?: 0
+                    circleSub = if (room != null && members > 0)
+                        "$members listening now"
+                    else "listen together, live"
+                }
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
     Column(modifier.clickable { onClick() }.testTag("home_circle_button")) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
@@ -100,7 +119,7 @@ fun CircleHomeCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
                 .border(2.dp, CFaint, CircleShape))
         }
         CardTextStack(type = "Room", title = "Circle",
-            sub = "listen together, live")
+            sub = circleSub)
     }
 }
 
@@ -661,10 +680,16 @@ fun BlendHomeShelf(
     LaunchedEffect(refreshKey) {
         // A failed load is not "No Blends yet" (2026-12-26: every
         // Blend load 422ed server-side and this shelf lied empty).
-        runCatching { Api.blendList() }
-            .onSuccess { blends = it; failed = false }
-            .onFailure { if (blends.isEmpty()) failed = true }
-        loaded = true
+        // Bundle198: also re-check every 60s while the row is
+        // on screen, so a partner accepting / daily refresh
+        // lands without leaving Home.
+        while (true) {
+            runCatching { Api.blendList() }
+                .onSuccess { blends = it; failed = false }
+                .onFailure { if (blends.isEmpty()) failed = true }
+            loaded = true
+            kotlinx.coroutines.delay(60_000)
+        }
     }
     if (!loaded) return
     Column(Modifier.padding(horizontal = 18.dp)

@@ -2137,6 +2137,44 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 "Pick at least $minPicks artists (${picked.size}/$minPicks)."
             else "${picked.size} selected · up to $maxPicks.",
             color = Dim, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(12.dp))
+        // Bundle198 onboarding polish: pick progress bar +
+        // removable selected chips, so picks stay visible
+        // while searching for the next artist.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(maxPicks) { i ->
+                Box(Modifier.weight(1f).height(4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (i < picked.size) Color.White
+                        else Highlight)
+                    .testTag("onboarding_progress_$i"))
+            }
+        }
+        if (picked.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .horizontalScroll(rememberScrollState())
+                .testTag("onboarding_picked"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                picked.forEach { name ->
+                    Row(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(Color.White)
+                        .clickable { picked = picked - name }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .testTag("onboarding_chip_$name"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, color = Color.Black, fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1)
+                        Spacer(Modifier.width(6.dp))
+                        Icon(KubaiIcons.X, "Remove $name",
+                            tint = Color.Black,
+                            modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(99.dp))
@@ -2954,9 +2992,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                             // current + next lyrics now, not
                             // on the lyrics tap.
                             LyricsCache.prefetchIn(scope,
-                                listOfNotNull(player.current,
-                                    player.queue.getOrNull(
-                                        player.index + 1)))
+                                player.queue.drop(
+                                    player.index.coerceAtLeast(0)))
                         }
                     }
                     appended = if (landed) toAppend.size else 0
@@ -3320,9 +3357,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Bundle197: warm current + next lyrics at play
         // time (memory + disk), so the panel opens instantly
         // without waiting for the full player to compose.
-        LyricsCache.prefetchIn(scope, listOfNotNull(
-            playable.getOrNull(startIdx),
-            playable.getOrNull(startIdx + 1)))
+        // Bundle198: prefetch lyrics for the WHOLE queue
+        // (current first), sequential + cached-skip inside.
+        LyricsCache.prefetchIn(scope,
+            playable.drop(startIdx) + playable.take(startIdx))
         // No immediate generic append after a chosen list (that tail
         // was the unrelated jump). Refill fires only when upcoming
         // runs low, artist-context first -- see maybeRefillQueue.
@@ -3335,10 +3373,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // + next lyrics. Keyed on both ids, deduped inside
     // LyricsCache, so this never double-fetches.
     LaunchedEffect(player.current?.videoId,
-        player.queue.getOrNull(player.index + 1)?.videoId) {
-        LyricsCache.prefetchIn(scope, listOfNotNull(
-            player.current,
-            player.queue.getOrNull(player.index + 1)))
+        player.queue.map { it.videoId }) {
+        // Bundle198: every queue change warms lyrics for all
+        // upcoming songs, not just current + next.
+        LyricsCache.prefetchIn(scope,
+            player.queue.drop(player.index.coerceAtLeast(0)))
     }
 
     // Catalogue duration missing on the playing track (stream would
@@ -3600,7 +3639,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     )
 
     // ---- Parity12 audio: sleep timer, normalise, quick actions ----
-    LaunchedEffect(Unit) { ParityAudio.init(ctx) }
+    LaunchedEffect(Unit) { ParityAudio.init(ctx); Parity198.init(ctx) }
     // Sleep timer tick: fade the last 10s, pause at zero, restore
     // volume so the next play is not silent.
     LaunchedEffect(ParityAudio.sleepUntilMs) {
@@ -3640,6 +3679,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // Attenuation via controller volume (caps at 1); boost via
     // LoudnessEnhancer on the session -- quiet masters actually
     // come UP now, not just loud ones down.
+    LaunchedEffect(player.current?.videoId, Parity198.eqPreset) {
+        Parity198.applyEq()
+    }
     LaunchedEffect(player.current?.videoId, ParityAudio.normaliseOn) {
         val c = player.controller ?: return@LaunchedEffect
         // Reset first, every track: the previous song's gain must
@@ -5120,6 +5162,26 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                 Text("UP NEXT  ${rest.size}", color = Dim, fontSize = 11.sp,
                     fontWeight = FontWeight.Medium, letterSpacing = 1.7.sp,
                     modifier = Modifier.weight(1f))
+                if (rest.size > 1) {
+                    Text("RESHUFFLE", color = Dim, fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium, letterSpacing = 1.2.sp,
+                        modifier = Modifier.clickable {
+                            // Bundle198 reshuffle: shuffle only
+                            // upcoming; current + history stay.
+                            val from = player.index + 1
+                            val shuffled = rest.shuffled()
+                            player.queue =
+                                player.queue.take(from) + shuffled
+                            val c = player.controller
+                            if (c != null) {
+                                (player.queue.size - 1 downTo from)
+                                    .forEach { c.removeMediaItem(it) }
+                                c.addMediaItems(
+                                    shuffled.map { mediaItemOf(it) })
+                            }
+                            actions.toast("Queue reshuffled")
+                        }.padding(8.dp).testTag("queue_reshuffle"))
+                }
                 if (rest.isNotEmpty()) {
                     Text("CLEAR", color = Dim, fontSize = 11.sp,
                         fontWeight = FontWeight.Medium, letterSpacing = 1.2.sp,
@@ -6605,9 +6667,13 @@ fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions, rowWidth: androidx.com
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun HomeScreen(me: JSONObject, actions: Actions) {
-    var shelves by remember { mutableStateOf<List<Shelf>>(emptyList()) }
+    val homeCtx = androidx.compose.ui.platform.LocalContext.current
+    // Bundle198 cold cache: paint last good shelves instantly
+    // on a cold open; live fetch replaces them below.
+    var shelves by remember {
+        mutableStateOf(ColdCache.loadHome(homeCtx)) }
     var charts by remember { mutableStateOf<List<ChartRow>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(shelves.isEmpty()) }
     var error by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(3) }
     var hasMore by remember { mutableStateOf(true) }
@@ -6627,7 +6693,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         loading = true; error = ""
         scope.launch {
             runCatching { Api.home(actions.userId) }
-                .onSuccess { shelves = honestShelves(it, actions.ownArtists); if (shelves.isEmpty()) error = "Nothing here yet — like some songs and follow artists." }
+                .onSuccess { shelves = honestShelves(it, actions.ownArtists); ColdCache.saveHome(homeCtx, shelves); if (shelves.isEmpty()) error = "Nothing here yet — like some songs and follow artists." }
                 .onFailure { error = (it as? ApiException)?.message ?: "Could not load your home." }
             loading = false
             refreshing = false
@@ -6773,7 +6839,8 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 androidx.compose.ui.platform.LocalConfiguration.current
                     .screenWidthDp).dp
             Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 24.dp)) {
-                CircleHomeCard(Modifier.width(cardDp)) {
+                CircleHomeCard(Modifier.width(cardDp),
+                    refreshKey = blendRefresh) {
                     actions.openDest(Dest.Circle())
                 }
             }
@@ -6789,6 +6856,13 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                 })
             Spacer(Modifier.height(24.dp))
         }
+        // Bundle198: Release Radar / Daylist / Rediscover
+        // rows when shelves do not already carry them.
+        if (homeFilter == "All" || homeFilter == "Music")
+            item(key = "parity198_rows") {
+                Parity198HomeRows(actions, blendRefresh,
+                    shelves.map { it.title.lowercase() }.toSet())
+            }
         // Chart rows in server order: THEMIS, global, country.
         // Empty charts are already dropped by Api.chartsHome.
         items(if (homeFilter == "All" || homeFilter == "Music") charts else emptyList(), key = { it.key }) { row ->
@@ -7805,6 +7879,7 @@ fun SearchScreen(actions: Actions) {
     var searched by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val searchCtx = androidx.compose.ui.platform.LocalContext.current
     // Keyboard root cause: nothing ever dismissed it -- not scroll,
     // not search submit, not tapping a result -- so it sat over the
     // results and scrolling felt broken (drag under the keyboard).
@@ -7839,10 +7914,26 @@ fun SearchScreen(actions: Actions) {
             runCatching { Api.search(q) }
                 .onSuccess { o ->
                     if (seq != searchSeq) return@onSuccess
-                    results = o.optJSONArray("results").tracks()
-                    similar = o.optJSONArray("similar").tracks()
-                    artistTracks = o.optJSONArray("artist_tracks").tracks()
-                    versions = o.optJSONArray("versions").tracks()
+                    results = Parity198.filterHidden(
+                        o.optJSONArray("results").tracks())
+                    similar = Parity198.filterHidden(
+                        o.optJSONArray("similar").tracks())
+                    artistTracks = Parity198.filterHidden(
+                        o.optJSONArray("artist_tracks").tracks())
+                    versions = Parity198.filterHidden(
+                        o.optJSONArray("versions").tracks())
+                    // Bundle198 fuzzy: thin exact results get
+                    // typo-tolerant extras (search/fuzzy +
+                    // local fuzzy rank), appended deduped.
+                    if (results.size < 3) scope.launch {
+                        val extra = Parity198.filterHidden(
+                            fuzzyRank(q, fuzzySearch(q)))
+                            .filter { f -> results.none {
+                                it.videoId == f.videoId } }
+                        if (seq == searchSeq && extra.isNotEmpty())
+                            results = results + extra
+                    }
+                    ColdCache.saveSearch(searchCtx, q, results)
                     val seed = o.optJSONObject("seed")
                     seedArtist = if (o.optBoolean("artist_match") && seed != null)
                         cleanArtistName(seed.optString("artist")).ifBlank { null }
@@ -10079,6 +10170,13 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             Api.logProof(
                 "artist $displayName painted=$painted tracks=${tracks.size} " +
                     "releases=${releases.size} similar=${similar.size}")
+            // Bundle198: similar-artists fallback when the
+            // payload carried none (similar route, then
+            // search-derived artists).
+            if (painted && similar.isEmpty()) {
+                val fb = similarArtistsFallback(displayName)
+                if (seq == loadSeq && fb.isNotEmpty()) similar = fb
+            }
         }
         // Follow state rides separately; it never blocks the page.
         scope.launch {
@@ -10949,6 +11047,8 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                     Text("Share a song", color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f))
                     if (mine?.isSong == true) TextButton(
                         onClick = {
@@ -11127,7 +11227,11 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                             fontWeight = FontWeight.Bold)
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                // Bundle198: reserved space so the Post
+                // button is never covered by the miniplayer
+                // in the sheet dock footer below.
+                Spacer(Modifier.height(
+                    MiniPlayerHeight + MiniTabGap + 16.dp))
             }
             actions?.let { SheetDockFooter(it) {
                 clipPlayer.stop(); picking = false
@@ -13278,6 +13382,10 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 } // DJ_ENABLED (settings DJ talk)
                 ParityAudioSettings()
+                // Bundle198: private session, EQ presets,
+                // offline refill, diagnostics, hidden songs.
+                Spacer(Modifier.height(20.dp))
+                Parity198Settings(actions)
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -14740,6 +14848,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     var motionFailed by remember(track?.videoId) { mutableStateOf(false) }
     var motionReady by remember(track?.videoId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    val actionsCtx = androidx.compose.ui.platform.LocalContext.current
     var addToPlaylist by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var shareSheet by remember { mutableStateOf(false) }
@@ -14784,7 +14893,11 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     LaunchedEffect(track?.videoId) {
         val cur = track ?: return@LaunchedEffect
         LyricsCache.load(cur)
-        player.queue.getOrNull(player.index + 1)?.let { LyricsCache.load(it) }
+        // Bundle198: warm the whole queue behind the player.
+        LyricsCache.prefetchIn(
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.Dispatchers.IO),
+            player.queue.drop(player.index.coerceAtLeast(0)))
     }
     val wash = rememberCoverColor(track?.art(240))
     val config = androidx.compose.ui.platform.LocalConfiguration.current
@@ -14871,6 +14984,28 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             DropdownMenuItem(
                                 text = { Text("Sleep timer", color = Color.White) },
                                 onClick = { menu = false; showSleep = true })
+                            DropdownMenuItem(
+                                text = { Text("Hide this song", color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    Parity198.hide(actionsCtx, track)
+                                    actions.toast("Hidden — it will not show in search or mixes")
+                                    player.controller?.seekToNextMediaItem()
+                                })
+                            DropdownMenuItem(
+                                text = { Text(
+                                    if (Parity198.privateSession)
+                                        "Private session: on"
+                                    else "Private session: off",
+                                    color = Color.White) },
+                                onClick = {
+                                    menu = false
+                                    Parity198.setPrivate(actionsCtx,
+                                        !Parity198.privateSession)
+                                    actions.toast(if (Parity198.privateSession)
+                                        "Private session on — listening is not recorded"
+                                        else "Private session off")
+                                })
                         }
                     }
                 }
@@ -15339,7 +15474,11 @@ object LyricsCache {
         // Language [translations] were fetched in; a
         // Settings language change must not serve the
         // previous language from cache (bundle193).
-        val translationsLang: String = "")
+        val translationsLang: String = "",
+        // Bundle198: meaning model + confidence as the
+        // server reports them (shown under a meaning).
+        val meaningModel: String? = null,
+        val meaningConfidence: Double? = null)
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
     private var diskDir: File? = null
@@ -15371,7 +15510,14 @@ object LyricsCache {
         return Entry(out, o.optString("plain").ifBlank { null },
             o.optString("label").ifBlank { null },
             o.optString("no_lyrics_reason").ifBlank { null },
-            meanings)
+            meanings,
+            meaningModel = listOf("meaning_model", "model")
+                .firstNotNullOfOrNull {
+                    o.optString(it).ifBlank { null } },
+            meaningConfidence = listOf("meaning_confidence",
+                "confidence").firstNotNullOfOrNull { k ->
+                if (o.has(k) && !o.isNull(k))
+                    o.optDouble(k).takeIf { it > 0.0 } else null })
     }
 
     private fun remember(vid: String, entry: Entry) {
@@ -15493,7 +15639,19 @@ object LyricsCache {
             }
             val aligned = cached.lines.map { byStart[it.first] }
             if (aligned.any { it != null })
-                cache[vid] = cached.copy(meanings = aligned)
+                cache[vid] = cached.copy(meanings = aligned,
+                    meaningModel = listOf("meaning_model", "model")
+                        .firstNotNullOfOrNull {
+                            o.optString(it).ifBlank { null } }
+                        ?: cached.meaningModel,
+                    meaningConfidence = listOf(
+                        "meaning_confidence", "confidence")
+                        .firstNotNullOfOrNull { k ->
+                            if (o.has(k) && !o.isNull(k))
+                                o.optDouble(k)
+                                    .takeIf { it > 0.0 }
+                            else null }
+                        ?: cached.meaningConfidence)
             aligned
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
@@ -15583,6 +15741,10 @@ fun LyricsPanel(track: Track, positionMs: Long,
     var plain by remember(track.videoId) { mutableStateOf(cached?.plain) }
     var meanings by remember(track.videoId) {
         mutableStateOf(cached?.meanings ?: emptyList()) }
+    var meaningModel by remember(track.videoId) {
+        mutableStateOf(cached?.meaningModel) }
+    var meaningConfidence by remember(track.videoId) {
+        mutableStateOf(cached?.meaningConfidence) }
     var expandedMeaning by remember(track.videoId) {
         mutableStateOf<Int?>(null) }
     // Bundle193: translation state comes from Settings
@@ -15653,6 +15815,10 @@ fun LyricsPanel(track: Track, positionMs: Long,
             meanings.none { it != null }) {
             val loaded = LyricsCache.loadMeanings(track)
             if (loaded.any { it != null }) meanings = loaded
+            LyricsCache.peek(track.videoId)?.let {
+                meaningModel = it.meaningModel
+                meaningConfidence = it.meaningConfidence
+            }
         }
     }
 
@@ -15814,6 +15980,51 @@ fun LyricsPanel(track: Track, positionMs: Long,
                     }
                 }
             }
+            // Bundle198 reserved pill row ABOVE the lyrics
+            // (and therefore above the title row below the
+            // stage): in the Column flow, never an overlay,
+            // right-aligned -- lyrics scroll above it,
+            // never under it. Hidden while picking lines
+            // (the Cancel/Share bar owns the bottom then).
+            if (!selecting) Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 8.dp),
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically) {
+                LyricPill("Translate", KubaiIcons.MessageCircle,
+                    translateOn, "np_lyrics_translate") {
+                    translateOn = !translateOn
+                    translatePrefs.edit().putBoolean(
+                        "lyricsTranslateOn", translateOn).apply()
+                    if (translateOn &&
+                        translationsLang != translateLanguage) {
+                        scope.launch {
+                            val loaded = LyricsCache
+                                .loadTranslations(
+                                    track, translateLanguage)
+                            if (loaded.any { it != null }) {
+                                translations = loaded
+                                translationsLang =
+                                    translateLanguage
+                            }
+                        }
+                    }
+                }
+                LyricPill("Meaning", KubaiIcons.Library,
+                    meaningOn, "np_lyrics_meaning") {
+                    meaningOn = !meaningOn
+                    if (meaningOn &&
+                        meanings.none { it != null }) {
+                        scope.launch {
+                            val loaded =
+                                LyricsCache.loadMeanings(track)
+                            if (loaded.any { it != null })
+                                meanings = loaded
+                        }
+                    }
+                }
+            }
             LazyColumn(state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .testTag("np_lyrics_list"),
@@ -15942,7 +16153,17 @@ fun LyricsPanel(track: Track, positionMs: Long,
                         }
                         if (!selecting && meaning != null &&
                             (expandedMeaning == i || meaningOn)) {
-                            Text("MEANING", color = Dim,
+                            Text(buildString {
+                                append("MEANING")
+                                meaningModel?.let {
+                                    append(" · $it") }
+                                meaningConfidence?.let {
+                                    val pct = if (it <= 1.0)
+                                        (it * 100).toInt()
+                                    else it.toInt()
+                                    append(" · $pct% confidence")
+                                }
+                            }, color = Dim,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
@@ -15952,50 +16173,6 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                 modifier = Modifier
                                     .testTag(
                                         "lyric_meaning_text_$i"))
-                        }
-                    }
-                }
-            }
-            // Bundle193 reserved pill row: in the Column
-            // flow under the list (list weight shrinks),
-            // right-aligned -- lyrics scroll above it,
-            // never under it. Hidden while picking lines
-            // (the Cancel/Share bar owns the bottom then).
-            if (!selecting) Row(
-                Modifier.fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 2.dp),
-                horizontalArrangement =
-                    Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically) {
-                LyricPill("Translate", KubaiIcons.MessageCircle,
-                    translateOn, "np_lyrics_translate") {
-                    translateOn = !translateOn
-                    translatePrefs.edit().putBoolean(
-                        "lyricsTranslateOn", translateOn).apply()
-                    if (translateOn &&
-                        translationsLang != translateLanguage) {
-                        scope.launch {
-                            val loaded = LyricsCache
-                                .loadTranslations(
-                                    track, translateLanguage)
-                            if (loaded.any { it != null }) {
-                                translations = loaded
-                                translationsLang =
-                                    translateLanguage
-                            }
-                        }
-                    }
-                }
-                LyricPill("Meaning", KubaiIcons.Library,
-                    meaningOn, "np_lyrics_meaning") {
-                    meaningOn = !meaningOn
-                    if (meaningOn &&
-                        meanings.none { it != null }) {
-                        scope.launch {
-                            val loaded =
-                                LyricsCache.loadMeanings(track)
-                            if (loaded.any { it != null })
-                                meanings = loaded
                         }
                     }
                 }
