@@ -102,7 +102,7 @@ final class LyricsAvailability {
 
     // MARK: Disk cache (Application Support/ThemisLyricsCache)
 
-    private static var diskDir: URL? {
+    nonisolated private static var diskDir: URL? {
         guard let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return nil }
