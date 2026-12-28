@@ -46,9 +46,12 @@ import java.util.concurrent.locks.ReentrantLock
  * pot= on the stream URL) tokens then mint locally in ms.
  *
  * One integrity setup (prewarmed in background at init and
- * at resolve start), refreshed at its ttl; visitor rotation
- * clears all. Breaker: 2 setup failures -> 30 min skip
- * (cached tokens still serve). Blocking: call off-main;
+ * in parallel at resolve start), refreshed at its ttl;
+ * visitor rotation clears all. Breaker (bundle193):
+ * 2 setup failures -> 5 min skip, not 30 -- the 192
+ * breaker (mint ok1/fail14) locked playback out long
+ * after a fresh guest could mint; cached tokens still
+ * serve. Blocking: call off-main;
  * every wait is bounded by the caller's deadline.
  * allowMint=false means no fresh setup -- cache or a local
  * mint from an already-ready minter only.
@@ -173,11 +176,16 @@ object PoTokenProvider {
     }
 
     /** Visitor rotation: tokens + minter bound to the old
-     *  session must never ride the new one. */
+     *  session must never ride the new one. Bundle193:
+     *  the failure streak/breaker reset too, so the
+     *  fresh guest's prewarm is not blocked by failures
+     *  minted against the flagged identity. */
     fun clear() {
         synchronized(cache) { cache.clear() }
         minterReady = false
         integrityExpiresMs = 0L
+        failureStreak = 0
+        breakerUntilMs = 0L
         destroyWebView()
     }
 
@@ -215,8 +223,8 @@ object PoTokenProvider {
                 Api.logProof("pot setup fail streak=$failureStreak")
                 if (failureStreak >= 2) {
                     breakerUntilMs =
-                        System.currentTimeMillis() + 30 * 60_000L
-                    Api.logProof("pot breaker open 30m")
+                        System.currentTimeMillis() + 5 * 60_000L
+                    Api.logProof("pot breaker open 5m")
                 }
             }
             return ok

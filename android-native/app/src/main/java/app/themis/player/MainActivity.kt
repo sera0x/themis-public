@@ -4027,7 +4027,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 
 /** Bundle187 profile drawer: avatar tap opens a left drawer over
  *  a dimmed page (~82% width, max 340dp), flat solid
- *  (bundle192: glass only on ... menus). Rows are all real
+ *  (bundle192: glass only on ... menus; bundle193:
+ *  opaque darker #141414 + 0.72 scrim, readable parity).
+ *  Rows are all real
  *  destinations; no Add account
  *  until multi-account is real in the drawer. */
 @Composable
@@ -4043,13 +4045,15 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
         ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
     Box(Modifier.fillMaxSize().testTag("profile_drawer")) {
         Box(Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.62f))
+            .background(Color.Black.copy(alpha = 0.72f))
             .clickable { onDismiss() }
             .testTag("profile_drawer_scrim"))
         Column(Modifier.fillMaxHeight()
             .widthIn(max = 340.dp).fillMaxWidth(0.82f)
-            // Bundle192: drawer solid -- glass is ... menus only.
-            .background(CardRaised)
+            // Bundle192: drawer solid -- glass is ... menus
+            // only. Bundle193: opaque darker than
+            // CardRaised (#242424) for readability parity.
+            .background(Color(0xFF141414))
             .windowInsetsPadding(WindowInsets.statusBars)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 18.dp)) {

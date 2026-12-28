@@ -49,6 +49,12 @@ object PlaybackDiag {
     @Volatile var potBreakerSkip: Int = 0
     @Volatile var potReprobeOk: Int = 0
     @Volatile var potReprobeFail: Int = 0
+    // Bundle193: visitor rotations (one-time fresh +
+    // plain probe-refusal streak), current streak, and
+    // signed-tier breaker skips (10 min).
+    @Volatile var visitorRotations: Int = 0
+    @Volatile var probeRefusalStreak: Int = 0
+    @Volatile var signedBreakerSkip: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -113,6 +119,9 @@ object PlaybackDiag {
         potBreakerSkip = p.getInt("potBreakerSkip", 0)
         potReprobeOk = p.getInt("potReprobeOk", 0)
         potReprobeFail = p.getInt("potReprobeFail", 0)
+        visitorRotations = p.getInt("visitorRotations", 0)
+        probeRefusalStreak = p.getInt("probeRefusalStreak", 0)
+        signedBreakerSkip = p.getInt("signedBreakerSkip", 0)
         lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
@@ -165,6 +174,9 @@ object PlaybackDiag {
             .putInt("potBreakerSkip", potBreakerSkip)
             .putInt("potReprobeOk", potReprobeOk)
             .putInt("potReprobeFail", potReprobeFail)
+            .putInt("visitorRotations", visitorRotations)
+            .putInt("probeRefusalStreak", probeRefusalStreak)
+            .putInt("signedBreakerSkip", signedBreakerSkip)
             .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
             .putInt("cacheMisses", cacheMisses)
@@ -214,6 +226,9 @@ object PlaybackDiag {
             " · POT mint ok/fail/breaker " +
             "$potMintOk/$potMintFail/$potBreakerSkip" +
             " reprobe ok/fail $potReprobeOk/$potReprobeFail" +
+            " · visitor-rot $visitorRotations streak " +
+            "$probeRefusalStreak signed-breaker-skip " +
+            "$signedBreakerSkip" +
             " · song cache $cacheMb MB · hits $cacheHits" +
             " · anim ready/cache/fetched/retry/still/nodown " +
             "$animReady/$animCacheHit/$animFetched/$animRetry/" +
@@ -317,6 +332,19 @@ object PlaybackDiag {
  * player token (serviceIntegrityDimensions). Setup is
  * prewarmed in background; plain tiers never wait on a
  * fresh setup except on the refusal re-probe path.
+ * Bundle193 (0.5.39, iOS parity): VISIONOS context/UA is
+ * the exact yt-dlp visionos shape (RealityDevice17,1 /
+ * visionOS 26.5.23O471 / Mac OS X 15_7_3 Safari 26.0 --
+ * that client needs no PO token on a clean guest
+ * identity); the persisted guest visitor is dropped ONCE
+ * on upgrade (the 192 identity was probe-refused with
+ * POT mint ok1/fail14) and rotated again after a streak
+ * of plain-tier probe refusals, clearing POT and
+ * prewarming -- auth cookies are never touched, no
+ * relogin. POT prewarm starts in parallel at resolve
+ * start, the refusal re-probe may mint inside the
+ * deadline, WEB_REMIX minting is capped at 8 s, POT
+ * breaker is 5 min, signed-tier breaker 10 min.
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -327,8 +355,9 @@ object OnDeviceResolver {
         "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
         "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private const val VISION_VERSION = "1.02"
+    // Bundle193: exact yt-dlp visionos UA.
     private const val VISION_UA =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
@@ -480,10 +509,31 @@ object OnDeviceResolver {
 
     fun init(ctx: Context) {
         PlaybackDiag.init(ctx)
-        visitorData = ctx.getSharedPreferences("themis_diag",
-            Context.MODE_PRIVATE).getString("anonVisitorData", null)
-        // Bundle192: integrity setup in background so the
-        // first resolve mints pot= locally (deduped).
+        val prefs = ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE)
+        // Bundle193 one-time fresh guest: the visitor
+        // identity persisted under 192 was probe-refused
+        // (VISION/VR) with POT minting in breaker, so drop
+        // it exactly once on upgrade and start clean --
+        // POT cleared + prewarmed below, the next resolve
+        // fetches a fresh guest. Auth cookies untouched:
+        // no relogin, signed state unchanged.
+        if (!prefs.getBoolean("visitor193Fresh", false)) {
+            prefs.edit().remove("anonVisitorData")
+                .putInt("probeRefusalStreak", 0)
+                .putBoolean("visitor193Fresh", true).apply()
+            visitorData = null
+            PlaybackDiag.probeRefusalStreak = 0
+            PlaybackDiag.visitorRotations++
+            PlaybackDiag.save(ctx)
+            PoTokenProvider.clear()
+            Api.logProof("visitor193 one-time fresh guest " +
+                "(192 identity dropped, POT cleared)")
+        } else {
+            visitorData = prefs.getString("anonVisitorData", null)
+        }
+        // Bundle192/193: integrity setup in background so
+        // the first resolve mints pot= locally (deduped).
         PoTokenProvider.prewarm(ctx, visitorData)
     }
 
@@ -494,18 +544,86 @@ object OnDeviceResolver {
             .edit().putString("anonVisitorData", vd).apply()
     }
 
-    /** LOGIN_REQUIRED rotation (0.5.18): the persisted guest
-     *  visitor id was refused, so drop it -- later tiers in this
-     *  chain and the next resolve start as a fresh guest instead
-     *  of re-presenting the flagged identity. */
-    private fun rotateVisitor(ctx: Context, state: ChainState) {
+    /** Guest rotation (0.5.18 LOGIN_REQUIRED; bundle193
+     *  plain probe-refusal streak): the persisted guest
+     *  visitor id was refused, so drop it -- later tiers
+     *  in this chain and the next resolve start as a
+     *  fresh guest instead of re-presenting the flagged
+     *  identity. POT bound to the old guest is cleared
+     *  and prewarmed for the new one; auth cookies are
+     *  never touched (no relogin). Once per chain. */
+    private fun rotateVisitor(ctx: Context, state: ChainState,
+                              reason: String = "LOGIN_REQUIRED") {
         if (state.rotated) return
         state.rotated = true
         visitorData = null
+        PlaybackDiag.probeRefusalStreak = 0
+        PlaybackDiag.visitorRotations++
         PoTokenProvider.clear()
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
-            .edit().remove("anonVisitorData").apply()
-        Api.logProof("visitorData rotated on LOGIN_REQUIRED")
+            .edit().remove("anonVisitorData")
+            .putInt("probeRefusalStreak", 0)
+            .putInt("visitorRotations",
+                PlaybackDiag.visitorRotations).apply()
+        PoTokenProvider.prewarm(ctx, null)
+        Api.logProof("visitorData rotated on $reason " +
+            "rotations=${PlaybackDiag.visitorRotations}")
+    }
+
+    /** Bundle193: a plain tier (VISIONOS/TV/VR) whose URL
+     *  was probe-refused even after the pot= re-probe.
+     *  Three in a row = the guest identity itself is
+     *  flagged, so rotate it (clear POT + prewarm, no
+     *  relogin) instead of re-presenting it every song.
+     *  Any plain probe pass resets the streak. */
+    private fun notePlainProbeRefusal(ctx: Context,
+                                      state: ChainState) {
+        PlaybackDiag.probeRefusalStreak++
+        ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE).edit()
+            .putInt("probeRefusalStreak",
+                PlaybackDiag.probeRefusalStreak).apply()
+        Api.logProof("plain probe refusal streak=" +
+            "${PlaybackDiag.probeRefusalStreak}")
+        if (PlaybackDiag.probeRefusalStreak >= 3) {
+            rotateVisitor(ctx, state,
+                "plain probe-refusal streak")
+        }
+    }
+
+    private fun notePlainProbePass(ctx: Context) {
+        if (PlaybackDiag.probeRefusalStreak == 0) return
+        PlaybackDiag.probeRefusalStreak = 0
+        ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE).edit()
+            .putInt("probeRefusalStreak", 0).apply()
+    }
+
+    /** Bundle193 signed-tier breaker (10 min, persisted):
+     *  a refused signed WEB_REMIX attempt must not be
+     *  retried song after song against the user's own
+     *  session. Plain/anonymous tiers are unaffected and
+     *  a signed success closes it. */
+    private fun signedBreakerOpen(ctx: Context): Boolean {
+        val until = ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE)
+            .getLong("signedBreakerUntilMs", 0L)
+        return until > System.currentTimeMillis()
+    }
+
+    private fun openSignedBreaker(ctx: Context, why: String) {
+        ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE).edit()
+            .putLong("signedBreakerUntilMs",
+                System.currentTimeMillis() + 10 * 60_000L)
+            .apply()
+        Api.logProof("signed breaker open 10m ($why)")
+    }
+
+    private fun closeSignedBreaker(ctx: Context) {
+        ctx.getSharedPreferences("themis_diag",
+            Context.MODE_PRIVATE).edit()
+            .remove("signedBreakerUntilMs").apply()
     }
 
     /** SAPISIDHASH family for the signed WEB_REMIX tier: SHA-1
@@ -572,6 +690,11 @@ object OnDeviceResolver {
                         budgetMs: Long = 0L,
                         deadlineAtMs: Long = 0L): Resolved? {
         val startedAt = System.currentTimeMillis()
+        // Bundle193: POT prewarm in parallel from resolve
+        // start (background thread, deduped, breaker-aware)
+        // so minting overlaps the plain tiers instead of
+        // starting after the visitor fetch.
+        PoTokenProvider.prewarm(ctx, visitorData)
         val key = "$videoId|$quality"
         synchronized(cache) {
             cache[key]?.let { (r, exp) ->
@@ -660,8 +783,14 @@ object OnDeviceResolver {
         if (result == null && state.refused &&
             PlaybackDiag.signedIn && exclude != "WEB_REMIX_SIGNED" &&
             deadline - System.currentTimeMillis() >= 2_500) {
-            result = attemptWebRemix(ctx, videoId, wantItag,
-                deadline, errors, state, signed = true)
+            if (signedBreakerOpen(ctx)) {
+                PlaybackDiag.signedBreakerSkip++
+                errors += "WEB_REMIX_SIGNED breaker (10m)"
+                Api.logProof("signed tier skipped (breaker)")
+            } else {
+                result = attemptWebRemix(ctx, videoId, wantItag,
+                    deadline, errors, state, signed = true)
+            }
         }
         if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null &&
@@ -811,7 +940,10 @@ object OnDeviceResolver {
             }
             val r = attempt(ctx, videoId, wantItag, client,
                 errors, deadline, state) ?: continue
-            if (probe(r, errors, deadline, state)) return r
+            if (probe(r, errors, deadline, state)) {
+                notePlainProbePass(ctx)
+                return r
+            }
             // Bundle192: VISIONOS/ANDROID_VR player answers
             // can pass while the stream URL is probe-refused
             // for want of pot= (Who Said, Dec 27). One
@@ -825,6 +957,7 @@ object OnDeviceResolver {
                 if (withPot != null) {
                     if (probe(withPot, errors, deadline, state)) {
                         PlaybackDiag.potReprobeOk++
+                        notePlainProbePass(ctx)
                         Api.logProof("pot reprobe ok " +
                             "client=${r.client} itag=${r.itag}")
                         return withPot
@@ -832,6 +965,10 @@ object OnDeviceResolver {
                     PlaybackDiag.potReprobeFail++
                 }
             }
+            // Bundle193: this plain tier is probe-refused
+            // for good (pot= re-probe included); count it
+            // toward the guest-rotation streak.
+            notePlainProbeRefusal(ctx, state)
         }
         return null
     }
@@ -961,11 +1098,14 @@ object OnDeviceResolver {
                 clientVersion = VR_VERSION
             }
             Client.VISION -> {
+                // Bundle193: exact yt-dlp visionos context
+                // (was Vision Pro / iOS 26.0, probe-refused).
                 client.put("clientName", "VISIONOS")
                     .put("clientVersion", VISION_VERSION)
                     .put("deviceMake", "Apple")
-                    .put("deviceModel", "Vision Pro")
-                    .put("osName", "iOS").put("osVersion", "26.0")
+                    .put("deviceModel", "RealityDevice17,1")
+                    .put("osName", "visionOS")
+                    .put("osVersion", "26.5.23O471")
                 userAgent = VISION_UA; clientName = "101"
                 clientVersion = VISION_VERSION
             }
@@ -1213,9 +1353,15 @@ object OnDeviceResolver {
         // signed may still answer without one, so it
         // proceeds (named in errors).
         val remainForMint = deadline - System.currentTimeMillis()
+        // Bundle193: REMIX minting capped at 8 s total
+        // (player + GVS share the cap) so a slow BotGuard
+        // setup cannot eat the whole tier slice; cached /
+        // local mints still serve inside it.
+        val mintDeadline = minOf(deadline - 2_500,
+            System.currentTimeMillis() + 8_000)
         val playerPo = PoTokenProvider.token(
             ctx, videoId, visitorData,
-            deadline - 2_500, allowMint = remainForMint > 4_000)
+            mintDeadline, allowMint = remainForMint > 4_000)
         if (playerPo == null && !signed) {
             return fail("player poToken mint failed")
         }
@@ -1226,7 +1372,7 @@ object OnDeviceResolver {
         }
         val gvsPo = visitorData?.let { vd ->
             PoTokenProvider.token(
-                ctx, vd, vd, deadline - 2_500,
+                ctx, vd, vd, mintDeadline,
                 allowMint = deadline - System.currentTimeMillis() > 6_000)
         }
         val body = JSONObject()
@@ -1278,6 +1424,8 @@ object OnDeviceResolver {
                 if (!resp.isSuccessful) {
                     if (resp.code == 403 || resp.code == 429) {
                         state.refused = true
+                        if (signed) openSignedBreaker(ctx,
+                            "HTTP ${resp.code}")
                     }
                     return fail("HTTP ${resp.code}")
                 }
@@ -1296,6 +1444,7 @@ object OnDeviceResolver {
             if (!signed && status == "LOGIN_REQUIRED") {
                 rotateVisitor(ctx, state)
             }
+            if (signed) openSignedBreaker(ctx, status)
             return fail("$status " +
                 playability?.optString("reason").orEmpty())
         }
@@ -1348,12 +1497,16 @@ object OnDeviceResolver {
             if (withPot == null ||
                 !probe(withPot, errors, deadline, state)) {
                 if (withPot != null) PlaybackDiag.potReprobeFail++
+                if (signed) openSignedBreaker(ctx, "probe refused")
                 return fail("probe refused")
             }
             PlaybackDiag.potReprobeOk++
             resolved = withPot
         }
-        if (signed) PlaybackDiag.signedWon++
+        if (signed) {
+            PlaybackDiag.signedWon++
+            closeSignedBreaker(ctx)
+        }
         Api.logProof("$tag tier won id=$videoId " +
             "itag=${resolved.itag} ciphered=${cipher.isNotBlank()}")
         return resolved
@@ -1413,8 +1566,13 @@ object OnDeviceResolver {
             }
             if (r == null && sub.refused && PlaybackDiag.signedIn &&
                 deadline - System.currentTimeMillis() >= 2_000) {
-                r = attemptWebRemix(ctx, candId, wantItag,
-                    deadline, errors, sub, signed = true)
+                if (signedBreakerOpen(ctx)) {
+                    PlaybackDiag.signedBreakerSkip++
+                    note("altcopy signed skipped (breaker)")
+                } else {
+                    r = attemptWebRemix(ctx, candId, wantItag,
+                        deadline, errors, sub, signed = true)
+                }
             }
             if (r != null) {
                 PlaybackDiag.altCopyUsed++
