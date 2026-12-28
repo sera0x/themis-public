@@ -136,9 +136,9 @@ struct NowPlayingView: View {
                             showSpeed = true
                         } label: {
                             Text("\(String(format: "%g", player.playbackRate))x")
-                                .font(.themis(11, weight: .bold))
+                                .font(.themis(13, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                                 .controlGlass(Capsule())
                                 .contentShape(Rectangle())
                         }
@@ -335,9 +335,9 @@ struct NowPlayingView: View {
     private var topBar: some View {
         HStack(spacing: 0) {
             Button { close() } label: {
-                WebIcon(name: .chevron_down, size: 18)
+                WebIcon(name: .chevron_down, size: 22)
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 40, height: 40)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -350,9 +350,9 @@ struct NowPlayingView: View {
 
             HStack(spacing: 10) {
                 Button { showQueue = true } label: {
-                    WebIcon(name: .list, size: 20)
+                    WebIcon(name: .list, size: 26)
                         .foregroundStyle(showQueue ? Theme.accent : .white)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 40, height: 40)
                         .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -363,9 +363,9 @@ struct NowPlayingView: View {
                 Button {
                     if let track { ActionCenter.shared.present(track) }
                 } label: {
-                    WebIcon(name: .ellipsis_horizontal, size: 20)
+                    WebIcon(name: .ellipsis_horizontal, size: 26)
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                         .npCircle()
                 }
                 .buttonStyle(PressScale(scale: 0.88))
@@ -513,7 +513,7 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { player.toggleShuffle() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .shuffle24, size: 20)
+                    WebIcon(name: .shuffle24, size: 24)
                         .foregroundStyle(player.isShuffled ? Color.white : Theme.faint)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.isShuffled { Circle().fill(.white).frame(width: 4, height: 4).offset(y: 8) }
@@ -573,7 +573,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.toggleRepeat() } label: {
                 ZStack(alignment: .bottom) {
-                    WebIcon(name: .repeat24, size: 20)
+                    WebIcon(name: .repeat24, size: 24)
                         .foregroundStyle(player.repeatMode == .off ? Theme.faint : Color.white)
                         .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
                     if player.repeatMode == .one {
@@ -626,9 +626,9 @@ struct NowPlayingView: View {
     private var extraRow: some View {
         HStack(spacing: 10) {
             Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showLyrics.toggle() } } label: {
-                WebIcon(name: .lyrics24, size: 19)
+                WebIcon(name: .lyrics24, size: 24)
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 40, height: 40)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
@@ -691,9 +691,9 @@ struct NowPlayingView: View {
                     else { share.shareArtwork(track: track) }
                 }
             } label: {
-                WebIcon(name: .share24, size: 19)
+                WebIcon(name: .share24, size: 24)
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 40, height: 40)
                     .npCircle()
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())

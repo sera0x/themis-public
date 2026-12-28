@@ -274,19 +274,11 @@ struct DiscoverView: View {
         // have no capsule/pill. 44pt frame is the tap target.
         Button(action: action) {
             VStack(spacing: 4) {
-                // Bundle191 slim: play glyph 20 / side glyphs 18,
-                // play disc 34; 44pt hit frame unchanged.
-                Image(systemName: icon)
-                    .font(.system(size: filled ? 20 : 18, weight: .bold))
+                Image(systemName: icon).font(.system(size: 24, weight: .bold))
                     .foregroundStyle(filled ? .black : .white)
                     .shadow(color: .black.opacity(filled ? 0 : 0.55), radius: 6, x: 0, y: 2)
                     .frame(width: 44, height: 44)
-                    .background {
-                        if filled {
-                            Circle().fill(.white)
-                                .frame(width: 34, height: 34)
-                        }
-                    }
+                    .background { if filled { Circle().fill(.white) } }
                     .contentShape(Rectangle())
                 Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
