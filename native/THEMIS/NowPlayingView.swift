@@ -181,7 +181,6 @@ struct NowPlayingView: View {
                 controls
                     .padding(.top, 6)
 
-                mixRow
                 extraRow
             }
             // (1.17dk) Structural guarantee for the whole column: a
@@ -1111,16 +1110,17 @@ struct LyricsPanel: View {
         // wash: translucent tinted pill, slim tinted border, no
         // white border. Black ground: plain text, no pill/border.
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
-                lyricsPill("Translate", on: lyricsSettings.translateOn) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                lyricsPill("Translate", icon: "character.bubble", on: lyricsSettings.translateOn) {
                     lyricsSettings.translateOn.toggle()
                 }
-                lyricsPill("Meaning", on: lyricsSettings.meaningsOn) {
+                lyricsPill("Meaning", icon: "text.book.closed", on: lyricsSettings.meaningsOn) {
                     lyricsSettings.meaningsOn.toggle()
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.top, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
         }
         .overlay(alignment: .topLeading) {
             // Loading overlays the scroll instead of sitting inside
@@ -1152,14 +1152,16 @@ struct LyricsPanel: View {
         .onChange(of: lyricsSettings.meaningsOn) { _, _ in Task { await load(silent: true) } }
     }
 
-    private func lyricsPill(_ title: String, on: Bool,
+    private func lyricsPill(_ title: String, icon: String, on: Bool,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.themis(13, weight: .bold))
-                .foregroundStyle(on ? Color.white : Color.white.opacity(0.55))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.themis(12, weight: .bold))
+            }
+            .foregroundStyle(on ? Color.white : Color.white.opacity(0.65))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
                 .background {
                     if let wash {
                         Capsule().fill(wash.opacity(on ? 0.38 : 0.18))
