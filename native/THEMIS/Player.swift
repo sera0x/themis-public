@@ -3372,6 +3372,7 @@ final class Player {
         queue.append(track)
         userQueuedIds.insert(track.id)
         publishNowPlaying()
+        preloadLyricsAroundCurrent()
     }
 
     func playNext(_ track: Track) {
@@ -3500,6 +3501,7 @@ final class Player {
             queue = Array(queue[...index]) + keptUpcoming
             print("[THEMIS-QUEUE] prune stale upcoming dropped=\(dropped) seed=\(seed.displayArtist)")
             publishNowPlaying()
+            preloadLyricsAroundCurrent()
         }
     }
 
@@ -4433,6 +4435,10 @@ final class Player {
         // second fetch.
         if autoplay {
             loadTimedLyrics(for: track)
+            // Bundle197: warm current + next lyrics in parallel
+            // the moment the track loads (queue is already set),
+            // not only in the delayed PLAY FIRST task below.
+            preloadLyricsAroundCurrent()
             ShareCenter.shared.prefetchLyrics(track: track)
         }
         // PLAY FIRST. Everything below used to start in the same instant
@@ -6801,15 +6807,25 @@ final class Player {
     /// LyricsAvailability make repeat calls free, so every queue
     /// edit that changes what is next can call this safely.
     func preloadLyricsAroundCurrent() {
-        if let cur = current {
-            Task { await LyricsAvailability.shared.preload(track: cur) }
-        }
-        if queue.indices.contains(index + 1) {
-            let next = queue[index + 1]
-            // Next track: plain lyrics only — enriched preloads for a
-            // song that may never play burn the Groq budget the
-            // current song's meanings need.
-            Task { await LyricsAvailability.shared.preload(track: next, enrich: false) }
+        // Bundle197: current + next in PARALLEL, both enriched
+        // (the panel's actual variant), never blocking playback.
+        // Next used to preload plain-only, so when it started the
+        // panel's meanings variant missed and spun (0:35 shot);
+        // the plain payload is still stored alongside as the
+        // instant fallback. Cache/in-flight dedupe makes repeat
+        // calls on every queue refill/edit free.
+        let cur = current
+        let next = queue.indices.contains(index + 1) ? queue[index + 1] : nil
+        guard cur != nil || next != nil else { return }
+        Task {
+            await withTaskGroup(of: Void.self) { group in
+                if let cur {
+                    group.addTask { await LyricsAvailability.shared.preload(track: cur) }
+                }
+                if let next, next.id != cur?.id {
+                    group.addTask { await LyricsAvailability.shared.preload(track: next) }
+                }
+            }
         }
     }
     func updateCurrentLyricLine() {

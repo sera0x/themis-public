@@ -1207,11 +1207,20 @@ struct LyricsPanel: View {
         return result
     }
 
-    private func load(silent: Bool = false) async {
+    private func load(silent: Bool = false, allowPlainFallback: Bool = true) async {
         loadToken += 1
         let token = loadToken
-        if !silent { loading = true }
-        if silent, lyricsSettings.meaningsOn { meaningsLoading = true; meaningsFailed = false }
+        // Bundle197: peek the cache BEFORE the spinner. A cached
+        // payload (exact variant, else plain fallback) renders
+        // instantly with no loading state at all.
+        let peekTranslate = lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil
+        let peekMeanings = lyricsSettings.meaningsOn
+        let peek = track.flatMap {
+            LyricsAvailability.shared.cachedPayload(
+                for: $0, translate: peekTranslate, meanings: peekMeanings)
+        }
+        if !silent { loading = peek == nil }
+        if silent, lyricsSettings.meaningsOn, peek == nil { meaningsLoading = true; meaningsFailed = false }
         defer {
             if !silent { loading = false }
             if token == loadToken { translatingLanguage = nil; meaningsLoading = false }
@@ -1241,10 +1250,17 @@ struct LyricsPanel: View {
         // already warmed it, so a reopen is instant with no network.
         // A miss falls through to the fetch loop below, which stores
         // its result for the next open.
-        let translate = lyricsSettings.translateOn ? lyricsSettings.translateLanguage : nil
-        let meanings = lyricsSettings.meaningsOn
-        var payload: LyricsPayload? = LyricsAvailability.shared.payload(
-            for: vid, translate: translate, meanings: meanings)
+        let translate = peekTranslate
+        let meanings = peekMeanings
+        // Exact hit: use it. Plain fallback: show the words now,
+        // fetch the enriched variant silently after applying.
+        var payload: LyricsPayload? = peek?.payload
+        let needsEnrichment = peek != nil && peek?.exact == false
+            && allowPlainFallback && (translate != nil || meanings)
+        if !allowPlainFallback {
+            payload = LyricsAvailability.shared.payload(
+                for: track, translate: translate, meanings: meanings)
+        }
         if payload == nil {
             for attempt in 0..<2 {
                 if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
@@ -1276,8 +1292,13 @@ struct LyricsPanel: View {
         guard token == loadToken else { return }
         if let payload {
             // Cache the payload so reopening the panel is instant.
-            LyricsAvailability.shared.store(
-                payload: payload, videoId: vid, translate: translate, meanings: meanings)
+            // A plain-fallback payload must not be stored under
+            // the enriched key; the silent reload stores the real
+            // enriched payload when it lands.
+            if !needsEnrichment {
+                LyricsAvailability.shared.store(
+                    payload: payload, track: track, translate: translate, meanings: meanings)
+            }
             // Publish whether this track has lyrics, so the three-dot
             // menu knows without fetching again. Only on a successful
             // fetch -- a failed fetch must not record "no lyrics".
@@ -1323,6 +1344,11 @@ struct LyricsPanel: View {
             meaningsFailed = true
         }
         if lines.isEmpty, (plain ?? "").isEmpty { plain = payload?.label ?? "No lyrics for this one" }
+        // Words are on screen from the plain cache; meanings /
+        // translation refresh silently behind them, no spinner.
+        if needsEnrichment, token == loadToken {
+            Task { await load(silent: true, allowPlainFallback: false) }
+        }
     }
 }
 

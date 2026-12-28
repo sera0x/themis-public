@@ -1712,7 +1712,7 @@ struct Release: Identifiable, Hashable, Decodable {
 
 /// The server's /lyrics payload: timed lines when it has them, plain text
 /// when it does not. The plain text lives under "plain", not "lyrics".
-struct LyricsPayload: Decodable {
+struct LyricsPayload: Codable {
     let available: Bool
     let synced: Bool
     let lines: [LyricLine]
@@ -1725,7 +1725,7 @@ struct LyricsPayload: Decodable {
         case noLyricsReason = "no_lyrics_reason"
     }
 
-    struct LyricLine: Decodable {
+    struct LyricLine: Codable {
         let startMs: Double
         let text: String
         /// Real per-word timing from enhanced LRC, when the track has
@@ -1740,7 +1740,7 @@ struct LyricsPayload: Decodable {
         let meaning: String?
     }
 
-    struct LyricWord: Decodable {
+    struct LyricWord: Codable {
         let text: String
         let startMs: Double
         let endMs: Double
