@@ -799,14 +799,15 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
             Column(Modifier.clip(RoundedCornerShape(16.dp))
                 .background(PCard).padding(18.dp)) {
                 Text("Your code", color = PDim, fontSize = 13.sp)
-                Text(myCode.ifBlank { "…" }, color = Color.White,
+                Text(myCode.ifBlank { "…" }.let { if (it.length > 12) it.take(8) + "\u2026" else it }, color = Color.White,
                     fontSize = 28.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("blend_my_code"))
                 Spacer(Modifier.height(10.dp))
                 PillBtn("Share my blend link", active = true,
                     modifier = Modifier.testTag("blend_share")) {
                     shareText(ctx, "Blend with me on THEMIS: " +
-                        myUrl.ifBlank { "$BASE/s/taste?code=$myCode" })
+                        myUrl.ifBlank { "$BASE/s/taste?code=$myCode" } +
+                        "\nInvite code: $myCode")
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -1827,8 +1828,17 @@ fun sharePosterToTarget(ctx: Context, bmp: Bitmap, caption: String,
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
-        if (target != "status")
-            putExtra(Intent.EXTRA_TEXT, "$caption\n$link")
+        if (target != "status") {
+            // Bundle201: image AND link together -- text,
+            // subject and ClipData all carry the link so
+            // WhatsApp keeps the caption with the poster.
+            val text = listOf(caption, link)
+                .filter { it.isNotBlank() }.joinToString("\n")
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_SUBJECT, text)
+            clipData = android.content.ClipData.newUri(
+                ctx.contentResolver, "THEMIS share", uri)
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (pkg != null) setPackage(pkg)
     }

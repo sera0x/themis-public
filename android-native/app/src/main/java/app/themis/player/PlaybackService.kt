@@ -641,10 +641,30 @@ class PlaybackService : MediaSessionService() {
                         "no retry id=${coldGuard.coldId}")
                     return
                 }
+                // Bundle201: song cut past 1 minute -- retry
+                // resuming AT the cut position (re-prepare
+                // re-resolves the stream) up to 5 times
+                // before any skip; never seek to 0 / restart.
+                if (p.currentPosition > 60_000 && retries < 5) {
+                    retries++
+                    val cutPos = p.currentPosition
+                    Api.logProof("cut past 1min resume retry " +
+                        "pos=$cutPos retry=$retries " +
+                        "id=${p.currentMediaItem?.mediaId}")
+                    handler.postDelayed({
+                        if (session?.player === p) {
+                            p.seekTo(p.currentMediaItemIndex,
+                                cutPos)
+                            p.prepare(); p.play()
+                        }
+                    }, 1000L * retries)
+                    return
+                }
                 // Seek-into-stream failure (hook seek): fall back to 0
                 // once so the song actually plays instead of dying at
-                // a fake position.
-                if (retries == 0 && p.currentPosition > 5_000) {
+                // a fake position. Only early (<1min) positions.
+                if (retries == 0 && p.currentPosition > 5_000 &&
+                    p.currentPosition <= 60_000) {
                     retries++
                     handler.postDelayed({
                         if (session?.player === p) {

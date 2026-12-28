@@ -659,6 +659,9 @@ fun BlendMark(size: androidx.compose.ui.unit.Dp = 24.dp) {
     }
 }
 
+private val BlendDetailCache =
+    mutableMapOf<String, BlendDetail>()
+
 // ---------------------------------------------------------------- blend
 
 /** Your Blends shelf (mock A). Renders nothing while loading or
@@ -784,14 +787,19 @@ fun BlendPlaylistScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<BlendDetail?>(null) }
+    // Bundle201: no reload on re-entry -- last good detail
+    // is cached per blend for the session; only first open
+    // (or explicit Try again) fetches.
+    var detail by remember(blendId) {
+        mutableStateOf(BlendDetailCache[blendId]) }
     var error by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(blendId, reload) {
+        if (detail != null && reload == 0) return@LaunchedEffect
         error = ""
         runCatching { Api.blendDetail(blendId) }
-            .onSuccess { detail = it }
+            .onSuccess { detail = it; BlendDetailCache[blendId] = it }
             .onFailure {
                 // Keep the server status/detail visible; a generic
                 // line hid the 2026-12-26 422 cause on both apps.
@@ -1024,11 +1032,33 @@ fun BlendInviteScreen(
                     invite()
                 }
                 inviteUrl?.let { url ->
-                    PillBtn("Copy link", compact = true,
+                    PillBtn("Copy link + code", compact = true,
                         modifier = Modifier.testTag("blend_invite_copy")) {
                         copyLink(ctx, "Blend with me on THEMIS: $url" +
                             "\nInvite code: $inviteCode")
                     }
+                }
+            }
+            if (inviteCode.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                // Bundle201: shorter code UI -- display is
+                // truncated/grouped, tap copies full link+code.
+                val shortCode = if (inviteCode.length > 12)
+                    inviteCode.take(8) + "\u2026" else inviteCode
+                Box(Modifier.clip(RoundedCornerShape(99.dp))
+                    .background(CCard)
+                    .clickable {
+                        inviteUrl?.let { url ->
+                            copyLink(ctx,
+                                "Blend with me on THEMIS: $url" +
+                                "\nInvite code: $inviteCode")
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                    .testTag("blend_invite_code_short")) {
+                    Text("Code  $shortCode", color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(32.dp))

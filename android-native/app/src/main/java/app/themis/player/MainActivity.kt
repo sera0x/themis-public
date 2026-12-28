@@ -1076,7 +1076,8 @@ fun Eyebrow(text: String, color: Color = Dim, overArt: Boolean = false) {
 @Composable
 fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       size: Int = 52, iconSize: Int = 24,
-                      modifier: Modifier = Modifier, onClick: () -> Unit) {
+                      modifier: Modifier = Modifier,
+                      bare: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier.touch48().pressFeedback(pressedScale = 0.92f)
             .buttonSemantics(desc, selected = active)
@@ -1084,7 +1085,10 @@ fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
         contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(size.dp).clip(CircleShape)
-                .then(if (active) Modifier.background(ToggleOn)
+                // Bundle201: bare = no glass/solid circle
+                // behind the glyph (fullscreen player).
+                .then(if (bare) Modifier
+                    else if (active) Modifier.background(ToggleOn)
                     else Modifier.themisSurface(CircleShape,
                         Highlight, alpha = 0.78f, lighten = 0.10f)),
             contentAlignment = Alignment.Center) {
@@ -4150,7 +4154,12 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
             // Bundle192: drawer solid -- glass is ... menus
             // only. Bundle193: opaque darker than
             // CardRaised (#242424) for readability parity.
+            .clip(RoundedCornerShape(topEnd = 24.dp,
+                bottomEnd = 24.dp))
             .background(Color(0xFF141414))
+            .border(1.dp, Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(topEnd = 24.dp,
+                    bottomEnd = 24.dp))
             .windowInsetsPadding(WindowInsets.statusBars)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -4176,13 +4185,31 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                     Text("View profile", color = Dim, fontSize = 14.sp)
                 }
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.themis_wave_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(width = 44.dp,
+                        height = 28.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("THEMIS", color = Color.White, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.2.sp)
+            }
+            Spacer(Modifier.height(20.dp))
             @Composable
             fun DrawerRow(icon: ImageVector, label: String,
                           badge: Int, tag: String,
                           onClick: () -> Unit) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .clickable { onClick() }.testTag(tag),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Card)
+                    .border(1.dp,
+                        Color.White.copy(alpha = 0.07f),
+                        RoundedCornerShape(14.dp))
+                    .clickable { onClick() }
+                    .padding(horizontal = 14.dp)
+                    .testTag(tag),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, null, tint = Color.White,
                         modifier = Modifier.size(24.dp))
@@ -4206,9 +4233,11 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
             }
             DrawerRow(KubaiIcons.List, "Recents", 0,
                 "drawer_recents", onRecents)
+            Spacer(Modifier.height(10.dp))
             DrawerRow(KubaiIcons.Bell, "Updates", updatesBadge,
                 "drawer_updates", onUpdates)
-            DrawerRow(KubaiIcons.Settings, "Settings and privacy",
+            Spacer(Modifier.height(10.dp))
+            DrawerRow(KubaiIcons.Settings, "Settings",
                 0, "drawer_settings", onSettings)
         }
     }
@@ -4499,23 +4528,18 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onDjSwitch: (() -> Unit)? = null) {
     val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
-    // Bundle197 (iOS parity): capsule transparent tab pill.
-    // No cover tint: Dock #121212 at alpha 0.55 + white
-    // 0.08 hairline in Glass, solid Dock in Classic, so
-    // content scrolls visibly under the stationed pill.
-    // Stationing unchanged: root overlay above the tab
-    // bar on every screen except chat thread / Recap,
-    // full player covers it. Controls unchanged.
-    val glass = ThemisAppearance.glass
+    // Bundle201: previous (pre-197) miniplayer restored
+    // exact -- solid cover tint, rounded 10dp, alpha 0.86.
+    // Capsule glass reverted. Stationing/controls unchanged.
+    val coverTint = rememberCoverColor(
+        LocalImports.coverUri(t.videoId)
+            ?: Downloads.coverUri(t.videoId) ?: t.art(240))
+    val miniShape = RoundedCornerShape(10.dp)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-            .shadow(16.dp, CapsuleShape)
-            .clip(CapsuleShape)
-            .background(if (glass) Dock.copy(alpha = 0.55f)
-                        else Dock)
-            .border(1.dp,
-                if (glass) Color.White.copy(alpha = 0.08f)
-                else Color.Transparent, CapsuleShape)
+            .shadow(16.dp, miniShape)
+            .clip(miniShape)
+            .background(coverTint.copy(alpha = 0.86f))
             // Bar tap is detectTapGestures (no indication), so the
             // press feel is explicit: a 0.99 settle, no haptic
             // (iPhone mini bar is PlainHit; its controls haptic).
@@ -4557,9 +4581,7 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
             .testTag("mini_player"),
     ) {
-        // 14dp sides: capsule curve eats the corners, the
-        // old 10dp card inset left cover/controls on it.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(LocalImports.coverUri(t.videoId)
             ?: Downloads.coverUri(t.videoId) ?: t.art(240),
@@ -4632,11 +4654,8 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     modifier = Modifier.size(20.dp))
             }
         }
-        // Progress at the bottom (Excel 2026-12-22), inset
-        // 20dp each side with rounded ends (bundle197):
-        // edge-to-edge ran under the capsule curve and its
-        // ends were clipped away at small fractions.
-        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+        // Progress at the bottom edge (pre-197 card).
+        Box(Modifier.fillMaxWidth()
             .height(3.dp).clip(RoundedCornerShape(99.dp))
             .background(Color.White.copy(alpha = 0.22f))
             .testTag("mini_progress")) {
@@ -6711,7 +6730,8 @@ fun MadeForYouFeatureCard(shelf: Shelf, actions: Actions, rowWidth: androidx.com
 }
 
 @Composable
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class)
 fun HomeScreen(me: JSONObject, actions: Actions) {
     val homeCtx = androidx.compose.ui.platform.LocalContext.current
     // Bundle198 cold cache: paint last good shelves instantly
@@ -6785,6 +6805,24 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             .offset(y = -statusTopDp)
             .background(Brush.verticalGradient(
                 listOf(wash.copy(alpha = 0.55f * washFrac), Bg))))
+        if (refreshing) {
+            // THEMIS loading animation: wave mark breathing.
+            val pulse = rememberInfiniteTransition(
+                label = "homeRefresh")
+            val s by pulse.animateFloat(0.86f, 1.08f,
+                infiniteRepeatable(tween(520),
+                    RepeatMode.Reverse), label = "homeRefreshScale")
+            Box(Modifier.fillMaxWidth()
+                .padding(top = statusTopDp + 64.dp)
+                .testTag("home_refresh_wave"),
+                Alignment.Center) {
+                Image(painterResource(R.drawable.themis_wave_logo),
+                    contentDescription = "Refreshing",
+                    modifier = Modifier.size(width = 72.dp,
+                        height = 45.dp)
+                        .graphicsLayer { scaleX = s; scaleY = s })
+            }
+        }
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
@@ -6793,11 +6831,16 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             load()
         },
         modifier = Modifier.fillMaxSize(),
+        // Bundle201: no Material spinner -- THEMIS wave
+        // loading animation overlay below owns refresh.
+        indicator = {},
     ) {
     LazyColumn(state = homeListState, modifier = Modifier.fillMaxSize()) {
-        item {
-            // Palette wash header: ambient cover colour fading into Bg.
+        // Bundle201: header pinned, fully transparent --
+        // content scrolls under it, no black block.
+        stickyHeader(key = "home_header") {
             Box(Modifier.fillMaxWidth()
+                .background(Color.Transparent)
                 .onSizeChanged { headerH = it.height }) {
                 // Bundle185 (Excel Dec 26 17:38, "Spotify dont
                 // look like this"): no PERSONAL RADIO pill, no
@@ -10075,7 +10118,8 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
      *  screen, so extras can never blank the fast first paint. */
     fun applyPayload(raw: JSONObject) {
         val o = raw.optJSONObject("extras") ?: raw.optJSONObject("artist") ?: raw
-        val img = listOf("image", "thumbnail", "cover", "artwork")
+        val img = listOf("image", "picture", "avatar", "photo",
+                "banner", "header_image", "thumbnail", "cover", "artwork")
             .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
         if (img != null && image == null) {
             image = Api.mediaUrl(Track.hiResExternal(img, 1280))
@@ -10250,6 +10294,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             // used to show a blank card when the payload carried
             // no artist image).
             val heroArt = image ?: tracks.firstOrNull()?.art(1280)
+                ?: releases.firstOrNull()?.cover
             Box(Modifier.fillMaxWidth().height(370.dp)
                 .background(Card)) {
                 Cover(heroArt, Modifier.fillMaxSize(), radius = 0,
@@ -10619,7 +10664,9 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         Column(Modifier.width(simCardDp)
                             .clickable { actions.openArtist(n) }) {
                             Cover(img, Modifier.size(simCardDp),
-                                radius = 999, desc = n, border = false)
+                                radius = 999, desc = n, border = false,
+                                fallbacks = tracks.take(2)
+                                    .map { it.art(480) })
                             CardTextStack(type = "Artist", title = n,
                                 sub = null)
                         }
@@ -15025,17 +15072,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SolidCircleButton(KubaiIcons.ChevronDown, "Close",
-                        size = 40, iconSize = 22) { onClose() }
+                        size = 40, iconSize = 22, bare = true) { onClose() }
                     Spacer(Modifier.weight(1f))
                     SolidCircleButton(KubaiIcons.Playlist, "Queue",
-                        active = showQueue, size = 40, iconSize = 22,
+                        active = showQueue, size = 40, iconSize = 22, bare = true,
                         modifier = Modifier.testTag("np_queue_btn")) {
                         showQueue = true
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
                         SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
-                            size = 40, iconSize = 20) { menu = true }
+                            size = 40, iconSize = 20, bare = true) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = ThemisAppearance.menuFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
@@ -15412,7 +15459,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     SolidCircleButton(KubaiIcons.Lyrics, "Lyrics",
-                        active = panel == "lyrics", size = 40, iconSize = 24,
+                        active = panel == "lyrics", size = 40, iconSize = 24, bare = true,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
@@ -15448,7 +15495,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Spacer(Modifier.width(40.dp))
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
-                        size = 40, iconSize = 24,
+                        size = 40, iconSize = 24, bare = true,
                         modifier = Modifier.testTag("np_share_btn")) {
                         shareSheet = true
                     }
