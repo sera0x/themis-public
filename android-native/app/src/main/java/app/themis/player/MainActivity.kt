@@ -13113,6 +13113,85 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         modifier = Modifier.testTag(
                             "settings_flowmix_switch"))
                 }
+                Spacer(Modifier.height(20.dp))
+                // Bundle193: lyrics translation lives in
+                // Settings (toggle + language), removed from
+                // the player ... menu. Same prefs the lyrics
+                // panel reads (lyricsTranslateOn /
+                // translateLanguage).
+                val lyricPrefs = remember {
+                    ctx.getSharedPreferences("themis",
+                        Context.MODE_PRIVATE) }
+                var lyricsTranslate by remember { mutableStateOf(
+                    lyricPrefs.getBoolean(
+                        "lyricsTranslateOn", false)) }
+                var lyricsLanguage by remember { mutableStateOf(
+                    lyricPrefs.getString(
+                        "translateLanguage", "English")
+                        ?: "English") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Translate lyrics",
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium)
+                        Text(if (lyricsTranslate)
+                                "Show $lyricsLanguage under " +
+                                    "each line"
+                            else "Show a translation under " +
+                                "each line",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    Switch(checked = lyricsTranslate,
+                        onCheckedChange = {
+                            lyricsTranslate = it
+                            lyricPrefs.edit().putBoolean(
+                                "lyricsTranslateOn", it).apply()
+                        }, colors = SwitchDefaults.colors(
+                            checkedTrackColor = ToggleOn,
+                            checkedThumbColor = Color.Black,
+                            uncheckedTrackColor = Highlight,
+                            uncheckedThumbColor = Dim,
+                            uncheckedBorderColor =
+                                Color.Transparent),
+                        modifier = Modifier.testTag(
+                            "settings_translate_switch"))
+                }
+                if (lyricsTranslate) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.horizontalScroll(
+                            rememberScrollState())
+                        .testTag("settings_languages"),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp)) {
+                        for (lang in TranslateLanguages) {
+                            FilterChip(
+                                selected = lyricsLanguage == lang,
+                                onClick = {
+                                    lyricsLanguage = lang
+                                    lyricPrefs.edit().putString(
+                                        "translateLanguage", lang)
+                                        .apply()
+                                },
+                                modifier = Modifier.testTag(
+                                    "settings_language_$lang"),
+                                label = { Text(lang) },
+                                colors =
+                                    FilterChipDefaults
+                                        .filterChipColors(
+                                    selectedContainerColor =
+                                        ToggleOn,
+                                    selectedLabelColor =
+                                        Color.White,
+                                    containerColor =
+                                        ThemisAppearance.fill(
+                                            Highlight, alpha = 0.66f,
+                                            lighten = 0.18f),
+                                    labelColor = Color.White),
+                                border = null,
+                            )
+                        }
+                    }
+                }
                 if (ThemisFlags.DJ_ENABLED) {
                 Spacer(Modifier.height(20.dp))
                 // DJ talk amount: commentary before every mini-set
@@ -15059,13 +15138,26 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
  *  show / track change, current + next) warm this cache, and the
  *  panel renders from it instantly. One in-flight fetch per song;
  *  failures are not cached, so a later tap can retry. */
+/** iPhone TranslateLanguage.allCases, same order. The
+ *  server takes the language name (max 10 chars;
+ *  "Portuguese" is exactly 10). Bundle193: chosen in
+ *  Settings, read by LyricsPanel. */
+internal val TranslateLanguages = listOf(
+    "English", "Spanish", "French", "Portuguese", "German",
+    "Italian", "Japanese", "Korean", "Yoruba", "Igbo", "Hausa",
+    "Pidgin")
+
 object LyricsCache {
     data class Entry(val lines: List<Pair<Long, String>>, val plain: String?, val label: String? = null, val reason: String? = null,
         // Per-line meanings, parallel to lines (iPhone
         // NowPlaying:948 hold-for-meaning). Filled by
         // loadMeanings, never blocking the lyrics themselves.
         val meanings: List<String?> = emptyList(),
-        val translations: List<String?> = emptyList())
+        val translations: List<String?> = emptyList(),
+        // Language [translations] were fetched in; a
+        // Settings language change must not serve the
+        // previous language from cache (bundle193).
+        val translationsLang: String = "")
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
     fun peek(videoId: String?): Entry? = videoId?.let { cache[it] }
@@ -15159,14 +15251,19 @@ object LyricsCache {
         }
     }
 
-    /** Translation fetch (bundle191): translate=en lines,
-     *  aligned by startMs, cached on the entry. */
-    suspend fun loadTranslations(track: Track): List<String?> {
+    /** Translation fetch (bundle191; bundle193 language
+     *  from Settings): translate=<language name> lines,
+     *  aligned by startMs, cached on the entry per
+     *  language. */
+    suspend fun loadTranslations(track: Track,
+                                 language: String = "English")
+            : List<String?> {
         val vid = track.videoId?.takeIf { it.isNotBlank() }
             ?: return emptyList()
         if (LocalImports.isLocal(vid)) return emptyList()
         val cached = cache[vid] ?: load(track) ?: return emptyList()
-        if (cached.translations.any { it != null })
+        if (cached.translationsLang == language &&
+            cached.translations.any { it != null })
             return cached.translations
         return try {
             val o = Api.get("lyrics", mapOf(
@@ -15174,7 +15271,7 @@ object LyricsCache {
                 "title" to track.title,
                 "artist" to track.displayArtist,
                 "duration_ms" to (track.durationMs ?: 0L).toString(),
-                "translate" to "en",
+                "translate" to language,
             ))
             val byStart = mutableMapOf<Long, String>()
             val arr = o.optJSONArray("lines")
@@ -15188,7 +15285,9 @@ object LyricsCache {
             }
             val aligned = cached.lines.map { byStart[it.first] }
             if (aligned.any { it != null })
-                cache[vid] = cached.copy(translations = aligned)
+                cache[vid] = cached.copy(
+                    translations = aligned,
+                    translationsLang = language)
             aligned
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
@@ -15234,12 +15333,26 @@ fun LyricsPanel(track: Track, positionMs: Long,
         mutableStateOf(cached?.meanings ?: emptyList()) }
     var expandedMeaning by remember(track.videoId) {
         mutableStateOf<Int?>(null) }
+    // Bundle193: translation state comes from Settings
+    // (lyricsTranslateOn / translateLanguage); the panel
+    // pill toggles the same pref, so both stay in sync.
+    val translatePrefs = LocalContext.current
+        .getSharedPreferences("themis", Context.MODE_PRIVATE)
+    val translateLanguage = translatePrefs
+        .getString("translateLanguage", "English") ?: "English"
     var translateOn by remember(track.videoId) {
-        mutableStateOf(false) }
+        mutableStateOf(translatePrefs.getBoolean(
+            "lyricsTranslateOn", false)) }
     var meaningOn by remember(track.videoId) {
         mutableStateOf(false) }
     var translations by remember(track.videoId) {
-        mutableStateOf(cached?.translations ?: emptyList()) }
+        mutableStateOf(
+            if (cached?.translationsLang == translateLanguage)
+                cached.translations else emptyList()) }
+    var translationsLang by remember(track.videoId) {
+        mutableStateOf(
+            if (cached?.translationsLang == translateLanguage)
+                translateLanguage else "") }
     val scope = rememberCoroutineScope()
     var status by remember(track.videoId) {
         mutableStateOf(if (cached != null) (if (cached.lines.isEmpty() && cached.plain == null) cached.label ?: "No lyrics for this one." else "") else "Loading lyrics…") }
@@ -15258,6 +15371,22 @@ fun LyricsPanel(track: Track, positionMs: Long,
                 entry.lines.isNotEmpty() -> ""
                 entry.plain != null -> ""
                 else -> entry.label ?: "No lyrics for this one."
+            }
+        }
+    }
+
+    // Bundle193: Settings translation on = load in the
+    // chosen language without waiting for a pill tap; a
+    // language change refetches (cache is per-language).
+    LaunchedEffect(track.videoId, lines.isNotEmpty(),
+                   translateOn, translateLanguage) {
+        if (translateOn && lines.isNotEmpty() &&
+            translationsLang != translateLanguage) {
+            val loaded = LyricsCache.loadTranslations(
+                track, translateLanguage)
+            if (loaded.any { it != null }) {
+                translations = loaded
+                translationsLang = translateLanguage
             }
         }
     }
@@ -15557,11 +15686,19 @@ fun LyricsPanel(track: Track, positionMs: Long,
                 LyricPill("Translate", KubaiIcons.MessageCircle,
                     translateOn, "np_lyrics_translate") {
                     translateOn = !translateOn
+                    translatePrefs.edit().putBoolean(
+                        "lyricsTranslateOn", translateOn).apply()
                     if (translateOn &&
-                        translations.none { it != null }) {
+                        translationsLang != translateLanguage) {
                         scope.launch {
-                            translations =
-                                LyricsCache.loadTranslations(track)
+                            val loaded = LyricsCache
+                                .loadTranslations(
+                                    track, translateLanguage)
+                            if (loaded.any { it != null }) {
+                                translations = loaded
+                                translationsLang =
+                                    translateLanguage
+                            }
                         }
                     }
                 }

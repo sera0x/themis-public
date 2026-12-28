@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -1033,15 +1032,9 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
  *  (existing renderers), copy link (ShareLinks + copyLink).
  *  Known gaps, not faked: Song page has no Android destination
  *  (no SongPageView equivalent; only songBubbles data exists), and
- *  Translate / Meanings have no Android lyrics-panel reader yet --
- *  the toggles + language persist (iPhone LyricsSettings shape)
- *  but nothing consumes them until LyricsPanel reads them. */
-/** iPhone TranslateLanguage.allCases, same order. The server takes
- *  the language name (max 10 chars; "Portuguese" is exactly 10). */
-private val TranslateLanguages = listOf(
-    "English", "Spanish", "French", "Portuguese", "German",
-    "Italian", "Japanese", "Korean", "Yoruba", "Igbo", "Hausa",
-    "Pidgin")
+ *  Bundle193: Translate lyrics moved to Settings (toggle +
+ *  language there, LyricsPanel reads the prefs); it is no
+ *  longer in this ... menu. Meanings stays here. */
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -1096,26 +1089,15 @@ fun ShareSheet(track: Track, actions: Actions,
             !entry.plain.isNullOrBlank()) "has" else "none"
     }
 
-    // Translate / Meanings switches (iPhone LyricsSettings):
-    // translate off until asked, meanings on by default, language
-    // remembered. GAP: Android LyricsPanel does not read these
-    // yet, so the toggles persist honestly but change nothing on
-    // screen until that reader lands -- see REPORT.md.
+    // Meanings switch (iPhone LyricsSettings): on by
+    // default. Bundle193: Translate lyrics is in Settings
+    // now, not this menu.
     val prefs = remember {
         ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
-    }
-    var translateOn by remember {
-        mutableStateOf(prefs.getBoolean("lyricsTranslateOn", false))
     }
     var meaningsOn by remember {
         mutableStateOf(prefs.getBoolean("lyricsMeaningsOn", true))
     }
-    var translateLanguage by remember {
-        mutableStateOf(
-            prefs.getString("translateLanguage", "English")
-                ?: "English")
-    }
-    var showLanguages by remember { mutableStateOf(false) }
 
     val liked = track.videoId != null && track.videoId in actions.likedIds
     val downloadRecords by Downloads.records.collectAsState()
@@ -1411,56 +1393,9 @@ fun ShareSheet(track: Track, actions: Actions,
                     }
                     if (lyricsState != "none") {
                         val checking = lyricsState != "has"
-                        TrackRow(KubaiIcons.List, "Translate lyrics",
-                            when {
-                                checking -> "Checking for lyrics…"
-                                translateOn ->
-                                    "$translateLanguage · On"
-                                else -> translateLanguage
-                            },
-                            "share_translate", checked = translateOn,
-                            disabled = checking) {
-                            translateOn = !translateOn
-                            prefs.edit()
-                                .putBoolean("lyricsTranslateOn", translateOn)
-                                .apply()
-                            showLanguages = translateOn
-                        }
-                        if (showLanguages && translateOn && !checking) {
-                            // iPhone languagePicker chips.
-                            Row(Modifier.fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp,
-                                    vertical = 6.dp)
-                                .testTag("share_languages"),
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(8.dp)) {
-                                TranslateLanguages.forEach { lang ->
-                                    val selected =
-                                        translateLanguage == lang
-                                    Box(Modifier.height(32.dp)
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(
-                                            if (selected) Color.White
-                                            else PHighlight)
-                                        .clickable {
-                                            translateLanguage = lang
-                                            prefs.edit().putString(
-                                                "translateLanguage", lang)
-                                                .apply()
-                                        }
-                                        .padding(horizontal = 12.dp)
-                                        .testTag("share_language_$lang"),
-                                        Alignment.Center) {
-                                        Text(lang,
-                                            color = if (selected)
-                                                Color.Black else Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium)
-                                    }
-                                }
-                            }
-                        }
+                        // Bundle193: no Translate lyrics
+                        // row here -- Settings owns the
+                        // toggle + language select.
                         TrackRow(KubaiIcons.Flame, "Meanings",
                             when {
                                 checking -> "Checking for lyrics…"
