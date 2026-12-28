@@ -4528,18 +4528,20 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onDjSwitch: (() -> Unit)? = null) {
     val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
-    // Bundle201: previous (pre-197) miniplayer restored
-    // exact -- solid cover tint, rounded 10dp, alpha 0.86.
-    // Capsule glass reverted. Stationing/controls unchanged.
-    val coverTint = rememberCoverColor(
-        LocalImports.coverUri(t.videoId)
-            ?: Downloads.coverUri(t.videoId) ?: t.art(240))
+    // Bundle202 (Excel): build188 miniplayer pill exact --
+    // deep cover tint, radius 10, inset 10, glass tint
+    // translucent alpha 0.86 lighten 0.10 + hairline,
+    // Classic solid. Controls/stationing unchanged.
+    val tint = deepTint(rememberCoverColor(
+        LocalImports.coverUri(t.videoId) ?: Downloads.coverUri(t.videoId)
+            ?: t.art(240)))
     val miniShape = RoundedCornerShape(10.dp)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp)
             .shadow(16.dp, miniShape)
             .clip(miniShape)
-            .background(coverTint.copy(alpha = 0.86f))
+            .background(ThemisAppearance.miniFill188(tint))
+            .border(1.dp, ThemisAppearance.miniBorder188(), miniShape)
             // Bar tap is detectTapGestures (no indication), so the
             // press feel is explicit: a 0.99 settle, no haptic
             // (iPhone mini bar is PlainHit; its controls haptic).

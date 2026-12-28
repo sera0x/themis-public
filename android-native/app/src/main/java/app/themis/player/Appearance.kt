@@ -67,6 +67,22 @@ object ThemisAppearance {
     fun fill(classic: Color, alpha: Float = 0.78f,
              lighten: Float = 0.16f): Color = classic
 
+    /** Bundle202 (Excel): build188 miniplayer pill exact.
+     *  188 fill(): Glass lightens toward white by [lighten]
+     *  and drops to [alpha]; Classic solid. Pill only. */
+    fun miniFill188(classic: Color, alpha: Float = 0.86f,
+                    lighten: Float = 0.10f): Color {
+        if (!glass) return classic
+        fun ch(c: Float) = c + (1f - c) * lighten
+        return Color(ch(classic.red), ch(classic.green),
+            ch(classic.blue), alpha)
+    }
+
+    /** 188 hairline: white 0.16 in Glass, transparent Classic. */
+    fun miniBorder188(): Color =
+        if (glass) Color.White.copy(alpha = 0.16f)
+        else Color.Transparent
+
     /** Sheets/dialogs: solid (bundle192, no glass elsewhere). */
     fun sheetFill(classic: Color): Color = classic
 
