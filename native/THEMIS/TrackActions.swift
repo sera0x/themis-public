@@ -296,16 +296,6 @@ struct TrackActionSheet: View {
                     // one of them on a track that has no lyrics.
                     if lyricsAvail.state(for: track) != .noLyrics {
                         let lstate = lyricsAvail.state(for: track)
-                        row(.language_outline, "Translate lyrics",
-                            lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.translateOn ? "\(lyricsSettings.translateLanguage) · On" : lyricsSettings.translateLanguage),
-                            checked: lyricsSettings.translateOn,
-                            disabled: lstate != .hasLyrics) {
-                            lyricsSettings.translateOn.toggle()
-                            showLanguages = lyricsSettings.translateOn
-                        }
-                        if showLanguages, lyricsSettings.translateOn, lstate == .hasLyrics {
-                            languagePicker
-                        }
                         row(.sparkles_outline, "Meanings",
                             lstate != .hasLyrics ? "Checking for lyrics…" : (lyricsSettings.meaningsOn ? "AI-generated · On" : "AI-generated line meanings"),
                             checked: lyricsSettings.meaningsOn,

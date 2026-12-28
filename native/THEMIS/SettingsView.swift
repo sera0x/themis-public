@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage("downloadQuality") private var downloadQuality = "high"
     @AppStorage(DJTalkMode.defaultsKey) private var djTalk = "normal"
     @State private var player = Player.shared
+    @State private var lyricsSettings = LyricsSettings.shared
     @State private var animatedArt = AnimatedArt.shared
     @State private var youTubeAuth = YouTubeAuth.shared
     @State private var showYouTubeLogin = false
@@ -666,6 +667,29 @@ struct SettingsView: View {
                 divider
                 webMusicRow(icon: .reorder_three_outline, title: "Equaliser",
                             subtitle: "Presets and five bands") { showEqualiser = true }
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            sectionTitle("Lyrics")
+            VStack(spacing: 0) {
+                toggleRow(icon: .language_outline, title: "Translate lyrics",
+                          subtitle: "Show lyrics in \(lyricsSettings.translateLanguage)",
+                          isOn: Binding(get: { lyricsSettings.translateOn }, set: { lyricsSettings.translateOn = $0 }))
+                if lyricsSettings.translateOn {
+                    divider
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(TranslateLanguage.allCases) { lang in
+                                Button { lyricsSettings.translateLanguage = lang.rawValue } label: {
+                                    Text(lang.rawValue)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(lyricsSettings.translateLanguage == lang.rawValue ? Theme.bg : Theme.text)
+                                        .padding(.horizontal, 12).frame(height: 32)
+                                        .background(lyricsSettings.translateLanguage == lang.rawValue ? Theme.accent : Theme.surfaceHi, in: Capsule())
+                                }.buttonStyle(PlainHit())
+                            }
+                        }.padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                }
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             sectionTitle("Sleep timer")
