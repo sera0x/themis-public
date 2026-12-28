@@ -48,10 +48,10 @@ struct HomeView: View {
     // disc, Spotify-style) opens the Settings sheet directly.
     /// Bundle195: dedupe chart rows (Hello twice) by video id,
     /// else normalized title+artist. Best rank wins.
-    private func deduped(_ tracks: [Track]) -> [Track] {
-        var seen = Set<String>(); var out: [Track] = []
+    private func deduped(_ tracks: [TrendingItem]) -> [TrendingItem] {
+        var seen = Set<String>(); var out: [TrendingItem] = []
         for t in tracks {
-            let key = t.videoId ?? (t.title.lowercased() + "|" + t.artist.lowercased())
+            let key = t.videoId.isEmpty ? (t.title.lowercased() + "|" + t.artist.lowercased()) : t.videoId
             if seen.insert(key).inserted { out.append(t) }
         }
         return out
