@@ -6960,11 +6960,11 @@ private fun DiscoverPlayButton(playing: Boolean, tag: String,
         .buttonSemantics(if (playing) "Pause" else "Play")
         .clickable { onClick() }.testTag(tag),
         Alignment.Center) {
-        Box(Modifier.size(34.dp).clip(CircleShape)
+        Box(Modifier.size(44.dp).clip(CircleShape)
             .background(Color.White), Alignment.Center) {
             Icon(if (playing) KubaiIcons.Pause else KubaiIcons.Play,
                 null, tint = Color.Black,
-                modifier = Modifier.size(18.dp))
+                modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -6979,7 +6979,7 @@ private fun DiscoverRailIcon(icon: ImageVector, desc: String,
         .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         Alignment.Center) {
         Icon(icon, null, tint = Color.White,
-            modifier = Modifier.size(20.dp))
+            modifier = Modifier.size(26.dp))
     }
 }
 
@@ -14494,17 +14494,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SolidCircleButton(KubaiIcons.ChevronDown, "Close",
-                        size = 34, iconSize = 18) { onClose() }
+                        size = 40, iconSize = 22) { onClose() }
                     Spacer(Modifier.weight(1f))
                     SolidCircleButton(KubaiIcons.Playlist, "Queue",
-                        active = showQueue, size = 34, iconSize = 20,
+                        active = showQueue, size = 40, iconSize = 22,
                         modifier = Modifier.testTag("np_queue_btn")) {
                         showQueue = true
                     }
                     Spacer(Modifier.width(10.dp))
                     Box {
                         SolidCircleButton(KubaiIcons.MoreHorizontal, "More",
-                            size = 34, iconSize = 20) { menu = true }
+                            size = 40, iconSize = 20) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
                             containerColor = ThemisAppearance.sheetFill(CardRaised),
                             shape = RoundedCornerShape(16.dp)) {
@@ -14693,13 +14693,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             }
                             player.controller?.setPlaybackSpeed(speed)
                         }, Alignment.Center) {
-                        Box(Modifier.size(34.dp)
+                        Box(Modifier.size(44.dp)
                             .clip(RoundedCornerShape(99.dp))
                             .background(Highlight.copy(alpha = 0.94f)),
                             Alignment.Center) {
                             Text(if (speed == 1f) "1x"
                                 else "${speed}x",
-                                color = Color.White, fontSize = 11.sp,
+                                color = Color.White, fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium)
                         }
                     }
@@ -14791,7 +14791,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }, Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(KubaiIcons.Shuffle, null, tint = Color.White,
-                                modifier = Modifier.size(20.dp))
+                                modifier = Modifier.size(26.dp))
                             if (player.shuffle) Box(Modifier.size(4.dp)
                                 .clip(CircleShape).background(Color.White))
                         }
@@ -14846,7 +14846,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                     Player.REPEAT_MODE_ALL -> "Repeat all"
                                     else -> "Repeat off"
                                 }, tint = Color.White,
-                                modifier = Modifier.size(20.dp))
+                                modifier = Modifier.size(26.dp))
                             if (player.repeat == Player.REPEAT_MODE_ALL)
                                 Box(Modifier.size(5.dp)
                                     .clip(CircleShape).background(Color.White))
@@ -14858,7 +14858,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     SolidCircleButton(KubaiIcons.Lyrics, "Lyrics",
-                        active = panel == "lyrics", size = 34, iconSize = 19,
+                        active = panel == "lyrics", size = 40, iconSize = 24,
                         modifier = Modifier.testTag("np_lyrics_btn")) {
                         panel = if (panel == "lyrics") "none" else "lyrics"
                     }
@@ -14894,7 +14894,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         Spacer(Modifier.width(40.dp))
                     }
                     SolidCircleButton(KubaiIcons.Share, "Share",
-                        size = 34, iconSize = 19,
+                        size = 40, iconSize = 24,
                         modifier = Modifier.testTag("np_share_btn")) {
                         shareSheet = true
                     }

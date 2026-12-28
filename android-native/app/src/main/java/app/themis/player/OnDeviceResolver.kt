@@ -41,6 +41,14 @@ object PlaybackDiag {
     @Volatile var cipherFailed: Int = 0
     @Volatile var nSolved: Int = 0
     @Volatile var altCopyUsed: Int = 0
+    // Bundle192 PoToken diag (BgUtils mint, iOS POT parity):
+    // local mints ok/fail, breaker skips, and probe-refusal
+    // re-probes with pot= appended (VISION/VR/WEB_REMIX).
+    @Volatile var potMintOk: Int = 0
+    @Volatile var potMintFail: Int = 0
+    @Volatile var potBreakerSkip: Int = 0
+    @Volatile var potReprobeOk: Int = 0
+    @Volatile var potReprobeFail: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -100,6 +108,11 @@ object PlaybackDiag {
         cipherFailed = p.getInt("cipherFailed", 0)
         nSolved = p.getInt("nSolved", 0)
         altCopyUsed = p.getInt("altCopyUsed", 0)
+        potMintOk = p.getInt("potMintOk", 0)
+        potMintFail = p.getInt("potMintFail", 0)
+        potBreakerSkip = p.getInt("potBreakerSkip", 0)
+        potReprobeOk = p.getInt("potReprobeOk", 0)
+        potReprobeFail = p.getInt("potReprobeFail", 0)
         lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
@@ -147,6 +160,11 @@ object PlaybackDiag {
             .putInt("cipherFailed", cipherFailed)
             .putInt("nSolved", nSolved)
             .putInt("altCopyUsed", altCopyUsed)
+            .putInt("potMintOk", potMintOk)
+            .putInt("potMintFail", potMintFail)
+            .putInt("potBreakerSkip", potBreakerSkip)
+            .putInt("potReprobeOk", potReprobeOk)
+            .putInt("potReprobeFail", potReprobeFail)
             .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
             .putInt("cacheMisses", cacheMisses)
@@ -193,6 +211,9 @@ object PlaybackDiag {
             " · cipher seen/solved/failed " +
             "$ciphered/$cipherSolved/$cipherFailed" +
             " · n-solved $nSolved · altcopy $altCopyUsed" +
+            " · POT mint ok/fail/breaker " +
+            "$potMintOk/$potMintFail/$potBreakerSkip" +
+            " reprobe ok/fail $potReprobeOk/$potReprobeFail" +
             " · song cache $cacheMb MB · hits $cacheHits" +
             " · anim ready/cache/fetched/retry/still/nodown " +
             "$animReady/$animCacheHit/$animFetched/$animRetry/" +
@@ -287,7 +308,15 @@ object PlaybackDiag {
  * 2026-12-24, string-table obfuscated, classic regexes match
  * 0) is UNPROVEN -- failure is a clean counted fallthrough
  * to the next tier / alt-copy / proxy, never a faked URL.
- * Still no BotGuard PoToken mint.
+ * Bundle192: BotGuard PoToken mint restored with the
+ * correct BgUtils flow (PoTokenProvider; bundle189's mint
+ * had the vm.a bug, bundle191 removed it). Session pot= is
+ * appended to VISIONOS/ANDROID_VR/WEB_REMIX stream URLs
+ * when the minter is ready, a probe refusal on those tiers
+ * re-probes once with pot=, and WEB_REMIX also carries the
+ * player token (serviceIntegrityDimensions). Setup is
+ * prewarmed in background; plain tiers never wait on a
+ * fresh setup except on the refusal re-probe path.
  */
 object OnDeviceResolver {
     data class Resolved(val url: String, val headers: Map<String, String>,
@@ -437,6 +466,7 @@ object OnDeviceResolver {
         synchronized(cache) {
             cache.clear(); failCache.clear(); bannedClient.clear()
         }
+        PoTokenProvider.clear()
     }
 
     /** Drop only the negative entry for a track (0.5.15 honest
@@ -452,6 +482,9 @@ object OnDeviceResolver {
         PlaybackDiag.init(ctx)
         visitorData = ctx.getSharedPreferences("themis_diag",
             Context.MODE_PRIVATE).getString("anonVisitorData", null)
+        // Bundle192: integrity setup in background so the
+        // first resolve mints pot= locally (deduped).
+        PoTokenProvider.prewarm(ctx, visitorData)
     }
 
     private fun rememberVisitor(ctx: Context, vd: String) {
@@ -469,6 +502,7 @@ object OnDeviceResolver {
         if (state.rotated) return
         state.rotated = true
         visitorData = null
+        PoTokenProvider.clear()
         ctx.getSharedPreferences("themis_diag", Context.MODE_PRIVATE)
             .edit().remove("anonVisitorData").apply()
         Api.logProof("visitorData rotated on LOGIN_REQUIRED")
@@ -596,6 +630,9 @@ object OnDeviceResolver {
             fetchVisitorData(ctx, minOf(6_000L,
                 deadline - System.currentTimeMillis() - 10_000))
         }
+        // Bundle192: keep the minter warm in parallel with
+        // the plain tiers (no-op when ready/breaker open).
+        PoTokenProvider.prewarm(ctx, visitorData)
         val state = ChainState()
         // Reserve a slice for the WEB_REMIX tiers (0.5.19: anon
         // then signed), so slow plain tiers cannot eat their
@@ -775,8 +812,52 @@ object OnDeviceResolver {
             val r = attempt(ctx, videoId, wantItag, client,
                 errors, deadline, state) ?: continue
             if (probe(r, errors, deadline, state)) return r
+            // Bundle192: VISIONOS/ANDROID_VR player answers
+            // can pass while the stream URL is probe-refused
+            // for want of pot= (Who Said, Dec 27). One
+            // re-probe with the session token appended --
+            // this path may pay a fresh mint setup, bounded
+            // by the tier deadline, before falling through.
+            if ((client == Client.VISION || client == Client.VR) &&
+                !r.url.contains("pot=")) {
+                val withPot = withSessionPot(ctx, r, deadline,
+                    allowMint = true)
+                if (withPot != null) {
+                    if (probe(withPot, errors, deadline, state)) {
+                        PlaybackDiag.potReprobeOk++
+                        Api.logProof("pot reprobe ok " +
+                            "client=${r.client} itag=${r.itag}")
+                        return withPot
+                    }
+                    PlaybackDiag.potReprobeFail++
+                }
+            }
         }
         return null
+    }
+
+    /** Append the session GVS pot= (bound to the guest
+     *  visitorData) to a resolved URL. Null when no visitor
+     *  identity or no token is available in time; the
+     *  caller keeps the plain URL. allowMint=false is
+     *  cache/local-mint only (proactive path, never waits
+     *  on setup); true may run the integrity setup inside
+     *  the deadline (refusal re-probe path). */
+    private fun withSessionPot(ctx: Context, r: Resolved,
+                               deadline: Long,
+                               allowMint: Boolean): Resolved? {
+        val vd = visitorData ?: return null
+        if (r.url.contains("pot=")) return r
+        val mintDeadline = if (allowMint)
+            deadline - 1_500
+        else minOf(deadline,
+            System.currentTimeMillis() + 2_000)
+        if (mintDeadline - System.currentTimeMillis() < 200) {
+            return null
+        }
+        val pot = PoTokenProvider.token(ctx, vd, vd,
+            mintDeadline, allowMint = allowMint) ?: return null
+        return r.copy(url = PoTokenProvider.withGvsToken(r.url, pot))
     }
 
     /** Probe offset (0.5.15): 1 KB starting 8 KB before the end
@@ -990,7 +1071,7 @@ object OnDeviceResolver {
             }
             return fail("ciphered (plain tier, no solve)")
         }
-        return Resolved(
+        val plain = Resolved(
             url = link,
             // UA only: SimpMusic fetches googlevideo with no
             // Origin/Referer; adding web headers to a native-client
@@ -999,6 +1080,16 @@ object OnDeviceResolver {
             client = which.tag,
             itag = pick.optInt("itag"),
         )
+        // Bundle192: session pot= up front on VISIONOS/VR
+        // when the minter is already ready (prewarmed) --
+        // cache/local mint only, so a cold minter never
+        // slows the 185-era plain path; the probe-refusal
+        // re-probe in tiered() is the paying path.
+        if (which == Client.VISION || which == Client.VR) {
+            withSessionPot(ctx, plain, deadline,
+                allowMint = false)?.let { return it }
+        }
+        return plain
     }
 
     /** Shared format pick for the anonymous tiers and the
@@ -1082,8 +1173,11 @@ object OnDeviceResolver {
      *  way. A signatureCipher pick is deciphered by
      *  CipherSolver (counted seen/solved/failed); a plain
      *  pick's n= is transform-attempted, failure keeps the
-     *  original URL. Probe-gated like every tier. No PoToken
-     *  mint exists, so no GVS pot= is sent -- named gap. */
+     *  original URL. Probe-gated like every tier. Bundle192:
+     *  player poToken (videoId) in serviceIntegrityDimensions
+     *  + session GVS pot= on the URL, both from the correct
+     *  BgUtils mint; a probe refusal without pot= re-probes
+     *  once with it. */
     private fun attemptWebRemix(ctx: Context, videoId: String,
                                 wantItag: Int, deadline: Long,
                                 errors: MutableList<String>,
@@ -1110,6 +1204,31 @@ object OnDeviceResolver {
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"[
                 kotlin.random.Random.nextInt(64)]
         }.joinToString("")
+        // Bundle192 TWO PoTokens (bundle189 shape, correct
+        // mint now): player token bound to the videoId,
+        // GVS token bound to the session visitorData.
+        // Anonymous without a player token is a proven dead
+        // request (UNPLAYABLE "page needs to be reloaded"),
+        // so it fails here instead of burning the stage;
+        // signed may still answer without one, so it
+        // proceeds (named in errors).
+        val remainForMint = deadline - System.currentTimeMillis()
+        val playerPo = PoTokenProvider.token(
+            ctx, videoId, visitorData,
+            deadline - 2_500, allowMint = remainForMint > 4_000)
+        if (playerPo == null && !signed) {
+            return fail("player poToken mint failed")
+        }
+        if (playerPo == null) {
+            synchronized(errors) {
+                errors += "$tag no player poToken (signed, proceeding)"
+            }
+        }
+        val gvsPo = visitorData?.let { vd ->
+            PoTokenProvider.token(
+                ctx, vd, vd, deadline - 2_500,
+                allowMint = deadline - System.currentTimeMillis() > 6_000)
+        }
         val body = JSONObject()
             .put("videoId", videoId)
             .put("cpn", cpn)
@@ -1119,6 +1238,10 @@ object OnDeviceResolver {
                     .put("html5Preference", "HTML5_PREF_WANTS")))
             .put("racyCheckOk", true)
             .put("contentCheckOk", true)
+        if (playerPo != null) {
+            body.put("serviceIntegrityDimensions",
+                JSONObject().put("poToken", playerPo))
+        }
         val builder = Request.Builder()
             .url("$MUSIC_ORIGIN/youtubei/v1/player?prettyPrint=false")
             .post(body.toString()
@@ -1208,8 +1331,8 @@ object OnDeviceResolver {
             }
             else -> return fail("no url")
         }
-        val resolved = Resolved(
-            url = link,
+        var resolved = Resolved(
+            url = PoTokenProvider.withGvsToken(link, gvsPo),
             // UA only to googlevideo: the web cookie never
             // leaves the WEB_REMIX request.
             headers = mapOf("User-Agent" to SAFARI_UA),
@@ -1217,7 +1340,18 @@ object OnDeviceResolver {
             itag = pick.optInt("itag"),
         )
         if (!probe(resolved, errors, deadline, state)) {
-            return fail("probe refused")
+            // Bundle192 re-probe: refusal without pot= gets
+            // one retry with the session token appended.
+            val withPot = if (resolved.url.contains("pot=")) null
+                else withSessionPot(ctx, resolved, deadline,
+                    allowMint = true)
+            if (withPot == null ||
+                !probe(withPot, errors, deadline, state)) {
+                if (withPot != null) PlaybackDiag.potReprobeFail++
+                return fail("probe refused")
+            }
+            PlaybackDiag.potReprobeOk++
+            resolved = withPot
         }
         if (signed) PlaybackDiag.signedWon++
         Api.logProof("$tag tier won id=$videoId " +
