@@ -55,6 +55,8 @@ object PlaybackDiag {
     @Volatile var visitorRotations: Int = 0
     @Volatile var probeRefusalStreak: Int = 0
     @Volatile var signedBreakerSkip: Int = 0
+    // Bundle194: fresh visitor_id per VISIONOS request.
+    @Volatile var visionFreshVisitor: Int = 0
     @Volatile var lastResolveMs: Long = 0
     // Song cache (0.5.11): chunk hits/misses + MB on disk.
     @Volatile var cacheHits: Int = 0
@@ -122,6 +124,7 @@ object PlaybackDiag {
         visitorRotations = p.getInt("visitorRotations", 0)
         probeRefusalStreak = p.getInt("probeRefusalStreak", 0)
         signedBreakerSkip = p.getInt("signedBreakerSkip", 0)
+        visionFreshVisitor = p.getInt("visionFreshVisitor", 0)
         lastResolveMs = p.getLong("resolveMs", 0)
         cacheHits = p.getInt("cacheHits", 0)
         cacheMisses = p.getInt("cacheMisses", 0)
@@ -177,6 +180,7 @@ object PlaybackDiag {
             .putInt("visitorRotations", visitorRotations)
             .putInt("probeRefusalStreak", probeRefusalStreak)
             .putInt("signedBreakerSkip", signedBreakerSkip)
+            .putInt("visionFreshVisitor", visionFreshVisitor)
             .putLong("resolveMs", lastResolveMs)
             .putInt("cacheHits", cacheHits)
             .putInt("cacheMisses", cacheMisses)
@@ -228,7 +232,8 @@ object PlaybackDiag {
             " reprobe ok/fail $potReprobeOk/$potReprobeFail" +
             " · visitor-rot $visitorRotations streak " +
             "$probeRefusalStreak signed-breaker-skip " +
-            "$signedBreakerSkip" +
+            "$signedBreakerSkip vision-fresh-visitor " +
+            "$visionFreshVisitor" +
             " · song cache $cacheMb MB · hits $cacheHits" +
             " · anim ready/cache/fetched/retry/still/nodown " +
             "$animReady/$animCacheHit/$animFetched/$animRetry/" +
@@ -354,11 +359,19 @@ object OnDeviceResolver {
     private const val VR_UA =
         "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
         "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-    private const val VISION_VERSION = "1.02"
-    // Bundle193: exact yt-dlp visionos UA.
-    private const val VISION_UA =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) " +
-        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    // Bundle194 (iOS194 phone-proven): SimpMusic/PipePipe
+    // VISIONOS shapes, patterns only. PipePipe 1.02 /
+    // RealityDevice14,1 / 25.6.0.23O471, gl GB, googleapis
+    // host, fresh visitor per request; BravePipe 1.04 /
+    // RealityDevice17,1 / 26.6.0.23O770, UA "; GB)", www.
+    private const val VISION_PIPE_VERSION = "1.02"
+    private const val VISION_PIPE_UA =
+        "com.google.visionos.youtube/1.02(RealityDevice14,1; " +
+        "U; CPU visionOS 25_6_0 like Mac OS X; )"
+    private const val VISION_BRAVE_VERSION = "1.04"
+    private const val VISION_BRAVE_UA =
+        "com.google.visionos.youtube/1.04(RealityDevice17,1; " +
+        "U; CPU visionOS 26_6_0 like Mac OS X; GB)"
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15"
@@ -775,8 +788,45 @@ object OnDeviceResolver {
             .coerceAtLeast(0L)
         val plainDeadline = deadline -
             minOf(8_000L, effectiveBudget * 2 / 5)
+        // Bundle194 WEB_REMIX supplement (iOS194): signed
+        // WEB_REMIX runs in parallel with the plain hedge;
+        // signed higher itag preferred, plain refusal waits
+        // briefly for it. Daemon thread, own chain state.
+        val supRef = java.util.concurrent.atomic
+            .AtomicReference<Resolved?>(null)
+        val supLatch = java.util.concurrent.CountDownLatch(1)
+        val supplementStarted = PlaybackDiag.signedIn &&
+            exclude != "WEB_REMIX_SIGNED" &&
+            effectiveBudget >= 12_000 &&
+            !signedBreakerOpen(ctx)
+        if (supplementStarted) {
+            val supDeadline = minOf(deadline,
+                startedAt + minOf(16_500L,
+                    effectiveBudget * 82 / 100))
+            Thread {
+                runCatching {
+                    supRef.set(attemptWebRemix(ctx, videoId,
+                        wantItag, supDeadline, errors,
+                        ChainState(), signed = true))
+                }
+                supLatch.countDown()
+            }.apply { isDaemon = true
+                name = "themis-supplement" }.start()
+        }
         var result = tiered(ctx, videoId, wantItag, exclude,
             errors = errors, deadline = plainDeadline, state = state)
+        if (supplementStarted && !cancelled()) {
+            if (result == null) {
+                supLatch.await(4, TimeUnit.SECONDS)
+                if (supLatch.count == 0L) result = supRef.get()
+            } else if (result!!.itag < 141) {
+                supLatch.await(1_500, TimeUnit.MILLISECONDS)
+                val sup = if (supLatch.count == 0L)
+                    supRef.get() else null
+                if (sup != null && sup.itag > result!!.itag)
+                    result = sup
+            }
+        }
         if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null && exclude != "WEB_REMIX" &&
             deadline - System.currentTimeMillis() >= 2_500) {
@@ -792,6 +842,7 @@ object OnDeviceResolver {
         }
         if (cancelled()) return cancelledResult(ctx, videoId)
         if (result == null && state.refused &&
+            !supplementStarted &&
             PlaybackDiag.signedIn && exclude != "WEB_REMIX_SIGNED" &&
             deadline - System.currentTimeMillis() >= 2_500) {
             if (signedBreakerOpen(ctx)) {
@@ -920,15 +971,18 @@ object OnDeviceResolver {
     }
 
     enum class Client(val tag: String) {
-        VR("ANDROID_VR"), VISION("VISIONOS"),
+        VR("ANDROID_VR"), VISIONPIPE("VISIONPIPE"),
+        VISIONBRAVE("VISIONBRAVE"),
         TV_EMBED("TVHTML5_SIMPLY_EMBEDDED_PLAYER"),
     }
 
     /** Tier order (0.5.15): VISIONOS first, TV embedded second,
      *  ANDROID_VR demoted last. Internal so the proof test can
      *  assert the order without network. */
+    // Bundle194: PipePipe shape first, BravePipe hedge
+    // second, VR last (iOS194 plain hedge order).
     val tierOrder = listOf(
-        Client.VISION, Client.TV_EMBED, Client.VR)
+        Client.VISIONPIPE, Client.VISIONBRAVE, Client.VR)
 
     /** Sequential tiers, each probe-gated: first tier whose URL
      *  passes the near-end probe wins; a refused tier falls to
@@ -961,7 +1015,9 @@ object OnDeviceResolver {
             // re-probe with the session token appended --
             // this path may pay a fresh mint setup, bounded
             // by the tier deadline, before falling through.
-            if ((client == Client.VISION || client == Client.VR) &&
+            if ((client == Client.VISIONPIPE ||
+                client == Client.VISIONBRAVE ||
+                client == Client.VR) &&
                 !r.url.contains("pot=")) {
                 val withPot = withSessionPot(ctx, r, deadline,
                     allowMint = true)
@@ -1082,6 +1138,49 @@ object OnDeviceResolver {
         }
     }
 
+    /** Bundle194: cpn on every stream link, same cpn as
+     *  the player body (PipePipe/SimpMusic pattern). */
+    private fun withCpn(url: String, cpn: String): String {
+        val u = url.toHttpUrlOrNull() ?: return url
+        if (u.queryParameter("cpn") != null) return url
+        return u.newBuilder().addQueryParameter("cpn", cpn)
+            .build().toString()
+    }
+
+    /** Bundle194: fresh visitor id per VISIONOS request
+     *  from the same host as the player call. Never
+     *  persisted, never the PO-token binding. */
+    private fun freshVisitorId(host: String, client: JSONObject,
+                               ua: String, version: String,
+                               deadline: Long): String? {
+        val remain = deadline - System.currentTimeMillis()
+        if (remain < 3_500) return null
+        val body = JSONObject().put("context",
+            JSONObject().put("client", JSONObject(client.toString())
+                .apply { remove("visitorData") }))
+        val req = Request.Builder()
+            .url("https://$host/youtubei/v1/visitor_id?prettyPrint=false")
+            .post(body.toString()
+                .toRequestBody("application/json".toMediaType()))
+            .header("Content-Type", "application/json")
+            .header("X-Youtube-Client-Name", "101")
+            .header("X-Youtube-Client-Version", version)
+            .header("User-Agent", ua)
+            .header("Accept-Language", "en-GB").build()
+        val call = http.newCall(req)
+        call.timeout().timeout(
+            minOf(3_000L, remain - 3_000), TimeUnit.MILLISECONDS)
+        return runCatching {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                JSONObject(resp.body?.string().orEmpty())
+                    .optJSONObject("responseContext")
+                    ?.optString("visitorData")
+                    ?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
     private fun attempt(ctx: Context, videoId: String, wantItag: Int,
                         which: Client,
                         errors: MutableList<String>,
@@ -1108,17 +1207,27 @@ object OnDeviceResolver {
                 userAgent = VR_UA; clientName = "28"
                 clientVersion = VR_VERSION
             }
-            Client.VISION -> {
-                // Bundle193: exact yt-dlp visionos context
-                // (was Vision Pro / iOS 26.0, probe-refused).
+            Client.VISIONPIPE -> {
                 client.put("clientName", "VISIONOS")
-                    .put("clientVersion", VISION_VERSION)
+                    .put("clientVersion", VISION_PIPE_VERSION)
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "RealityDevice14,1")
+                    .put("osName", "visionOS")
+                    .put("osVersion", "25.6.0.23O471")
+                    .put("hl", "en").put("gl", "GB")
+                userAgent = VISION_PIPE_UA; clientName = "101"
+                clientVersion = VISION_PIPE_VERSION
+            }
+            Client.VISIONBRAVE -> {
+                client.put("clientName", "VISIONOS")
+                    .put("clientVersion", VISION_BRAVE_VERSION)
                     .put("deviceMake", "Apple")
                     .put("deviceModel", "RealityDevice17,1")
                     .put("osName", "visionOS")
-                    .put("osVersion", "26.5.23O471")
-                userAgent = VISION_UA; clientName = "101"
-                clientVersion = VISION_VERSION
+                    .put("osVersion", "26.6.0.23O770")
+                    .put("hl", "en-GB").put("gl", "GB")
+                userAgent = VISION_BRAVE_UA; clientName = "101"
+                clientVersion = VISION_BRAVE_VERSION
             }
             Client.TV_EMBED -> {
                 // Plain-URL embedded TV client; needs the embed
@@ -1131,8 +1240,24 @@ object OnDeviceResolver {
                 clientName = "85"; clientVersion = "2.0"
             }
         }
-        client.put("hl", "en").put("gl", "US")
-        visitorData?.let { client.put("visitorData", it) }
+        if (!client.has("hl")) client.put("hl", "en")
+            .put("gl", "US")
+        val isVision = which == Client.VISIONPIPE ||
+            which == Client.VISIONBRAVE
+        val visionHost = if (which == Client.VISIONPIPE)
+            "youtubei.googleapis.com" else "www.youtube.com"
+        // Bundle194: fresh visitor per VISIONOS request,
+        // persistent guest only as fallback.
+        var vd = visitorData
+        if (isVision) {
+            val fresh = freshVisitorId(visionHost, client,
+                userAgent, clientVersion, deadline)
+            if (fresh != null) {
+                vd = fresh
+                PlaybackDiag.visionFreshVisitor++
+            }
+        }
+        vd?.let { client.put("visitorData", it) }
         val context = JSONObject().put("client", client)
         if (which == Client.TV_EMBED) {
             context.put("thirdParty", JSONObject()
@@ -1156,15 +1281,20 @@ object OnDeviceResolver {
         // shape: UA + client name/version (+ anonymous visitor id).
         // No Cookie, no Authorization, no Origin/Referer — those
         // belong to web clients only.
+        val playerQuery = if (isVision)
+            "prettyPrint=false&t=$cpn&id=$videoId"
+            else "prettyPrint=false"
         val builder = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .url("https://$visionHost/youtubei/v1/player?$playerQuery")
             .post(body.toString()
                 .toRequestBody("application/json".toMediaType()))
             .header("Content-Type", "application/json")
             .header("X-Youtube-Client-Name", clientName)
             .header("X-Youtube-Client-Version", clientVersion)
             .header("User-Agent", userAgent)
-        visitorData?.let { builder.header("X-Goog-Visitor-Id", it) }
+        if (isVision) builder.header("Accept-Language",
+            if (which == Client.VISIONPIPE) "en" else "en-GB")
+        vd?.let { builder.header("X-Goog-Visitor-Id", it) }
 
         val payload: String
         try {
@@ -1223,7 +1353,7 @@ object OnDeviceResolver {
             return fail("ciphered (plain tier, no solve)")
         }
         val plain = Resolved(
-            url = link,
+            url = withCpn(link, cpn),
             // UA only: SimpMusic fetches googlevideo with no
             // Origin/Referer; adding web headers to a native-client
             // URL is a refusal trigger.
@@ -1236,7 +1366,7 @@ object OnDeviceResolver {
         // cache/local mint only, so a cold minter never
         // slows the 185-era plain path; the probe-refusal
         // re-probe in tiered() is the paying path.
-        if (which == Client.VISION || which == Client.VR) {
+        if (isVision || which == Client.VR) {
             withSessionPot(ctx, plain, deadline,
                 allowMint = false)?.let { return it }
         }
@@ -1492,7 +1622,7 @@ object OnDeviceResolver {
             else -> return fail("no url")
         }
         var resolved = Resolved(
-            url = PoTokenProvider.withGvsToken(link, gvsPo),
+            url = PoTokenProvider.withGvsToken(withCpn(link, cpn), gvsPo),
             // UA only to googlevideo: the web cookie never
             // leaves the WEB_REMIX request.
             headers = mapOf("User-Agent" to SAFARI_UA),
