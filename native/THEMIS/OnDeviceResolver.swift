@@ -82,7 +82,7 @@ enum OnDeviceResolver {
     private static let vrUA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private static let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15"
     private static let visionVersion = "1.02"
-    private static let visionUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    private static let visionUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
     // 1.17dr: the resolve used to wait for a full YouTube watch page (a
     // megabyte on 3G, 15 s timeout) BEFORE the small player request, then
@@ -93,7 +93,7 @@ enum OnDeviceResolver {
     private static let state = NSLock()
     private static var cache: [String: (resolved: Resolved, expires: Date)] = [:]
     private static var inflight: [String: Task<Resolved?, Never>] = [:]
-    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.anon")
+    private static var visitorData: String? = UserDefaults.standard.string(forKey: "odr.visitorData.193")
     /// Last videoDetails seen per videoId (any attempt, even a
     /// refused one): alternate-copy fallback title/artist/duration
     /// when the caller did not pass them (build 170).
@@ -336,6 +336,7 @@ enum OnDeviceResolver {
                 }
             }
         }
+        prewarmPoToken()
         var result = await plainHedge(videoId: videoId, wantItag: wantItag,
                                      deadline: stage(0.5, 10))
         if result != nil {
@@ -448,7 +449,7 @@ enum OnDeviceResolver {
             // re-probe ONCE before the other-rendition retry.
             if client == .vision || client == .androidVR,
                !Task.isCancelled, deadline.timeIntervalSinceNow > 3,
-               let withPot = await appendingCachedSessionPot(first),
+               let withPot = await appendingCachedSessionPot(first, deadline: deadline),
                await probe(withPot, deadline: deadline) == .pass {
                 PlaybackDiag.bump("plain-pot-won")
                 PlaybackDiag.noteResolve(first.tier,
@@ -471,7 +472,7 @@ enum OnDeviceResolver {
     /// Bundle192: copy of `r` with the cached session token
     /// appended as pot=, or nil when no token is cached/minter
     /// not ready or the URL already carries pot=.
-    private static func appendingCachedSessionPot(_ r: Resolved) async -> Resolved? {
+    private static func appendingCachedSessionPot(_ r: Resolved, deadline: Date) async -> Resolved? {
         guard let vd = state.withLock({ visitorData }) else { return nil }
         var comps = URLComponents(url: r.url, resolvingAgainstBaseURL: false)
         var items = comps?.queryItems ?? []
@@ -479,7 +480,7 @@ enum OnDeviceResolver {
               let pot = await MainActor.run(body: { PoTokenProvider.shared })
                 .token(for: "", clientName: "WEB_REMIX",
                        clientVersion: webRemixVersion, binding: vd,
-                       visitorData: vd, timeout: 0) else { return nil }
+                       visitorData: vd, timeout: min(6, max(0, deadline.timeIntervalSinceNow - 2))) else { return nil }
         items.append(URLQueryItem(name: "pot", value: pot))
         comps?.queryItems = items
         guard let url = comps?.url else { return nil }
@@ -585,7 +586,7 @@ enum OnDeviceResolver {
         state.withLock {
             signedRefusalStreak += 1
             if signedRefusalStreak >= 3 {
-                signedSkipUntil = Date().addingTimeInterval(3600)
+                signedSkipUntil = Date().addingTimeInterval(600)
                 signedRefusalStreak = 0
             }
         }
@@ -752,7 +753,7 @@ enum OnDeviceResolver {
         if let vd = extract(body, after: "\"visitorData\":\"", until: "\"") {
             if forceReplace {
                 state.withLock { visitorData = vd }
-                UserDefaults.standard.set(vd, forKey: "odr.visitorData.anon")
+                UserDefaults.standard.set(vd, forKey: "odr.visitorData.193")
             } else {
                 remember(vd)
             }
@@ -771,7 +772,7 @@ enum OnDeviceResolver {
             return false
         }
         if filled {
-            UserDefaults.standard.set(vd, forKey: "odr.visitorData.anon")
+            UserDefaults.standard.set(vd, forKey: "odr.visitorData.193")
         }
     }
 
@@ -835,8 +836,8 @@ enum OnDeviceResolver {
             tag = "VISION"
             clientDict0 = [
                 "clientName": "VISIONOS", "clientVersion": visionVersion,
-                "deviceMake": "Apple", "deviceModel": "Vision Pro",
-                "osName": "iOS", "osVersion": "26.0",
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS", "osVersion": "26.5.23O471",
                 "hl": "en", "gl": "US",
             ]
             uaOverride = visionUA; nameOverride = "101"; versionOverride = visionVersion
@@ -896,7 +897,7 @@ enum OnDeviceResolver {
                 return nil
             }
             let mintTimeout = allowMint
-                ? min(4, max(0.5, deadline.timeIntervalSinceNow - 2.5))
+                ? min(8, max(0.5, deadline.timeIntervalSinceNow - 2.5))
                 : 0
             guard let po = await MainActor.run(body: { PoTokenProvider.shared })
                 .token(for: videoId, clientName: "WEB_REMIX",

@@ -156,8 +156,8 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             mintFailureStreak += 1
             PlaybackDiag.bump("pot-mint-fail")
             if mintFailureStreak >= 2 {
-                breakerUntil = Date().addingTimeInterval(1800)
-                PlaybackDiag.noteResolve("POT", "breaker open 30m after \(mintFailureStreak) setup failures")
+                breakerUntil = Date().addingTimeInterval(300)
+                PlaybackDiag.noteResolve("POT", "breaker open 5m after \(mintFailureStreak) setup failures")
             }
         }
         return ok

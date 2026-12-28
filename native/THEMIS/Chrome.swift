@@ -355,7 +355,7 @@ struct ProfileDrawerView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            Color.black.opacity(0.72).ignoresSafeArea()
                 .onTapGesture { nav.showProfileDrawer = false }
             VStack(alignment: .leading, spacing: 0) {
                 Button {
@@ -404,7 +404,7 @@ struct ProfileDrawerView: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .barGlass(RoundedRectangle(cornerRadius: 0, style: .continuous),
                       glassOpacity: 0.88,
-                      classicFill: Theme.surface)
+                      classicFill: Color(red: 0x14/255, green: 0x14/255, blue: 0x14/255))
             .ignoresSafeArea(edges: .vertical)
         }
     }
