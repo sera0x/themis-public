@@ -68,16 +68,28 @@ object ThemisAppearance {
     fun sheetFill(classic: Color): Color = classic
 
     /** The one glass surface left (bundle192, iOS Liquid
-     *  Glass only on ... parity): dropdown menus get the
-     *  translucent lightened tint when Glass is selected,
-     *  solid [classic] in Classic. Alpha stays high so menu
-     *  text keeps contrast over artwork. */
+     *  Glass only on ... parity). Bundle193 exact
+     *  material: every ... menu -- dropdowns AND the
+     *  track-actions sheet panel + its header row -- uses
+     *  the SAME glass as the playlist-row/menuGlass
+     *  material (iOS Theme.menuGlass: tint #1A1A1A at
+     *  0.82 + white 0.08 hairline), not the old
+     *  lightened-#242424-at-0.88 dropdown tint and not
+     *  the actions sheet's black opaque solid. Classic
+     *  keeps each surface's solid [classic] fill. Glass
+     *  stays ...-menus only; sheets/dialogs/poster
+     *  stages remain solid via [sheetFill]. */
     fun menuFill(classic: Color): Color {
         if (!glass) return classic
-        fun ch(c: Float) = c + (1f - c) * 0.16f
-        return Color(ch(classic.red), ch(classic.green),
-            ch(classic.blue), 0.88f)
+        return Color(0xFF1A1A1A).copy(alpha = 0.82f)
     }
+
+    /** Hairline for the ... menu glass (iOS
+     *  Theme.hairline/glassLine: white 0.08); none in
+     *  Classic. */
+    fun menuBorder(): Color =
+        if (glass) Color.White.copy(alpha = 0.08f)
+        else Color.Transparent
 
     /** Border for a chrome surface: the surface's own classic
      *  border, no glass hairline (bundle192). */

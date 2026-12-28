@@ -1163,10 +1163,13 @@ fun ShareSheet(track: Track, actions: Actions,
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         // Bundle188: poster stage is a plain sheet (solid
-        // #121212, Glass and Classic, no glass fill/border);
-        // the actions menu keeps its sheet fill + glass header.
+        // #121212, Glass and Classic, no glass fill/border).
+        // Bundle193: the actions (... menu) stage uses the
+        // exact menu glass material (menuFill #1A1A1A@0.82
+        // in Glass, solid in Classic) -- was sheetFill
+        // black opaque, mismatching the glass rows/menus.
         containerColor = if (exportKind == null)
-            ThemisAppearance.sheetFill(PCardRaised) else PBg,
+            ThemisAppearance.menuFill(PCardRaised) else PBg,
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.62f),
         dragHandle = {
@@ -1190,12 +1193,17 @@ fun ShareSheet(track: Track, actions: Actions,
             // #1a1a1a), clean title.
             // Bundle188: menu stage only -- the plain share
             // sheet has no glass header row (iOS parity).
+            // Bundle193: header row = exact same menu glass
+            // material as the panel/dropdowns (menuFill +
+            // white 0.08 hairline); themisSurface had gone
+            // solid black opaque in bundle192.
             if (exportKind == null) Row(Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(top = 14.dp, bottom = 10.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .themisSurface(RoundedCornerShape(16.dp), PCard,
-                    alpha = 0.92f, lighten = 0.08f)
+                .background(ThemisAppearance.menuFill(PCard))
+                .border(1.dp, ThemisAppearance.menuBorder(),
+                    RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("track_sheet_header"),
                 verticalAlignment = Alignment.CenterVertically) {
