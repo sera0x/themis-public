@@ -28,7 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *  - other-music takeover: park, no reclaim while sounding,
  *    auto-resume once after sustained quiet (bundle 186),
  *    other app then pauses/abandons; explicit play restarts
- *  - idle focus grab (nothing sounding): recover exactly once
+ *  - idle focus grab (nothing sounding): recover exactly
+ *    once, fast (~0.75s, Android206 silent-app keep-playing)
+ *  - long voice note (speech): transient never parks however
+ *    long, resumes on GAIN; permanent waits, then fast resume
  *  - manual pause: never auto-resumes
  *
  * Focus itself is really taken by a second request from this
@@ -75,6 +78,7 @@ class AudioFocusProofTest {
     ) {
         @Volatile var fakeMode = AudioManager.MODE_NORMAL
         @Volatile var fakeMusicActive = false
+        @Volatile var fakeSpeechOnly = false
 
         fun mainBool(block: () -> Boolean): Boolean {
             var result = false
@@ -147,6 +151,7 @@ class AudioFocusProofTest {
                 ctx, player,
                 modeProvider = { fx.fakeMode },
                 musicActiveProvider = { fx.fakeMusicActive },
+                speechOnlyProvider = { fx.fakeSpeechOnly },
             ).also { it.attach() }
             player.addListener(object : Player.Listener {
                 override fun onPlayWhenReadyChanged(
@@ -236,8 +241,8 @@ class AudioFocusProofTest {
             assertEquals("no reclaim during takeover", 0,
                 fx.playTransitions.get())
 
-            // Other app stops: sustained quiet (6s) auto-resumes
-            // once, no explicit play tap (bundle 186).
+            // Other app stops: sustained quiet (2.5s, was 6s
+            // until Android206) auto-resumes once, no tap.
             fx.fakeMusicActive = false
             fx.abandon(other)
             await("auto-resumed after takeover quiet", 25_000) {
@@ -271,6 +276,52 @@ class AudioFocusProofTest {
             Api.logProof("PROOF_FOCUS ok idle-resume-once")
             Api.logProof(
                 "PROOF_FOCUS ok resumed-after-permanent-loss")
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun longVoiceNoteNeverParks_resumesOnGain() {
+        val fx = fixture()
+        try {
+            // Transient voice note longer than the 3s video
+            // park check: speech is exempt, playWhenReady must
+            // stay true (Media3 suppression), resume on GAIN.
+            fx.fakeSpeechOnly = true
+            val note = fx.takeFocus(
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            await("suppressed by voice note", 10_000) {
+                !fx.isPlaying()
+            }
+            Thread.sleep(7_000)
+            assertTrue("long voice note must not park",
+                fx.playWhenReady())
+            fx.fakeSpeechOnly = false
+            fx.abandon(note)
+            await("resumed after voice note", 15_000) {
+                fx.isPlaying()
+            }
+            Api.logProof("PROOF_FOCUS ok voice-note-no-park")
+
+            // Permanent voice-note grab: wait while speech
+            // sounds, fast resume once it stops.
+            fx.playTransitions.set(0)
+            fx.fakeSpeechOnly = true
+            val note2 = fx.takeFocus(AudioManager.AUDIOFOCUS_GAIN)
+            await("paused by voice note grab", 10_000) {
+                !fx.playWhenReady()
+            }
+            Thread.sleep(3_000)
+            assertFalse("no resume over voice note", fx.isPlaying())
+            assertEquals("no reclaim over voice note", 0,
+                fx.playTransitions.get())
+            fx.fakeSpeechOnly = false
+            fx.abandon(note2)
+            await("resumed after voice note ends", 15_000) {
+                fx.isPlaying()
+            }
+            Api.logProof("PROOF_FOCUS ok voice-note-permanent")
         } finally {
             fx.close()
         }
