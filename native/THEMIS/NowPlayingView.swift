@@ -387,15 +387,13 @@ struct NowPlayingView: View {
         }
     }
 
-    // Bundle203 (Excel): fluid/fullscreen art for ALL covers,
-    // stills included -- the art fills the content width and
-    // crops taller than square (Apple Music fullscreen shape),
-    // instead of the old fixed 312 square. Height is capped so
-    // title/transport always keep their room on small phones.
+    // Bundle206 (Excel approved option A): true square at the
+    // full content width (366pt on iPhone 11) -- the whole
+    // cover, no crop. Bundle203's tall 366x412 frame scaled
+    // the square cover to height and cropped ~11% off the
+    // sides (Parental Advisory cut at the edge).
     private var artWidth: CGFloat { UIScreen.main.bounds.width - 48 }
-    private var artHeight: CGFloat {
-        min(artWidth * 1.18, UIScreen.main.bounds.height * 0.46)
-    }
+    private var artHeight: CGFloat { artWidth }
 
     /// Swipe the stage: left next, right previous, down close.
     private var stageDrag: some Gesture {

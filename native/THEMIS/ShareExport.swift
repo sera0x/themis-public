@@ -1517,11 +1517,14 @@ extension ShareCenter {
 }
 
 extension ShareCenter {
-    /// Bundle203 NEW lyrics export (Spotify-style card): solid
-    /// cover-colour ground, small cover + title/artist top-left,
-    /// bold lines under it, THEMIS wordmark bottom-left. The old
-    /// full-bleed poster (makeLyricsCard) is untouched; swipe
-    /// flips between the two. No art = ink ground, still a card.
+    /// Bundle206 lyrics export, inverted B (Excel approved,
+    /// lyrics-b-inverted.png measured 1080x1350): black/white
+    /// ink card -- THEMIS top-left, lyrics huge at the top,
+    /// small square cover bottom-left with title/artist beside
+    /// it. Replaces the Bundle203 Spotify-style colour-ground
+    /// card; the classic full-bleed poster (makeLyricsCard)
+    /// stays as the other swipe. No art = ink square with the
+    /// title initial, layout unchanged.
     nonisolated static func makeLyricsCardNew(track: Track, lines: [String],
                                               art: UIImage?) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
@@ -1533,51 +1536,19 @@ extension ShareCenter {
         return UIGraphicsImageRenderer(size: CGSize(width: W, height: H),
                                        format: format).image { ctx in
             let cg = ctx.cgContext
-            let ground = dominantUIColor(art) ?? uiColor(0x16161A)
-            cg.setFillColor(ground.cgColor)
+            // Mock ground #0A0A0C, white ink throughout.
+            cg.setFillColor(uiColor(0x0A0A0C).cgColor)
             cg.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            // Readable ink on the ground: white on dark covers,
-            // black on light ones (same luminance rule as posters).
-            let ink: UIColor = relativeLuminance(of: ground) > 0.45
-                ? .black : .white
             let left: CGFloat = 72, textW: CGFloat = W - 144
-            // Cover thumb + title/artist row.
-            let thumb: CGFloat = 150
-            if let art, let cgArt = art.cgImage {
-                cg.saveGState()
-                let clip = UIBezierPath(
-                    roundedRect: CGRect(x: left, y: 84, width: thumb, height: thumb),
-                    cornerRadius: 18)
-                cg.addPath(clip.cgPath); cg.clip()
-                // Centre-crop square from the source.
-                let iw = CGFloat(cgArt.width), ih = CGFloat(cgArt.height)
-                let side = min(iw, ih)
-                if let cropped = cgArt.cropping(to: CGRect(
-                    x: (iw - side) / 2, y: (ih - side) / 2,
-                    width: side, height: side)) {
-                    UIImage(cgImage: cropped).draw(
-                        in: CGRect(x: left, y: 84, width: thumb, height: thumb))
-                }
-                cg.restoreGState()
-            }
-            let trunc = NSMutableParagraphStyle()
-            trunc.lineBreakMode = .byTruncatingTail
-            let metaX = left + (art == nil ? 0 : thumb + 36)
-            let metaW = W - metaX - 72
-            let title = cleanShareTitle(track.title.isEmpty ? "Untitled" : track.title)
-            (title as NSString).draw(
-                in: CGRect(x: metaX, y: 104, width: metaW, height: 58),
-                withAttributes: [.font: figtreeFont(size: 46, weight: .bold),
-                                 .foregroundColor: ink, .paragraphStyle: trunc])
-            ((track.artist.isEmpty ? "Unknown artist" : track.artist) as NSString).draw(
-                in: CGRect(x: metaX, y: 168, width: metaW, height: 50),
-                withAttributes: [.font: figtreeFont(size: 38, weight: .medium),
-                                 .foregroundColor: ink.withAlphaComponent(0.75),
-                                 .paragraphStyle: trunc])
-            // Bold lines, shrunk until they fit above the footer.
+            ("T H E M I S" as NSString).draw(
+                at: CGPoint(x: left, y: 64),
+                withAttributes: [.font: figtreeFont(size: 36, weight: .bold),
+                                 .foregroundColor: UIColor.white])
+            // Lyrics at the top, shrunk until they fit above
+            // the bottom cover row (cover top at H - 240).
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byWordWrapping
-            para.lineSpacing = 14
+            para.lineSpacing = 4
             let body = clean.joined(separator: "\n")
             var size: CGFloat = 76
             var font = figtreeFont(size: size, weight: .bold)
@@ -1585,7 +1556,7 @@ extension ShareCenter {
                 with: CGSize(width: textW, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: [.font: font, .paragraphStyle: para], context: nil)
-            while size > 42, rect.height > 760 {
+            while size > 42, rect.height > 840 {
                 size -= 6
                 font = figtreeFont(size: size, weight: .bold)
                 rect = (body as NSString).boundingRect(
@@ -1594,38 +1565,68 @@ extension ShareCenter {
                     attributes: [.font: font, .paragraphStyle: para], context: nil)
             }
             (body as NSString).draw(
-                in: CGRect(x: left, y: 330, width: textW,
+                in: CGRect(x: left, y: 190, width: textW,
                            height: ceil(rect.height) + 8),
-                withAttributes: [.font: font, .foregroundColor: ink,
+                withAttributes: [.font: font, .foregroundColor: UIColor.white,
                                  .paragraphStyle: para])
-            ("T H E M I S" as NSString).draw(
-                in: CGRect(x: left, y: H - 130, width: 500, height: 44),
-                withAttributes: [.font: figtreeFont(size: 36, weight: .bold),
-                                 .foregroundColor: ink])
+            // Small square cover bottom-left (168, mock-measured),
+            // hairline white edge, centre-cropped square.
+            let cover: CGFloat = 168
+            let coverRect = CGRect(x: left, y: H - 72 - cover,
+                                   width: cover, height: cover)
+            let coverPath = UIBezierPath(roundedRect: coverRect,
+                                         cornerRadius: 16)
+            if let art, let cgArt = art.cgImage {
+                cg.saveGState()
+                cg.addPath(coverPath.cgPath); cg.clip()
+                let iw = CGFloat(cgArt.width), ih = CGFloat(cgArt.height)
+                let side = min(iw, ih)
+                if let cropped = cgArt.cropping(to: CGRect(
+                    x: (iw - side) / 2, y: (ih - side) / 2,
+                    width: side, height: side)) {
+                    UIImage(cgImage: cropped).draw(in: coverRect)
+                }
+                cg.restoreGState()
+            } else {
+                cg.setFillColor(uiColor(0x16161A).cgColor)
+                cg.addPath(coverPath.cgPath); cg.fillPath()
+                let title0 = cleanShareTitle(track.title)
+                if let letter = title0.trimmingCharacters(in: .whitespaces).first {
+                    let s = String(letter).uppercased() as NSString
+                    let f = figtreeFont(size: 64, weight: .bold)
+                    let r = s.size(withAttributes: [.font: f])
+                    s.draw(at: CGPoint(x: coverRect.midX - r.width / 2,
+                                       y: coverRect.midY - r.height / 2),
+                           withAttributes: [.font: f,
+                                            .foregroundColor: UIColor.white
+                                                .withAlphaComponent(0.35)])
+                }
+            }
+            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.85).cgColor)
+            cg.setLineWidth(2)
+            cg.addPath(coverPath.cgPath); cg.strokePath()
+            // Title/artist beside the cover, vertically centred
+            // on it (mock: title x278, block centre = cover centre).
+            let trunc = NSMutableParagraphStyle()
+            trunc.lineBreakMode = .byTruncatingTail
+            let metaX = left + cover + 38
+            let metaW = W - metaX - 72
+            let title = cleanShareTitle(track.title.isEmpty ? "Untitled" : track.title)
+            (title as NSString).draw(
+                in: CGRect(x: metaX, y: coverRect.minY + 28,
+                           width: metaW, height: 58),
+                withAttributes: [.font: figtreeFont(size: 46, weight: .bold),
+                                 .foregroundColor: UIColor.white,
+                                 .paragraphStyle: trunc])
+            ((track.artist.isEmpty ? "Unknown artist" : track.artist) as NSString).draw(
+                in: CGRect(x: metaX, y: coverRect.minY + 94,
+                           width: metaW, height: 50),
+                withAttributes: [.font: figtreeFont(size: 38, weight: .medium),
+                                 .foregroundColor: UIColor(white: 0.65, alpha: 1),
+                                 .paragraphStyle: trunc])
         }
     }
 
-    /// Average colour of the cover, deepened so white lines stay
-    /// readable (brightest channel capped, Spotify-card style).
-    nonisolated static func dominantUIColor(_ art: UIImage?) -> UIColor? {
-        guard let art, let cgArt = art.cgImage else { return nil }
-        var pixel: [UInt8] = [0, 0, 0, 0]
-        guard let ctx = CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8,
-            bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        ctx.draw(cgArt, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        var r = CGFloat(pixel[0]) / 255, g = CGFloat(pixel[1]) / 255
-        var b = CGFloat(pixel[2]) / 255
-        let peak = max(r, max(g, b))
-        guard peak > 0.01 else { return nil }
-        // Cap the peak: a neon cover still gets a deep ground.
-        let target = min(peak, 0.62)
-        let scale = target / peak
-        r *= scale; g *= scale; b *= scale
-        return UIColor(red: r, green: g, blue: b, alpha: 1)
-    }
 }
 
 /// One card to preview, on the in-app share page. `lines` and `art` are

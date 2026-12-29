@@ -148,16 +148,50 @@ struct HeroArtwork: View {
         .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {
             // Clear first: a track change must never keep the
             // previous cover (or its wash colour) on screen while
-            // the new art loads, or after it fails.
+            // the new art loads, or after it fails. The sync
+            // cache seed in displayImage still shows instantly.
             loaded = nil
             color = displayImage?.averageColor
-            // Race candidates: a slow 768 primary must not hold
-            // the square blank while the 480/CDN fallback sits
-            // untried behind its 4s deadline.
-            if let image = await ImageStore.shared.firstImage(candidates: [url] + fallbacks),
-               !Task.isCancelled {
-                loaded = image
-                color = image.averageColor
+            // Bundle206 progressive hi-res upgrade: the old
+            // firstImage race returned the FIRST cached
+            // candidate -- almost always the 240px row cover --
+            // and ended the task, so the 768 hero never loaded
+            // and 240px was stretched ~3x over the 366pt square.
+            // Now the primary (768) is always fetched to
+            // completion and swaps in when it lands; a fallback
+            // only fills the square until then, never final.
+            if let url, let hit = ImageStore.shared.cachedImage(for: url) {
+                loaded = hit
+                color = hit.averageColor
+                return
+            }
+            await withTaskGroup(of: (Bool, UIImage?).self) { group in
+                group.addTask {
+                    (true, await ImageStore.shared.image(for: url))
+                }
+                if !fallbacks.isEmpty {
+                    group.addTask {
+                        (false, await ImageStore.shared
+                            .firstImage(candidates: fallbacks))
+                    }
+                }
+                for await (isHiRes, image) in group {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    guard let image else { continue }
+                    if isHiRes {
+                        loaded = image
+                        color = image.averageColor
+                        group.cancelAll()
+                        break
+                    }
+                    if loaded == nil {
+                        loaded = image
+                        color = image.averageColor
+                    }
+                }
             }
         }
     }
