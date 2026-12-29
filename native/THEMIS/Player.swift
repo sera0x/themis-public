@@ -481,6 +481,25 @@ final class Player {
     private var loudnessToken = 0
     private var resumeAfterInterruption = false
     private var resumeRetries = 0
+    /// Build 207: whether OUR session activation last succeeded.
+    /// AVAudioSession has no isActive getter; without tracking it a
+    /// player ticking on a deactivated/interrupted session looked
+    /// "playing" while silent, and a play tap toggled it to pause
+    /// instead of reactivating.
+    private var sessionIsActive = false
+    /// When primary (actually sounding) other audio was first seen
+    /// during this interruption. Sustained primary with no live
+    /// call = video / long-form other player (park, never resume
+    /// over it); no primary at all = the other app merely opened
+    /// (idle WhatsApp) and playback must carry on at once.
+    private var interruptionPrimarySince: Date?
+    /// Parked for sustained video/other-player audio: only a
+    /// sustained-quiet confirm, interruption-ended, foreground
+    /// return or an explicit tap brings music back -- never a
+    /// gap between clips.
+    private var videoParked = false
+    private var parkedQuietSince: Date?
+    private var lastAutoResumeAttemptAt: Date?
     /// Balanced audio ownership: every manual pause, explicit
     /// play/DJ/skip tap and new interruption bumps this. Async
     /// auto-resume / watchdog timers capture the generation they
@@ -1391,12 +1410,22 @@ final class Player {
                 if type == .began {
                     // New epoch: timers from any earlier epoch die.
                     let generation = self.bumpAudioGeneration()
-                    // Stamp the takeover streak now: if other
-                    // audio is still sounding 2.5s later with no
-                    // live call, it is a video/other player and
-                    // checkOtherAudioTakeover yields for good
-                    // instead of the quiet watch reclaiming gaps.
-                    self.otherAudioStreakStart = Date()
+                    self.sessionIsActive = false
+                    self.videoParked = false
+                    self.parkedQuietSince = nil
+                    // Build 207: do NOT stamp a takeover streak
+                    // here. Merely opening WhatsApp activates its
+                    // session and interrupts us while playing
+                    // nothing; the old streak parked us 2.5s later
+                    // on isOtherAudioPlaying alone (an idle session
+                    // counts) and music only returned on opening
+                    // THEMIS. Classification is by PRIMARY audio
+                    // actually sounding (see checkOtherAudioTakeover):
+                    // none = idle app, resume at once; sustained =
+                    // video, park; live call = wait for ended.
+                    self.otherAudioStreakStart = nil
+                    self.interruptionPrimarySince =
+                        self.primaryOtherAudioIsSounding ? Date() : nil
                     self.resumeRetries = 0
                     // Remember the intent before pausing. Buffering
                     // counts: build156 honest state keeps isPlaying
@@ -1416,15 +1445,15 @@ final class Player {
                     // WhatsApp merely opening activates its session
                     // and interrupts us, then often never sends
                     // `.ended` while it sits in the foreground
-                    // playing nothing. Recover after other audio is
-                    // confirmed quiet twice (see scheduleQuietResume)
-                    // -- reasonably quick for idle WhatsApp, but a
-                    // call / voice note / another player sounding
-                    // at every check is yielded to, with a small cap
-                    // instead of the old 3/8/20s + 24-retry fight.
+                    // playing nothing. Build 207: probe fast and
+                    // judge by primary audio only -- idle app (no
+                    // primary, no call) resumes in under a second;
+                    // a voice note/call/video actually sounding
+                    // keeps every probe waiting, and sustained
+                    // primary reclassifies to the video park.
                     if self.resumeAfterInterruption {
                         self.scheduleQuietResume(generation: generation,
-                                                 delays: [2.0, 6.0, 14.0, 30.0, 60.0, 120.0])
+                                                 delays: [0.35, 1.2, 3.0, 7.0, 15.0, 30.0])
                     }
                 } else {
                     // Only resume when the interruption began while
@@ -1433,22 +1462,27 @@ final class Player {
                     // answered with pause/play, starts nothing.
                     guard self.resumeAfterInterruption, !self.userStopped else { return }
                     self.otherAudioStreakStart = nil
+                    self.interruptionPrimarySince = nil
+                    self.videoParked = false
+                    self.parkedQuietSince = nil
                     let generation = self.bumpAudioGeneration()
                     self.resumeRetries = 0
                     let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                     let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
                         .contains(.shouldResume)
-                    if shouldResume, !self.primaryOtherAudioIsSounding {
+                    if shouldResume, !self.primaryOtherAudioIsSounding,
+                       !self.hasLiveCall {
                         // Short interruption/call over, system says
                         // resume: come back at once.
                         self.attemptResume(generation: generation)
                     } else {
-                        // No shouldResume (another player or a voice
-                        // note took over), or primary audio is still
-                        // sounding: only return after it is truly
-                        // quiet, confirmed twice, bounded checks.
+                        // No shouldResume (voice note ended, other
+                        // app released), or primary still sounding:
+                        // fast bounded probes judged by primary
+                        // audio only -- an idle session left active
+                        // by WhatsApp must not delay the resume.
                         self.scheduleQuietResume(generation: generation,
-                                                 delays: [0.8, 4.0, 10.0, 30.0, 60.0])
+                                                 delays: [0.25, 1.2, 3.0, 8.0, 20.0])
                     }
                 }
             }
@@ -1459,8 +1493,18 @@ final class Player {
             Task { @MainActor in
                 guard let self,
                       let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-                self.pause()
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: raw)
+                else { return }
+                if reason == .oldDeviceUnavailable {
+                    // Headphones out: pause, never blast the speaker.
+                    self.pause()
+                } else if reason == .newDeviceAvailable,
+                          self.resumeAfterInterruption, !self.userStopped,
+                          !self.isPlaying {
+                    // Headphones back in while a resume is owed.
+                    self.scheduleQuietResume(generation: self.audioGeneration,
+                                             delays: [0.25, 1.5, 4.0])
+                }
             }
         }
     }
@@ -1563,6 +1607,9 @@ final class Player {
     private func claimAudioForExplicitPlay() {
         bumpAudioGeneration()
         otherAudioStreakStart = nil
+        interruptionPrimarySince = nil
+        videoParked = false
+        parkedQuietSince = nil
         if otherAudioDucked {
             otherAudioDucked = false
             if !djDucked, fadeTask == nil { player.volume = exactVolume }
@@ -1588,6 +1635,9 @@ final class Player {
         let generation = bumpAudioGeneration()
         otherAudioStreakStart = nil
         otherAudioDucked = false
+        videoParked = true
+        parkedQuietSince = nil
+        sessionIsActive = false
         resumeAfterInterruption = true
         resumeRetries = 0
         resumeReloadTried = false
@@ -1606,8 +1656,13 @@ final class Player {
         // attemptResume re-activates when it is quiet again.
         try? AVAudioSession.sharedInstance()
             .setActive(false, options: .notifyOthersOnDeactivation)
+        // Video/long-form park: resume only after primary audio
+        // has been quiet for a sustained 4s confirm (never over
+        // the video, never in a gap between clips), on
+        // interruption-ended, foreground return, or explicit tap.
         scheduleQuietResume(generation: generation,
-                            delays: [5.0, 15.0, 30.0, 60.0, 120.0, 300.0])
+                            delays: [6.0, 15.0, 30.0, 60.0, 120.0, 300.0],
+                            confirmDelay: 4.0)
     }
 
     /// 0.5s takeover watch. Runs while the app is alive
@@ -1635,6 +1690,83 @@ final class Player {
             otherAudioStreakStart = nil
             return
         }
+        // Build 207 silent-ticking heal: intent + rate but our
+        // session is not active = position moves, nothing sounds
+        // (interrupted/deactivated under us). Reactivate at once
+        // unless a call or primary other audio truly owns output.
+        if playbackIntent, player.rate > 0, !sessionIsActive,
+           !primaryOtherAudioIsSounding, !hasLiveCall,
+           lastAutoResumeAttemptAt.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
+            lastAutoResumeAttemptAt = Date()
+            if activateSession() {
+                if !djDucked, fadeTask == nil { player.volume = targetVolume }
+                player.play()
+                isPlaying = player.timeControlStatus == .playing
+                isLoading = !isPlaying
+                publishNowPlaying(reloadWidget: true)
+            }
+            return
+        }
+        // Build 207 interrupted/parked classification, judged by
+        // PRIMARY audio actually sounding -- never by an idle
+        // session another app merely activated (WhatsApp open).
+        if resumeAfterInterruption, !isPlaying, player.rate == 0 {
+            if hasLiveCall {
+                // Call owns audio; interruption-ended resumes us.
+                // Never fight a call with setActive/play.
+                interruptionPrimarySince = nil
+                parkedQuietSince = nil
+                return
+            }
+            if primaryOtherAudioIsSounding {
+                // Voice note / video / other player sounding.
+                parkedQuietSince = nil
+                if interruptionPrimarySince == nil {
+                    interruptionPrimarySince = Date()
+                } else if !videoParked,
+                          let since = interruptionPrimarySince,
+                          Date().timeIntervalSince(since) >= 8 {
+                    // Sustained primary, no call: video/long-form.
+                    // Park -- no auto-resume over it. A voice note
+                    // this long still resumes fast on its
+                    // interruption-ended (which clears the park).
+                    parkForOtherApp()
+                }
+                return
+            }
+            interruptionPrimarySince = nil
+            if videoParked {
+                // Only sustained quiet (4s) ends a video park, so
+                // a gap between clips never reclaims audio. The
+                // park's own quiet chain normally fires first;
+                // this re-arms it if its bounded checks ran out.
+                if parkedQuietSince == nil {
+                    parkedQuietSince = Date()
+                    return
+                }
+                if let quiet = parkedQuietSince,
+                   Date().timeIntervalSince(quiet) >= 4,
+                   !quietResumeChainActive {
+                    videoParked = false
+                    parkedQuietSince = nil
+                    resumeRetries = 0
+                    scheduleQuietResume(generation: audioGeneration,
+                                        delays: [0.1], confirmDelay: 0.3)
+                }
+                return
+            }
+            // No primary, no call: idle app open, or a voice
+            // note/call finished without an ended we could use.
+            // Resume promptly; re-arm if an earlier bounded chain
+            // ran out while the app stayed alive in background.
+            if !quietResumeChainActive,
+               lastAutoResumeAttemptAt.map({ Date().timeIntervalSince($0) > 6 }) ?? true {
+                resumeRetries = 0
+                scheduleQuietResume(generation: audioGeneration,
+                                    delays: [0.1, 1.5, 4.0])
+            }
+            return
+        }
         guard anyOtherAudioIsSounding, !hasLiveCall else {
             // Quiet again (or a call owns it): short sound over,
             // restore the duck and forget the streak.
@@ -1645,22 +1777,6 @@ final class Player {
                     fadeVolumeForDJ(to: exactVolume, duration: 0.70)
                 }
             }
-            // Parked for a video/other app and it has gone quiet
-            // while we are still alive: resume by ourselves
-            // (bundle 186). Deduped inside scheduleQuietResume;
-            // retry cap stops a failed resume looping.
-            if resumeAfterInterruption, !isPlaying,
-               player.rate == 0, resumeRetries < 3 {
-                scheduleQuietResume(generation: audioGeneration,
-                                    delays: [0.5, 4.0, 10.0])
-            }
-            return
-        }
-        // Already parked and the other app is still sounding:
-        // stay parked, do not re-park (which would reset the
-        // quiet watch every 0.5s). Interruption-ended, sustained
-        // quiet above, or foreground return resumes us.
-        if resumeAfterInterruption, !isPlaying, player.rate == 0 {
             return
         }
         let now = Date()
@@ -1675,29 +1791,32 @@ final class Player {
             }
             return
         }
-        // Interrupted (already paused by the system): 2.5s of
-        // sustained other audio is a takeover, not a voice-note
-        // blip or idle WhatsApp -- yield before the quiet-resume
-        // watch can reclaim a gap between clips. Still sounding
-        // over mixable video: 4s (nav prompts/short sounds pass).
-        let limit: TimeInterval = player.rate > 0 ? 4.0 : 2.5
+        // Still sounding over mixable other audio (video feed):
+        // ducked at once above; 4s sustained = takeover, park.
+        // Short sounds (nav prompt, notification) pass under the
+        // duck and full volume restores when they stop. The
+        // interrupted/paused case is classified by primary audio
+        // above and never reaches this streak.
+        let limit: TimeInterval = 4.0
         if now.timeIntervalSince(start) >= limit {
             parkForOtherApp()
         }
     }
 
     /// Bounded quiet-confirmation watch for an owed resume.
-    /// Checks at each delay (seconds from now); other audio
-    /// sounding at a check just moves to the next one. Quiet must
-    /// be confirmed twice, 1.2s apart, before one resume attempt
-    /// -- a gap between voice notes or a Bluetooth blip must not
-    /// resurrect us into a fight. Cap reached while other audio
-    /// keeps sounding: yield. resumeAfterInterruption stays set,
-    /// so returning to THEMIS or tapping play can still bring the
-    /// music back; no timer keeps fighting in the background.
-    private func scheduleQuietResume(generation: Int, delays: [Double]) {
-        guard !(quietResumeChainActive && quietResumeGeneration == generation)
-        else { return }
+    /// Build 207: "quiet" means no PRIMARY other audio and no
+    /// live call -- an idle session another app merely activated
+    /// (WhatsApp sitting open, isOtherAudioPlaying with no
+    /// primary hint) is not sounding and must not block resume;
+    /// gating on it was the open-WhatsApp silence that only
+    /// opening THEMIS cured. Confirm is short (0.45s) for idle
+    /// app / voice-note / call endings so music returns in under
+    /// a second; the video park passes a sustained 4s confirm so
+    /// a gap between clips never reclaims audio. A new schedule
+    /// REPLACES the old chain (token check): the old dedupe kept
+    /// a slow chain and silently dropped a faster re-arm.
+    private func scheduleQuietResume(generation: Int, delays: [Double],
+                                     confirmDelay: Double = 0.45) {
         quietResumeGeneration = generation
         quietResumeChainActive = true
         quietResumeChainToken += 1
@@ -1712,16 +1831,20 @@ final class Player {
             for delay in delays {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, delay - previousDelay) * 1_000_000_000))
                 previousDelay = delay
-                guard let self, generation == self.audioGeneration,
+                guard let self, token == self.quietResumeChainToken,
+                      generation == self.audioGeneration,
                       self.resumeAfterInterruption, !self.userStopped,
                       !self.isPlaying else { return }
-                guard !self.anyOtherAudioIsSounding else { continue }
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                previousDelay += 3.5
-                guard generation == self.audioGeneration,
+                guard !self.primaryOtherAudioIsSounding,
+                      !self.hasLiveCall else { continue }
+                try? await Task.sleep(nanoseconds: UInt64(confirmDelay * 1_000_000_000))
+                previousDelay += confirmDelay
+                guard token == self.quietResumeChainToken,
+                      generation == self.audioGeneration,
                       self.resumeAfterInterruption, !self.userStopped,
                       !self.isPlaying,
-                      !self.anyOtherAudioIsSounding else { continue }
+                      !self.primaryOtherAudioIsSounding,
+                      !self.hasLiveCall else { continue }
                 self.attemptResume(generation: generation)
                 return
             }
@@ -1734,8 +1857,10 @@ final class Player {
         do {
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true)
+            sessionIsActive = true
             return true
         } catch {
+            sessionIsActive = false
             // Swallowing this was the opening-app silence: cold
             // launch activation can fail while another app owns
             // audio, player.play() then ticks silently and no
@@ -1775,24 +1900,18 @@ final class Player {
                 guard let self, generation == self.audioGeneration,
                       self.playbackIntent, !self.userStopped,
                       self.player.currentItem != nil else { return }
-                if self.primaryOtherAudioIsSounding {
+                if self.primaryOtherAudioIsSounding || self.hasLiveCall {
                     // A call / voice note / another player is
-                    // sounding: opening THEMIS alone must not
-                    // steal. Abort the watchdog; an explicit play
-                    // tap is how the listener takes audio back.
+                    // actually sounding: opening THEMIS alone must
+                    // not steal. Abort the watchdog; an explicit
+                    // play tap is how the listener takes audio back.
+                    // An idle other session (no primary hint) does
+                    // not block: reactivating over it is exactly
+                    // the keep-playing fix.
                     self.bumpAudioGeneration()
                     return
                 }
-                if self.anyOtherAudioIsSounding {
-                    // Mixable other audio (or a Bluetooth blip):
-                    // never activate over it. Recheck at the next
-                    // slot; still sounding at the last one, yield.
-                    if index == delays.count - 1 {
-                        self.bumpAudioGeneration()
-                        return
-                    }
-                    continue
-                }
+                _ = index
                 let active = self.activateSession()
                 if !self.djDucked, self.fadeTask == nil {
                     self.player.volume = self.exactVolume
@@ -2270,6 +2389,12 @@ final class Player {
             }
             return
         }
+        // Build 207: "playing" on a deactivated session is silent
+        // ticking -- a tap must reactivate, not pause.
+        if isPlaying, !sessionIsActive {
+            resume()
+            return
+        }
         isPlaying ? pause() : resume()
     }
 
@@ -2371,6 +2496,9 @@ final class Player {
         if !fromPreview { stopRecapPreview(resumePrevious: false) }
         userStopped = true
         resumeAfterInterruption = false
+        videoParked = false
+        parkedQuietSince = nil
+        interruptionPrimarySince = nil
         player.pause()
         // A user pause stops the mid-song retry loop too: the user
         // asked for silence, and a queued retry must not start the
@@ -2548,7 +2676,13 @@ final class Player {
         userStopped = false
         resumeAfterInterruption = false
         fadeTask?.cancel(); fadeTask = nil
-        activateSession()
+        // Build 207: the result was ignored -- if activation
+        // failed (other app still holding the session) play()
+        // ticked silently, the owed-resume flag had just been
+        // cleared and the generation bumped, so nothing ever
+        // retried: "pressing play silent". An explicit tap now
+        // re-arms the bounded resume watch until audible.
+        let activated = activateSession()
         // Bundle 185: PLAY FIRST. Artwork/lyrics/horizon/visualizer
         // used to start before player.play() and compete with the
         // first byte on cold resume; they now run after play(),
@@ -2560,6 +2694,19 @@ final class Player {
         player.play()
         isPlaying = player.timeControlStatus == .playing
         isLoading = !isPlaying
+        if !activated || (player.rate == 0
+                          && player.timeControlStatus == .paused) {
+            // Not audible: say so honestly and keep trying inside
+            // the bounded watch (primary/call still gate it, so a
+            // tap during a call waits instead of fighting it).
+            player.pause()
+            isPlaying = false
+            isLoading = true
+            resumeAfterInterruption = true
+            resumeRetries = 0
+            scheduleQuietResume(generation: audioGeneration,
+                                delays: [0.4, 1.2, 3.0, 7.0, 15.0])
+        }
         publishNowPlaying(reloadWidget: true)
         // Build 200: resume re-asserts fullscreen still at once;
         // real animated upgrades later via deferred extras.
@@ -2753,6 +2900,8 @@ final class Player {
         let generation = bumpAudioGeneration()
         resumeRetries = 0
         resumeReloadTried = false
+        videoParked = false
+        parkedQuietSince = nil
         // Bundle 187 (Excel Dec 27, WhatsApp Status): returning
         // to THEMIS is the listener choosing THEMIS again, so
         // resume AT ONCE when no primary audio sounds -- the
@@ -2761,7 +2910,7 @@ final class Player {
         // session (isOtherAudioPlaying, no primary hint) must
         // not block this. Primary audio still sounding (call /
         // another player) keeps the bounded quiet watch.
-        if !primaryOtherAudioIsSounding {
+        if !primaryOtherAudioIsSounding, !hasLiveCall {
             attemptResume(generation: generation, foreground: true)
         } else {
             scheduleQuietResume(generation: generation,
@@ -2789,6 +2938,7 @@ final class Player {
             return
         }
         resumeRetries += 1
+        lastAutoResumeAttemptAt = Date()
         // Bundle 187: a parked stream item can be dead by the
         // time the other app finishes (proxy 503 in a bot-wall
         // wave, expired direct URL, item .failed). Playing it
@@ -2812,11 +2962,15 @@ final class Player {
             loadCurrent(autoplay: true)
             return
         }
-        if foreground ? primaryOtherAudioIsSounding
-                      : anyOtherAudioIsSounding {
+        // Build 207: only primary audio actually sounding or a
+        // live call blocks an attempt. An idle other session
+        // (WhatsApp open, nothing playing) is interrupted by our
+        // reactivation -- that is the keep-playing behaviour.
+        _ = foreground
+        if primaryOtherAudioIsSounding || hasLiveCall {
             quietResumeChainActive = false
             scheduleQuietResume(generation: generation,
-                                delays: [4.0, 10.0])
+                                delays: [1.5, 4.0, 10.0])
             return
         }
         guard activateSession() else {
@@ -2877,6 +3031,9 @@ final class Player {
             } else {
                 self.resumeAfterInterruption = false
                 self.resumeRetries = 0
+                self.videoParked = false
+                self.parkedQuietSince = nil
+                self.interruptionPrimarySince = nil
             }
         }
     }
@@ -4384,7 +4541,7 @@ final class Player {
             // the item lands minutes later; setCurrentItem
             // re-asserts on ready. A continuation over sounding
             // other audio does not steal here.
-            if explicitClaimIsFresh || !anyOtherAudioIsSounding {
+            if explicitClaimIsFresh || !primaryOtherAudioIsSounding {
                 activateSession()
             }
             beginColdDeadline(track: track, videoId: videoId,
@@ -5230,7 +5387,7 @@ final class Player {
     private func beginPlaybackAfterInstall(autoplay: Bool) {
         if autoplay && playbackIntent
             && (resumeAfterInterruption
-                || (anyOtherAudioIsSounding
+                || ((primaryOtherAudioIsSounding || hasLiveCall)
                     && (otherAudioStartedAfterClaim || !explicitClaimIsFresh))) {
             // Build 172 diag: a yielded cold load is countable, with
             // the claim age that decided it.
@@ -5252,7 +5409,7 @@ final class Player {
             isPlaying = false
             isLoading = false
             scheduleQuietResume(generation: audioGeneration,
-                                delays: [0.8, 4.0, 10.0])
+                                delays: [0.35, 1.5, 4.0, 10.0])
             publishNowPlaying(reloadWidget: true)
         } else if autoplay && playbackIntent {
             userStopped = false
