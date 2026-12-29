@@ -276,6 +276,8 @@ struct MotionVideo: UIViewRepresentable {
 struct NowPlayingArtwork: View {
     let track: Track?
     var size: CGFloat
+    /// Bundle203 fluid/fullscreen crop height (nil = square).
+    var height: CGFloat? = nil
     @Binding var color: Color?
     var cover: MotionCover?
     @State private var connectivity = Connectivity.shared
@@ -300,7 +302,7 @@ struct NowPlayingArtwork: View {
             // 768, not 1280: the square is ~312pt, and the 1280 sleeve
             // (up to ~580KB) timed out on mobile data leaving the
             // player cover blank while fallbacks waited behind it.
-            HeroArtwork(url: track?.artURL(size: 768), fallbacks: track?.artFallbacks ?? [], placeholderInitial: track?.displayTitle, size: size, color: $color)
+            HeroArtwork(url: track?.artURL(size: 768), fallbacks: track?.artFallbacks ?? [], placeholderInitial: track?.displayTitle, size: size, height: height, color: $color)
 
             // (1.17dn) Motion in the square: the video fills the
             // square over the static cover. Same source the
@@ -311,7 +313,7 @@ struct NowPlayingArtwork: View {
             // the static cover underneath shows instead.
             if motionActive, let cover, let motion = motionSource(for: cover) {
                 MotionVideo(url: motion.0, fallback: motion.1)
-                    .frame(width: size, height: size)
+                    .frame(width: size, height: height ?? size)
             }
 
             if cover != nil {
@@ -336,7 +338,7 @@ struct NowPlayingArtwork: View {
                 .padding(10)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size, height: height ?? size)
         // (1.17dp) The frame is 312pt, exactly the 1.17dh size -- but
         // the motion layer was never clipped to the rounded rect, so
         // on animated tracks (RKS) its square corners stuck out past

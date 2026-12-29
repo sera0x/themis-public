@@ -384,11 +384,15 @@ struct NowPlayingView: View {
         }
     }
 
-    // Web .np-art: width min(78vw, 312px).
-    // (1.17do) Restored 1.17dh. The dj full-width art (366pt on
-    // iPhone 11) is the +54pt that made the square taller than the
-    // older builds.
-    private var artSize: CGFloat { min(UIScreen.main.bounds.width * 0.78, 312) }
+    // Bundle203 (Excel): fluid/fullscreen art for ALL covers,
+    // stills included -- the art fills the content width and
+    // crops taller than square (Apple Music fullscreen shape),
+    // instead of the old fixed 312 square. Height is capped so
+    // title/transport always keep their room on small phones.
+    private var artWidth: CGFloat { UIScreen.main.bounds.width - 48 }
+    private var artHeight: CGFloat {
+        min(artWidth * 1.18, UIScreen.main.bounds.height * 0.46)
+    }
 
     /// Swipe the stage: left next, right previous, down close.
     private var stageDrag: some Gesture {
@@ -423,7 +427,7 @@ struct NowPlayingView: View {
                 // (1.17dn) Animated tracks show the SHORT square too,
                 // with the motion inside it (motionActive). The
                 // square carries its own videocam badge.
-                NowPlayingArtwork(track: track, size: artSize, color: $wash, cover: motionCover, motionActive: bigAnimated)
+                NowPlayingArtwork(track: track, size: artWidth, height: artHeight, color: $wash, cover: motionCover, motionActive: bigAnimated)
                     .playerArtMorph(namespace: namespace)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: track?.id)
@@ -777,7 +781,9 @@ struct QueueSheet: View {
                     }
                     ForEach(Array(rest.enumerated()), id: \.element.id) { restIndex, track in
                         Button {
-                            player.skip(to: track)
+                            // Bundle203: tap inside Up Next keeps
+                            // this exact queue.
+                            player.skip(to: track, preserveQueue: true)
                         } label: {
                             HStack(spacing: 12) {
                                 Artwork(url: track.artURL(size: 240), fallbacks: track.artFallbacks, placeholderInitial: track.displayTitle)

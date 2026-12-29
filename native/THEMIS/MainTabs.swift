@@ -675,6 +675,9 @@ extension MainTabs {
 struct MiniPlayer: View {
     @State private var player = Player.shared
     @State private var nav = Navigation.shared
+    /// Bundle203: heart in the old Previous slot (play/next
+    /// remain; swipe right on the bar still goes previous).
+    @State private var library = LibraryState.shared
     /// Bundle 178: observed so the Circle chip appears/leaves
     /// with the room, not on the next player re-render.
     @State private var circle = CircleStore.shared
@@ -791,17 +794,31 @@ struct MiniPlayer: View {
                 .accessibilityIdentifier("miniplayer-dj-wave")
                 .accessibilityLabel("DJ Switch")
             }
-            // Prev / play / next. The swipe (left/right on the bar) still
-            // changes the track too, but the buttons are back: the user
-            // asked for them.
-            Button { Haptics.light(); player.previous() } label: {
-                WebIcon(name: .play_back, size: 20)
+            // Bundle203 (Excel): heart replaces Previous in the
+            // miniplayer -- play/next remain, and swipe right on
+            // the bar still goes to the previous track. Filled =
+            // in Liked Songs, outline = not; same toggle (and
+            // toast) as the full player heart.
+            Button {
+                Haptics.medium()
+                if let track = player.current {
+                    Task { await library.toggleLike(track) }
+                }
+            } label: {
+                WebIcon(name: player.current.map {
+                            library.isLiked($0) ? .heart : .heart_outline
+                        } ?? .heart_outline, size: 20)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    .heartSpinSplash(player.current.map {
+                        library.isLiked($0) } ?? false)
             }
             .buttonStyle(PlainHit())
-            .accessibilityLabel("Previous")
+            .accessibilityIdentifier("miniplayer-like")
+            .accessibilityLabel(player.current.map {
+                library.isLiked($0) ? "Remove from Liked Songs" : "Like"
+            } ?? "Like")
             Button { Haptics.light(); player.toggle() } label: {
                 // Build 166 (Excel): no wave-bars loading animation
                 // in the miniplayer transport -- always play/pause

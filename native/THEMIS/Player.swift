@@ -2345,6 +2345,12 @@ final class Player {
         case "next": widgetNext()
         case "previous": widgetPrevious()
         case "resume-last": resume()
+        case "toggle-like":
+            if let track = current {
+                Task { @MainActor in
+                    await LibraryState.shared.toggleLike(track)
+                }
+            }
         default: break
         }
     }
@@ -3513,7 +3519,12 @@ final class Player {
         publishNowPlaying(reloadWidget: true)
     }
 
-    func skip(to track: Track) {
+    /// Bundle203: `preserveQueue` is the Up Next sheet tap --
+    /// jumping inside the queue you are looking at must keep
+    /// that exact queue (order and rows), never prune/re-seed
+    /// it around the tapped artist. Other callers keep the
+    /// context-switch behaviour.
+    func skip(to track: Track, preserveQueue: Bool = false) {
         // As in next()/previous(): explicit navigation cancels a
         // queued mid-song retry for the old track.
         midSongStallTask?.cancel()
@@ -3525,17 +3536,18 @@ final class Player {
         } else if let t = current {
             API.shared.markPlayed(t, msPlayed: Int(position * 1000), learnedDurationMs: currentLearnedDurationMs)
         }
-        if track.artist.lowercased() != current?.artist.lowercased() {
+        if !preserveQueue,
+           track.artist.lowercased() != current?.artist.lowercased() {
             queueContextGeneration += 1
         }
         if let found = queue.firstIndex(where: { $0.id == track.id }) {
             index = found
-            switchQueueContextIfNeeded(to: track)
+            if !preserveQueue { switchQueueContextIfNeeded(to: track) }
             loadCurrent(autoplay: true)
         } else {
             queue.insert(track, at: min(index + 1, queue.count))
             index = min(index + 1, queue.count - 1)
-            switchQueueContextIfNeeded(to: track)
+            if !preserveQueue { switchQueueContextIfNeeded(to: track) }
             loadCurrent(autoplay: true)
         }
     }
@@ -7097,7 +7109,8 @@ final class Player {
         NowPlayingStore.publish(title: track.title, artist: track.artist,
                                 album: track.album, isPlaying: isPlaying,
                                 position: widgetPosition, duration: widgetDuration,
-                                videoId: track.videoId)
+                                videoId: track.videoId,
+                                isLiked: LibraryState.shared.isLiked(track))
         // The widget cannot read the App Group (the free signing profile
         // has no App Groups), so report the now-playing state to the
         // server; the widget fetches it from there instead.
@@ -8181,6 +8194,13 @@ final class Player {
         // that adds the song to favourites; for THEMIS it is a heart
         // that adds it to Liked Songs. Enabling likeCommand is what
         // makes the system draw the button at all.
+        // Bundle203: name it (Spotify-like heart on the lock
+        // screen / Control Centre where iOS draws feedback
+        // commands) and keep dislike off so only the heart
+        // shows. iOS decides placement; the widget heart below
+        // is the guaranteed surface.
+        center.likeCommand.localizedTitle = "Like"
+        center.dislikeCommand.isEnabled = false
         center.likeCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let track = self?.current else { return }
@@ -8204,6 +8224,18 @@ final class Player {
         } else {
             center.likeCommand.isEnabled = false
             center.likeCommand.isActive = false
+        }
+        // Bundle203: keep the widget heart honest too -- flip
+        // the snapshot's liked flag and reload timelines, so a
+        // like from anywhere (app, lock screen, widget) shows
+        // everywhere without waiting for the next publish tick.
+        if var snap = NowPlayingSnapshot.load() {
+            let liked = current.map { LibraryState.shared.isLiked($0) } ?? false
+            if snap.isLiked != liked {
+                snap.isLiked = liked
+                NowPlayingSnapshot.save(snap)
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 }

@@ -253,9 +253,13 @@ struct NowPlayingSnapshot: Codable, Equatable {
     var duration: Double
     var updatedAt: Date
     var videoId: String?
+    /// Bundle203: widget/lockscreen heart state. Optional so
+    /// snapshots written by older builds still decode.
+    var isLiked: Bool?
 
     init(title: String, artist: String, album: String?, isPlaying: Bool,
-         position: Double, duration: Double, updatedAt: Date, videoId: String? = nil) {
+         position: Double, duration: Double, updatedAt: Date, videoId: String? = nil,
+         isLiked: Bool? = nil) {
         self.title = title
         self.artist = artist
         self.album = album
@@ -264,6 +268,7 @@ struct NowPlayingSnapshot: Codable, Equatable {
         self.duration = duration
         self.updatedAt = updatedAt
         self.videoId = videoId
+        self.isLiked = isLiked
     }
 
     /// The keychain is the first channel now (no App Groups on the free
@@ -332,10 +337,11 @@ extension UIImage {
 enum NowPlayingStore {
     static func publish(title: String, artist: String, album: String?,
                         isPlaying: Bool, position: Double, duration: Double,
-                        videoId: String? = nil) {
+                        videoId: String? = nil, isLiked: Bool? = nil) {
         let snapshot = NowPlayingSnapshot(title: title, artist: artist, album: album,
                                           isPlaying: isPlaying, position: position,
-                                          duration: duration, updatedAt: Date(), videoId: videoId)
+                                          duration: duration, updatedAt: Date(), videoId: videoId,
+                                          isLiked: isLiked)
         // Artwork cache is not keyed by track: a new track must not
         // inherit the previous cover in the keychain fallback.
         if let prev = NowPlayingSnapshot.load(),

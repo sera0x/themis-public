@@ -103,6 +103,9 @@ struct HeroArtwork: View {
     /// never a blank grey square (IGWAGBD, 2026-12-21).
     var placeholderInitial: String? = nil
     var size: CGFloat
+    /// Bundle203 fluid art: height may differ from width
+    /// (fullscreen player crop). Nil = square, as before.
+    var height: CGFloat? = nil
     @Binding var color: Color?
 
     /// Bundle 185 instant art: synchronous cache hit (row 240
@@ -135,11 +138,11 @@ struct HeroArtwork: View {
                 // Explicit square frame + clipped: crop-fill the
                 // square, never letterbox with grey/black bars.
                 Image(uiImage: image).resizable().scaledToFill()
-                    .frame(width: size, height: size)
+                    .frame(width: size, height: height ?? size)
                     .clipped()
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size, height: height ?? size)
         .clipShape(RoundedRectangle(cornerRadius: Theme.artRadius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
         .task(id: ([url] + fallbacks).map { $0?.absoluteString ?? "" }.joined(separator: "|")) {

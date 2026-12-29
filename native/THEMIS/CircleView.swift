@@ -236,16 +236,52 @@ final class CircleStore {
         ToastCenter.shared.show("Circle ended")
     }
 
-    // MARK: Guest suggest / host approve
+    // MARK: Guest add / host auto-queue (bundle203: no approval)
 
+    /// Bundle203 (Excel): no approval step. A guest adding a
+    /// song puts it straight in the room queue -- the host phone
+    /// auto-approves on sight (below) and every phone sees the
+    /// same Up next. The server contract is unchanged; only the
+    /// host's approve/decline tap is gone.
     func suggest(_ track: Track) async {
         guard let room, !isHost else { return }
         do {
             try await API.shared.circleSuggest(code: room.code, track: track)
-            ToastCenter.shared.show("Suggested to the host")
+            ToastCenter.shared.show("Added to the queue")
         } catch {
-            ToastCenter.shared.show("Could not suggest that song.")
+            ToastCenter.shared.show("Could not add that song.")
         }
+    }
+
+    /// Suggestion ids already being auto-queued, so a repeated
+    /// state event never queues the same song twice.
+    private var autoQueuedIds: Set<String> = []
+
+    /// Host side of no-approval: every suggestion that lands is
+    /// queued at once, in arrival order, and the new queue is
+    /// posted so guests see it in Up next immediately.
+    private func autoQueueSuggestions(_ state: CircleRoom) {
+        guard isHost else { return }
+        for suggestion in state.suggestions
+        where !autoQueuedIds.contains(suggestion.id) {
+            autoQueuedIds.insert(suggestion.id)
+            Task { await decide(suggestion, approve: true) }
+        }
+    }
+
+    /// Bundle203 pull-to-refresh: re-sync the room now instead
+    /// of waiting on the stream. Host re-posts state at once;
+    /// guest restarts the event stream, whose first state event
+    /// re-syncs track, queue and members. Bounded wait so the
+    /// spinner always settles.
+    func refresh() async {
+        guard let room else { return }
+        if isHost {
+            await postHostState(force: true)
+        } else {
+            startEvents(code: room.code)
+        }
+        try? await Task.sleep(for: .milliseconds(700))
     }
 
     func decide(_ suggestion: CircleSuggestion, approve: Bool) async {
@@ -356,6 +392,7 @@ final class CircleStore {
                         return
                     }
                     room = state
+                    if isHost { autoQueueSuggestions(state) }
                     if !isHost { applyGuestState(state, joining: false) }
                 }
             }
@@ -484,6 +521,8 @@ struct CircleView: View {
                         .padding(.bottom, 40)
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    // Bundle203: pull to re-sync the room.
+                    .refreshable { await store.refresh() }
                     .onChange(of: suggestFocused) { _, focused in
                         if focused {
                             Task { @MainActor in
@@ -567,7 +606,7 @@ struct CircleView: View {
                 .tracking(-1)
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
-            Text("Start a Circle and friends hear the same song at the same time. They can suggest songs \u{2014} you stay in control.")
+            Text("Start a Circle and friends hear the same song at the same time. Anyone can add songs to the queue.")
                 .font(.themis(15))
                 .foregroundStyle(Theme.dim)
                 .multilineTextAlignment(.center)
@@ -770,61 +809,12 @@ struct CircleView: View {
             }
         }
 
-        // Suggestions: host approves, guests make them.
-        if store.isHost, !room.suggestions.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Suggestions")
-                    .font(.themis(17, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                ForEach(room.suggestions) { suggestion in
-                    HStack(spacing: 12) {
-                        Artwork(url: suggestion.track.artURL(size: 240),
-                                fallbacks: suggestion.track.artFallbacks,
-                                placeholderInitial: suggestion.track.displayTitle)
-                            .frame(width: Theme.rowCover, height: Theme.rowCover)
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.rowCoverRadius,
-                                                        style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(suggestion.track.displayTitle)
-                                .font(.themis(15, weight: .medium))
-                                .foregroundStyle(Theme.text)
-                                .lineLimit(1)
-                            Text("from \(suggestion.fromLabel)")
-                                .font(.themis(12))
-                                .foregroundStyle(Theme.dim)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Button {
-                            Task { await store.decide(suggestion, approve: false) }
-                        } label: {
-                            WebIcon(name: .close, size: 15)
-                                .foregroundStyle(Theme.dim)
-                                .frame(width: 40, height: 40)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PlainHit())
-                        .accessibilityLabel("Decline suggestion")
-                        Button {
-                            Task { await store.decide(suggestion, approve: true) }
-                        } label: {
-                            WebIcon(name: .checkmark, size: 16)
-                                .foregroundStyle(Color.black)
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.white))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(PlainHit())
-                        .accessibilityIdentifier("circle-approve")
-                        .accessibilityLabel("Add to queue")
-                    }
-                }
-            }
-        }
+        // Bundle203: no approval UI. Guest adds land straight
+        // in Up next below, visible to the whole room.
 
         if !store.isHost {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Suggest a song")
+                Text("Add a song")
                     .font(.themis(17, weight: .bold))
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 10) {
@@ -882,7 +872,7 @@ struct CircleView: View {
                         Button {
                             Task { await store.suggest(track) }
                         } label: {
-                            Text("Suggest")
+                            Text("Add")
                                 .font(.themis(13, weight: .bold))
                                 .foregroundStyle(Theme.text)
                                 .padding(.horizontal, 14)

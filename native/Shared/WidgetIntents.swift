@@ -32,6 +32,11 @@ enum WidgetCommand {
         // and the provider's stale check flips it back if no drain
         // ever comes. next/previous cannot know the next track, so
         // they leave the snapshot alone.
+        // Bundle203: optimistic heart flip, same pattern.
+        if name == "toggle-like", var snap = NowPlayingSnapshot.load() {
+            snap.isLiked = !(snap.isLiked ?? false)
+            NowPlayingSnapshot.save(snap)
+        }
         if name == "toggle-play" || name == "resume-last",
            var snap = NowPlayingSnapshot.load() {
             snap.position = snap.estimatedPosition
@@ -94,6 +99,29 @@ struct ResumeLastIntent: AudioPlaybackIntent {
         await MainActor.run { Player.shared.resume() }
         #else
         WidgetCommand.send("resume-last")
+        #endif
+        return .result()
+    }
+}
+
+/// Bundle203: widget/lockscreen heart. AudioPlaybackIntent so
+/// iOS runs it in the app process in the background (no app
+/// open), toggling Liked Songs for the current track -- the
+/// Spotify lockscreen heart, on the surface iOS lets us own.
+/// The system Now Playing heart is MPRemoteCommandCenter
+/// likeCommand (Player.registerRemoteCommands).
+struct ToggleLikeIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Like"
+    static var openAppWhenRun: Bool = false
+    func perform() async throws -> some IntentResult {
+        #if THEMIS_APP
+        await MainActor.run {
+            if let track = Player.shared.current {
+                Task { await LibraryState.shared.toggleLike(track) }
+            }
+        }
+        #else
+        WidgetCommand.send("toggle-like")
         #endif
         return .result()
     }

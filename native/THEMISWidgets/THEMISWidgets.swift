@@ -318,14 +318,33 @@ struct NowPlayingWidgetView: View {
     // process in the background and drives Player directly; the
     // system reloads this timeline when perform() returns, and
     // Player publishes the new snapshot. Tap frames stay 44pt.
-    private var controls: some View {
+    /// Bundle203 heart: filled = Liked Songs. Same intent on
+    /// home + lockscreen widgets.
+    private var likeButton: some View {
+        Button(intent: ToggleLikeIntent()) {
+            Image(systemName: (entry.snapshot?.isLiked ?? false)
+                  ? "heart.fill" : "heart")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Small widget drops Previous so heart+play+next fit its
+    /// width; medium keeps all four.
+    private func controls(includePrevious: Bool = true) -> some View {
         HStack(spacing: 14) {
+            likeButton
+            if includePrevious {
             Button(intent: PreviousTrackIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+            }
             }
             Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -353,7 +372,7 @@ struct NowPlayingWidgetView: View {
                 .foregroundStyle(.white).lineLimit(1)
             Text(artist).font(.system(size: 11))
                 .foregroundStyle(.gray).lineLimit(1)
-            controls
+            controls(includePrevious: false)
         }
         .padding(10)
         .widgetURL(URL(string: "themis://nowplaying"))
@@ -368,7 +387,7 @@ struct NowPlayingWidgetView: View {
                     .foregroundStyle(.white).lineLimit(2)
                 Text(artist).font(.system(size: 12))
                     .foregroundStyle(.gray).lineLimit(1)
-                controls
+                controls()
             }
             Spacer(minLength: 0)
         }
@@ -407,6 +426,14 @@ struct NowPlayingWidgetView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            // Bundle203: lockscreen heart beside play.
+            Button(intent: ToggleLikeIntent()) {
+                Image(systemName: (entry.snapshot?.isLiked ?? false)
+                      ? "heart.fill" : "heart")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
             Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .semibold))

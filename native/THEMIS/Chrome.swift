@@ -353,6 +353,11 @@ struct ProfileDrawerView: View {
     @State private var nav = Navigation.shared
     @State private var session = Session.shared
     @State private var badges = MessageBadges.shared
+    /// Bundle203: the drawer's band takes the CURRENT SONG's
+    /// cover colour. No song / no colour yet = black/grey/white
+    /// fallback (never a random hue).
+    @State private var player = Player.shared
+    @State private var songColor: Color?
 
     private var name: String { session.me?.displayName ?? session.me?.username ?? "Listener" }
 
@@ -416,21 +421,35 @@ struct ProfileDrawerView: View {
                 // accent, the rows sit on plain black.
                 ZStack(alignment: .top) {
                     Color.black
-                    GradientCover(key: session.me?.username ?? "themis-drawer")
+                    // Bundle203: song-colour band fading into the
+                    // black body; monochrome black/grey/white
+                    // when nothing is playing or art has no
+                    // colour. Same 300pt band, same fade.
+                    LinearGradient(
+                        colors: songColor.map {
+                            [$0.opacity(0.85), $0.opacity(0.35), .black]
+                        } ?? [Color.white.opacity(0.28),
+                              Color.gray.opacity(0.35), .black],
+                        startPoint: .top, endPoint: .bottom)
                         .frame(height: 300)
                         .frame(maxWidth: .infinity)
-                        .scaleEffect(x: 1.25, y: 1)
-                        .clipped()
-                        .overlay(
-                            LinearGradient(
-                                colors: [.black.opacity(0.45), .black],
-                                startPoint: .top, endPoint: .bottom))
+                        .animation(.easeInOut(duration: 0.35), value: songColor)
                 }
             }
             .overlay(alignment: .trailing) {
                 Rectangle().fill(Theme.hairline).frame(width: 0.5)
             }
             .ignoresSafeArea(edges: .vertical)
+        }
+        .task(id: player.current?.id) {
+            songColor = nil
+            guard let track = player.current,
+                  let image = await ImageStore.shared.firstImage(
+                    candidates: [track.artURL(size: 240)]
+                        + track.artFallbacks),
+                  !Task.isCancelled,
+                  player.current?.id == track.id else { return }
+            songColor = image.deepTintColor ?? image.averageColor
         }
     }
 
