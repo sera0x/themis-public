@@ -239,30 +239,32 @@ extension View {
         .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 
-    /// The ONE glass surface left (Excel bundle192): the ...
-    /// menu panel + its header row. iOS 26 clear Liquid Glass
-    /// over a dark tint in Glass appearance; older iOS one
-    /// ultraThinMaterial under the tint; Classic flat.
+    /// Bundle204 (Excel): the ... menu is FROSTED TRANSPARENT
+    /// glass. Cause it read solid before: a 0.55-0.82 dark tint
+    /// over the blur (and a solid Theme.bg painted inside the
+    /// sheet, removed in TrackActions). Now: ultraThinMaterial
+    /// frost + only a whisper of dark tint so white rows stay
+    /// readable over light art, clear Liquid Glass edge on
+    /// iOS 26, brighter hairline. Always frosted -- the menu is
+    /// the one glass surface in both appearances (bundle192).
     @ViewBuilder
     func menuGlass<S: Shape>(_ shape: S,
-                             tint: Color = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255),
-                             glassOpacity: Double = 0.82,
+                             tint: Color = Color.black,
+                             glassOpacity: Double = 0.22,
                              classicFill: Color? = nil) -> some View {
         Group {
-            if #available(iOS 26.0, *), Theme.glass {
+            if #available(iOS 26.0, *) {
                 self
+                    .background(shape.fill(Material.ultraThinMaterial))
                     .background(shape.fill(tint.opacity(glassOpacity)))
                     .glassEffect(.clear, in: shape)
-            } else if Theme.glass {
-                self
-                    .background(shape.fill(tint.opacity(glassOpacity)))
-                    .background(shape.fill(Material.ultraThinMaterial))
             } else {
                 self
-                    .background(shape.fill(classicFill ?? tint))
+                    .background(shape.fill(Material.ultraThinMaterial))
+                    .background(shape.fill(tint.opacity(glassOpacity)))
             }
         }
-        .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+        .overlay(shape.stroke(Color.white.opacity(0.18), lineWidth: 1))
     }
 
     /// Search field: flat #242424 (bundle192, was barGlass).

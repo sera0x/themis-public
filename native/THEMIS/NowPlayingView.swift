@@ -213,7 +213,10 @@ struct NowPlayingView: View {
                         .ignoresSafeArea()
                         .onTapGesture { actions.track = nil }
                     TrackActionSheet(track: track)
-                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous))
+                        // Bundle204: frosted transparent glass
+                        // here too (was solid Theme.bg, so the
+                        // player ... menu never had glass).
+                        .menuGlass(RoundedRectangle(cornerRadius: Theme.sheetRadius, style: .continuous))
                         .frame(maxHeight: UIScreen.main.bounds.height * 0.58)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)

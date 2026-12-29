@@ -204,11 +204,12 @@ struct TrackActionSheet: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            // Bundle 187: glass header row -- bundle 188 keeps
-            // glass here only (flat surface in Classic via barGlass).
-            .menuGlass(RoundedRectangle(cornerRadius: 18, style: .continuous),
-                       glassOpacity: 0.82,
-                       classicFill: Theme.surface)
+            // Bundle204: header sits IN the frosted panel -- a
+            // translucent lift only, no second solid/glass slab.
+            .background(Color.white.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1))
             .padding(.horizontal, 14)
             .padding(.top, 14)
             .padding(.bottom, 8)
@@ -331,7 +332,7 @@ struct TrackActionSheet: View {
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                         .padding(.horizontal, 20)
                         .padding(.top, 14)
                         .padding(.bottom, 20)
@@ -345,7 +346,9 @@ struct TrackActionSheet: View {
         // screen, clipping the title. The cap clamps the menu to
         // the screen; the header truncates inside it.
         .frame(maxWidth: UIScreen.main.bounds.width - 16)
-        .background(Theme.bg)
+        // Bundle204: NO solid background here -- this Theme.bg
+        // fill is what killed the frosted transparency. The
+        // panel's menuGlass at the call site is the ground.
         // Bundle195: same glass material as ... menu.
         .presentationBackground { Color.clear.menuGlass(Rectangle()) }
         .presentationDetents([.medium, .large])
