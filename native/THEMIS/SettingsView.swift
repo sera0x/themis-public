@@ -43,6 +43,10 @@ struct SettingsView: View {
     @State private var avatarBusy = false
     @State private var avatarNotice: String?
     @State private var avatarPreview: UIImage?
+    // Build 205: manual update check (ignores the launch snooze).
+    @State private var updateChecking = false
+    @State private var manualUpdate: UpdateChecker.Available?
+    @State private var updateNotice: String?
     @FocusState private var nameFocused: Bool
 
     var onLibraryChanged: () -> Void = {}
@@ -107,6 +111,31 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Choose where the photo comes from.")
+            }
+            .alert("New version",
+                   isPresented: Binding(
+                       get: { manualUpdate != nil },
+                       set: { if !$0 { manualUpdate = nil } })) {
+                if let update = manualUpdate {
+                    Button("Update") {
+                        UpdateChecker.shared.open(update)
+                        manualUpdate = nil
+                    }
+                    Button("Later", role: .cancel) {
+                        UpdateChecker.shared.snooze(update)
+                        manualUpdate = nil
+                    }
+                }
+            } message: {
+                Text(manualUpdate?.message ?? "")
+            }
+            .alert("Check for update",
+                   isPresented: Binding(
+                       get: { updateNotice != nil },
+                       set: { if !$0 { updateNotice = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(updateNotice ?? "")
             }
             .photosPicker(isPresented: $showAvatarLibrary, selection: $avatarItem,
                           matching: .images)
@@ -1052,6 +1081,41 @@ struct SettingsView: View {
             sectionTitle("App")
             VStack(spacing: 0) {
                 infoRow("Version", Self.version)
+                divider
+                Button {
+                    guard !updateChecking else { return }
+                    updateChecking = true
+                    Task {
+                        defer { updateChecking = false }
+                        switch await UpdateChecker.shared.checkManually() {
+                        case .available(let update):
+                            manualUpdate = update
+                        case .upToDate:
+                            updateNotice = "You're up to date."
+                        case .failed:
+                            updateNotice = "Couldn't check for updates. Try again when you're online."
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("Check for update")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.text)
+                        Spacer(minLength: 12)
+                        if updateChecking {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainHit())
                 divider
                 infoRow("Playback", "AAC 128 kbps · normalised")
                 divider

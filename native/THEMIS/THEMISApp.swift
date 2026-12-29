@@ -168,6 +168,7 @@ final class Session {
 
 struct RootView: View {
     @State private var session = Session.shared
+    @State private var updateChecker = UpdateChecker.shared
     @State private var openingDone = OpeningAnimationView.shouldSkip
 
     var body: some View {
@@ -315,6 +316,27 @@ struct RootView: View {
                 }
             }
             await session.restore()
+        }
+        .task {
+            // Update popup (build 205): launch only, after the
+            // opening animation, never blocking and never repeated
+            // on foreground. Fails silent offline; Later snoozes
+            // 24h. See UpdateCheck.swift.
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await UpdateChecker.shared.checkOnLaunch()
+        }
+        .alert("New version",
+               isPresented: Binding(
+                   get: { updateChecker.pending != nil },
+                   set: { if !$0, let update = updateChecker.pending {
+                       updateChecker.snooze(update)
+                   } })) {
+            if let update = updateChecker.pending {
+                Button("Update") { updateChecker.open(update) }
+                Button("Later", role: .cancel) { updateChecker.snooze(update) }
+            }
+        } message: {
+            Text(updateChecker.pending?.message ?? "")
         }
     }
 
