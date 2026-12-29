@@ -261,6 +261,7 @@ import android.net.ConnectivityManager
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import com.google.common.util.concurrent.MoreExecutors
@@ -720,6 +721,15 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
           desc: String? = null, shadowDp: Int = 0, border: Boolean = true,
           fallbacks: List<String?> = emptyList(),
           trimBars: Boolean = false,
+          // Android205 player A: hero passes Fit (whole cover,
+          // no crop) + the cached 240 row cover as placeholder
+          // so hi-res upgrades progressively over it instead of
+          // a blank stage (iOS cached-240-wins race equivalent:
+          // Android fallbacks only fire onError, but the hero
+          // asked 720 = 640 server / 720 external, upscaled
+          // ~1.3x on a 312dp+ stage at density 2.6-3).
+          contentScale: ContentScale = ContentScale.Crop,
+          placeholderUrl: String? = null,
           onExhausted: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     // Empty-cover fallback: if the server /artwork request fails or
@@ -753,6 +763,8 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
             loader.enqueue(ImageRequest.Builder(ctx).data(u).size(320).build())
         }
     }
+    // Unconditional (slot-stable): null model = empty painter.
+    val placeholderPainter = rememberAsyncImagePainter(placeholderUrl)
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier
         .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
@@ -768,7 +780,8 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
                 color = Dim, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
         AsyncImage(req, desc, Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
+            placeholder = placeholderPainter,
             onError = {
                 attempt++
                 // All candidates + CDN frame dead: tell the caller so
@@ -15309,13 +15322,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                             motionFailed = true
                                         }
                                     })
-                                if (!motionReady) Cover(track.art(720),
+                                if (!motionReady) Cover(track.art(1024),
                                     Modifier.fillMaxSize(), radius = 8,
                                     desc = track.title, trimBars = true,
+                                    contentScale = ContentScale.Fit,
+                                    placeholderUrl = track.art(240),
                                     fallbacks = track.artFallbacks())
                             } else {
-                                Cover(track.art(720), Modifier.fillMaxSize(), radius = 8,
+                                Cover(track.art(1024), Modifier.fillMaxSize(), radius = 8,
                                     desc = track.title, trimBars = true,
+                                    contentScale = ContentScale.Fit,
+                                    placeholderUrl = track.art(240),
                                     fallbacks = track.artFallbacks())
                             }
                             // iPhone stage gestures: swipe the art
@@ -15628,9 +15645,11 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                        Cover(track.art(720),
+                        Cover(track.art(1024),
                             Modifier.fillMaxSize(),
-                            radius = 0, desc = track.title)
+                            radius = 0, desc = track.title,
+                            contentScale = ContentScale.Fit,
+                            placeholderUrl = track.art(240))
                         // Full-screen shows the same animated
                         // cover as the square stage (cache-hit
                         // second layer), never a still downgrade
