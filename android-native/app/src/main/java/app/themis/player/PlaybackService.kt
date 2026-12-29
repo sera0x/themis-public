@@ -28,8 +28,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
+import android.os.Bundle
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import okhttp3.Request
@@ -512,6 +516,7 @@ class PlaybackService : MediaSessionService() {
                     beginCold(p)
                 }
                 NowPlayingWidget.publish(this@PlaybackService, p)
+                refreshLikeButton()
                 // Opt-in full-screen lock art (default off): cover
                 // becomes the lock wallpaper. No-op when off.
                 LockscreenArt.applyIfEnabled(this@PlaybackService,
@@ -998,6 +1003,11 @@ class PlaybackService : MediaSessionService() {
         bindFocusResume(player)
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
+            // Bundle203: heart like action on the media
+            // notification / lockscreen (custom command +
+            // custom layout button, filled when liked).
+            .setCallback(likeCallback)
+            .setCustomLayout(listOf(likeButton()))
             // Authenticated 1280 artwork for lockscreen/full art:
             // the default loader fetches artworkUri with no session
             // cookie, so /artwork 401'd and the lockscreen was blank.
@@ -1037,6 +1047,104 @@ class PlaybackService : MediaSessionService() {
         }
         networkCallback = callback
         runCatching { cm?.registerDefaultNetworkCallback(callback) }
+    }
+
+    // ---- Bundle203 notification/lockscreen heart ----
+    private val likeCommand =
+        SessionCommand("app.themis.player.LIKE", Bundle.EMPTY)
+
+    private fun likedIds(): Set<String> =
+        getSharedPreferences("themis", MODE_PRIVATE)
+            .getStringSet("liked_ids", emptySet()) ?: emptySet()
+
+    private fun currentLiked(): Boolean {
+        val id = session?.player?.currentMediaItem?.mediaId
+        return id != null && id in likedIds()
+    }
+
+    private fun likeButton(): CommandButton {
+        val liked = currentLiked()
+        return CommandButton.Builder()
+            .setDisplayName(if (liked) "Unlike" else "Like")
+            .setIconResId(if (liked) R.drawable.ic_heart_filled
+                else R.drawable.ic_heart)
+            .setSessionCommand(likeCommand)
+            .setEnabled(session?.player?.currentMediaItem != null)
+            .build()
+    }
+
+    /** Refresh the heart glyph (track change / like flip). */
+    fun refreshLikeButton() {
+        runCatching { session?.setCustomLayout(listOf(likeButton())) }
+    }
+
+    private val likeCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult
+                .DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(likeCommand).build()
+            return MediaSession.ConnectionResult
+                .AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .setCustomLayout(listOf(likeButton()))
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction ==
+                    "app.themis.player.LIKE") {
+                toggleCurrentLike()
+            }
+            return SettableFuture.create<SessionResult>().apply {
+                set(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+    }
+
+    private fun toggleCurrentLike() {
+        val item = session?.player?.currentMediaItem ?: return
+        val track = runCatching {
+            Track.from(JSONObject(item.mediaMetadata.extras
+                ?.getString("track_json").orEmpty()))
+        }.getOrNull() ?: return
+        val vid = track.videoId ?: return
+        if (LocalImports.isLocal(vid)) return
+        // Optimistic flip, server verdict reconciles.
+        val prefs = getSharedPreferences("themis", MODE_PRIVATE)
+        val before = likedIds()
+        prefs.edit().putStringSet("liked_ids",
+            if (vid in before) before - vid else before + vid)
+            .apply()
+        refreshLikeButton()
+        Thread {
+            val liked = runCatching {
+                kotlinx.coroutines.runBlocking {
+                    Api.toggleLike(track)
+                }
+            }.getOrNull()
+            handler.post {
+                if (liked != null) {
+                    val now = likedIds()
+                    prefs.edit().putStringSet("liked_ids",
+                        if (liked) now + vid else now - vid)
+                        .apply()
+                } else {
+                    prefs.edit().putStringSet("liked_ids", before)
+                        .apply()
+                }
+                refreshLikeButton()
+                Api.logProof("notification like id=$vid " +
+                    "liked=$liked")
+            }
+        }.start()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

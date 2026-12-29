@@ -32,9 +32,12 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Home-screen Now Playing widget — the Android mirror of the iOS
- * THEMISNowPlayingWidget (small + medium): cover, title, artist and
- * previous / play-pause / next, black background, white accent.
+ * Home-screen Now Playing widget — THEMIS's own dark vinyl
+ * design (bundle203, not a Spotify copy): the cover is the
+ * centre label of a black vinyl disc with grooves, on the
+ * #121212 THEMIS tile with the THEMIS wordmark, B/W controls
+ * (play is a dark raised disc, never a white Spotify circle).
+ * Small + medium share the vinyl; medium puts it left.
  *
  * State channel: PlaybackService publishes a snapshot (title, artist,
  * artwork URL, isPlaying) into SharedPreferences plus the cover JPEG
@@ -469,6 +472,84 @@ class NowPlayingWidget : AppWidgetProvider() {
             return runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull()
         }
 
+        /** Bundle203 vinyl: black disc, concentric grooves, the
+         *  cover as the round centre label, spindle hole, one
+         *  soft highlight arc. No cover = B/W label (white disc
+         *  label, black spindle). Paused dims the label. Drawn
+         *  as one bitmap: RemoteViews cannot layer/clip. */
+        private fun vinyl(cover: Bitmap?, playing: Boolean): Bitmap {
+            val s = 480
+            val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val c = s / 2f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            // Disc + rim.
+            paint.color = Color.rgb(10, 10, 10)
+            canvas.drawCircle(c, c, c - 2f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb(70, 255, 255, 255)
+            paint.strokeWidth = 2f
+            canvas.drawCircle(c, c, c - 3f, paint)
+            // Grooves.
+            var r = c * 0.94f
+            var i = 0
+            while (r > c * 0.40f) {
+                paint.color = Color.argb(
+                    if (i % 3 == 0) 46 else 26, 255, 255, 255)
+                paint.strokeWidth = if (i % 3 == 0) 2.4f else 1.4f
+                canvas.drawCircle(c, c, r, paint)
+                r -= s * 0.022f; i++
+            }
+            // Highlight arc (light catching the vinyl).
+            paint.color = Color.argb(38, 255, 255, 255)
+            paint.strokeWidth = s * 0.05f
+            paint.strokeCap = Paint.Cap.ROUND
+            canvas.drawArc(
+                RectF(c * 0.22f, c * 0.22f, c * 1.78f, c * 1.78f),
+                200f, 70f, false, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+            // Centre label = cover, circle-cropped.
+            val labelR = c * 0.38f
+            if (cover != null) {
+                canvas.save()
+                canvas.clipPath(Path().apply {
+                    addCircle(c, c, labelR, Path.Direction.CW)
+                })
+                val side = minOf(cover.width, cover.height)
+                canvas.drawBitmap(cover,
+                    android.graphics.Rect(
+                        (cover.width - side) / 2,
+                        (cover.height - side) / 2,
+                        (cover.width + side) / 2,
+                        (cover.height + side) / 2),
+                    RectF(c - labelR, c - labelR,
+                        c + labelR, c + labelR),
+                    Paint(Paint.ANTI_ALIAS_FLAG))
+                canvas.restore()
+                if (!playing) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(90, 0, 0, 0)
+                    canvas.drawCircle(c, c, labelR, paint)
+                }
+            } else {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.WHITE
+                canvas.drawCircle(c, c, labelR, paint)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb(90, 255, 255, 255)
+            paint.strokeWidth = 2f
+            canvas.drawCircle(c, c, labelR, paint)
+            // Spindle hole.
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(18, 18, 18)
+            canvas.drawCircle(c, c, s * 0.028f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb(120, 255, 255, 255)
+            canvas.drawCircle(c, c, s * 0.028f, paint)
+            return out
+        }
+
         /** Rounded-corner copy: RemoteViews ImageViews cannot clip. */
         private fun rounded(bmp: Bitmap, radiusPx: Float): Bitmap {
             val out = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
@@ -531,10 +612,10 @@ class NowPlayingWidget : AppWidgetProvider() {
             )
         }
 
-        /** One size's RemoteViews. [small] = iOS systemSmall (cover as
-         *  background, text + controls over a bottom gradient);
-         *  otherwise iOS systemMedium (cover left, PLAYING/PAUSED,
-         *  title, artist, controls). */
+        /** One size's RemoteViews. Bundle203 vinyl both sizes:
+         *  small = vinyl over title/artist/controls on the dark
+         *  tile; medium = vinyl left, THEMIS status, title,
+         *  artist, controls right. */
         fun buildViews(context: Context, small: Boolean): RemoteViews {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val title = prefs.getString(KEY_TITLE, null)?.takeIf { it.isNotBlank() }
@@ -543,7 +624,6 @@ class NowPlayingWidget : AppWidgetProvider() {
                 ?: "Open THEMIS"
             val playing = prefs.getBoolean(KEY_PLAYING, false)
             val cover = loadCover(context)
-            val density = context.resources.displayMetrics.density
 
             val views = RemoteViews(
                 context.packageName,
@@ -551,15 +631,15 @@ class NowPlayingWidget : AppWidgetProvider() {
             )
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_artist, artist)
-            if (!small) {
-                views.setTextViewText(
-                    R.id.widget_status, if (playing) "PLAYING" else "PAUSED"
-                )
-            }
-            if (cover != null) {
-                val shown = if (small) cover else rounded(cover, 12f * density)
-                views.setImageViewBitmap(R.id.widget_cover, shown)
-            }
+            views.setTextViewText(
+                R.id.widget_status,
+                if (playing) "THEMIS \u00b7 PLAYING"
+                else "THEMIS \u00b7 PAUSED"
+            )
+            // Bundle203: vinyl disc with cover label, always
+            // (B/W label fallback when no cover yet).
+            views.setImageViewBitmap(
+                R.id.widget_cover, vinyl(cover, playing))
             views.setImageViewBitmap(
                 R.id.widget_prev, glyph(context, "prev", Color.WHITE, if (small) 20f else 24f)
             )
@@ -568,7 +648,9 @@ class NowPlayingWidget : AppWidgetProvider() {
             )
             views.setImageViewBitmap(
                 R.id.widget_play,
-                glyph(context, if (playing) "pause" else "play", Color.BLACK, if (small) 16f else 20f),
+                // Dark raised disc (layout bg) + white glyph:
+                // ours, not the white Spotify play circle.
+                glyph(context, if (playing) "pause" else "play", Color.WHITE, if (small) 16f else 20f),
             )
             views.setOnClickPendingIntent(R.id.widget_prev, controlIntent(context, ACTION_PREV, 1))
             views.setOnClickPendingIntent(R.id.widget_play, controlIntent(context, ACTION_TOGGLE, 2))

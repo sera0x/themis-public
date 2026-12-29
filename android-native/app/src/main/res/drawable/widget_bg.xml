@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- THEMIS black tile, same #0D0D0F as the iOS widget container. -->
+<!-- THEMIS dark tile #121212 (app Bg), slim white hairline. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <corners android:radius="24dp" />
-    <solid android:color="#0D0D0F" />
+    <solid android:color="#121212" />
     <stroke
         android:width="1dp"
         android:color="#1FFFFFFF" />

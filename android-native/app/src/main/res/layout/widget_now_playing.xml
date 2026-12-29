@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Medium (4x2): iOS systemMedium mirror. Cover left, PLAYING/PAUSED,
-     title, artist, prev / play-pause (white circle) / next. -->
+<!-- Medium (4x2) bundle203: THEMIS dark vinyl. Vinyl disc (cover
+     label) left, THEMIS status, title, artist, B/W controls.
+     Ours, not a Spotify copy: no white play circle, no green. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -8,20 +9,19 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <ImageView
         android:id="@+id/widget_cover"
-        android:layout_width="86dp"
-        android:layout_height="86dp"
-        android:background="@drawable/widget_cover_placeholder"
-        android:contentDescription="Album cover"
-        android:scaleType="centerCrop" />
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:contentDescription="Vinyl"
+        android:scaleType="fitCenter" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_marginStart="14dp"
+        android:layout_marginStart="16dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -30,22 +30,22 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.14"
-            android:text="PAUSED"
-            android:textColor="#8CFFFFFF"
+            android:letterSpacing="0.18"
+            android:text="THEMIS"
+            android:textColor="#8A8A8A"
             android:textSize="8sp" />
 
         <TextView
             android:id="@+id/widget_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="2"
             android:text="Nothing playing"
             android:textColor="#FFFFFF"
-            android:textSize="14sp" />
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/widget_artist"
@@ -55,7 +55,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Open THEMIS"
-            android:textColor="#ADFFFFFF"
+            android:textColor="#AAAAAA"
             android:textSize="11sp" />
 
         <TextView
@@ -71,8 +71,8 @@
 
             <ImageView
                 android:id="@+id/widget_prev"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:contentDescription="Previous track"
                 android:padding="11dp"
                 android:scaleType="fitCenter" />
@@ -81,17 +81,17 @@
                 android:id="@+id/widget_play"
                 android:layout_width="46dp"
                 android:layout_height="46dp"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/widget_play_circle"
                 android:contentDescription="Play or pause"
-                android:padding="12dp"
+                android:padding="13dp"
                 android:scaleType="fitCenter" />
 
             <ImageView
                 android:id="@+id/widget_next"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="10dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="8dp"
                 android:contentDescription="Next track"
                 android:padding="11dp"
                 android:scaleType="fitCenter" />

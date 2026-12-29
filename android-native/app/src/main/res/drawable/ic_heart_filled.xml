@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kubai heart (KubaiIcons.Heart geometry) for the media
+     notification / lockscreen like action. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <path
+        android:pathData="M12,20.5 L4.37,12.975 A4.6,4.6 0 1,1 12,8.358 A4.6,4.6 0 1,1 19.63,12.975 Z"
+        android:strokeWidth="2" android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="#FFFFFF"/>
+</vector>

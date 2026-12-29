@@ -167,6 +167,7 @@ object CircleSession {
  *  suggest, like, leave. onSync(track, positionMs, playing) is the
  *  guest playback hook; default plays the track from 0 (drift-seek
  *  needs the Actions seek callback named in the header). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun CircleScreen(
     actions: Actions,
@@ -195,6 +196,8 @@ fun CircleScreen(
     var suggestResults by remember {
         mutableStateOf<List<Track>>(emptyList()) }
     var codeCopied by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    val autoApproved = remember { mutableSetOf<String>() }
     fun isHostRoom(r: CircleRoom): Boolean = r.isHost ||
         (createdCode.isNotBlank() && r.code == createdCode) ||
         (r.hostHandle.isNotBlank() && (r.hostHandle == actions.userId ||
@@ -216,6 +219,23 @@ fun CircleScreen(
         // position once resolved; same track = drift-seek only
         // past 2.5s (5s cooldown, never seek-loop); play/pause
         // mirrors the host (guest transport lock).
+        // Bundle203: host auto-approves suggestions the
+        // moment they land -- no approval UI, guest song
+        // plays next (same playNext the old Add tap ran).
+        if (isHostRoom(r) && r.suggestions.isNotEmpty()) {
+            r.suggestions.forEach { s ->
+                if (autoApproved.add(s.id)) {
+                    scope.launch {
+                        runCatching {
+                            Api.circleApprove(r.code, s.id, true)
+                        }.onSuccess {
+                            liveActions.playNext(s.track)
+                            applyRoom(it)
+                        }
+                    }
+                }
+            }
+        }
         val t = r.track
         if (!isHostRoom(r) && t != null) {
             val nowMs = System.currentTimeMillis()
@@ -347,8 +367,8 @@ fun CircleScreen(
                     modifier = Modifier.testTag("circle_empty_title"))
                 Spacer(Modifier.height(12.dp))
                 Text("Start a Circle and friends hear the same " +
-                    "song at the same time. They can suggest " +
-                    "songs \u2014 you stay in control.",
+                    "song at the same time. Songs they suggest " +
+                    "join the queue.",
                     color = CDim, fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp))
@@ -388,6 +408,21 @@ fun CircleScreen(
                 Spacer(Modifier.height(72.dp))
             }
         } else {
+        // Bundle203: pull-to-refresh the room (state refetch;
+        // the 2s poll stays as the live path).
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch {
+                    runCatching { Api.circleState(r.code) }
+                        .onSuccess { applyRoom(it) }
+                    refreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            indicator = {},
+        ) {
         Column(Modifier.fillMaxSize().imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
@@ -485,53 +520,9 @@ fun CircleScreen(
                             actions.nextPlayer()
                         }
                     }
-                    if (r.suggestions.isNotEmpty()) {
-                        Spacer(Modifier.height(20.dp))
-                        Text("Suggested", color = Color.White,
-                            fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        r.suggestions.forEach { s ->
-                            Row(verticalAlignment =
-                                Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(s.track.title,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                    Text("from @${s.fromHandle}",
-                                        color = CFaint, fontSize = 12.sp)
-                                }
-                                PillBtn("Add", compact = true,
-                                    modifier = Modifier.testTag(
-                                        "circle_approve_${s.id}")) {
-                                    scope.launch {
-                                        runCatching {
-                                            Api.circleApprove(
-                                                r.code, s.id, true)
-                                        }.onSuccess {
-                                            // Bundle 184: approved
-                                            // suggestion plays next as a
-                                            // one-off; refill context
-                                            // stays pinned to the
-                                            // previous host genre.
-                                            actions.playNext(s.track)
-                                            applyRoom(it)
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                PillBtn("No", compact = true) {
-                                    scope.launch {
-                                        runCatching {
-                                            Api.circleApprove(
-                                                r.code, s.id, false)
-                                        }.onSuccess { applyRoom(it) }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
+                    // Bundle203: no approval visible --
+                    // suggestions auto-add (applyRoom), the
+                    // host never sees Add/No.
                 } else {
                     Row(horizontalArrangement =
                         Arrangement.spacedBy(10.dp)) {
@@ -553,7 +544,7 @@ fun CircleScreen(
                                         Api.circleSuggest(r.code, cur)
                                     }.onSuccess {
                                         actions.toast(
-                                            "Sent to the host")
+                                            "Added to the Circle")
                                     }.onFailure {
                                         actions.toast(
                                             "Could not suggest")
@@ -580,7 +571,7 @@ fun CircleScreen(
                                             Api.circleSuggest(r.code, t)
                                         }.onSuccess {
                                             actions.toast(
-                                                "Suggested to the host")
+                                                "Added to the Circle")
                                             suggestQuery = ""
                                         }.onFailure {
                                             actions.toast(
@@ -627,6 +618,7 @@ fun CircleScreen(
                     }
                 }
             Spacer(Modifier.height(32.dp))
+        }
         }
         }
     }

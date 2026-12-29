@@ -1291,7 +1291,9 @@ fun SheetDockFooter(actions: Actions, onDismiss: () -> Unit) {
                 onToggle = actions.togglePlayer,
                 onPrev = actions.prevPlayer,
                 onNext = actions.nextPlayer,
-                onDjSwitch = sheetDjSwitch)
+                onDjSwitch = sheetDjSwitch,
+                liked = cur.videoId in actions.likedIds,
+                onLike = { actions.toggleLike(cur) })
             Spacer(Modifier.height(MiniTabGap))
         }
         TabBarRow(actions.currentTab, actions.tabBadge,
@@ -2757,6 +2759,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         runCatching {
             val liked = Api.likedTracks()
             likedIds = liked.mapNotNull { it.videoId }.toSet()
+            // Bundle203: mirror for the notification heart.
+            ctx.getSharedPreferences("themis",
+                android.content.Context.MODE_PRIVATE).edit()
+                .putStringSet("liked_ids", likedIds).apply()
             val follows = runCatching {
                 val f = Api.get("library").optJSONArray("follows")
                 buildSet {
@@ -3479,6 +3485,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
         val was = vid in likedIds
         likedIds = if (was) likedIds - vid else likedIds + vid
+        ctx.getSharedPreferences("themis",
+            android.content.Context.MODE_PRIVATE).edit()
+            .putStringSet("liked_ids", likedIds).apply()
         scope.launch {
             runCatching { Api.toggleLike(t) }
                 .onSuccess { liked ->
@@ -3986,6 +3995,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 },
                 onSettings = {
                     showProfileDrawer = false; pushDest(Dest.Settings)
+                },
+                current = player.current,
+                onOpenSong = {
+                    showProfileDrawer = false; showPlayer = true
                 })
         }
         Column(
@@ -4091,7 +4104,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                         else c?.seekToPreviousMediaItem()
                     },
                     onNext = { player.controller?.seekToNextMediaItem() },
-                    onDjSwitch = rootDjSwitch)
+                    onDjSwitch = rootDjSwitch,
+                    liked = t.videoId in likedIds,
+                    onLike = { toggleLike(t) })
                 Spacer(Modifier.height(MiniTabGap))
             }
             // Docked tab bar, no selected bubble (bundle185,
@@ -4137,7 +4152,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
 fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                   updatesBadge: Int, onDismiss: () -> Unit,
                   onViewProfile: () -> Unit, onRecents: () -> Unit,
-                  onUpdates: () -> Unit, onSettings: () -> Unit) {
+                  onUpdates: () -> Unit, onSettings: () -> Unit,
+                  current: Track? = null,
+                  onOpenSong: () -> Unit = {}) {
     val ctx = LocalContext.current
     val name = me.optString("display_name")
         .ifBlank { me.optString("username") }
@@ -4170,10 +4187,13 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                     Cover(pic, Modifier.size(56.dp), radius = 99,
                         desc = name, border = false)
                 } else {
+                    // Bundle203: B/W fallback, no coloured disc.
                     Box(Modifier.size(56.dp).clip(CircleShape)
-                        .background(Highlight), Alignment.Center) {
+                        .background(Color.White)
+                        .border(1.dp, Color.Black, CircleShape),
+                        Alignment.Center) {
                         Text(name.take(1).uppercase().ifBlank { "T" },
-                            color = Color.White, fontSize = 22.sp,
+                            color = Color.Black, fontSize = 22.sp,
                             fontWeight = FontWeight.Bold)
                     }
                 }
@@ -4195,6 +4215,52 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                 Text("THEMIS", color = Color.White, fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 2.2.sp)
+            }
+            // Bundle203: current song in the drawer (tap opens
+            // the player); B/W fallback when art is missing.
+            current?.let { cur ->
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Card)
+                    .border(1.dp,
+                        Color.White.copy(alpha = 0.07f),
+                        RoundedCornerShape(14.dp))
+                    .clickable { onOpenSong() }
+                    .padding(12.dp)
+                    .testTag("drawer_song"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val art = LocalImports.coverUri(cur.videoId)
+                        ?: Downloads.coverUri(cur.videoId)
+                        ?: cur.art(240)
+                    if (art != null) {
+                        Cover(art, Modifier.size(48.dp), radius = 8,
+                            desc = cur.title, trimBars = true,
+                            fallbacks = cur.artFallbacks())
+                    } else {
+                        Box(Modifier.size(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White),
+                            Alignment.Center) {
+                            Icon(KubaiIcons.Music, null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Now playing", color = Dim,
+                            fontSize = 12.sp)
+                        Text(cur.title, color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(cur.displayArtist, color = Dim,
+                            fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
             Spacer(Modifier.height(20.dp))
             @Composable
@@ -4525,7 +4591,9 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
 fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                onOpen: () -> Unit, onToggle: () -> Unit,
                onPrev: () -> Unit, onNext: () -> Unit,
-               onDjSwitch: (() -> Unit)? = null) {
+               onDjSwitch: (() -> Unit)? = null,
+               liked: Boolean = false,
+               onLike: () -> Unit = {}) {
     val haptics = LocalHapticFeedback.current
     var dragX by remember(t.videoId) { mutableStateOf(0f) }
     // Bundle202 (Excel): build188 miniplayer pill exact --
@@ -4629,13 +4697,17 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
                     }
                 }
             }
+            // Bundle203: heart replaces previous in the mini
+            // (previous stays on swipe-right + full player).
             Box(Modifier.touch48().pressFeedback(0.88f)
-                .clip(CircleShape).buttonSemantics("Previous")
-                .clickable { onPrev() }.testTag("mini_prev"),
+                .clip(CircleShape)
+                .buttonSemantics(if (liked) "Unlike" else "Like")
+                .clickable { onLike() }.testTag("mini_like"),
                 Alignment.Center) {
-                Icon(KubaiIcons.SkipBackFilled, null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp))
+                MorphGlyph(active = liked, swell = 1.3f,
+                    iconFor = { if (it) KubaiIcons.HeartFilled
+                        else KubaiIcons.Heart },
+                    desc = null, tint = Color.White, sizeDp = 21)
             }
             Box(Modifier.touch48().pressFeedback(0.90f)
                 .clip(CircleShape)
@@ -5343,22 +5415,16 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                         val at = player.queue
                                             .indexOfFirst { it === t }
                                         if (at >= 0) {
-                                            if (isUsableArtistName(t.displayArtist) &&
-                                                !t.displayArtist.equals(
-                                                    player.contextArtist, true)) {
-                                                player.queueGeneration++
-                                                player.contextArtist =
-                                                    t.displayArtist
-                                                player.contextSeedVideoId =
-                                                    t.videoId
-                                                player.lastRefillEmptyAt = 0L
-                                                player.lastRefillEmptyIndex = -1
-                                            }
+                                            // Bundle203 queue tap
+                                            // preserve: jump only.
+                                            // Context/seed/generation
+                                            // untouched, so the rest
+                                            // of the queue (and its
+                                            // refill lane) survives
+                                            // the tap exactly as-is.
                                             player.controller
                                                 ?.seekTo(at, 0L)
                                             player.controller?.play()
-                                            // Refill fires from the poll
-                                            // loop / stale-fetch finally.
                                         }
                                     },
                                     onLongClick = { },
@@ -14262,12 +14328,15 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         365 -> "Yearly Wrapped"
         else -> "Wrapped"
     }
-    val wrappedPeriod = when (days) {
-        1 -> "Today"
-        7 -> "Last 7 days"
-        30 -> "Last 30 days"
-        365 -> "Last year"
-        else -> "Last $days days"
+    // Bundle203: Wrapped carries its real dates, not only a
+    // relative label (subtitle + export card read this).
+    val wrappedPeriod = run {
+        val fmt = java.time.format.DateTimeFormatter
+            .ofPattern("d MMM yyyy", java.util.Locale.US)
+        val end = java.time.LocalDate.now()
+        val start = end.minusDays((days - 1).toLong())
+        if (days == 1) end.format(fmt)
+        else "${start.format(fmt)} \u2013 ${end.format(fmt)}"
     }
     var page by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -15041,11 +15110,12 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     // screens (Infinix) a width-only 312dp square overflowed the
     // flexible stage and crowded title/transport. The stage
     // BoxWithConstraints below applies the final exact bound.
-    val artSize = minOf(
-        (config.screenWidthDp * 0.78f).toInt(),
-        (config.screenHeightDp * 0.38f).toInt(),
-        312,
-    ).coerceAtLeast(160)
+    // Bundle203 fluid art: no fixed 312dp / 38%-height cap --
+    // art takes the full stage width (screen minus 24dp
+    // margins); the stage BoxWithConstraints still bounds it
+    // by the height actually left, so it never crowds out
+    // title/transport on short screens.
+    val artSize = (config.screenWidthDp - 48).coerceAtLeast(160)
 
     Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Bg) { // bundle182: bottom #121212
         if (track == null) {
@@ -15987,6 +16057,14 @@ fun LyricsPanel(track: Track, positionMs: Long,
     // Bundle189 select-lines share (web/iOS parity): Share pill
     // enters picking with the current line + next 3 preselected;
     // taps then pick (never seek), Cancel / Share N bar below.
+    // Bundle203: two lyric types, ordered selector --
+    // Synced first, Plain second; shown only when both
+    // exist. Default is the first available in that order.
+    var lyricType by remember(track.videoId) {
+        mutableStateOf(if (lines.isNotEmpty()) "synced"
+            else "plain") }
+    val showSynced = lines.isNotEmpty() &&
+        (plain == null || lyricType == "synced")
     var selecting by remember(track.videoId) {
         mutableStateOf(false) }
     var pick by remember(track.videoId) {
@@ -16021,7 +16099,32 @@ fun LyricsPanel(track: Track, positionMs: Long,
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
-        if (lines.isNotEmpty()) Row(
+        if (lines.isNotEmpty() && plain != null && !selecting)
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                .testTag("np_lyrics_type_selector"),
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp)) {
+                for ((type, label) in listOf(
+                        "synced" to "Synced",
+                        "plain" to "Plain")) {
+                    val on = lyricType == type
+                    Box(Modifier.height(32.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (on) Color.White
+                            else Highlight)
+                        .clickable { lyricType = type }
+                        .padding(horizontal = 16.dp)
+                        .testTag("np_lyrics_type_$type"),
+                        Alignment.Center) {
+                        Text(label,
+                            color = if (on) Color.Black
+                                else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        if (showSynced) Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -16077,7 +16180,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
                 }
             }
         }
-        if (lines.isNotEmpty()) {
+        if (showSynced) {
             // Bundle193: Translate + Meaning smaller pills
             // with icons, moved right to a reserved row
             // below the lyrics (never an overlay, so no
