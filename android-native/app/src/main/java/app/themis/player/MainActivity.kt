@@ -1800,6 +1800,9 @@ fun ThemisApp(
                 OpeningSplashOverlay(splashProofProgress, splashProofReduced)
             }
         }
+        // Android204: launch update check + popup (silent offline,
+        // Later snoozes 24h). Dialog overlays every screen.
+        UpdatePopupHost()
         }
         }
     }
@@ -13624,7 +13627,17 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     modifier = Modifier.testTag("youtube_connect_label"))
                 Spacer(Modifier.height(10.dp))
                 PillBtn("Check for update", modifier = Modifier.fillMaxWidth()) {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$BASE/static/themis.apk")))
+                    // Android204: fetch update.json + compare first;
+                    // popup only when newer, never blind-download.
+                    scope.launch {
+                        when (UpdateCheck.check(ctx, manual = true)) {
+                            UpdateCheckResult.UP_TO_DATE ->
+                                actions.toast("You're up to date")
+                            UpdateCheckResult.FAILED ->
+                                actions.toast("Could not check for updates")
+                            UpdateCheckResult.NEWER -> Unit // popup shows
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("THEMIS Android · Your chief music officer", color = Dim, fontSize = 13.sp)
