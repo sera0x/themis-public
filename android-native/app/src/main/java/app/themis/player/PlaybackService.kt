@@ -396,6 +396,15 @@ class PlaybackService : MediaSessionService() {
                         playingOverride = if (state == Player.STATE_ENDED)
                             false else null)
                 }
+                // No-song rule: queue ended/cleared restores the
+                // user's lock wallpaper (art persists only while
+                // a song is loaded, paused included).
+                if ((state == Player.STATE_ENDED ||
+                        state == Player.STATE_IDLE) &&
+                    p.mediaItemCount == 0) {
+                    LockscreenArt.restoreOriginal(
+                        this@PlaybackService, "queue-empty")
+                }
                 Api.logProof("state=$state pos=${p.currentPosition} id=${p.currentMediaItem?.mediaId}")
             }
 
@@ -1175,6 +1184,8 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         deck?.release(); deck = null; deckKey = null
         fadeActive = false; AutoMixState.active = false
+        // Service gone = no song: restore original lock wallpaper.
+        LockscreenArt.restoreOriginal(this, "service-destroy")
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

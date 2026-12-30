@@ -13537,10 +13537,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Full-screen lock art", color = Color.White, fontWeight = FontWeight.Medium)
-                        Text("Sets the song cover as your lock wallpaper.", color = Dim, fontSize = 13.sp)
+                        Text("Song cover as lock wallpaper while a song is loaded. Your own wallpaper comes back when nothing is playing.", color = Dim, fontSize = 13.sp)
                     }
                     Switch(checked = lockArt, onCheckedChange = {
                         lockArt = it; Api.lockArtWallpaper = it
+                        if (!it) LockscreenArt.restoreOriginal(
+                            ctx, "toggle-off")
                     }, modifier = Modifier.testTag("settings_lock_art"),
                     colors = SwitchDefaults.colors(
                         checkedTrackColor = ToggleOn,
