@@ -676,6 +676,18 @@ final class Player {
     private var animatedAlbumKey: String?
     private var animatedSquareRank = 0
     private var animatedTallRank = 0
+    /// Lane D: the now-playing session was ended on purpose
+    /// (queue ended with no refill, no song, sign-out) and the
+    /// animated-art lockscreen wallpaper cleared with it.
+    /// While set and playback is not intended, publishNowPlaying
+    /// and the direct artwork writes must NOT resurrect the
+    /// session -- a tick/artwork landing after the clear used
+    /// to re-apply the ended song's animated art, so the
+    /// wallpaper persisted with no song playing. A load or an
+    /// explicit play (playbackIntent) clears it and the stored
+    /// art re-applies at once. Pause never sets it: paused
+    /// lockscreen stays fullscreen (build200, Excel).
+    private var nowPlayingSessionCleared = false
     private struct KnownAnimated {
         var square: Any?
         var tall: Any?
@@ -2644,6 +2656,10 @@ final class Player {
                         // trying for the NEXT end.
                         self.position = 0
                         self.resetStallClock()
+                        // Lane D: replay after a queue-end clear
+                        // restores the session + stored art now
+                        // (intent is on, so publish un-clears).
+                        self.publishNowPlaying(reloadWidget: true)
                         self.activateSession()
                         self.player.seek(to: .zero) { [weak self] _ in
                             Task { @MainActor in
@@ -2660,6 +2676,7 @@ final class Player {
             } else {
                 // No seed to refill from: replay from 0.
                 position = 0
+                publishNowPlaying(reloadWidget: true)
                 activateSession()
                 player.seek(to: .zero) { [weak self] _ in
                     Task { @MainActor in
@@ -4367,6 +4384,9 @@ final class Player {
     private func loadCurrent(autoplay: Bool, startSeconds: Double = 0) {
         let autoplay = autoplay && userPlayedThisLaunch
         playbackIntent = autoplay
+        // A loaded song owns a lockscreen session again, paused
+        // preload included (build200 fullscreen paused art).
+        nowPlayingSessionCleared = false
         loadStartedAt = Date()
         // Build 172: one load generation owns every async path for
         // this load; the previous load's resolve/watch/recover are
@@ -6183,8 +6203,12 @@ final class Player {
             // advancing past this track.
             advancingFor = nil
             isPlaying = false
+            playbackIntent = false
             position = duration
-            publishNowPlaying(reloadWidget: true)
+            // Lane D: playback stopped for good -- clear the
+            // animated wallpaper instead of publishing the
+            // ended song as a paused session forever.
+            clearNowPlayingSession()
             return
         }
         // Bundle 182: one extendQueue shot used to be the whole
@@ -6237,7 +6261,11 @@ final class Player {
             self.isLoading = false
             self.position = self.duration
             self.lastError = "Couldn't load more songs — tap play to try again"
-            self.publishNowPlaying(reloadWidget: true)
+            // Lane D: queue ended, nothing playing -- the
+            // animated art must not stay as lockscreen
+            // wallpaper. Clear the session; tap play restores
+            // it (resume replay publishes again).
+            self.clearNowPlayingSession()
         }
     }
 
@@ -7184,39 +7212,48 @@ final class Player {
         for l in timedLyricLines { if position >= l.start { line = l.text } else { break } }
         if line != currentLyricLine { currentLyricLine = line; publishNowPlaying() }
     }
+    /// Lane D: end the lockscreen session outright -- animated
+    /// wallpaper, static cover and player card all go, the
+    /// user's own wallpaper comes back. Stored art objects are
+    /// KEPT (they show nothing while the session is nil, the
+    /// album guard in applyAnimatedArtwork + loadCurrent's
+    /// clear stop them leaking under a different song, and an
+    /// explicit play re-applies them at once instead of a
+    /// blank sleeve). In-flight artwork installs may still
+    /// land in storage; the publish/write gates below keep
+    /// them off the lock screen until playback is intended.
+    /// Idempotent: repeat calls do not re-report/reload.
+    func clearNowPlayingSession() {
+        let wasCleared = nowPlayingSessionCleared
+        nowPlayingSessionCleared = true
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if #available(iOS 13.0, *) {
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+        }
+        NowPlayingStore.clear()
+        ThemisKeychain.clearArtwork()
+        guard !wasCleared else { return }
+        // Stopped: clear the profile bubble on the server too.
+        reportNowPlayingClearToServer()
+        if lastWidgetTrackId != nil {
+            lastWidgetTrackId = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
     private func publishNowPlaying(reloadWidget: Bool = false) {
         Task { @MainActor in self.syncLikeCommand() }
-        guard let track = current else {
-            // Build213: no song = no animated wallpaper. Setting
-            // nowPlayingInfo nil alone left lastAnimatedSquare/
-            // Tall (and the static cover) stored, so the next
-            // publish -- a restored or newly picked song --
-            // re-applied the previous song's animated art and
-            // the lockscreen wallpaper persisted with no song
-            // behind it. Drop the stored art, cancel in-flight
-            // animated installs, and stop the session outright.
-            motionToken += 1
-            coverStillToken += 1
-            lastAnimatedSquare = nil
-            lastAnimatedTall = nil
-            animatedSquareRank = 0
-            animatedTallRank = 0
-            animatedAlbumKey = nil
-            lastArtwork = nil
-            lastArtworkTrackId = nil
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-            if #available(iOS 13.0, *) {
-                MPNowPlayingInfoCenter.default().playbackState = .stopped
-            }
-            NowPlayingStore.clear()
-            // Stopped: clear the profile bubble on the server too.
-            reportNowPlayingClearToServer()
-            if lastWidgetTrackId != nil {
-                lastWidgetTrackId = nil
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+        // No song, or a session cleared on stop with no play
+        // intended since: stay cleared. The second arm is the
+        // Lane D hole -- the ended song is still `current`, so
+        // any later publish (tick, artwork landing, queue edit)
+        // used to rebuild its session and animated wallpaper.
+        guard let track = current,
+              !(nowPlayingSessionCleared && !playbackIntent) else {
+            clearNowPlayingSession()
             return
         }
+        nowPlayingSessionCleared = false
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = track.displayTitle
         info[MPMediaItemPropertyArtist] = track.displayArtist
@@ -7464,6 +7501,8 @@ final class Player {
                 // artwork (removing the key leaves the old sleeve
                 // cached on the lock screen).
                 self.lastArtwork = nil
+                // Lane D: a cleared session stays cleared.
+                guard !(self.nowPlayingSessionCleared && !self.playbackIntent) else { return }
                 var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                 info[MPMediaItemPropertyArtwork] = Self.blankArtwork
                 if #available(iOS 26.0, *) {
@@ -7480,6 +7519,11 @@ final class Player {
             }
             self.lastArtwork = image
             self.lastArtworkTrackId = track.id
+            // Lane D: cover stored for instant restore on play,
+            // but a cleared session (queue ended / sign-out)
+            // must not be rebuilt by a late cover landing --
+            // no now-playing write, no server report.
+            guard !(self.nowPlayingSessionCleared && !self.playbackIntent) else { return }
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             // lastArtwork's didSet already built the item for this image.
             if let item = self.lastArtworkItem {
@@ -8117,7 +8161,9 @@ final class Player {
             // known animated album to the card while the video
             // re-downloaded. Upgrade-only from here on.
             self.publishNowPlaying()
-            if let preview { NowPlayingStore.publishArtwork(preview) }
+            if let preview, !(self.nowPlayingSessionCleared && !self.playbackIntent) {
+                NowPlayingStore.publishArtwork(preview)
+            }
             guard let preview else {
                 // Build 173: no poster preview used to abandon the
                 // track with NO still and NO retry (square card for
@@ -8349,6 +8395,9 @@ final class Player {
                                square: stills.square.map { $0 as Any }, squareRank: 1,
                                tall: stills.tall.map { $0 as Any }, tallRank: 1,
                                force: force)
+        // Lane D: installed in storage; a cleared session
+        // stays off the lock screen until play is intended.
+        guard !(nowPlayingSessionCleared && !playbackIntent) else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         if let item = lastArtworkItem {
             info[MPMediaItemPropertyArtwork] = item

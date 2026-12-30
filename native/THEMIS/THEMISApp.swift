@@ -160,8 +160,11 @@ final class Session {
         API.shared.logout()
         SocialGate.clearCache()
         setMe(nil)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        NowPlayingStore.clear()
+        // Lane D: nil alone was resurrected by the next tick /
+        // artwork publish (stored animated art re-applied), so
+        // the wallpaper survived sign-out. Clear through the
+        // player, which latches the session cleared.
+        Player.shared.clearNowPlayingSession()
         WidgetCenter.shared.reloadAllTimelines()
     }
 }

@@ -238,7 +238,11 @@ struct ThemisLogoBadge: View {
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.white)
-                    .padding(side * 0.10)
+                    // Lane D: 6% inset -- the mark's alpha bbox
+                    // spans the full canvas width, so it reads
+                    // 88% of the slot wide, Spotify-size, not
+                    // the 80% build213 left inside the square.
+                    .padding(side * 0.06)
                 RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
                     .strokeBorder(Color.white, lineWidth: max(1, side * 0.03))
             }
@@ -448,7 +452,7 @@ struct NowPlayingWidgetView: View {
     private var rectangular: some View {
         HStack(spacing: 8) {
             ThemisLogoBadge()
-                .frame(width: 38, height: 38)
+                .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -475,11 +479,15 @@ struct NowPlayingWidgetView: View {
             }
             .buttonStyle(.plain)
         }
+        // Margins are disabled for the circular full-slot badge;
+        // keep the rectangular row off the edges (Resume shape).
+        .padding(.horizontal, 12)
         .widgetURL(URL(string: "themis://nowplaying"))
     }
 
     private var inline: some View {
         Label("\(title) — \(artist)", systemImage: isPlaying ? "waveform" : "pause.fill")
+            .padding(.horizontal, 4)
             .widgetURL(URL(string: "themis://nowplaying"))
     }
 
@@ -564,6 +572,13 @@ struct THEMISNowPlayingWidget: Widget {
         .description("What THEMIS is playing, on the Home Screen and the Lock Screen.")
         .supportedFamilies([.systemSmall, .systemMedium,
                             .accessoryCircular, .accessoryRectangular, .accessoryInline])
+        // Lane D: build213 filled the slot in the view but left
+        // the system's default content margins on THIS widget
+        // (Resume already disabled them), so the circular badge
+        // still rendered shrunk inside its slot -- smaller than
+        // Spotify's. Disabled: the square badge IS the slot.
+        // Small/medium/rectangular carry their own padding.
+        .contentMarginsDisabled()
     }
 }
 
@@ -624,7 +639,7 @@ struct THEMISResumeWidgetView: View {
         Button(intent: ResumeLastIntent()) {
             HStack(spacing: 10) {
                 ThemisLogoBadge()
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("THEMIS")
                         .font(.system(size: 13, weight: .semibold))
