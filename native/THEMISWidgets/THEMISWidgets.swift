@@ -206,27 +206,35 @@ extension Image {
     }
 }
 
-/// Circular black/white THEMIS logo badge (build209, Spotify
-/// lockscreen ref): the existing ThemisLogo asset (same white
-/// mark as the app icon / launch logo) on a black circle, thin
-/// white ring so the disc reads on dark wallpaper. Never
-/// hand-drawn -- the shipped asset, cropped by the circle.
-/// White-on-black (not template black-on-white) so Lock Screen
-/// vibrant rendering cannot blend the mark away; keepFullColor
-/// holds the white mark under tinted styles.
+/// Square black/white THEMIS logo badge (build210): Excel wants
+/// ours square, unlike Spotify's circle. The shipped white mark
+/// sits on a black rounded square with a thin white ring.
+/// Build209 bug: ThemisLogo.imageset is a loose folder in the
+/// widget target, so Xcode copied launch-logo*.png into the appex
+/// instead of compiling an asset catalog -- Image("ThemisLogo")
+/// resolved to nothing and only the blue accessory background
+/// showed. Load the bundled PNG directly by its file name.
 struct ThemisLogoBadge: View {
+    private var logo: Image? {
+        guard let ui = UIImage(named: "launch-logo") else { return nil }
+        return Image(uiImage: ui)
+    }
+
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Circle().fill(Color.black)
-                Image("ThemisLogo")
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.black)
+            if let logo {
+                logo
                     .resizable()
                     .keepFullColor()
                     .scaledToFit()
-                    .padding(min(geo.size.width, geo.size.height) * 0.16)
-                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                    .padding(6)
             }
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
         }
+        .aspectRatio(1, contentMode: .fit)
     }
 }
 
@@ -412,6 +420,7 @@ struct NowPlayingWidgetView: View {
     private var circular: some View {
         Button(intent: TogglePlayIntent()) {
             ThemisLogoBadge()
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
     }
@@ -576,6 +585,7 @@ struct THEMISResumeWidgetView: View {
     private var circular: some View {
         Button(intent: ResumeLastIntent()) {
             ThemisLogoBadge()
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
     }
