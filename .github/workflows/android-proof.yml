@@ -44,7 +44,7 @@ jobs:
       - name: Build APKs
         run: |
           cd android-native
-          gradle --parallel --build-cache assembleDebug assembleRelease
+          gradle --parallel --build-cache assembleDebug assembleRelease assembleDebugAndroidTest
           # Prove the release APK carries the stable cert (fingerprint
           # only, never key material).
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)

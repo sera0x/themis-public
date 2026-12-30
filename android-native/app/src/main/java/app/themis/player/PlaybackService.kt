@@ -27,7 +27,6 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.util.BitmapLoader
-import androidx.media3.session.DefaultMediaNotificationProvider
 import android.os.Bundle
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -953,13 +952,14 @@ class PlaybackService : MediaSessionService() {
                 })
             }
         }
-        val provider = DefaultMediaNotificationProvider.Builder(this)
-            .setNotificationId(2001)
-            .setChannelId("themis_playback")
-            .setChannelName(R.string.playback_channel_name)
-            .build()
-        provider.setSmallIcon(R.drawable.ic_stat_themis)
-        setMediaNotificationProvider(provider)
+        // 0.5.56 custom THEMIS notification provider (was
+        // DefaultMediaNotificationProvider): own layout,
+        // prev/play/next/heart, colorized, art. ID 2001 and
+        // channel unchanged.
+        setMediaNotificationProvider(
+            ThemisMediaNotificationProvider(
+                this, ThemisBitmapLoader(this),
+                likeCommand.customAction) { toggleCurrentLike() })
         OnDeviceResolver.init(this)
         Downloads.init(this)
         LocalImports.init(this)

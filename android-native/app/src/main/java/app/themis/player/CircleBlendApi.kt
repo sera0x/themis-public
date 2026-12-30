@@ -4,10 +4,16 @@ package app.themis.player
 // Drop-in NEW file for android-native/app/src/main/java/app/themis/player/
 // next to Api.kt. Extension functions on the existing Api object, so
 // Api.kt itself needs ZERO edits and bundle176/177 stay untouched.
-// Server contract is the SPEC (your_files/themis-circle-blend/SPEC.md):
-//   POST circle/create|join|leave|state|suggest|approve
-//   GET  circle/state?code=XXXX          (2s poll / long-poll)
-//   POST blend/invite|accept|leave       GET blend/list, blend/{id}
+// Server contract copied EXACTLY from iOS API.swift
+// (build212) in 0.5.56 -- the old Android shapes diverged
+// and Blend/Circle silently failed:
+//   POST circle/create {} | join {code} | leave {code}
+//   POST circle/state {code, queue[minimal], queue_index,
+//        position_ms, playing, track?}
+//   POST circle/suggest {code, track:minimal}
+//   POST blend/invite {} | accept {code}
+//   POST blend/{id}/leave {}   GET blend/list, blend/{id}
+//   Blend partner is nested partner{username,display_name}.
 // All parsing is defensive (opt*): a missing field degrades to an
 // honest empty state, never a crash and never an invented number.
 // Phone-proven: 0. Server routes do not exist yet (bundle178 server).
@@ -45,6 +51,7 @@ data class CircleRoom(
     val members: List<CircleMember>,
     val suggestions: List<CircleSuggestion>,
     val likedByMe: Boolean,
+    val queueIndex: Int = 0,
 ) {
     val shareUrl: String get() = "${ShareLinks.SHARE_BASE}/c/$code"
 
@@ -101,6 +108,7 @@ data class CircleRoom(
                 members = members,
                 suggestions = suggestions,
                 likedByMe = o.optBoolean("liked_by_me"),
+                queueIndex = o.optInt("queue_index", 0),
             )
         }
     }
@@ -126,11 +134,22 @@ data class BlendSummary(
     val code: String = "",
 ) {
     companion object {
-        fun from(o: JSONObject): BlendSummary = BlendSummary(
+        fun from(o: JSONObject): BlendSummary {
+            // iOS/server shape: partner{username,
+            // display_name} nested. Flat partner_handle /
+            // partner_name kept as fallback only -- reading
+            // flat alone showed blank names (0.5.55 bug).
+            val partner = o.optJSONObject("partner")
+            val handle = partner?.optString("username")
+                ?.ifBlank { null }
+                ?: o.optString("partner_handle")
+            val name = partner?.optString("display_name")
+                ?.ifBlank { null }
+                ?: o.optString("partner_name").ifBlank { handle }
+            return BlendSummary(
             id = o.optString("id"),
-            partnerHandle = o.optString("partner_handle"),
-            partnerName = o.optString("partner_name")
-                .ifBlank { o.optString("partner_handle") },
+            partnerHandle = handle,
+            partnerName = name,
             matchPercent = if (o.has("match_percent") &&
                 !o.isNull("match_percent"))
                 o.optInt("match_percent") else null,
@@ -142,9 +161,35 @@ data class BlendSummary(
             inviteUrl = o.optString("invite_url").ifBlank { null }
                 ?.replace("https://themis.dkit.name.ng", ShareLinks.SHARE_BASE),
             code = o.optString("code"),
-        )
+            )
+        }
     }
 }
+
+/** Pending Blend invite (iOS BlendPendingInvite). */
+data class BlendPendingInvite(
+    val code: String,
+    val fromHandle: String,
+    val fromName: String,
+) {
+    companion object {
+        fun from(o: JSONObject): BlendPendingInvite {
+            val handle = o.optString("from_username")
+            return BlendPendingInvite(
+                code = o.optString("code"),
+                fromHandle = handle,
+                fromName = o.optString("from_name")
+                    .ifBlank { handle },
+            )
+        }
+    }
+}
+
+/** GET blend/list payload (iOS BlendListPayload). */
+data class BlendListPayload(
+    val blends: List<BlendSummary>,
+    val pending: List<BlendPendingInvite>,
+)
 
 data class BlendDetail(
     val summary: BlendSummary,
@@ -191,17 +236,24 @@ data class BlendDetail(
 
 // ---------------------------------------------------------------- circle
 
-/** Host creates a room, optionally seeding the current track/queue. */
-suspend fun Api.circleCreate(seed: Track?, queue: List<Track>): CircleRoom {
+/** iOS circleTrackBody: minimal dict, no nulls, no extra
+ *  fields -- the server echoes it to guests as-is. */
+fun Track.circleBody(): JSONObject {
     val body = JSONObject()
-    seed?.let { body.put("track", it.toJson()) }
-    if (queue.isNotEmpty()) {
-        val arr = JSONArray()
-        queue.take(50).forEach { arr.put(it.toJson()) }
-        body.put("queue", arr)
-    }
-    return CircleRoom.from(post("circle/create", body))
+        .put("id", id)
+        .put("video_id", videoId ?: "")
+        .put("title", title)
+        .put("artist", artist)
+    if (!album.isNullOrBlank()) body.put("album", album)
+    durationMs?.let { body.put("duration_ms", it) }
+    if (!thumbnail.isNullOrBlank()) body.put("thumbnail", thumbnail)
+    return body
 }
+
+/** Host creates a room: iOS sends {} exactly; the track/
+ *  queue land via the first circle/state push. */
+suspend fun Api.circleCreate(): CircleRoom =
+    CircleRoom.from(post("circle/create", JSONObject()))
 
 suspend fun Api.circleJoin(code: String): CircleRoom =
     CircleRoom.from(post("circle/join",
@@ -215,30 +267,34 @@ suspend fun Api.circleLeave(code: String) {
 suspend fun Api.circleState(code: String): CircleRoom =
     CircleRoom.from(get("circle/state", mapOf("code" to code)))
 
-/** Host-only state push: play/pause/skip/seek/queue edits all land
- *  here as one snapshot, so guests converge on a single truth. */
+/** Host-only state push, iOS circlePostState exact:
+ *  {code, queue[minimal x50], queue_index, position_ms,
+ *  playing, track?}. queue_index was missing on Android,
+ *  so guests could not tell where in the queue the host was. */
 suspend fun Api.circlePushState(
     code: String,
     track: Track?,
     queue: List<Track>,
+    queueIndex: Int,
     positionMs: Long,
     playing: Boolean,
 ): CircleRoom {
+    val arr = JSONArray()
+    queue.take(50).forEach { arr.put(it.circleBody()) }
     val body = JSONObject()
         .put("code", code)
+        .put("queue", arr)
+        .put("queue_index", queueIndex)
         .put("position_ms", positionMs)
         .put("playing", playing)
-    track?.let { body.put("track", it.toJson()) }
-    val arr = JSONArray()
-    queue.take(50).forEach { arr.put(it.toJson()) }
-    body.put("queue", arr)
+    track?.let { body.put("track", it.circleBody()) }
     return CircleRoom.from(post("circle/state", body))
 }
 
 /** Guest suggests a song; host approves it into the queue. */
 suspend fun Api.circleSuggest(code: String, track: Track) {
     post("circle/suggest", JSONObject()
-        .put("code", code).put("track", track.toJson()))
+        .put("code", code).put("track", track.circleBody()))
 }
 
 suspend fun Api.circleApprove(
@@ -262,26 +318,41 @@ suspend fun Api.blendInvite(handle: String?): BlendSummary {
     return BlendSummary.from(post("blend/invite", body))
 }
 
-suspend fun Api.blendAccept(idOrCode: String): BlendSummary =
+/** iOS blendAccept: {code}, never {id}. */
+suspend fun Api.blendAccept(code: String): BlendSummary =
     BlendSummary.from(post("blend/accept",
-        JSONObject().put("id", idOrCode.trim())))
+        JSONObject().put("code", code.trim())))
 
-suspend fun Api.blendList(): List<BlendSummary> {
+/** Full list payload: blends + pending invites (hub). */
+suspend fun Api.blendListPayload(): BlendListPayload {
     val o = get("blend/list")
-    val arr = o.optJSONArray("blends") ?: o.optJSONArray("items")
-        ?: return emptyList()
-    val out = ArrayList<BlendSummary>()
-    for (i in 0 until arr.length()) {
-        arr.optJSONObject(i)?.let { out += BlendSummary.from(it) }
+    val blends = ArrayList<BlendSummary>()
+    (o.optJSONArray("blends") ?: o.optJSONArray("items"))
+        ?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let {
+                    blends += BlendSummary.from(it) }
+            }
+        }
+    val pending = ArrayList<BlendPendingInvite>()
+    o.optJSONArray("pending")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let {
+                pending += BlendPendingInvite.from(it) }
+        }
     }
-    return out
+    return BlendListPayload(blends, pending)
 }
+
+suspend fun Api.blendList(): List<BlendSummary> =
+    blendListPayload().blends
 
 suspend fun Api.blendDetail(id: String): BlendDetail =
     BlendDetail.from(get("blend/" + id.trim()))
 
+/** iOS blendLeave: POST blend/{id}/leave {}. */
 suspend fun Api.blendLeave(id: String) {
-    post("blend/leave", JSONObject().put("id", id))
+    post("blend/${id.trim()}/leave", JSONObject())
 }
 
 // ---------------------------------------------------------------- sync math

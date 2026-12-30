@@ -1,7 +1,6 @@
 package app.themis.player
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.Column
@@ -9,6 +8,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +39,14 @@ import java.net.URL
  * snoozes that version for 24h (a still-newer version breaks through
  * the snooze). Any fetch/parse failure is silent on launch.
  */
-data class AppUpdate(val version: String, val versionCode: Long, val url: String)
+data class AppUpdate(
+    val version: String,
+    val versionCode: Long,
+    val url: String,
+    // sha256 of the APK, mandatory for the in-app installer
+    // (0.5.56); a manifest without it never installs.
+    val sha256: String = "",
+)
 
 enum class UpdateCheckResult { NEWER, UP_TO_DATE, FAILED }
 
@@ -80,13 +89,14 @@ object UpdateCheck {
                 val code = android.optLong("version_code", 0L)
                 val version = android.optString("version")
                 val url = android.optString("url")
+                val sha256 = android.optString("sha256")
                 // Only ever hand the installer a THEMIS-hosted APK.
                 val uri = Uri.parse(url)
                 if (code <= 0 || version.isBlank() ||
                     uri.scheme != "https" ||
                     (uri.host != PRIMARY_HOST && uri.host != FALLBACK_HOST)
                 ) return@runCatching null
-                AppUpdate(version, code, url)
+                AppUpdate(version, code, url, sha256)
             } finally {
                 conn.disconnect()
             }
@@ -128,20 +138,31 @@ object UpdateCheck {
     }
 }
 
-/** Launch check + popup. Mounted once at the app root. */
+/** Launch check + popup. Mounted once at the app root.
+ *  0.5.56: Update downloads + verifies + installs inside
+ *  the app (InAppUpdater) -- no browser, no download
+ *  notification. One system confirmation the first time,
+ *  silent after THEMIS is installer-of-record. */
 @Composable
 fun UpdatePopupHost() {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         // Fail silent offline: check() swallows every failure.
         runCatching { UpdateCheck.check(ctx, manual = false) }
     }
     val update = UpdateCheck.pending ?: return
+    val installState = InAppUpdater.state
+    val busy = installState is UpdateInstallState.Downloading ||
+        installState is UpdateInstallState.Verifying ||
+        installState is UpdateInstallState.Installing
     AlertDialog(
         containerColor = ThemisAppearance.sheetFill(Color(0xFF242424)),
         shape = RoundedCornerShape(20.dp),
         titleContentColor = Color.White, textContentColor = Color(0xFFAAAAAA),
-        onDismissRequest = { UpdateCheck.snooze(ctx, update) },
+        onDismissRequest = {
+            if (!busy) UpdateCheck.snooze(ctx, update)
+        },
         title = { Text("New version available") },
         text = {
             Column {
@@ -151,25 +172,85 @@ fun UpdatePopupHost() {
                     color = Color(0xFFAAAAAA), fontSize = 14.sp,
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "Tap Update to download and install it over this version.",
-                    color = Color(0xFFAAAAAA), fontSize = 13.sp,
-                )
+                when (val st = installState) {
+                    is UpdateInstallState.Downloading -> {
+                        Text(
+                            "Downloading inside THEMIS… " +
+                                "${(st.progress * 100).toInt()}%",
+                            color = Color(0xFFAAAAAA),
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { st.progress },
+                            color = Color.White,
+                            trackColor = Color(0xFF333333),
+                        )
+                    }
+                    UpdateInstallState.Verifying -> Text(
+                        "Checking the download…",
+                        color = Color(0xFFAAAAAA), fontSize = 13.sp,
+                    )
+                    UpdateInstallState.Installing -> Text(
+                        "Installing…",
+                        color = Color(0xFFAAAAAA), fontSize = 13.sp,
+                    )
+                    UpdateInstallState.NeedsPermission -> Text(
+                        "Allow THEMIS to install updates once, " +
+                            "then tap Update again. After that, " +
+                            "updates install inside the app.",
+                        color = Color(0xFFAAAAAA), fontSize = 13.sp,
+                    )
+                    is UpdateInstallState.Failed -> Text(
+                        st.message,
+                        color = Color(0xFFAAAAAA), fontSize = 13.sp,
+                    )
+                    UpdateInstallState.Idle -> Text(
+                        "Tap Update and it installs over this " +
+                            "version, inside THEMIS.",
+                        color = Color(0xFFAAAAAA), fontSize = 13.sp,
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                UpdateCheck.dismiss()
-                // Same download/install flow as before: hand the
-                // manifest APK URL to the browser/installer.
-                runCatching {
-                    ctx.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(update.url)))
-                }
-            }) { Text("Update", color = Color.White) }
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (installState ==
+                        UpdateInstallState.NeedsPermission
+                    ) {
+                        InAppUpdater.openInstallPermission(ctx)
+                    } else {
+                        scope.launch {
+                            InAppUpdater.downloadAndInstall(
+                                ctx, update)
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    when {
+                        busy -> "Updating…"
+                        installState ==
+                            UpdateInstallState.NeedsPermission ->
+                            "Allow"
+                        installState is
+                            UpdateInstallState.Failed -> "Retry"
+                        else -> "Update"
+                    },
+                    color = Color.White,
+                )
+            }
         },
         dismissButton = {
-            TextButton(onClick = { UpdateCheck.snooze(ctx, update) }) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    InAppUpdater.reset()
+                    UpdateCheck.snooze(ctx, update)
+                },
+            ) {
                 Text("Later", color = Color(0xFFAAAAAA))
             }
         },

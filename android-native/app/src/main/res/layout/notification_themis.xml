@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THEMIS custom media notification (0.5.56): dark surface,
+     cover left, THEMIS/title/artist, prev/play/next/heart.
+     Android 13+ lockscreen renders from the MediaSession;
+     this layout owns the shade and pre-13 lockscreen. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#121212"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <ImageView
+        android:id="@+id/notif_cover"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:contentDescription="Cover"
+        android:scaleType="centerCrop"
+        android:src="@mipmap/ic_launcher" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.18"
+            android:text="THEMIS"
+            android:textColor="#8A8A8A"
+            android:textSize="9sp" />
+
+        <TextView
+            android:id="@+id/notif_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/notif_artist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#AAAAAA"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/notif_like"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:contentDescription="Like"
+        android:padding="11dp"
+        android:src="@drawable/ic_heart" />
+
+    <ImageView
+        android:id="@+id/notif_prev"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:contentDescription="Previous"
+        android:padding="10dp"
+        android:src="@drawable/ic_notif_prev" />
+
+    <ImageView
+        android:id="@+id/notif_play"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:contentDescription="Play or pause"
+        android:padding="10dp"
+        android:src="@drawable/ic_notif_play" />
+
+    <ImageView
+        android:id="@+id/notif_next"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:contentDescription="Next"
+        android:padding="10dp"
+        android:src="@drawable/ic_notif_next" />
+</LinearLayout>

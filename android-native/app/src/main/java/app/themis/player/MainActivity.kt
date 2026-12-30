@@ -26,6 +26,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -110,6 +111,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.Typography
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
@@ -413,13 +415,25 @@ private fun Modifier.buttonSemantics(
 /** Wavy playing-bars loader. No spinners anywhere in THEMIS. */
 @Composable
 fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
-    val t = rememberInfiniteTransition(label = "wavy")
-    Row(modifier.height(22.dp), verticalAlignment = Alignment.CenterVertically,
+    // Exact iOS WavyLoader (Loading.swift): 5 white capsules,
+    // width 3, spacing 3, height 6 + 12 * wave where
+    // wave = 0.5 + 0.5 * sin(t * 7 - i * 0.9), frame 31x18.
+    var nowMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameMillis { nowMs = it }
+        }
+    }
+    val t = nowMs / 1000.0
+    Row(modifier.size(width = 31.dp, height = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        listOf(0, 120, 240, 360, 480).forEach { delayMs ->
-            val h by t.animateFloat(6f, 20f, infiniteRepeatable(
-                tween(520, delayMillis = delayMs), RepeatMode.Reverse), label = "bar")
-            Box(Modifier.width(3.dp).height(h.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        for (i in 0 until 5) {
+            val wave = 0.5 + 0.5 * sin(t * 7.0 - i * 0.9)
+            Box(Modifier.width(3.dp)
+                .height((6 + 12 * wave).dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(color))
         }
     }
 }
@@ -749,23 +763,38 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
     }
     val effective = candidates.getOrNull(attempt)
         ?: if (attempt > candidates.size) null else fallback
-    val req = remember(effective, trimBars) {
+    // 0.5.56 optimization: decode capped to the laid-out
+    // size (bucketed), never 1024/1280 art into a 44dp row.
+    // Bucket from the modifier's measured size; first frame
+    // uses 384 until measured, then the exact bucket.
+    var measuredPx by remember(url) { mutableIntStateOf(0) }
+    val bucketPx = when {
+        measuredPx <= 0 -> 384
+        measuredPx <= 128 -> 128
+        measuredPx <= 256 -> 256
+        measuredPx <= 384 -> 384
+        measuredPx <= 512 -> 512
+        measuredPx <= 768 -> 768
+        measuredPx <= 1024 -> 1024
+        else -> 1280
+    }
+    val req = remember(effective, trimBars, bucketPx) {
         ImageRequest.Builder(ctx).data(effective).crossfade(200)
+            .size(bucketPx)
             .apply { if (trimBars) transformations(TrimBarsTransformation) }
             .build()
     }
-    // Art-speed prefetch (0.5.20): warm fallback covers in Coil
-    // cache so a dead primary swaps instantly, bounded to 3.
-    LaunchedEffect(candidates) {
-        val loader = coil.Coil.imageLoader(ctx)
-        candidates.drop(1).take(3).forEach { u ->
-            loader.enqueue(ImageRequest.Builder(ctx).data(u).size(320).build())
-        }
-    }
+    // 0.5.56: fallback prefetch removed -- warming 3 extra
+    // covers per row cost more than the rare dead-primary
+    // swap it saved; onError still walks candidates.
     // Unconditional (slot-stable): null model = empty painter.
     val placeholderPainter = rememberAsyncImagePainter(placeholderUrl)
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier
+        .onSizeChanged {
+            val px = maxOf(it.width, it.height)
+            if (px > 0 && px != measuredPx) measuredPx = px
+        }
         .then(if (shadowDp > 0) Modifier.shadow(shadowDp.dp, shape) else Modifier)
         .clip(shape).background(CardRaised)
         .then(if (border) Modifier.border(1.dp, Hairline, shape)
@@ -801,7 +830,9 @@ fun rememberCoverColor(url: String?): Color {
         if (url.isNullOrBlank()) return@LaunchedEffect
         withContext(Dispatchers.Default) {
             runCatching {
-                val loader = ImageLoader.Builder(ctx).build()
+                // Shared Coil loader (was a new ImageLoader
+                // per cover-colour call: own caches/threads).
+                val loader = coil.Coil.imageLoader(ctx)
                 val res = loader.execute(
                     ImageRequest.Builder(ctx).data(url)
                         .allowHardware(false).size(128).build())
@@ -1082,14 +1113,16 @@ fun Eyebrow(text: String, color: Color = Dim, overArt: Boolean = false) {
             if (overArt) ArtTextStyle else TextStyle.Default))
 }
 
-/** Highlight circle button: ToggleOn when active, charcoal
- *  otherwise -- Glass translucent, Classic solid, no black
- *  border. Floating chrome over content/art. */
+/** Bare icon button (0.5.56): plain glyph, no disc, no
+ *  border, no glass -- back/bell/close/player icons all
+ *  bare like iOS fullscreen (bundle201) everywhere now.
+ *  [bare] stays for call-site compatibility; a disc is
+ *  only drawn if a caller explicitly passes bare=false. */
 @Composable
 fun SolidCircleButton(icon: ImageVector, desc: String, active: Boolean = false,
                       size: Int = 52, iconSize: Int = 24,
                       modifier: Modifier = Modifier,
-                      bare: Boolean = false, onClick: () -> Unit) {
+                      bare: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier.touch48().pressFeedback(pressedScale = 0.92f)
             .buttonSemantics(desc, selected = active)
@@ -3125,7 +3158,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             }
         }
         while (true) {
-            player.playing = c.isPlaying
+            if (player.playing != c.isPlaying)
+                player.playing = c.isPlaying
             // No fake progress: until audio actually plays, position
             // reads 0:00 (Discover hook used to show 0:50 pre-play).
             val pendingResume = ResumeSeekState.pending
@@ -3191,8 +3225,10 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     else -> c.pause()
                 }
             }
-            player.shuffle = c.shuffleModeEnabled
-            player.repeat = c.repeatMode
+            if (player.shuffle != c.shuffleModeEnabled)
+                player.shuffle = c.shuffleModeEnabled
+            if (player.repeat != c.repeatMode)
+                player.repeat = c.repeatMode
             val idx = c.currentMediaItemIndex
             if (idx != player.index) player.index = idx
             // Rebuild queue from the timeline if it drifted (process death,
@@ -3617,8 +3653,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         ownArtists = ownArtists,
         currentTrack = player.current,
         playerPlaying = player.playing,
-        playerProgress = if (player.duration > 0)
-            (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
+        playerProgressProvider = {
+            if (player.duration > 0)
+                (player.position.toFloat() / player.duration)
+                    .coerceIn(0f, 1f) else 0f
+        },
         togglePlayer = {
             if (player.playing) player.controller?.pause()
             else {
@@ -3640,7 +3679,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         },
         queue = player.queue,
         queueIndex = player.index,
-        playerPositionMs = player.position,
+        playerPositionProvider = { player.position },
         seekToPositionMs = { ms ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 player.controller?.seekTo(ms.coerceAtLeast(0L))
@@ -4412,7 +4451,11 @@ class Actions(
     val ownArtists: Set<String> = emptySet(),
     val currentTrack: Track? = null,
     val playerPlaying: Boolean = false,
-    val playerProgress: Float = 0f,
+    // 0.5.56: progress/position are providers, read only by
+    // the composables that draw them (miniplayer, DJ bar,
+    // Circle sync) -- the root no longer reads position
+    // every 500ms poll and recomposes the whole tree.
+    val playerProgressProvider: () -> Float = { 0f },
     val togglePlayer: () -> Unit = {},
     val nextPlayer: () -> Unit = {},
     val prevPlayer: () -> Unit = {},
@@ -4429,7 +4472,7 @@ class Actions(
     val playQueueFromDj: (List<Track>, Int) -> Unit = { _, _ -> },
     // Circle sync (bundle179): host position push + guest
     // drift-seek. Defaults keep preview/test Actions inert.
-    val playerPositionMs: Long = 0L,
+    val playerPositionProvider: () -> Long = { 0L },
     val seekToPositionMs: (Long) -> Unit = {},
     // Inbox entry from You (tabs stay at five).
     val openInbox: () -> Unit = {},
@@ -4448,7 +4491,10 @@ class Actions(
     val currentTab: String = "home",
     val tabBadge: Int = 0,
     val openPlayer: () -> Unit = {},
-)
+) {
+    val playerProgress: Float get() = playerProgressProvider()
+    val playerPositionMs: Long get() = playerPositionProvider()
+}
 
 /** THEMIS own-device label (Settings + Google sign-in session).
  *  This is deliberately separate from the OnDeviceResolver client
@@ -5360,153 +5406,203 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 16.dp))
             } else {
-                // iPhone queue gestures: press-and-hold a row and
-                // drag to reorder, swipe left to remove. Reorder
-                // moves the real queue + controller item together;
-                // the dragged row follows the finger and swaps
-                // with each neighbour it crosses.
+                // 0.5.56 queue reorder rewrite (iOS native
+                // List onMove feel): animateItem placement so
+                // neighbours slide instead of jumping,
+                // per-row measured heights, while-loop swaps
+                // (a fast drag crosses many rows in one
+                // event), edge auto-scroll, unique occurrence
+                // keys (duplicate songs no longer collide),
+                // lift scale + shadow on the dragged row, and
+                // ONE gesture owner: long-press drag. Tap
+                // plays, X removes -- swipe-dismiss and
+                // combinedClickable no longer compete.
                 var dragIndex by remember { mutableStateOf<Int?>(null) }
                 var dragOffsetY by remember { mutableStateOf(0f) }
-                var rowHeightPx by remember { mutableStateOf(1f) }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)
-                    .testTag("queue_list")) {
-                    itemsIndexed(rest, key = { _, t ->
-                        (t.videoId ?: t.id) + "|" + t.title
-                    }) { restIndex, t ->
+                var dragPointerY by remember { mutableStateOf(0f) }
+                var edgeDir by remember { mutableIntStateOf(0) }
+                val queueListState = rememberLazyListState()
+                // Measured height per row key (rows are not
+                // all one height; the old shared rowHeightPx
+                // was overwritten by every row that composed).
+                val rowHeights = remember {
+                    mutableMapOf<String, Float>() }
+                // Unique stable key per queue occurrence:
+                // identity of the Track instance + occurrence
+                // count among identical instances.
+                val restKeys = remember(rest) {
+                    val seen = mutableMapOf<Int, Int>()
+                    rest.map { t ->
+                        val idHash = System.identityHashCode(t)
+                        val occ = seen.getOrDefault(idHash, 0)
+                        seen[idHash] = occ + 1
+                        "${t.videoId ?: t.id}|$idHash|$occ"
+                    }
+                }
+                fun rowHeightAt(queueIndex: Int): Float {
+                    val restIdx = queueIndex - player.index - 1
+                    val key = restKeys.getOrNull(restIdx)
+                    return (key?.let { rowHeights[it] }
+                        ?: 56f).coerceAtLeast(1f)
+                }
+                // Swap while the finger has crossed half of
+                // each neighbour, however many that is.
+                fun evaluateSwaps() {
+                    var from = dragIndex ?: return
+                    while (true) {
+                        val step = when {
+                            dragOffsetY > rowHeightAt(from + 1) / 2 &&
+                                from < player.queue.size - 1 -> 1
+                            dragOffsetY < -rowHeightAt(from - 1) / 2 &&
+                                from > player.index + 1 -> -1
+                            else -> 0
+                        }
+                        if (step == 0) break
+                        val to = from + step
+                        val neighbourH = rowHeightAt(to)
+                        player.queue =
+                            player.queue.toMutableList().apply {
+                                val moved = removeAt(from)
+                                add(to, moved)
+                            }
+                        player.controller?.moveMediaItem(from, to)
+                        haptics.performHapticFeedback(
+                            HapticFeedbackType.TextHandleMove)
+                        dragIndex = to
+                        dragOffsetY -= step * neighbourH
+                        from = to
+                    }
+                }
+                // Edge auto-scroll: finger held near the top
+                // or bottom edge scrolls the list and keeps
+                // swapping, like iOS List onMove.
+                LaunchedEffect(edgeDir, dragIndex != null) {
+                    if (edgeDir == 0 || dragIndex == null)
+                        return@LaunchedEffect
+                    while (edgeDir != 0 && dragIndex != null) {
+                        val dy = edgeDir * 14f
+                        queueListState.scrollBy(dy)
+                        // List moved under the finger: keep
+                        // the dragged row glued to it.
+                        dragOffsetY += dy
+                        evaluateSwaps()
+                        delay(16)
+                    }
+                }
+                LazyColumn(
+                    state = queueListState,
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 560.dp)
+                        .testTag("queue_list")) {
+                    itemsIndexed(rest,
+                        key = { restIndex, _ ->
+                            restKeys.getOrNull(restIndex)
+                                ?: "rest_$restIndex"
+                        }) { restIndex, t ->
                         val i = restIndex + player.index + 1
                         val dragging = dragIndex == i
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            // iPhone swipeActions commits on a full
-                            // swipe from ~80pt; Material's default
-                            // 50%-of-width threshold made removal a
-                            // long haul. 35% matches the feel.
-                            positionalThreshold = { it * 0.35f },
-                            confirmValueChange = { value ->
-                                if (value ==
-                                    SwipeToDismissBoxValue.EndToStart) {
-                                    // Fresh index: a reorder may
-                                    // have moved this row since it
-                                    // composed.
-                                    val at = player.queue
-                                        .indexOfFirst { it === t }
-                                    if (at > player.index) {
-                                        player.queue =
-                                            player.queue.toMutableList()
-                                                .apply { removeAt(at) }
-                                        player.controller
-                                            ?.removeMediaItem(at)
-                                    }
-                                    true
-                                } else false
-                            })
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            enableDismissFromStartToEnd = false,
-                            backgroundContent = {
-                                Box(Modifier.fillMaxSize()
-                                    .background(Color(0xFF3A1518))
-                                    .padding(horizontal = 16.dp),
-                                    Alignment.CenterEnd) {
-                                    Icon(KubaiIcons.X, "Remove",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp))
-                                }
-                            },
-                            modifier = Modifier
+                        val rowKey = restKeys.getOrNull(restIndex)
+                            ?: "rest_$restIndex"
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .animateItem(
+                                    placementSpec = tween(220))
                                 .zIndex(if (dragging) 1f else 0f)
                                 .offset {
                                     IntOffset(0,
                                         if (dragging)
-                                            dragOffsetY.toInt() else 0)
-                                },
-                        ) {
-                        Row(
-                            Modifier.fillMaxWidth()
+                                            dragOffsetY.toInt()
+                                        else 0)
+                                }
+                                .graphicsLayer {
+                                    if (dragging) {
+                                        scaleX = 1.03f
+                                        scaleY = 1.03f
+                                        shadowElevation = 18f
+                                    }
+                                }
                                 .background(
                                     if (dragging) Highlight
                                     else CardRaised)
                                 .onSizeChanged {
                                     if (it.height > 0)
-                                        rowHeightPx = it.height.toFloat()
+                                        rowHeights[rowKey] =
+                                            it.height.toFloat()
                                 }
-                                .combinedClickable(
-                                    onClick = {
-                                        val at = player.queue
-                                            .indexOfFirst { it === t }
-                                        if (at >= 0) {
-                                            // Bundle203 queue tap
-                                            // preserve: jump only.
-                                            // Context/seed/generation
-                                            // untouched, so the rest
-                                            // of the queue (and its
-                                            // refill lane) survives
-                                            // the tap exactly as-is.
-                                            player.controller
-                                                ?.seekTo(at, 0L)
-                                            player.controller?.play()
-                                        }
-                                    },
-                                    onLongClick = { },
-                                )
-                                // Keyed by track identity, NOT index:
-                                // keying by index restarted the
-                                // gesture after the first swap and
-                                // killed the drag one step in.
-                                .pointerInput(t.videoId, t.id, t.title) {
+                                .clickable {
+                                    val at = player.queue
+                                        .indexOfFirst { it === t }
+                                    if (at >= 0) {
+                                        // Queue tap preserve:
+                                        // jump only, queue and
+                                        // refill lane survive.
+                                        player.controller
+                                            ?.seekTo(at, 0L)
+                                        player.controller?.play()
+                                    }
+                                }
+                                // Keyed by occurrence, NOT
+                                // index: keying by index
+                                // restarted the gesture after
+                                // the first swap.
+                                .pointerInput(rowKey) {
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            // iPhone List onMove lifts
-                                            // with a haptic.
+                                        onDragStart = { start ->
                                             haptics.performHapticFeedback(
                                                 HapticFeedbackType.LongPress)
                                             dragIndex = player.queue
-                                                .indexOfFirst { it === t }
+                                                .indexOfFirst {
+                                                    it === t }
                                                 .takeIf { it >= 0 }
                                             dragOffsetY = 0f
+                                            val info = queueListState
+                                                .layoutInfo
+                                                .visibleItemsInfo
+                                                .firstOrNull {
+                                                    it.index ==
+                                                        restIndex }
+                                            dragPointerY =
+                                                (info?.offset ?: 0) +
+                                                    start.y
+                                            edgeDir = 0
                                         },
                                         onDragEnd = {
                                             dragIndex = null
                                             dragOffsetY = 0f
+                                            edgeDir = 0
                                         },
                                         onDragCancel = {
                                             dragIndex = null
                                             dragOffsetY = 0f
+                                            edgeDir = 0
                                         },
                                     ) { change, amount ->
                                         change.consume()
                                         dragOffsetY += amount.y
-                                        val from = dragIndex
-                                            ?: return@detectDragGesturesAfterLongPress
-                                        val step = when {
-                                            dragOffsetY > rowHeightPx / 2 &&
-                                                from < player.queue.size - 1 -> 1
-                                            dragOffsetY < -rowHeightPx / 2 &&
-                                                from > player.index + 1 -> -1
+                                        dragPointerY += amount.y
+                                        val viewport =
+                                            queueListState.layoutInfo
+                                                .viewportEndOffset
+                                                .toFloat()
+                                        val edge = 64.dp.toPx()
+                                        edgeDir = when {
+                                            dragPointerY < edge -> -1
+                                            viewport > 0 &&
+                                                dragPointerY >
+                                                    viewport - edge -> 1
                                             else -> 0
                                         }
-                                        if (step != 0) {
-                                            val to = from + step
-                                            player.queue =
-                                                player.queue.toMutableList()
-                                                    .apply {
-                                                        val moved =
-                                                            removeAt(from)
-                                                        add(to, moved)
-                                                    }
-                                            player.controller
-                                                ?.moveMediaItem(from, to)
-                                            haptics.performHapticFeedback(
-                                                HapticFeedbackType.TextHandleMove)
-                                            dragIndex = to
-                                            dragOffsetY -= step * rowHeightPx
-                                        }
+                                        evaluateSwaps()
                                     }
                                 }
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .padding(horizontal = 16.dp,
+                                    vertical = 6.dp)
                                 .testTag("queue_$i"),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment =
+                                Alignment.CenterVertically,
                         ) {
-                            Cover(t.art(240), Modifier.size(44.dp), radius = 8)
+                            Cover(t.art(240), Modifier.size(44.dp),
+                                radius = 8)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(t.title, color = Color.White,
@@ -5517,8 +5613,10 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                     fontSize = 13.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
-                            Icon(KubaiIcons.List, "Drag to reorder",
-                                tint = Dim, modifier = Modifier.size(18.dp))
+                            Icon(KubaiIcons.List,
+                                "Drag to reorder",
+                                tint = Dim,
+                                modifier = Modifier.size(18.dp))
                             IconButton(onClick = {
                                 val at = player.queue
                                     .indexOfFirst { it === t }
@@ -5530,10 +5628,10 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                         ?.removeMediaItem(at)
                                 }
                             }) {
-                                Icon(KubaiIcons.X, "Remove", tint = Dim,
+                                Icon(KubaiIcons.X, "Remove",
+                                    tint = Dim,
                                     modifier = Modifier.size(18.dp))
                             }
-                        }
                         }
                     }
                 }
@@ -6733,18 +6831,14 @@ fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
                     Box(Modifier.size(cardDp)
                         .clip(RoundedCornerShape(cardRadius.dp))
                         .testTag("mood_cover_${mood.key}")) {
-                        GradientCover(seed = "mood:${mood.key}",
+                        // 0.5.56: exact iOS mood tile --
+                        // GradientCover(key: mood.key,
+                        // title: name, sub: sub), fixed mood
+                        // palette + THEMIS/title/sub on tile.
+                        GradientCover(coverKey = mood.key,
+                            seed = mood.key,
+                            title = mood.name, sub = mood.sub,
                             modifier = Modifier.fillMaxSize())
-                        Column(Modifier.align(Alignment.BottomStart)
-                            .padding(12.dp)) {
-                            Text(mood.name, color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                lineHeight = 20.sp, maxLines = 2)
-                            Text(mood.sub,
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp, maxLines = 1)
-                        }
                         if (loadingKey == mood.key) {
                             // 2026-12-30: THEMIS wavy loader only --
                             // last Material spinner removed (loading
@@ -13265,7 +13359,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 ParityDivider()
                 ParityNavRow("Blend",
                     if (ThemisFlags.BLEND_ENABLED)
-                        "Invite a friend"
+                        "Your Blends"
                     else "Enter a friend's code, compare taste",
                     "you_blend") {
                     actions.openDest(
@@ -13396,40 +13490,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Spacer(Modifier.height(12.dp))
                 SettingsAvatarEdit(me, actions)
                 Spacer(Modifier.height(18.dp))
-                // Appearance (bundle192, iOS parity): glass
-                // on the ... menus and (bundle197) the
-                // capsule miniplayer; everything else solid
-                // in both modes. Classic makes even those
-                // solid. Android keeps its own B/W design.
-                Text("Appearance", color = Color.White,
-                    fontWeight = FontWeight.Medium)
-                Text("Glass on menus and the miniplayer. Classic is solid.",
-                    color = Dim, fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((glass, label) in listOf(
-                        true to "Glass", false to "Classic")) {
-                        FilterChip(
-                            selected = ThemisAppearance.glass == glass,
-                            onClick = {
-                                ThemisAppearance.set(ctx, glass)
-                            },
-                            modifier = Modifier.testTag(
-                                "settings_appearance_" +
-                                    label.lowercase()),
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ToggleOn,
-                                selectedLabelColor = Color.White,
-                                containerColor = ThemisAppearance.fill(
-                                    Highlight, alpha = 0.66f,
-                                    lighten = 0.18f),
-                                labelColor = Color.White),
-                            border = null,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
+                // 0.5.56: no Appearance setting -- Android
+                // is solid everywhere, no glass (Excel).
                 Text("Audio quality", color = Color.White, fontWeight = FontWeight.Medium)
                 Text("Balanced uses about half the data of High",
                     color = Dim, fontSize = 13.sp)
@@ -15218,6 +15280,25 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     // opens straight on the full-bleed lyrics poster with them.
     var lyricsShareLines by remember(track?.videoId) {
         mutableStateOf<List<String>?>(null) }
+    // 0.5.56 iOS share shape: bottom share button shares
+    // LYRICS when the lyrics page is open (picker in panel),
+    // song poster otherwise. Increment = enter picking.
+    var lyricsShareRequest by remember(track?.videoId) {
+        mutableIntStateOf(0) }
+    // Translate/Meaning pill state lives in the player now
+    // (iOS LyricsPillRow above the title, outside the lyrics
+    // viewport); the panel only reads it.
+    val lyricsPrefs = remember {
+        ctx.getSharedPreferences("themis", Context.MODE_PRIVATE) }
+    var lyricsTranslateOn by remember {
+        mutableStateOf(lyricsPrefs.getBoolean(
+            "lyricsTranslateOn", false)) }
+    var lyricsMeaningOn by remember {
+        mutableStateOf(lyricsPrefs.getBoolean(
+            "lyricsMeaningsOn", false)) }
+    // iOS bundle195: lyrics left open must not stay over a
+    // new song.
+    LaunchedEffect(track?.videoId) { panel = "none" }
     var artFull by remember(track?.videoId) { mutableStateOf(false) }
     // Back from full-screen art closes the ART, not the player
     // (root BackHandler would otherwise close the whole player).
@@ -15272,7 +15353,9 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     // margins); the stage BoxWithConstraints still bounds it
     // by the height actually left, so it never crowds out
     // title/transport on short screens.
-    val artSize = (config.screenWidthDp - 48).coerceAtLeast(160)
+    // iOS build212: smaller true square, min(width-84, 330).
+    val artSize = minOf(config.screenWidthDp - 84, 330)
+        .coerceAtLeast(160)
 
     Surface(Modifier.fillMaxSize().testTag("now_playing"), color = Bg) { // bundle182: bottom #121212
         if (track == null) {
@@ -15414,11 +15497,18 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         maxHeight.value.toInt(),
                     ).coerceAtLeast(120)
                     when (panel) {
-                        "lyrics" -> Box(Modifier.fillMaxWidth().height(stageArt.dp)) {
+                        // 0.5.56: lyrics fill the WHOLE stage
+                        // down to the title (iOS stage
+                        // maxHeight infinity), not the
+                        // art-height box.
+                        "lyrics" -> Box(Modifier.fillMaxSize()) {
                             // Tap a synced line: seek + play from there.
                             LyricsPanel(track, player.position,
                                 playing = player.playing,
                                 bgTint = wash,
+                                translateOn = lyricsTranslateOn,
+                                meaningOn = lyricsMeaningOn,
+                                shareRequest = lyricsShareRequest,
                                 onShareLines = { picked ->
                                     lyricsShareLines = picked
                                 }) { ms ->
@@ -15502,7 +15592,76 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     }
                 }
 
-                // Title row: 22 bold one line, 15 artist, 44 speed, bare heart.
+                // iOS LyricsPillRow: Translate/Meaning small
+                // right-side pills in a reserved row ABOVE
+                // the title, outside the lyrics viewport --
+                // never overlaying a lyric line.
+                if (panel == "lyrics") {
+                    Row(Modifier.fillMaxWidth().height(36.dp)
+                        .padding(top = 8.dp)
+                        .testTag("np_lyrics_pill_row"),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp,
+                                Alignment.End),
+                        verticalAlignment =
+                            Alignment.CenterVertically) {
+                        @Composable
+                        fun Pill(label: String,
+                                 icon: ImageVector,
+                                 on: Boolean, tag: String,
+                                 onTap: () -> Unit) {
+                            val fg = if (on) Color.White
+                                else Color.White.copy(alpha = 0.65f)
+                            Box(Modifier.height(28.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(wash.copy(
+                                    alpha = if (on) 0.38f
+                                        else 0.18f))
+                                .border(1.dp,
+                                    wash.copy(alpha = 0.45f),
+                                    RoundedCornerShape(99.dp))
+                                .clickable { onTap() }
+                                .padding(horizontal = 10.dp)
+                                .testTag(tag),
+                                Alignment.Center) {
+                                Row(verticalAlignment =
+                                        Alignment.CenterVertically) {
+                                    Icon(icon, null, tint = fg,
+                                        modifier =
+                                            Modifier.size(12.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(label, color = fg,
+                                        fontSize = 11.sp,
+                                        fontWeight =
+                                            FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Pill("Translate",
+                            KubaiIcons.MessageCircle,
+                            lyricsTranslateOn,
+                            "np_lyrics_translate") {
+                            lyricsTranslateOn =
+                                !lyricsTranslateOn
+                            lyricsPrefs.edit().putBoolean(
+                                "lyricsTranslateOn",
+                                lyricsTranslateOn).apply()
+                        }
+                        Pill("Meaning", KubaiIcons.Library,
+                            lyricsMeaningOn,
+                            "np_lyrics_meaning") {
+                            lyricsMeaningOn = !lyricsMeaningOn
+                            lyricsPrefs.edit().putBoolean(
+                                "lyricsMeaningsOn",
+                                lyricsMeaningOn).apply()
+                        }
+                    }
+                }
+
+                // Title row: 22 bold one line, 15 artist,
+                // 44 bare speed, 44 bare heart -- heart is
+                // always in this row, lyrics open or not
+                // (stage above shrinks, row never moves).
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -15527,14 +15686,13 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                             }
                             player.controller?.setPlaybackSpeed(speed)
                         }, Alignment.Center) {
-                        Box(Modifier.size(44.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(Highlight.copy(alpha = 0.94f)),
-                            Alignment.Center) {
+                        // 0.5.56 bare speed (iOS bundle201:
+                        // bare glyph, no capsule/disc).
+                        Box(Modifier.size(44.dp), Alignment.Center) {
                             Text(if (speed == 1f) "1x"
                                 else "${speed}x",
                                 color = Color.White, fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium)
+                                fontWeight = FontWeight.Bold)
                         }
                     }
                     IconButton(onClick = { actions.toggleLike(track) },
@@ -15543,7 +15701,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         MorphGlyph(active = liked, swell = 1.5f,
                             iconFor = { if (it) KubaiIcons.HeartFilled
                                 else KubaiIcons.Heart },
-                            desc = "Like", tint = Color.White, sizeDp = 22)
+                            desc = "Like", tint = Color.White, sizeDp = 24)
                     }
                 }
 
@@ -15715,7 +15873,8 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                         DjSession.pillUnlocked) {
                     Box(Modifier.height(40.dp).pressFeedback(0.92f)
                     .clip(RoundedCornerShape(99.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f),
+                    .background(wash.copy(alpha = 0.18f))
+                    .border(1.dp, wash.copy(alpha = 0.35f),
                         RoundedCornerShape(99.dp))
                     .clickable { djSwitch() }
                     .padding(horizontal = 22.dp)
@@ -15727,10 +15886,18 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     } else {
                         Spacer(Modifier.width(40.dp))
                     }
-                    SolidCircleButton(KubaiIcons.Share, "Share",
+                    SolidCircleButton(KubaiIcons.Share,
+                        if (panel == "lyrics") "Share lyrics"
+                        else "Share",
                         size = 40, iconSize = 24, bare = true,
                         modifier = Modifier.testTag("np_share_btn")) {
-                        shareSheet = true
+                        // iOS bundle189: on the lyrics page
+                        // this button shares lyrics (line
+                        // picker -> poster); off it, the
+                        // song poster one-tap.
+                        if (panel == "lyrics")
+                            lyricsShareRequest++
+                        else shareSheet = true
                     }
                 }
                 // Bundle193: AutoMix/FlowMix labels removed
@@ -16102,6 +16269,15 @@ internal fun toggleLyricPick(pick: Set<Int>, i: Int,
 fun LyricsPanel(track: Track, positionMs: Long,
                 playing: Boolean = false,
                 bgTint: Color = Color.Black,
+                // 0.5.56: pill state hoisted to the player
+                // (iOS LyricsPillRow above the title); panel
+                // is lines only, full stage height.
+                translateOn: Boolean = false,
+                meaningOn: Boolean = false,
+                // Increment from the player's bottom share
+                // button = enter line picking (iOS lyrics
+                // share picker).
+                shareRequest: Int = 0,
                 onShareLines: (List<String>) -> Unit = {},
                 onSeekPlay: (Long) -> Unit = {}) {
     val cached = LyricsCache.peek(track.videoId)
@@ -16123,11 +16299,6 @@ fun LyricsPanel(track: Track, positionMs: Long,
         .getSharedPreferences("themis", Context.MODE_PRIVATE)
     val translateLanguage = translatePrefs
         .getString("translateLanguage", "English") ?: "English"
-    var translateOn by remember(track.videoId) {
-        mutableStateOf(translatePrefs.getBoolean(
-            "lyricsTranslateOn", false)) }
-    var meaningOn by remember(track.videoId) {
-        mutableStateOf(false) }
     var translations by remember(track.videoId) {
         mutableStateOf(
             if (cached?.translationsLang == translateLanguage)
@@ -16217,21 +16388,34 @@ fun LyricsPanel(track: Track, positionMs: Long,
         anchorPos + (tickNow - anchorAt).coerceAtLeast(0L)
         else positionMs
     val active = lines.indexOfLast { it.first <= syncedPos }
-    // Bundle189 select-lines share (web/iOS parity): Share pill
-    // enters picking with the current line + next 3 preselected;
-    // taps then pick (never seek), Cancel / Share N bar below.
-    // Bundle203: two lyric types, ordered selector --
-    // Synced first, Plain second; shown only when both
-    // exist. Default is the first available in that order.
-    var lyricType by remember(track.videoId) {
-        mutableStateOf(if (lines.isNotEmpty()) "synced"
-            else "plain") }
-    val showSynced = lines.isNotEmpty() &&
-        (plain == null || lyricType == "synced")
+    // Select-lines share: the player's bottom share button
+    // (lyrics open) enters picking with the current line +
+    // next 3 preselected; taps then pick (never seek),
+    // Cancel / Share N bar below. No Synced/Plain selector,
+    // no hint row, no share pill inside the panel (iOS
+    // panel is lines only; synced wins when present).
+    val showSynced = lines.isNotEmpty()
     var selecting by remember(track.videoId) {
         mutableStateOf(false) }
     var pick by remember(track.videoId) {
         mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(shareRequest) {
+        if (shareRequest <= 0 || lines.isEmpty())
+            return@LaunchedEffect
+        // Preselect current line + next 3 (consecutive,
+        // non-blank), iOS picker shape.
+        var start = maxOf(0, active)
+        while (start < lines.size &&
+            lines[start].second.isBlank()) start++
+        val seed = mutableSetOf<Int>()
+        var j = start
+        while (j < lines.size && seed.size < 4 &&
+            lines[j].second.isNotBlank()) {
+            seed += j; j++
+        }
+        pick = seed
+        selecting = true
+    }
     LaunchedEffect(active, selecting) {
         // While picking the list stays put (web parity): auto-
         // follow would yank it away from the line being picked.
@@ -16262,171 +16446,12 @@ fun LyricsPanel(track: Track, positionMs: Long,
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
-        if (lines.isNotEmpty() && plain != null && !selecting)
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                .testTag("np_lyrics_type_selector"),
-                horizontalArrangement =
-                    Arrangement.spacedBy(8.dp)) {
-                for ((type, label) in listOf(
-                        "synced" to "Synced",
-                        "plain" to "Plain")) {
-                    val on = lyricType == type
-                    Box(Modifier.height(32.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (on) Color.White
-                            else Highlight)
-                        .clickable { lyricType = type }
-                        .padding(horizontal = 16.dp)
-                        .testTag("np_lyrics_type_$type"),
-                        Alignment.Center) {
-                        Text(label,
-                            color = if (on) Color.Black
-                                else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        if (showSynced) Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when {
-                    selecting ->
-                        "Pick up to 4 lines in a row"
-                    !seekHintSeen &&
-                        meanings.any { it != null } ->
-                        "Tap a line to play from there · hold a line for its meaning"
-                    !seekHintSeen ->
-                        "Tap a line to play from there"
-                    !meaningHintSeen &&
-                        meanings.any { it != null } ->
-                        "Hold a line to see what it means"
-                    else -> ""
-                },
-                color = Dim, fontSize = 13.sp,
-                modifier = Modifier.weight(1f))
-            if (!selecting) Box(
-                Modifier.height(36.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .border(1.dp,
-                        Dim.copy(alpha = 0.45f),
-                        RoundedCornerShape(99.dp))
-                    .clickable {
-                        // Preselect current line + next 3
-                        // (consecutive, non-blank), web parity.
-                        var start = maxOf(0, active)
-                        while (start < lines.size &&
-                            lines[start].second.isBlank())
-                            start++
-                        val seed = mutableSetOf<Int>()
-                        var j = start
-                        while (j < lines.size && seed.size < 4 &&
-                            lines[j].second.isNotBlank()) {
-                            seed += j; j++
-                        }
-                        pick = seed
-                        selecting = true
-                    }
-                    .padding(horizontal = 16.dp)
-                    .testTag("np_lyrics_share_btn"),
-                Alignment.Center) {
-                Row(verticalAlignment =
-                        Alignment.CenterVertically) {
-                    Icon(KubaiIcons.Share, null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Share", color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium)
-                }
-            }
-        }
+        if (selecting) Text("Pick up to 4 lines in a row",
+            color = Dim, fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .testTag("np_lyrics_pick_hint"))
         if (showSynced) {
-            // Bundle193: Translate + Meaning smaller pills
-            // with icons, moved right to a reserved row
-            // below the lyrics (never an overlay, so no
-            // lyric line is covered -- iOS safeAreaInset
-            // parity). Colored bg: translucent tint pill,
-            // slim tinted border, never white. Black bg:
-            // plain text. Readable off state: white 0.75,
-            // not Dim.
-            val colored = bgTint.red + bgTint.green +
-                bgTint.blue > 0.12f
-            @Composable
-            fun LyricPill(label: String, icon: ImageVector,
-                          on: Boolean,
-                          tag: String, onTap: () -> Unit) {
-                val fg = if (on) Color.White
-                    else Color.White.copy(alpha = 0.75f)
-                Box(Modifier.height(28.dp)
-                    .then(if (colored) Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(bgTint.copy(
-                            alpha = if (on) 0.38f else 0.18f))
-                        .border(1.dp, bgTint.copy(alpha = 0.45f),
-                            RoundedCornerShape(99.dp))
-                        else Modifier)
-                    .clickable { onTap() }
-                    .padding(horizontal = 10.dp)
-                    .testTag(tag), Alignment.Center) {
-                    Row(verticalAlignment =
-                            Alignment.CenterVertically) {
-                        Icon(icon, null, tint = fg,
-                            modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(label, color = fg,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            // Bundle198 reserved pill row ABOVE the lyrics
-            // (and therefore above the title row below the
-            // stage): in the Column flow, never an overlay,
-            // right-aligned -- lyrics scroll above it,
-            // never under it. Hidden while picking lines
-            // (the Cancel/Share bar owns the bottom then).
-            if (!selecting) Row(
-                Modifier.fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 8.dp),
-                horizontalArrangement =
-                    Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically) {
-                LyricPill("Translate", KubaiIcons.MessageCircle,
-                    translateOn, "np_lyrics_translate") {
-                    translateOn = !translateOn
-                    translatePrefs.edit().putBoolean(
-                        "lyricsTranslateOn", translateOn).apply()
-                    if (translateOn &&
-                        translationsLang != translateLanguage) {
-                        scope.launch {
-                            val loaded = LyricsCache
-                                .loadTranslations(
-                                    track, translateLanguage)
-                            if (loaded.any { it != null }) {
-                                translations = loaded
-                                translationsLang =
-                                    translateLanguage
-                            }
-                        }
-                    }
-                }
-                LyricPill("Meaning", KubaiIcons.Library,
-                    meaningOn, "np_lyrics_meaning") {
-                    meaningOn = !meaningOn
-                    if (meaningOn &&
-                        meanings.none { it != null }) {
-                        scope.launch {
-                            val loaded =
-                                LyricsCache.loadMeanings(track)
-                            if (loaded.any { it != null })
-                                meanings = loaded
-                        }
-                    }
-                }
-            }
             LazyColumn(state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .testTag("np_lyrics_list"),
@@ -16514,7 +16539,8 @@ fun LyricsPanel(track: Track, positionMs: Long,
                             )
                             // A line with a meaning says so
                             // (iPhone info mark, 44pt hit area).
-                            if (!selecting && meaning != null &&
+                            if (!selecting && meaningOn &&
+                                meaning != null &&
                                 expandedMeaning != i) {
                                 // Android207: clear gap so
                                 // wrapped words never touch
@@ -16560,8 +16586,9 @@ fun LyricsPanel(track: Track, positionMs: Long,
                                             "lyric_translation_$i"))
                             }
                         }
-                        if (!selecting && meaning != null &&
-                            (expandedMeaning == i || meaningOn)) {
+                        if (!selecting && meaningOn &&
+                            meaning != null &&
+                            expandedMeaning == i) {
                             Text(buildString {
                                 append("MEANING")
                                 meaningModel?.let {

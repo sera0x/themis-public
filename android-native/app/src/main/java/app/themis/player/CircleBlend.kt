@@ -67,7 +67,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// 0.5.25 tokens, prefixed copies like Parity.kt (PBg/PCard/...).
+// iOS Theme tokens exact (Theme.swift, classic/solid):
+// bg #121212, surface #1A1A1A, surfaceHi #242424,
+// text #FFFFFF, dim #AAAAAA, faint #8A8A8A, margin 16,
+// cardRadius 10, artRadius 6, fieldRadius 12,
+// chip 32 tall radius 8. No glass on Android.
 private val CBg = Color(0xFF121212)
 private val CCard = Color(0xFF1A1A1A)
 private val CCardRaised = Color(0xFF242424)
@@ -197,6 +201,9 @@ fun CircleScreen(
         mutableStateOf<List<Track>>(emptyList()) }
     var codeCopied by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    // iOS store.reconnecting / searching loading states.
+    var reconnecting by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
     val autoApproved = remember { mutableSetOf<String>() }
     fun isHostRoom(r: CircleRoom): Boolean = r.isHost ||
         (createdCode.isNotBlank() && r.code == createdCode) ||
@@ -268,8 +275,19 @@ fun CircleScreen(
         if (busy) return
         busy = true; notice = ""
         scope.launch {
+            // iOS contract: create {} then immediately push
+            // state (track + queue + queue_index) so guests
+            // land on the song, not an empty room.
             runCatching {
-                Api.circleCreate(actions.currentTrack, actions.queue)
+                val created = Api.circleCreate()
+                createdCode = created.code
+                runCatching {
+                    Api.circlePushState(
+                        created.code, actions.currentTrack,
+                        actions.queue, actions.queueIndex,
+                        actions.playerPositionMs,
+                        actions.playerPlaying)
+                }.getOrDefault(created)
             }.onSuccess { createdCode = it.code; applyRoom(it) }
                 .onFailure { notice = circleErrorText(it,
                     "Could not start a Circle. Try again.") }
@@ -301,7 +319,11 @@ fun CircleScreen(
         while (true) {
             delay(2_000)
             runCatching { Api.circleState(code) }
-                .onSuccess { applyRoom(it) }
+                .onSuccess {
+                    reconnecting = false
+                    applyRoom(it)
+                }
+                .onFailure { reconnecting = true }
         }
     }
     // Host push: track/play/pause/skip/queue changes land on the
@@ -325,6 +347,7 @@ fun CircleScreen(
                 runCatching {
                     Api.circlePushState(
                         r.code, a.currentTrack, a.queue,
+                        a.queueIndex,
                         a.playerPositionMs, a.playerPlaying)
                 }.onSuccess { applyRoom(it) }
             }
@@ -334,11 +357,17 @@ fun CircleScreen(
 
     LaunchedEffect(suggestQuery) {
         val q = suggestQuery.trim()
-        if (q.length < 2) { suggestResults = emptyList(); return@LaunchedEffect }
+        if (q.length < 2) {
+            suggestResults = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
         delay(300)
         suggestResults = runCatching {
             Api.search(q).optJSONArray("results").tracks()
         }.getOrDefault(emptyList()).take(6)
+        searching = false
     }
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("circle_screen")) {
@@ -367,13 +396,13 @@ fun CircleScreen(
                     modifier = Modifier.testTag("circle_empty_title"))
                 Spacer(Modifier.height(12.dp))
                 Text("Start a Circle and friends hear the same " +
-                    "song at the same time. Songs they suggest " +
-                    "join the queue.",
+                    "song at the same time. Anyone can add " +
+                    "songs to the queue.",
                     color = CDim, fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp))
                 Spacer(Modifier.height(24.dp))
-                PillBtn(if (busy) "Starting\u2026" else "Start a Circle",
+                PillBtn(if (busy) "Starting..." else "Start a Circle",
                     active = true,
                     modifier = Modifier.testTag("circle_create")) {
                     create()
@@ -386,15 +415,16 @@ fun CircleScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        ParityCodeField(codeInput, "6-letter code",
+                        ParityCodeField(codeInput, "K7M2X9",
                             "circle_code_input") {
                             codeInput = it.uppercase()
                                 .filter { ch -> ch.isLetterOrDigit() }
                                 .take(6)
                         }
                     }
-                    PillBtn(if (busy) "Joining\u2026" else "Join",
-                        active = true,
+                    // iOS: Join stays "Join", disabled while
+                    // connecting (busy guards the tap).
+                    PillBtn("Join",
                         modifier = Modifier.testTag("circle_join")) {
                         join(codeInput)
                     }
@@ -421,11 +451,20 @@ fun CircleScreen(
                 }
             },
             modifier = Modifier.fillMaxSize(),
-            indicator = {},
+            // iOS themisPullRefresh: one white WavyLoader,
+            // no Material spinner.
+            indicator = {
+                if (refreshing) Box(
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = 14.dp)
+                        .testTag("circle_refresh_loader")) {
+                    WavyLoader()
+                }
+            },
         ) {
         Column(Modifier.fillMaxSize().imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
             .testTag("circle_room")) {
             Spacer(Modifier.height(20.dp))
             if (notice.isNotBlank()) {
@@ -459,9 +498,11 @@ fun CircleScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.testTag("circle_members")) {
                     r.members.take(10).forEach { m ->
-                        Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        Box(Modifier.height(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(CCardRaised)
-                            .padding(horizontal = 12.dp, vertical = 7.dp)) {
+                            .padding(horizontal = 12.dp),
+                            Alignment.Center) {
                             Text(if (m.isHost || m.handle == r.hostHandle)
                                     "${m.name} \u00b7 host" else m.name,
                                 color = Color.White, fontSize = 12.sp,
@@ -471,6 +512,13 @@ fun CircleScreen(
                     if (r.members.isEmpty()) Text("Just you so far",
                         color = CDim, fontSize = 13.sp)
                 }
+                if (reconnecting) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Reconnecting...", color = CDim,
+                        fontSize = 12.sp,
+                        modifier = Modifier.testTag(
+                            "circle_reconnecting"))
+                }
                 Spacer(Modifier.height(18.dp))
                 // Now-playing card with art; host falls back to
                 // the phone's current track before the first
@@ -478,17 +526,15 @@ fun CircleScreen(
                 val npTrack = r.track ?: actions.currentTrack
                 if (npTrack != null) {
                     Row(Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(CCard).padding(14.dp)
                         .testTag("circle_now_playing"),
                         verticalAlignment = Alignment.CenterVertically) {
                         Cover(npTrack.art(480), Modifier.size(72.dp),
-                            radius = 8, desc = npTrack.title,
+                            radius = 6, desc = npTrack.title,
                             fallbacks = npTrack.artFallbacks())
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Now playing", color = CFaint,
-                                fontSize = 12.sp)
                             Text(npTrack.title, color = Color.White,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 2,
@@ -508,15 +554,42 @@ fun CircleScreen(
                     Spacer(Modifier.height(14.dp))
                 }
                 if (isHostRoom(r)) {
-                    Row(horizontalArrangement =
-                        Arrangement.spacedBy(10.dp)) {
-                        PillBtn(if (actions.playerPlaying) "Pause"
-                            else "Play", active = true,
-                            modifier = Modifier.testTag("circle_play")) {
-                            actions.togglePlayer()
+                    // iOS host transport exact: bare prev/next
+                    // 48 (icon 26), white circle 60 with black
+                    // play/pause icon 24, spacing 28.
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(28.dp,
+                                Alignment.CenterHorizontally),
+                        verticalAlignment =
+                            Alignment.CenterVertically) {
+                        SolidCircleButton(
+                            KubaiIcons.SkipBackFilled, "Previous",
+                            size = 48, iconSize = 26, bare = true,
+                            modifier = Modifier.testTag(
+                                "circle_prev")) {
+                            actions.prevPlayer()
                         }
-                        PillBtn("Skip",
-                            modifier = Modifier.testTag("circle_skip")) {
+                        Box(Modifier.size(60.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable { actions.togglePlayer() }
+                            .testTag("circle_play"),
+                            Alignment.Center) {
+                            Icon(
+                                if (actions.playerPlaying)
+                                    KubaiIcons.PauseFilled
+                                else KubaiIcons.PlayFilled,
+                                if (actions.playerPlaying)
+                                    "Pause" else "Play",
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp))
+                        }
+                        SolidCircleButton(
+                            KubaiIcons.SkipForwardFilled, "Next",
+                            size = 48, iconSize = 26, bare = true,
+                            modifier = Modifier.testTag(
+                                "circle_skip")) {
                             actions.nextPlayer()
                         }
                     }
@@ -561,6 +634,18 @@ fun CircleScreen(
                     Spacer(Modifier.height(10.dp))
                     ParityCodeField(suggestQuery, "Search songs",
                         "circle_suggest_search") { suggestQuery = it }
+                    if (searching) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                            WavyLoader(
+                                Modifier.testTag(
+                                    "circle_search_loader"))
+                            Spacer(Modifier.width(10.dp))
+                            Text("...", color = CDim,
+                                fontSize = 14.sp)
+                        }
+                    }
                     suggestResults.forEach { t ->
                         Row(verticalAlignment =
                             Alignment.CenterVertically,
@@ -591,7 +676,7 @@ fun CircleScreen(
                                 Text(t.displayArtist, color = CDim,
                                     fontSize = 13.sp, maxLines = 1)
                             }
-                            Text("Suggest", color = CDim,
+                            Text("Add", color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium)
                         }
@@ -608,14 +693,25 @@ fun CircleScreen(
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                PillBtn(if (isHostRoom(r)) "End Circle" else "Leave Circle",
-                    modifier = Modifier.testTag("circle_leave")) {
-                    scope.launch {
-                        runCatching { Api.circleLeave(r.code) }
-                        CircleSession.update(null)
-                        room = null
-                        onBack()
+                // iOS leave: full-width surface (#1A1A1A)
+                // capsule, height 50, text 15 bold white.
+                Box(Modifier.fillMaxWidth().height(50.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(CCard)
+                    .clickable {
+                        scope.launch {
+                            runCatching { Api.circleLeave(r.code) }
+                            CircleSession.update(null)
+                            room = null
+                            onBack()
+                        }
                     }
+                    .testTag("circle_leave"),
+                    Alignment.Center) {
+                    Text(if (isHostRoom(r)) "End Circle"
+                        else "Leave Circle",
+                        color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold)
                 }
             Spacer(Modifier.height(32.dp))
         }
@@ -750,7 +846,7 @@ fun BlendHomeShelf(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Blend with ${b.partnerName}",
+                    Text("You + ${b.partnerName}",
                         color = Color.White, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(when {
@@ -803,7 +899,7 @@ fun BlendPlaylistScreen(
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("blend_playlist_screen")) {
         ScreenTitle(
-            detail?.let { "Blend with ${it.summary.partnerName}" }
+            detail?.let { "You + ${it.summary.partnerName}" }
                 ?: "Blend",
             onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
@@ -941,6 +1037,24 @@ fun BlendInviteScreen(
     var inviteCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    // 0.5.56 Blend hub (iOS BlendView shape): this screen
+    // lists existing Blends + pending invites FIRST. The
+    // old invite-only screen never called blendList, so an
+    // existing Blend (You + partner, 76%, 50 songs) was
+    // unreachable from You. Invite/accept stay below.
+    var hub by remember {
+        mutableStateOf<BlendListPayload?>(null) }
+    var hubFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Load on appear, then every 20s while open (iOS
+        // hub poll: partner accepting lands without leaving).
+        while (true) {
+            runCatching { Api.blendListPayload() }
+                .onSuccess { hub = it; hubFailed = false }
+                .onFailure { if (hub == null) hubFailed = true }
+            delay(20_000)
+        }
+    }
 
     fun invite() {
         if (busy) return
@@ -966,11 +1080,11 @@ fun BlendInviteScreen(
             busy = false
         }
     }
-    fun accept() {
-        if (busy || codeInput.isBlank()) return
+    fun accept(code: String = codeInput) {
+        if (busy || code.isBlank()) return
         busy = true; notice = ""
         scope.launch {
-            runCatching { Api.blendAccept(codeInput) }
+            runCatching { Api.blendAccept(code) }
                 .onSuccess { onOpenBlend(it.id) }
                 .onFailure { notice = "That invite did not work." }
             busy = false
@@ -1000,7 +1114,114 @@ fun BlendInviteScreen(
             .padding(horizontal = 24.dp)
             .testTag("blend_empty"),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(72.dp))
+            val hubNow = hub
+            if (hubNow != null &&
+                (hubNow.blends.isNotEmpty() ||
+                    hubNow.pending.isNotEmpty())) {
+                Spacer(Modifier.height(8.dp))
+                if (hubNow.pending.isNotEmpty()) {
+                    Text("Invites for you", color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("blend_hub_pending_title"))
+                    Spacer(Modifier.height(10.dp))
+                    hubNow.pending.forEach { invite ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(CCard)
+                                .padding(16.dp)
+                                .testTag(
+                                    "blend_pending_${invite.code}"),
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(invite.fromName,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow =
+                                        TextOverflow.Ellipsis)
+                                Text("wants to Blend with you",
+                                    color = CDim, fontSize = 12.sp)
+                            }
+                            PillBtn("Accept", active = true,
+                                compact = true,
+                                modifier = Modifier.testTag(
+                                    "blend_pending_accept")) {
+                                accept(invite.code)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                if (hubNow.blends.isNotEmpty()) {
+                    Text("Your Blends", color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("blend_hub_title"))
+                    Spacer(Modifier.height(10.dp))
+                    hubNow.blends.forEach { b ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(CCard)
+                                .clickable { onOpenBlend(b.id) }
+                                .padding(16.dp)
+                                .testTag("blend_hub_${b.id}"),
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(48.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                                Alignment.Center) {
+                                GradientCover(coverKey = "blend",
+                                    seed = "blend",
+                                    modifier =
+                                        Modifier.fillMaxSize())
+                                BlendMark(28.dp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("You + ${b.partnerName}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow =
+                                        TextOverflow.Ellipsis)
+                                Text(
+                                    (b.matchPercent?.let {
+                                        "$it% taste match"
+                                    } ?: "taste match still " +
+                                        "learning") +
+                                        " \u00b7 ${b.trackCount} songs",
+                                    color = CDim, fontSize = 13.sp)
+                            }
+                            Text("\u203a", color = CFaint,
+                                fontSize = 22.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+                Text("Blend with a friend", color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+            } else {
+                if (hubFailed) {
+                    Spacer(Modifier.height(16.dp))
+                    Text("Could not load your Blends.",
+                        color = CDim, fontSize = 14.sp,
+                        modifier = Modifier.testTag(
+                            "blend_hub_failed"))
+                }
+                Spacer(Modifier.height(72.dp))
+            }
             BlendMark(44.dp)
             Spacer(Modifier.height(16.dp))
             Text("Blend with one person", color = Color.White,
