@@ -649,13 +649,13 @@ object Downloads {
                 .getOrNull() ?: continue
             if (track.videoId.isNullOrBlank()) continue
             val status = runCatching {
-                DownloadStatus.valueOf(o.optString("status"))
+                DownloadStatus.valueOf(o.optStr("status"))
             }.getOrDefault(DownloadStatus.ERROR)
             out += DownloadRecord(
                 track = track, status = status,
                 bytesDownloaded = o.optLong("bytes"),
                 totalBytes = o.optLong("total"),
-                error = o.optString("error"),
+                error = o.optStr("error"),
                 queuedAt = o.optLong("queued_at"),
                 downloadedAt = o.optLong("downloaded_at"),
                 updatedAt = o.optLong("updated_at"),

@@ -37,8 +37,28 @@ const val FALLBACK_HOST = "themis.dkit.name.ng"
  *  those suffixes (repeatedly, any dash) everywhere an artist name is
  *  parsed or shown, so search, player, queue and the artist page all
  *  read the real artist. Returns "" for blank/Topic-only input. */
+
+/** org.json optString returns the literal string "null" for a
+ *  JSON null -- iOS Codable String? decodes it as nil. That one
+ *  difference shipped "For fans of null" shelf headers and grey
+ *  placeholder covers (thumbnail "null" -> mediaUrl BASE+"/null"
+ *  won over the /artwork fallback) on Android 0.5.58. optStr is
+ *  the only string reader: missing / JSON-null / "null" -> "". */
+fun JSONObject.optStr(key: String): String =
+    if (isNull(key)) "" else optString(key)
+        .takeUnless { it.equals("null", true) ||
+            it.equals("undefined", true) }.orEmpty()
+fun JSONObject.optStr(key: String, fallback: String): String =
+    optStr(key).ifBlank { fallback }
+fun JSONArray.optStr(index: Int): String =
+    if (isNull(index)) "" else optString(index)
+        .takeUnless { it.equals("null", true) ||
+            it.equals("undefined", true) }.orEmpty()
+
 fun cleanArtistName(raw: String?): String {
     var name = raw?.trim().orEmpty()
+    if (name.equals("null", ignoreCase = true) ||
+        name.equals("undefined", ignoreCase = true)) return ""
     while (name.isNotEmpty()) {
         val stripped = name
             .replace(Regex("(?i)\\s*[-\u2013\u2014]\\s*(topic|vevo)\\s*$"), "")
@@ -350,20 +370,20 @@ data class Track(
         }
 
         fun from(o: JSONObject): Track {
-            val vid = o.optString("video_id").ifBlank { null }
+            val vid = o.optStr("video_id").ifBlank { null }
             return Track(
-                id = o.optString("id").ifBlank { vid ?: o.optString("title") },
+                id = o.optStr("id").ifBlank { vid ?: o.optStr("title") },
                 videoId = vid,
-                title = o.optString("title").ifBlank { "Unknown" },
+                title = o.optStr("title").ifBlank { "Unknown" },
                 artist = cleanArtistName(
-                    o.optString("artist").ifBlank { o.optString("artist_name") })
+                    o.optStr("artist").ifBlank { o.optStr("artist_name") })
                     .ifBlank { "Unknown Artist" },
                 // Album metadata under any of the payload keys
                 // in use; Library Albums groups liked tracks by
                 // this, so a missed key empties that tab.
-                album = o.optString("album")
-                    .ifBlank { o.optString("album_name") }
-                    .ifBlank { o.optString("album_title") }
+                album = o.optStr("album")
+                    .ifBlank { o.optStr("album_name") }
+                    .ifBlank { o.optStr("album_title") }
                     .ifBlank { null },
                 durationMs = when {
                     o.has("duration_ms") && !o.isNull("duration_ms") -> {
@@ -388,14 +408,14 @@ data class Track(
                     }
                     else -> null
                 },
-                thumbnail = o.optString("thumbnail").ifBlank { null },
-                thumbnailHd = o.optString("thumbnail_hd").ifBlank { null },
-                reason = o.optString("reason").ifBlank { null },
+                thumbnail = o.optStr("thumbnail").ifBlank { null },
+                thumbnailHd = o.optStr("thumbnail_hd").ifBlank { null },
+                reason = o.optStr("reason").ifBlank { null },
                 bpm = listOf("bpm", "tempo").firstNotNullOfOrNull { k ->
                     o.optDouble(k).takeIf { it in 40.0..240.0 }?.toInt()
                 },
-                genre = o.optString("genre").ifBlank {
-                    o.optJSONArray("genres")?.optString(0).orEmpty()
+                genre = o.optStr("genre").ifBlank {
+                    o.optJSONArray("genres")?.optStr(0).orEmpty()
                 }.ifBlank { null },
                 // Accept 0..1 or 0..100 from the server; store 0..1.
                 confidence = if (o.has("confidence") && !o.isNull("confidence")) {
@@ -408,16 +428,16 @@ data class Track(
                 } else null,
                 energy = o.optDouble("energy", -1.0).takeIf { it in 0.0..1.0 }
                     ?: o.optDouble("energy", -1.0).takeIf { it in 1.0..100.0 }?.div(100.0),
-                camelot = o.optString("camelot").ifBlank { null },
-                musicalKey = o.optString("musical_key")
-                    .ifBlank { o.optString("key") }.ifBlank { null },
+                camelot = o.optStr("camelot").ifBlank { null },
+                musicalKey = o.optStr("musical_key")
+                    .ifBlank { o.optStr("key") }.ifBlank { null },
                 explicit = when {
                     o.has("explicit") && !o.isNull("explicit") -> o.optBoolean("explicit")
                     o.has("is_explicit") && !o.isNull("is_explicit") ->
                         o.optBoolean("is_explicit")
                     else -> null
                 },
-                language = o.optString("language").ifBlank { null },
+                language = o.optStr("language").ifBlank { null },
                 familiar = when {
                     o.has("familiar") && !o.isNull("familiar") -> o.optBoolean("familiar")
                     o.has("is_familiar") && !o.isNull("is_familiar") ->
@@ -430,9 +450,9 @@ data class Track(
                     val v = o.optDouble("last_played_at")
                     if (v > 10_000_000_000.0) v / 1000.0 else v
                 } else null,
-                gate = o.optString("gate").ifBlank { null },
-                genreFamily = o.optString("genre_family").ifBlank { null },
-                omvVideoId = o.optString("omv_video_id").ifBlank { null },
+                gate = o.optStr("gate").ifBlank { null },
+                genreFamily = o.optStr("genre_family").ifBlank { null },
+                omvVideoId = o.optStr("omv_video_id").ifBlank { null },
             )
         }
     }
@@ -488,20 +508,20 @@ data class ChartItem(
         fun from(o: JSONObject, index: Int): ChartItem? {
             var track = Track.from(o)
             if (track.title == "Unknown") {
-                val name = o.optString("name").ifBlank { o.optString("song") }
+                val name = o.optStr("name").ifBlank { o.optStr("song") }
                 if (name.isNotBlank()) track = track.copy(title = name)
             }
             if (track.title == "Unknown") return null
             if (track.artist == "Unknown Artist") {
                 val arr = o.optJSONArray("artists")
-                val first = arr?.optJSONObject(0)?.optString("name")
-                    ?: arr?.optString(0)
+                val first = arr?.optJSONObject(0)?.optStr("name")
+                    ?: arr?.optStr(0)
                 if (!first.isNullOrBlank()) track = track.copy(artist = cleanArtistName(first))
             }
             if (track.thumbnail.isNullOrBlank() && track.thumbnailHd.isNullOrBlank()) {
                 val cover = listOf("cover", "image", "artwork", "album_art",
                     "cover_url", "image_url")
-                    .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+                    .firstNotNullOfOrNull { o.optStr(it).ifBlank { null } }
                 if (cover != null) track = track.copy(thumbnail = cover)
             }
             val delta = if (o.has("delta") && !o.isNull("delta"))
@@ -534,10 +554,10 @@ data class PlaylistSummary(
 ) {
     companion object {
         fun from(o: JSONObject) = PlaylistSummary(
-            id = o.optString("id"), name = o.optString("name").ifBlank { "Playlist" },
-            count = o.optInt("count"), cover = Api.mediaUrl(o.optString("cover").ifBlank { null }),
+            id = o.optStr("id"), name = o.optStr("name").ifBlank { "Playlist" },
+            count = o.optInt("count"), cover = Api.mediaUrl(o.optStr("cover").ifBlank { null }),
             collab = o.optBoolean("collab"), owner = o.optBoolean("owner", true),
-            preset = o.optString("preset").ifBlank { null },
+            preset = o.optStr("preset").ifBlank { null },
         )
     }
 }
@@ -550,11 +570,11 @@ data class SmartSummary(
 ) {
     companion object {
         fun from(o: JSONObject) = SmartSummary(
-            key = o.optString("key"),
-            name = o.optString("name").ifBlank { "Smart playlist" },
-            sub = o.optString("sub").ifBlank { null },
+            key = o.optStr("key"),
+            name = o.optStr("name").ifBlank { "Smart playlist" },
+            sub = o.optStr("sub").ifBlank { null },
             count = o.optInt("count"),
-            cover = Api.mediaUrl(o.optString("cover").ifBlank { null }),
+            cover = Api.mediaUrl(o.optStr("cover").ifBlank { null }),
         )
     }
 }
@@ -587,15 +607,15 @@ data class SocialPerson(
     val isArtist: Boolean get() = type == "artist"
     companion object {
         fun from(o: JSONObject): SocialPerson {
-            val type = o.optString("type").ifBlank { "user" }
-            val rawName = o.optString("display_name").ifBlank { o.optString("name") }
+            val type = o.optStr("type").ifBlank { "user" }
+            val rawName = o.optStr("display_name").ifBlank { o.optStr("name") }
             val name = if (type == "artist") cleanArtistName(rawName) else rawName
             return SocialPerson(
                 type = type,
-                handle = o.optString("handle").ifBlank { name },
-                name = name.ifBlank { o.optString("handle") },
+                handle = o.optStr("handle").ifBlank { name },
+                name = name.ifBlank { o.optStr("handle") },
                 picture = Api.mediaUrl(
-                    o.optString("picture").ifBlank { o.optString("image") }.ifBlank { null }),
+                    o.optStr("picture").ifBlank { o.optStr("image") }.ifBlank { null }),
             )
         }
         fun list(arr: JSONArray?): List<SocialPerson> {
@@ -618,9 +638,9 @@ data class SocialMe(
         fun from(o: JSONObject): SocialMe {
             val following = o.optInt("following_count")
             return SocialMe(
-                handle = o.optString("handle"),
-                displayName = o.optString("display_name").ifBlank { o.optString("handle") },
-                picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+                handle = o.optStr("handle"),
+                displayName = o.optStr("display_name").ifBlank { o.optStr("handle") },
+                picture = Api.mediaUrl(o.optStr("picture").ifBlank { null }),
                 followersCount = o.optInt("followers_count"),
                 followingCount = following,
                 revealed = if (o.has("social_revealed") && !o.isNull("social_revealed"))
@@ -693,10 +713,10 @@ data class FriendNote(
             val videoId = str(o, null, "video_id", "videoId")
                 .ifBlank { str(song, null, "video_id", "videoId", "id") }
             return FriendNote(
-                handle = o.optString("handle"),
-                displayName = o.optString("display_name")
-                    .ifBlank { o.optString("handle") },
-                picture = Api.mediaUrl(o.optString("picture").ifBlank { null }),
+                handle = o.optStr("handle"),
+                displayName = o.optStr("display_name")
+                    .ifBlank { o.optStr("handle") },
+                picture = Api.mediaUrl(o.optStr("picture").ifBlank { null }),
                 text = str(o, null, "text", "note"),
                 title = str(o, song, "title", "song_title"),
                 artist = cleanArtistName(
@@ -708,7 +728,7 @@ data class FriendNote(
                     str(o, song, "thumbnail", "cover").ifBlank { null })
                     ?: videoId.takeIf { it.isNotBlank() }
                         ?.let { "$BASE/artwork?video_id=$it&size=240" },
-                kind = o.optString("kind"),
+                kind = o.optStr("kind"),
                 clipStartMs = o.optLong("clip_start_ms")
                     .coerceAtLeast(0L),
                 clipDurationMs = o.optLong("clip_duration_ms")
@@ -732,15 +752,15 @@ data class NoteLike(
     val key: String get() = handle.lowercase() + "|" + videoId
     companion object {
         fun from(o: JSONObject) = NoteLike(
-            handle = o.optString("handle"),
-            displayName = o.optString("display_name")
-                .ifBlank { o.optString("handle") },
+            handle = o.optStr("handle"),
+            displayName = o.optStr("display_name")
+                .ifBlank { o.optStr("handle") },
             picture = Api.mediaUrl(
-                o.optString("picture").ifBlank { null }),
-            at = o.optString("at"),
-            title = o.optString("title"),
-            artist = cleanArtistName(o.optString("artist")),
-            videoId = o.optString("video_id"),
+                o.optStr("picture").ifBlank { null }),
+            at = o.optStr("at"),
+            title = o.optStr("title"),
+            artist = cleanArtistName(o.optStr("artist")),
+            videoId = o.optStr("video_id"),
         )
     }
 }
@@ -837,7 +857,7 @@ data class UnreadInfo(
             o.optJSONArray("by_sender")?.let { a ->
                 for (i in 0 until a.length()) {
                     val e = a.optJSONObject(i) ?: continue
-                    val k = e.optString("handle").ifBlank { e.optString("from") }
+                    val k = e.optStr("handle").ifBlank { e.optStr("from") }
                     val v = e.optInt("count").takeIf { it > 0 } ?: e.optInt("unread")
                     if (k.isNotBlank() && v > 0) by[k] = v
                 }
@@ -846,10 +866,10 @@ data class UnreadInfo(
             return UnreadInfo(
                 unread = o.optInt("unread").coerceAtLeast(0),
                 bySender = by,
-                latestFrom = latest?.optString("from")?.ifBlank { null }
-                    ?: latest?.optString("handle")?.ifBlank { null },
-                latestText = latest?.optString("text")?.ifBlank { null }
-                    ?: o.optString("latest").ifBlank { null },
+                latestFrom = latest?.optStr("from")?.ifBlank { null }
+                    ?: latest?.optStr("handle")?.ifBlank { null },
+                latestText = latest?.optStr("text")?.ifBlank { null }
+                    ?: o.optStr("latest").ifBlank { null },
             )
         }
     }
@@ -915,7 +935,7 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
                 val o = arr.getJSONObject(i)
                 val b = Cookie.Builder()
                     .name(o.getString("name")).value(o.getString("value"))
-                    .path(o.optString("path", "/"))
+                    .path(o.optStr("path", "/"))
                     .expiresAt(o.optLong("expires", Long.MAX_VALUE))
                 if (o.optBoolean("hostOnly")) b.hostOnlyDomain(o.getString("domain"))
                 else b.domain(o.getString("domain"))
@@ -1100,7 +1120,9 @@ object Api {
     fun onUnauthorized() { sessionExpired.value = true }
 
     fun mediaUrl(path: String?): String? {
-        if (path.isNullOrBlank() || path.startsWith("preset:")) return null
+        if (path.isNullOrBlank() || path.equals("null", true) ||
+            path.equals("undefined", true) ||
+            path.startsWith("preset:")) return null
         // Imported local cover art lives on this phone only.
         if (path.startsWith("file://")) return path
         // Any raw YouTube thumbnail (playlist/artist covers included)
@@ -1145,7 +1167,7 @@ object Api {
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val o = JSONObject(resp.body?.string() ?: "{}")
-                        val tok = o.optString("token")
+                        val tok = o.optStr("token")
                         if (tok.isNotBlank()) {
                             mediaToken = tok
                             mediaTokenExp = System.currentTimeMillis() +
@@ -1215,7 +1237,7 @@ object Api {
             // returned an invalid or incomplete response...") --
             // never show that raw (2026-12-21 Android Home).
             val detail = if (resp.code < 500) {
-                runCatching { JSONObject(text).optString("detail") }.getOrNull()
+                runCatching { JSONObject(text).optStr("detail") }.getOrNull()
                     ?.takeIf { it.isNotBlank() && it.length < 200 }
             } else null
             if (resp.code == 401 && !path.startsWith("auth/")) sessionExpired.value = true
@@ -1395,7 +1417,7 @@ object Api {
      *  verifies it (audience = web client) and returns a session token. */
     suspend fun googleNative(idToken: String): JSONObject {
         val r = post("auth/google/native", JSONObject().put("id_token", idToken))
-        val t = r.optString("token")
+        val t = r.optStr("token")
         if (t.isBlank()) throw ApiException(401, "Google sign-in did not finish. Try again.")
         adoptToken(t)
         return r
@@ -1437,18 +1459,18 @@ object Api {
             o.optJSONArray("artists")?.let { a ->
                 for (j in 0 until a.length()) {
                     val ao = a.optJSONObject(j) ?: continue
-                    val name = cleanArtistName(ao.optString("name"))
-                    if (name.isNotBlank()) artists += name to ao.optString("video_id").ifBlank { null }
+                    val name = cleanArtistName(ao.optStr("name"))
+                    if (name.isNotBlank()) artists += name to ao.optStr("video_id").ifBlank { null }
                 }
             }
             val items = o.optJSONArray("items").tracks()
             if (items.isEmpty() && artists.isEmpty()) continue
             out += Shelf(
-                id = o.optString("id").ifBlank { "shelf$i" },
-                title = o.optString("title"),
-                subtitle = o.optString("subtitle").ifBlank { null },
-                kind = o.optString("kind").ifBlank { null },
-                artist = cleanArtistName(o.optString("artist")).ifBlank { null },
+                id = o.optStr("id").ifBlank { "shelf$i" },
+                title = o.optStr("title"),
+                subtitle = o.optStr("subtitle").ifBlank { null },
+                kind = o.optStr("kind").ifBlank { null },
+                artist = cleanArtistName(o.optStr("artist")).ifBlank { null },
                 items = items, artists = artists,
             )
         }
@@ -1501,8 +1523,8 @@ object Api {
             chartsCache?.let { return it }
             throw e
         }
-        val country = o.optString("country")
-        val countryName = o.optString("country_name").ifBlank { country }
+        val country = o.optStr("country")
+        val countryName = o.optStr("country_name").ifBlank { country }
         fun row(key: String, field: String, fallbackTitle: String): ChartRow? {
             val section = o.optJSONObject(field) ?: return null
             val arr = section.optJSONArray("items") ?: return null
@@ -1513,7 +1535,7 @@ object Api {
             if (items.isEmpty()) return null
             return ChartRow(
                 key = key,
-                title = section.optString("title").ifBlank { fallbackTitle },
+                title = section.optStr("title").ifBlank { fallbackTitle },
                 // Bundle196: duplicate uploads have different
                 // video ids; identity = canonical title+lead
                 // artist (brackets/upload noise stripped).
@@ -1592,7 +1614,7 @@ object Api {
         val out = mutableListOf<String>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i)
-            val text = o?.optString("text") ?: arr.optString(i)
+            val text = o?.optStr("text") ?: arr.optStr(i)
             if (text.isNotBlank()) out += text
         }
         return out
@@ -1638,15 +1660,15 @@ object Api {
         if (!q.contains(" ")) {
             val exact = runCatching { get("social/users/" + java.net.URLEncoder.encode(q, "UTF-8")) }
                 .getOrNull()
-            if (exact != null && exact.optString("handle").isNotBlank()) {
+            if (exact != null && exact.optStr("handle").isNotBlank()) {
                 return listOf(SocialPerson(
                     type = "user",
-                    handle = exact.optString("handle"),
-                    name = exact.optString("display_name")
-                        .ifBlank { exact.optString("name") }
-                        .ifBlank { exact.optString("handle") },
-                    picture = mediaUrl(exact.optString("picture")
-                        .ifBlank { exact.optString("image") }.ifBlank { null }),
+                    handle = exact.optStr("handle"),
+                    name = exact.optStr("display_name")
+                        .ifBlank { exact.optStr("name") }
+                        .ifBlank { exact.optStr("handle") },
+                    picture = mediaUrl(exact.optStr("picture")
+                        .ifBlank { exact.optStr("image") }.ifBlank { null }),
                 ))
             }
         }
@@ -1660,10 +1682,10 @@ object Api {
         val out = ArrayList<SongBubble>(arr.length())
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let {
             out += SongBubble(
-                handle = it.optString("handle"),
-                displayName = it.optString("display_name"),
-                picture = mediaUrl(it.optString("picture").ifBlank { null }),
-                kind = it.optString("kind"), text = it.optString("text"))
+                handle = it.optStr("handle"),
+                displayName = it.optStr("display_name"),
+                picture = mediaUrl(it.optStr("picture").ifBlank { null }),
+                kind = it.optStr("kind"), text = it.optStr("text"))
         }
         return out
     }
@@ -1736,7 +1758,7 @@ object Api {
             .put("handle", handle).put("unblock", unblock))
         val arr = o.optJSONArray("blocked") ?: return emptyList()
         return (0 until arr.length()).mapNotNull {
-            arr.optString(it).ifBlank { null }
+            arr.optStr(it).ifBlank { null }
         }
     }
 
@@ -1745,7 +1767,7 @@ object Api {
         val arr = get("social/privacy").optJSONArray("blocked")
             ?: return emptyList()
         return (0 until arr.length()).mapNotNull {
-            arr.optString(it).ifBlank { null }
+            arr.optStr(it).ifBlank { null }
         }
     }
 
@@ -1829,13 +1851,13 @@ object Api {
                     val t = r.optJSONObject("track")?.let { Track.from(it) }
                         ?: return@let
                     out += RecItem(
-                        id = r.optString("id"),
-                        fromName = r.optString("from_name")
-                            .ifBlank { r.optString("from_handle") },
-                        toName = r.optString("to_name")
-                            .ifBlank { r.optString("to_handle") },
-                        note = r.optString("note"),
-                        state = r.optString("state"), track = t)
+                        id = r.optStr("id"),
+                        fromName = r.optStr("from_name")
+                            .ifBlank { r.optStr("from_handle") },
+                        toName = r.optStr("to_name")
+                            .ifBlank { r.optStr("to_handle") },
+                        note = r.optStr("note"),
+                        state = r.optStr("state"), track = t)
                 }
             }
             return out.filter { it.id.isNotBlank() }

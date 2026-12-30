@@ -427,7 +427,10 @@ fun WavyLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
     val t = nowMs / 1000.0
     Row(modifier.size(width = 31.dp, height = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        // iOS centres the 27pt bar group in the 31pt box; spacedBy
+        // alone left-aligned it (2pt left clip look).
+        horizontalArrangement = Arrangement.spacedBy(
+            3.dp, Alignment.CenterHorizontally)) {
         for (i in 0 until 5) {
             val wave = 0.5 + 0.5 * sin(t * 7.0 - i * 0.9)
             Box(Modifier.width(3.dp)
@@ -1203,13 +1206,19 @@ private fun ShimmerBox(modifier: Modifier,
     // clear -> white 0.075 -> clear, band width
     // max(120, w*0.55), phase (t mod 1.25)/1.25*1.5-0.4,
     // offset phase*w*1.9. Was an alpha pulse (foreign).
-    var nowMs by remember { mutableLongStateOf(0L) }
     var wPx by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) withFrameMillis { nowMs = it }
-    }
-    val t = nowMs / 1000.0
-    val phase = ((t % 1.25) / 1.25) * 1.5 - 0.4
+    // One animation-clock phase read inside the offset lambda
+    // (layout only, no recomposition). The old per-box
+    // withFrameMillis loop recomposed every skeleton box every
+    // frame -- dozens of loops on Home = the janky loading
+    // sweep Excel flagged Dec 30. Same iOS values: 1.25s
+    // period, phase -0.4 -> 1.1, offset phase*w*1.9.
+    val sweep = rememberInfiniteTransition(label = "shimmer")
+    val phase by sweep.animateFloat(-0.4f, 1.1f,
+        infiniteRepeatable(
+            tween(1250, easing = androidx.compose.animation
+                .core.LinearEasing)),
+        label = "shimmerPhase")
     Box(modifier.onSizeChanged { wPx = it.width }
         .clip(RoundedCornerShape(radius.dp))
         .background(fill)) {
@@ -1841,7 +1850,7 @@ fun ThemisApp(
                 runCatching { Api.me() }
                     .onSuccess {
                         me = it
-                        val uname = it.optString("username")
+                        val uname = it.optStr("username")
                         // Multi-account: keep this account saved so
                         // switching never needs a fresh sign-in.
                         Api.currentToken()?.let { tok ->
@@ -1875,7 +1884,7 @@ fun ThemisApp(
                 }
                 me == null -> LoginScreen { scope.launch { checking = true; refreshMe() } }
                 !onboarded -> OnboardingScreen {
-                    val uname = me?.optString("username").orEmpty()
+                    val uname = me?.optStr("username").orEmpty()
                     appCtx.getSharedPreferences(
                         "themis", android.content.Context.MODE_PRIVATE)
                         .edit().putBoolean("onboarded_$uname", true).apply()
@@ -1899,7 +1908,7 @@ fun ThemisApp(
                     // the widget resume it for the next sign-in.
                     NowPlayingWidget.clear(appCtx)
                     Accounts.remove(appCtx,
-                        me?.optString("username").orEmpty())
+                        me?.optStr("username").orEmpty())
                     Api.clearSession(); me = null
                 }
             }
@@ -2222,8 +2231,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
             val out = mutableListOf<Pair<String, String>>()
             if (items != null) for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
-                val name = cleanArtistName(o.optString("name"))
-                if (name.isNotBlank()) out += name to o.optString("image")
+                val name = cleanArtistName(o.optStr("name"))
+                if (name.isNotBlank()) out += name to o.optStr("image")
             }
             if (seq != loadSeq) return@runCatching
             if (out.isEmpty() && q.isNotBlank()) {
@@ -2239,7 +2248,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     }
                 }
                 val seed = cleanArtistName(
-                    found?.optJSONObject("seed")?.optString("artist"))
+                    found?.optJSONObject("seed")?.optStr("artist"))
                 if (seed.isNotBlank() && seed !in seen)
                     seen[seed] = found?.optJSONArray("results").tracks()
                         .firstOrNull()?.art(240) ?: ""
@@ -2576,7 +2585,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val userId = me.optString("username").ifBlank { "personal" }
+    val userId = me.optStr("username").ifBlank { "personal" }
     // Explicit tab ids, never positions: Inbox appears between Library
     // and You only once social is revealed, shifting every index.
     var tab by remember { mutableStateOf("home") }
@@ -2747,6 +2756,12 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         }
     }
     val player = remember { PlayerUi() }
+    // iOS Connectivity.shared: live online/offline for the whole
+    // app (Excel Dec 30: Android did not know, iPhone did).
+    // Lane A banner + Lane C Connectivity reconciled: ONE state
+    // source (Connectivity.kt), ONE pill below.
+    LaunchedEffect(Unit) { Connectivity.start(ctx) }
+    val isOffline by Connectivity.isOffline.collectAsState()
     val downloadRecords by Downloads.records.collectAsState()
     val downloadsActive = downloadRecords.any {
         it.status == DownloadStatus.QUEUED ||
@@ -2882,7 +2897,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 buildSet {
                     if (f != null) for (i in 0 until f.length()) {
                         val o = f.optJSONObject(i)
-                        val n = cleanArtistName(o?.optString("name") ?: f.optString(i))
+                        val n = cleanArtistName(o?.optStr("name") ?: f.optStr(i))
                         if (n.isNotBlank()) add(n)
                     }
                 }
@@ -4234,6 +4249,36 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
                 Spacer(Modifier.height(8.dp))
             }
+            // Offline pill (iOS MainTabs exact): download icon 16,
+            // "You're offline \u2014 your downloads are ready" 13.5
+            // bold, spacing 8, padding h16 v10, glass capsule,
+            // shadow 10; tap opens Downloads. Hidden in chat
+            // thread (iOS !chatPushed) and on Downloads itself.
+            // State from Connectivity.kt (seeded synchronously, so
+            // offline cold launch shows at once).
+            if (isOffline && !inboxThreadOpen &&
+                dest !is Dest.Downloads) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .shadow(10.dp, RoundedCornerShape(99.dp))
+                        .clip(RoundedCornerShape(99.dp))
+                        .themisSurface(RoundedCornerShape(99.dp),
+                            CardRaised, alpha = 0.86f, lighten = 0.10f)
+                        .clickable { pushDest(Dest.Downloads) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("offline_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(KubaiIcons.Download, null, tint = Color.White,
+                        modifier = Modifier.size(16.dp))
+                    Text("You're offline \u2014 your downloads are ready",
+                        color = Color.White, fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             // Download queue pill (Inkmic queue control): live
             // aggregate progress + pause/resume, tap opens Downloads.
             if (showDownloadPill) {
@@ -4323,13 +4368,13 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
     val ctx = LocalContext.current
     // Android207: display-name-first identity, never the
     // sign-in email. display_name -> @handle -> Listener.
-    val name = me.optString("display_name")
-        .ifBlank { me.optString("handle") }
+    val name = me.optStr("display_name")
+        .ifBlank { me.optStr("handle") }
         .ifBlank { social?.handle.orEmpty() }
         .ifBlank { "Listener" }
     val pic = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
-        .getString("avatar_url_" + me.optString("username"), null)
-        ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
+        .getString("avatar_url_" + me.optStr("username"), null)
+        ?: Api.mediaUrl(me.optStr("picture").ifBlank { null })
     Box(Modifier.fillMaxSize().testTag("profile_drawer")) {
         Box(Modifier.fillMaxSize()
             .background(Color.Black.copy(alpha = 0.72f))
@@ -4496,7 +4541,7 @@ fun RecentsScreen(actions: Actions, onBack: () -> Unit) {
                         }
                     }
                     if (ts.isNotEmpty())
-                        out += d.optString("date") to ts
+                        out += d.optStr("date") to ts
                 }
                 out
             }.onSuccess { days = it }
@@ -7083,7 +7128,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     var hasMore by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val name = me.optString("display_name").ifBlank { me.optString("username") }
+    val name = me.optStr("display_name").ifBlank { me.optStr("username") }
     // Bundle185 top-row filter chips (Excel Dec 26).
     var homeFilter by remember { mutableStateOf("All") }
     val wash = rememberCoverColor(
@@ -7144,21 +7189,24 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             .background(Brush.verticalGradient(
                 listOf(wash.copy(alpha = 0.55f * washFrac), Bg))))
         if (refreshing) {
-            // THEMIS loading animation: wave mark breathing.
-            val pulse = rememberInfiniteTransition(
-                label = "homeRefresh")
-            val s by pulse.animateFloat(0.86f, 1.08f,
-                infiniteRepeatable(tween(520),
-                    RepeatMode.Reverse), label = "homeRefreshScale")
+            // iOS ThemisPullRefresh exact (Loading.swift): one
+            // white WavyLoader in a glass capsule, padding h16
+            // v9, topPadding 14. Was an invented wave-logo pulse
+            // (0.86-1.08, 520ms) no iOS surface uses (Excel
+            // Dec 30: loading animation "so ass"). Pull-distance
+            // opacity/scale (pull/55, 0.7+0.3x) needs pull state
+            // PullToRefreshBox does not expose; refreshing state
+            // is opacity 1 / scale 1 on iOS too.
             Box(Modifier.fillMaxWidth()
-                .padding(top = statusTopDp + 64.dp)
+                .padding(top = statusTopDp + 14.dp)
                 .testTag("home_refresh_wave"),
                 Alignment.Center) {
-                Image(painterResource(R.drawable.themis_wave_logo),
-                    contentDescription = "Refreshing",
-                    modifier = Modifier.size(width = 72.dp,
-                        height = 45.dp)
-                        .graphicsLayer { scaleX = s; scaleY = s })
+                Box(Modifier.clip(RoundedCornerShape(99.dp))
+                    .themisSurface(RoundedCornerShape(99.dp),
+                        CardRaised, alpha = 0.86f, lighten = 0.10f)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)) {
+                    WavyLoader()
+                }
             }
         }
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
@@ -7190,7 +7238,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
                     .testTag("home_title"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                    val pic = Api.mediaUrl(me.optStr("picture").ifBlank { null })
                     Box(Modifier.size(36.dp).clip(CircleShape)
                         .background(Highlight)
                         .clickable { actions.openDest(Dest.Settings) }
@@ -7428,7 +7476,7 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
         if (shelves.isNotEmpty() && hasMore) {
             item {
                 Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
-                    PillBtn(if (loadingMore) "Loading…" else "More for you") {
+                    if (loadingMore) WavyLoader() else PillBtn("More for you") {
                         if (loadingMore) return@PillBtn
                         loadingMore = true
                         scope.launch {
@@ -7995,7 +8043,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    val pic = Api.mediaUrl(me.optString("picture").ifBlank { null })
+                    val pic = Api.mediaUrl(me.optStr("picture").ifBlank { null })
                     if (pic != null) {
                         Cover(pic, Modifier.size(36.dp)
                             .clickable { actions.openDest(Dest.Settings) }
@@ -8006,8 +8054,8 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             .background(Highlight)
                             .clickable { actions.openDest(Dest.Settings) }
                             .testTag("discover_avatar"), Alignment.Center) {
-                            Text(me.optString("display_name")
-                                .ifBlank { me.optString("username") }
+                            Text(me.optStr("display_name")
+                                .ifBlank { me.optStr("username") }
                                 .take(1).uppercase().ifBlank { "T" },
                                 color = Color.White, fontWeight = FontWeight.Bold)
                         }
@@ -8363,7 +8411,7 @@ fun SearchScreen(actions: Actions) {
                     ColdCache.saveSearch(searchCtx, q, results)
                     val seed = o.optJSONObject("seed")
                     seedArtist = if (o.optBoolean("artist_match") && seed != null)
-                        cleanArtistName(seed.optString("artist")).ifBlank { null }
+                        cleanArtistName(seed.optStr("artist")).ifBlank { null }
                     else null
                 }
                 .onFailure {
@@ -8380,9 +8428,9 @@ fun SearchScreen(actions: Actions) {
             val gl = mutableListOf<Pair<String, String?>>()
             if (g != null) for (i in 0 until g.length()) {
                 val o = g.optJSONObject(i) ?: continue
-                val name = o.optString("genre")
+                val name = o.optStr("genre")
                 if (name.isNotBlank()) gl += name to
-                    Api.mediaUrl(o.optString("cover").ifBlank { null })
+                    Api.mediaUrl(o.optStr("cover").ifBlank { null })
             }
             genres = gl
         }
@@ -8628,28 +8676,28 @@ fun savedLibraryAlbums(arr: JSONArray?): List<LibraryAlbum> {
     val out = ArrayList<LibraryAlbum>(arr.length())
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
-        val name = o.optString("name")
-            .ifBlank { o.optString("title") }
-            .ifBlank { o.optString("album") }.trim()
+        val name = o.optStr("name")
+            .ifBlank { o.optStr("title") }
+            .ifBlank { o.optStr("album") }.trim()
         if (name.isEmpty()) continue
-        val artist = cleanArtistName(o.optString("artist")
-            .ifBlank { o.optString("artist_name") })
+        val artist = cleanArtistName(o.optStr("artist")
+            .ifBlank { o.optStr("artist_name") })
         val tracks = (o.optJSONArray("items")
             ?: o.optJSONArray("tracks")).tracks()
         val count = listOf("count", "track_count", "song_count")
             .firstNotNullOfOrNull { k ->
                 o.optInt(k).takeIf { o.has(k) && it > 0 }
             }
-        val type = o.optString("type").trim().lowercase()
+        val type = o.optStr("type").trim().lowercase()
             .takeIf { it in setOf("album", "ep", "single") }
             ?.replaceFirstChar { it.uppercase() }
             ?.replace("Ep", "EP")
         out += LibraryAlbum(
             name = name, artist = artist,
-            cover = Api.mediaUrl(o.optString("cover")
-                .ifBlank { o.optString("thumbnail_hd") }
-                .ifBlank { o.optString("thumbnail") }
-                .ifBlank { o.optString("image") }
+            cover = Api.mediaUrl(o.optStr("cover")
+                .ifBlank { o.optStr("thumbnail_hd") }
+                .ifBlank { o.optStr("thumbnail") }
+                .ifBlank { o.optStr("image") }
                 .ifBlank { null })
                 ?: tracks.firstOrNull()?.art(320),
             tracks = tracks,
@@ -8794,10 +8842,10 @@ fun LibraryScreen(actions: Actions) {
                 if (f != null) for (i in 0 until f.length()) {
                     val fo = f.optJSONObject(i)
                     if (fo != null) {
-                        val n = cleanArtistName(fo.optString("name"))
-                        if (n.isNotBlank()) fl += n to fo.optString("image")
+                        val n = cleanArtistName(fo.optStr("name"))
+                        if (n.isNotBlank()) fl += n to fo.optStr("image")
                     } else {
-                        val n = cleanArtistName(f.optString(i))
+                        val n = cleanArtistName(f.optStr(i))
                         if (n.isNotBlank()) fl += n to ""
                     }
                 }
@@ -10102,10 +10150,10 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
         scope.launch {
             runCatching { Api.get("playlists/$id") }
                 .onSuccess {
-                    title = it.optString("name").ifBlank { name }
+                    title = it.optStr("name").ifBlank { name }
                     tracks = it.optJSONArray("items").tracks()
-                    cover = Api.mediaUrl(it.optString("cover").ifBlank { null })
-                    preset = it.optString("preset").ifBlank { null }
+                    cover = Api.mediaUrl(it.optStr("cover").ifBlank { null })
+                    preset = it.optStr("preset").ifBlank { null }
                     canEdit = when {
                         it.has("canEdit") -> it.optBoolean("canEdit", true)
                         it.has("can_edit") -> it.optBoolean("can_edit", true)
@@ -10161,7 +10209,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                     Base64.encodeToString(jpeg, Base64.NO_WRAP)))
             }.onSuccess { resp ->
                 val root = resp.optJSONObject("playlist") ?: resp
-                val saved = Api.mediaUrl(root.optString("cover").ifBlank { null })
+                val saved = Api.mediaUrl(root.optStr("cover").ifBlank { null })
                 if (saved != null) {
                     cover = saved
                     preset = null
@@ -10300,7 +10348,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                                 scope.launch {
                                     runCatching { Api.post("playlists/$id/collab") }
                                         .onSuccess {
-                                            val url = it.optString("url").ifBlank { "$BASE" }
+                                            val url = it.optStr("url").ifBlank { "$BASE" }
                                             shareText(ctx, "Join my THEMIS playlist \"$title\": $url")
                                         }
                                         .onFailure { actions.toast("Sharing is not available for this playlist") }
@@ -10457,12 +10505,12 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         val o = raw.optJSONObject("extras") ?: raw.optJSONObject("artist") ?: raw
         val img = listOf("image", "picture", "avatar", "photo",
                 "banner", "header_image", "thumbnail", "cover", "artwork")
-            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            .firstNotNullOfOrNull { o.optStr(it).ifBlank { null } }
         if (img != null && image == null) {
             image = Api.mediaUrl(Track.hiResExternal(img, 1280))
         }
         val b = listOf("bio", "description", "about")
-            .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+            .firstNotNullOfOrNull { o.optStr(it).ifBlank { null } }
         if (b != null) bio = b
         val newTracks = listOf("tracks", "top_tracks", "songs", "items")
             .firstNotNullOfOrNull { key ->
@@ -10474,19 +10522,19 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
         val g = mutableListOf<String>()
         o.optJSONArray("genres")?.let { a ->
             for (i in 0 until a.length()) {
-                val v = a.optJSONObject(i)?.optString("name")
-                    ?: a.optString(i)
+                val v = a.optJSONObject(i)?.optStr("name")
+                    ?: a.optStr(i)
                 if (v.isNotBlank()) g += v
             }
         }
-        if (g.isEmpty()) o.optString("genre").takeIf { it.isNotBlank() }
+        if (g.isEmpty()) o.optStr("genre").takeIf { it.isNotBlank() }
             ?.let { g += it }
         if (g.isNotEmpty()) genres = g.distinct().take(4)
         listOf("origin", "from", "hometown", "country", "birthplace")
-            .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }
+            .firstNotNullOfOrNull { o.optStr(it).takeIf { v -> v.isNotBlank() && v != "null" } }
             ?.let { origin = it }
         listOf("born", "birth_date", "date_of_birth", "formed")
-            .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }
+            .firstNotNullOfOrNull { o.optStr(it).takeIf { v -> v.isNotBlank() && v != "null" } }
             ?.let { born = it }
         fun countOf(vararg keys: String): Long =
             keys.firstNotNullOfOrNull { k ->
@@ -10506,16 +10554,16 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 if (items.isNotEmpty()) {
                     val cover = listOf("cover", "thumbnail", "image",
                         "artwork").firstNotNullOfOrNull {
-                        r.optString(it).ifBlank { null } }
+                        r.optStr(it).ifBlank { null } }
                     rel += Release(
-                        name = r.optString("name")
-                            .ifBlank { r.optString("title") },
-                        sub = listOf(r.optString("type"),
-                            r.optString("year"))
+                        name = r.optStr("name")
+                            .ifBlank { r.optStr("title") },
+                        sub = listOf(r.optStr("type"),
+                            r.optStr("year"))
                             .filter { it.isNotBlank() }
                             .joinToString(" \u00b7 "),
-                        type = r.optString("type").lowercase(),
-                        year = r.optString("year"),
+                        type = r.optStr("type").lowercase(),
+                        year = r.optStr("year"),
                         cover = Api.mediaUrl(cover?.let {
                             Track.hiResExternal(it, 480) })
                             ?: items.firstOrNull()?.art(480),
@@ -10530,11 +10578,11 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
             ?: o.optJSONArray("related"))?.let { arr ->
             for (i in 0 until arr.length()) {
                 val entry = arr.optJSONObject(i) ?: continue
-                val n = cleanArtistName(entry.optString("name"))
+                val n = cleanArtistName(entry.optStr("name"))
                 if (n.isNotBlank()) sim += n to Api.mediaUrl(
                     listOf("thumbnail", "image", "cover", "artwork")
                         .firstNotNullOfOrNull {
-                            entry.optString(it).ifBlank { null }
+                            entry.optStr(it).ifBlank { null }
                         }?.let { Track.hiResExternal(it, 480) })
             }
         }
@@ -10612,7 +10660,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 var found = false
                 if (f != null) for (i in 0 until f.length()) {
                     val fo = f.optJSONObject(i)
-                    val n = fo?.optString("name") ?: f.optString(i)
+                    val n = fo?.optStr("name") ?: f.optStr(i)
                     if (cleanArtistName(n).equals(displayName, ignoreCase = true))
                         found = true
                 }
@@ -13111,7 +13159,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
               onBack: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var displayName by remember { mutableStateOf(me.optString("display_name")) }
+    var displayName by remember { mutableStateOf(me.optStr("display_name")) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
     // Android207: public @username. /me "handle" is the source
@@ -13120,11 +13168,11 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     // and is never shown as the identity title.
     var handle by remember {
         mutableStateOf(
-            me.optString("handle").ifBlank { social?.handle.orEmpty() }
+            me.optStr("handle").ifBlank { social?.handle.orEmpty() }
                 .ifBlank {
                     ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                         .getString(
-                            "social_handle_${me.optString("username")}",
+                            "social_handle_${me.optStr("username")}",
                             null).orEmpty()
                 })
     }
@@ -13142,9 +13190,9 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     // Chart country: server override if set on the account, else the
     // auto-detected country from /charts/home.
     var countryLabel by remember {
-        mutableStateOf(me.optString("country_name")
+        mutableStateOf(me.optStr("country_name")
             .takeIf { it.isNotBlank() && it != "null" }
-            ?: me.optString("country").takeIf { it != "null" } ?: "")
+            ?: me.optStr("country").takeIf { it != "null" } ?: "")
     }
     var pickingCountry by remember { mutableStateOf(false) }
     // Notifications row state: re-checked on resume so returning from
@@ -13202,7 +13250,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         if (track.playable) ts += track
                     }
                 }
-                if (ts.isNotEmpty()) out += d.optString("date") to ts
+                if (ts.isNotEmpty()) out += d.optStr("date") to ts
             }
             history = out
         }
@@ -13220,7 +13268,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         runCatching {
                             Api.patch("account", JSONObject().put("display_name", nameDraft.trim()))
                         }.onSuccess {
-                                displayName = it.optString("display_name")
+                                displayName = it.optStr("display_name")
                                     .ifBlank { nameDraft.trim() }
                                 me.put("display_name", displayName)
                             }
@@ -13267,7 +13315,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                                 Api.patch("account",
                                     JSONObject().put("handle", next))
                             }.onSuccess {
-                                val saved = it.optString("handle")
+                                val saved = it.optStr("handle")
                                     .ifBlank { next }
                                 handle = saved
                                 me.put("handle", saved)
@@ -13275,7 +13323,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                                     "themis", Context.MODE_PRIVATE)
                                     .edit().putString(
                                         "social_handle_" +
-                                            me.optString("username"),
+                                            me.optStr("username"),
                                         saved).apply()
                                 handleSaving = false
                                 editingHandle = false
@@ -13397,9 +13445,9 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 verticalAlignment = Alignment.CenterVertically) {
                 val pic = ctx.getSharedPreferences("themis",
                         Context.MODE_PRIVATE)
-                    .getString("avatar_url_" + me.optString("username"),
+                    .getString("avatar_url_" + me.optStr("username"),
                         null)
-                    ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
+                    ?: Api.mediaUrl(me.optStr("picture").ifBlank { null })
                 if (pic != null) {
                     Cover(pic, Modifier.size(64.dp)
                         .clickable { actions.openDest(Dest.Settings) }
@@ -13424,12 +13472,12 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         color = Color.White, fontSize = 20.sp,
                         fontWeight = FontWeight.Bold)
                     val rawHandle = handle.ifBlank { null }
-                        ?: me.optString("handle").ifBlank { null }
+                        ?: me.optStr("handle").ifBlank { null }
                         ?: social?.handle?.ifBlank { null }
                         ?: ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
-                            .getString("social_handle_${me.optString("username")}", null)
+                            .getString("social_handle_${me.optStr("username")}", null)
                             ?.ifBlank { null }
-                        ?: me.optString("username").substringBefore("@")
+                        ?: me.optStr("username").substringBefore("@")
                     Text("@" + rawHandle.substringBefore("@")
                         .lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
                         .ifBlank { "listener" }, color = Dim, fontSize = 13.sp)
@@ -13505,7 +13553,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     scope.launch {
                         runCatching { Api.post("taste/link") }
                             .onSuccess {
-                                val url = it.optString("url").ifBlank { BASE }
+                                val url = it.optStr("url").ifBlank { BASE }
                                 shareText(ctx, "Compare taste with me on THEMIS: $url")
                             }
                             .onFailure { actions.toast("Taste link is not available right now") }
@@ -14278,10 +14326,10 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
         }
         item { LoadingOrError(loading, error) { load() } }
         profile?.let { o ->
-            val name = o.optString("display_name").ifBlank { o.optString("name") }
-                .ifBlank { o.optString("handle").ifBlank { handle } }
+            val name = o.optStr("display_name").ifBlank { o.optStr("name") }
+                .ifBlank { o.optStr("handle").ifBlank { handle } }
             val pic = Api.mediaUrl(
-                o.optString("picture").ifBlank { o.optString("image") }.ifBlank { null })
+                o.optStr("picture").ifBlank { o.optStr("image") }.ifBlank { null })
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -14294,7 +14342,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                         overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
                     SocialCounts(
-                        displayHandle = o.optString("handle").ifBlank { handle },
+                        displayHandle = o.optStr("handle").ifBlank { handle },
                         followers = o.optInt("followers_count"),
                         following = o.optInt("following_count"),
                         onFollowers = {
@@ -14339,7 +14387,7 @@ fun UserProfileScreen(handle: String, actions: Actions, onBack: () -> Unit) {
                                         if (isFollowing) put("unfollow", true)
                                     })
                             }.onSuccess {
-                                following = it.optString("state") != "unfollowed" &&
+                                following = it.optStr("state") != "unfollowed" &&
                                     !isFollowing
                                 load()
                             }.onFailure { following = isFollowing }
@@ -14382,10 +14430,10 @@ fun RecapStory(data: JSONObject, periodLabel: String,
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             out += listOf(
-                cleanArtistName(o.optString("name")),
+                cleanArtistName(o.optStr("name")),
                 o.optInt("plays").toString(),
                 o.optInt("minutes").toString(),
-                Api.mediaUrl(o.optString("thumbnail")
+                Api.mediaUrl(o.optStr("thumbnail")
                     .ifBlank { null }) ?: "",
             )
         }
@@ -14396,8 +14444,8 @@ fun RecapStory(data: JSONObject, periodLabel: String,
         val out = mutableListOf<Pair<String, Int>>()
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out += o.optString("label")
-                .ifBlank { o.optString("family") } to o.optInt("plays")
+            out += o.optStr("label")
+                .ifBlank { o.optStr("family") } to o.optInt("plays")
         }
         out
     }
@@ -14734,12 +14782,12 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val thumbs = mutableListOf<String?>(
-                Api.mediaUrl(o.optString("thumbnail").ifBlank { null }))
+                Api.mediaUrl(o.optStr("thumbnail").ifBlank { null }))
             o.optJSONArray("thumbnails")?.let { t ->
                 for (j in 0 until t.length())
-                    thumbs += Api.mediaUrl(t.optString(j).ifBlank { null })
+                    thumbs += Api.mediaUrl(t.optStr(j).ifBlank { null })
             }
-            out += Triple(cleanArtistName(o.optString("name")), o.optInt("plays"), thumbs)
+            out += Triple(cleanArtistName(o.optStr("name")), o.optInt("plays"), thumbs)
         }
         out
     }
@@ -14749,7 +14797,7 @@ fun RecapScreen(actions: Actions, onBack: () -> Unit) {
         val out = mutableListOf<Pair<String, Int>>()
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out += o.optString("label").ifBlank { o.optString("family") } to o.optInt("plays")
+            out += o.optStr("label").ifBlank { o.optStr("family") } to o.optInt("plays")
         }
         out
     }
@@ -14966,7 +15014,7 @@ Cover(t.art(720), Modifier.size(160.dp), radius = 16, desc = t.title, shadowDp =
                                             val t = arr.optJSONObject(j)
                                                 ?: continue
                                             add(cleanTitle(
-                                                t.optString("title")) to
+                                                t.optStr("title")) to
                                                 t.optInt("plays"))
                                         }
                                     }
@@ -15072,13 +15120,13 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                 delay(3000)
                 val o = runCatching { Api.get("import/link/$jobId") }.getOrNull()
                 if (o != null) {
-                    val state = o.optString("state")
-                    status = "Importing ${o.optString("title")}: " +
+                    val state = o.optStr("state")
+                    status = "Importing ${o.optStr("title")}: " +
                         "${o.optInt("done")}/${o.optInt("total")} " +
                         "(${o.optInt("imported")} imported)"
                     if (state != "running") {
                         status = "Done: ${o.optInt("imported")} songs imported into " +
-                            o.optString("title").ifBlank { "your library" } + "."
+                            o.optStr("title").ifBlank { "your library" } + "."
                         busy = false
                         return@launch
                     }
@@ -15156,7 +15204,7 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                         busy = true; status = "Starting import…"
                         scope.launch {
                             runCatching { Api.post("import/link", JSONObject().put("url", link.trim())) }
-                                .onSuccess { pollJob(it.optString("job_id").ifBlank { null }) }
+                                .onSuccess { pollJob(it.optStr("job_id").ifBlank { null }) }
                                 .onFailure {
                                     busy = false
                                     status = (it as? ApiException)?.message ?: "Import failed."
@@ -15206,12 +15254,12 @@ fun ImportScreen(actions: Actions, onBack: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), radius = 12)
+Cover(Api.mediaUrl(o.optStr("art").ifBlank { null }), Modifier.size(54.dp), radius = 12)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(o.optString("title"), color = Color.White, fontWeight = FontWeight.Medium,
+                    Text(o.optStr("title"), color = Color.White, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(o.optString("subtitle"), color = Dim, fontSize = 13.sp, maxLines = 1)
+                    Text(o.optStr("subtitle"), color = Dim, fontSize = 13.sp, maxLines = 1)
                 }
                 TextButton(onClick = {
                     if (busy) return@TextButton
@@ -15219,10 +15267,10 @@ Cover(Api.mediaUrl(o.optString("art").ifBlank { null }), Modifier.size(54.dp), r
                     scope.launch {
                         runCatching {
                             Api.post("import/deezer", JSONObject()
-                                .put("kind", o.optString("kind").ifBlank { "playlist" })
-                                .put("id", o.optString("id"))
-                                .put("name", o.optString("title")))
-                        }.onSuccess { pollJob(it.optString("job_id").ifBlank { null }) }
+                                .put("kind", o.optStr("kind").ifBlank { "playlist" })
+                                .put("id", o.optStr("id"))
+                                .put("name", o.optStr("title")))
+                        }.onSuccess { pollJob(it.optStr("job_id").ifBlank { null }) }
                             .onFailure { busy = false; status = "Import failed." }
                     }
                 }) { Text("Import") }
@@ -16185,21 +16233,21 @@ object LyricsCache {
         val meanings = mutableListOf<String?>()
         if (arr != null) for (i in 0 until arr.length()) {
             val l = arr.optJSONObject(i) ?: continue
-            val text = l.optString("text")
+            val text = l.optStr("text")
             if (text.isNotBlank()) {
                 out += l.optDouble(
                     "startMs", l.optDouble("start_ms", 0.0)).toLong() to text
-                meanings += l.optString("meaning")
+                meanings += l.optStr("meaning")
                     .ifBlank { null }
             }
         }
-        return Entry(out, o.optString("plain").ifBlank { null },
-            o.optString("label").ifBlank { null },
-            o.optString("no_lyrics_reason").ifBlank { null },
+        return Entry(out, o.optStr("plain").ifBlank { null },
+            o.optStr("label").ifBlank { null },
+            o.optStr("no_lyrics_reason").ifBlank { null },
             meanings,
             meaningModel = listOf("meaning_model", "model")
                 .firstNotNullOfOrNull {
-                    o.optString(it).ifBlank { null } },
+                    o.optStr(it).ifBlank { null } },
             meaningConfidence = listOf("meaning_confidence",
                 "confidence").firstNotNullOfOrNull { k ->
                 if (o.has(k) && !o.isNull(k))
@@ -16318,7 +16366,7 @@ object LyricsCache {
             val arr = o.optJSONArray("lines")
             if (arr != null) for (i in 0 until arr.length()) {
                 val l = arr.optJSONObject(i) ?: continue
-                val meaning = l.optString("meaning")
+                val meaning = l.optStr("meaning")
                 if (meaning.isNotBlank()) byStart[l.optDouble(
                     "startMs", l.optDouble("start_ms", 0.0))
                     .toLong()] = meaning
@@ -16328,7 +16376,7 @@ object LyricsCache {
                 cache[vid] = cached.copy(meanings = aligned,
                     meaningModel = listOf("meaning_model", "model")
                         .firstNotNullOfOrNull {
-                            o.optString(it).ifBlank { null } }
+                            o.optStr(it).ifBlank { null } }
                         ?: cached.meaningModel,
                     meaningConfidence = listOf(
                         "meaning_confidence", "confidence")
@@ -16372,8 +16420,8 @@ object LyricsCache {
             val arr = o.optJSONArray("lines")
             if (arr != null) for (i in 0 until arr.length()) {
                 val l = arr.optJSONObject(i) ?: continue
-                val tr = l.optString("translation")
-                    .ifBlank { l.optString("translated") }
+                val tr = l.optStr("translation")
+                    .ifBlank { l.optStr("translated") }
                 if (tr.isNotBlank()) byStart[l.optDouble(
                     "startMs", l.optDouble("start_ms", 0.0))
                     .toLong()] = tr

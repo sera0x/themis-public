@@ -888,8 +888,8 @@ class PlaybackService : MediaSessionService() {
         val curBpm = bpmOf(curJson)
         val nextBpm = bpmOf(nextJson)
         var fadeMs = AutoMixMath.durationMs(curBpm, nextBpm,
-            curJson?.optString("camelot")?.ifBlank { null },
-            nextJson?.optString("camelot")?.ifBlank { null })
+            curJson?.optStr("camelot")?.ifBlank { null },
+            nextJson?.optStr("camelot")?.ifBlank { null })
         // Never eat more than a third of the outgoing track.
         fadeMs = minOf(fadeMs, audioEnd / 3)
         if (fadeMs < 3_000) return
@@ -1086,41 +1086,67 @@ class PlaybackService : MediaSessionService() {
 
     private fun likeButton(): CommandButton {
         val liked = currentLiked()
-        return CommandButton.Builder()
+        // Lane B (Dec 30): three reasons the heart never
+        // showed on the XOS lockscreen in 0.5.58.
+        // 1. Builder() left icon = ICON_UNDEFINED; system
+        //    controllers that render by icon constant (the
+        //    Metrolist/InnerTune pattern is Builder(
+        //    ICON_HEART_*) + custom drawable) drop it.
+        // 2. setEnabled(currentMediaItem != null) was false
+        //    at session-build time (session field still
+        //    null), so the first published preferences
+        //    carried a disabled heart. Always enabled;
+        //    toggleCurrentLike() already no-ops with no item.
+        // 3. SLOT_OVERFLOW alone loses on surfaces that
+        //    flatten to back/central/forward + overflow
+        //    only when overflow is named -- name the
+        //    secondary slots too, overflow first.
+        return CommandButton.Builder(
+            if (liked) CommandButton.ICON_HEART_FILLED
+            else CommandButton.ICON_HEART_UNFILLED)
             .setDisplayName(if (liked) "Unlike" else "Like")
             .setIconResId(if (liked) R.drawable.ic_heart_filled
                 else R.drawable.ic_heart)
             .setSessionCommand(likeCommand)
-            .setSlots(CommandButton.SLOT_OVERFLOW)
-            .setEnabled(session?.player?.currentMediaItem != null)
+            .setSlots(
+                CommandButton.SLOT_OVERFLOW,
+                CommandButton.SLOT_BACK_SECONDARY,
+                CommandButton.SLOT_FORWARD_SECONDARY)
+            .setEnabled(true)
             .build()
     }
 
     /** Lockscreen/notification transport + heart, slot-declared
      *  for Android 13+ system media controls. Main thread only
      *  (reads player state via likeButton). */
+    // Heart FIRST: overflow is priority order, surfaces
+    // take custom actions from the front; transport slots
+    // are reserved by slot, not list position, so prev/
+    // play/next keep their places. Icon constants on
+    // every button (see likeButton) so no controller
+    // sees ICON_UNDEFINED.
     private fun mediaButtons(): List<CommandButton> = listOf(
-        CommandButton.Builder()
+        likeButton(),
+        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
             .setDisplayName("Previous")
             .setIconResId(R.drawable.ic_notif_prev)
             .setPlayerCommand(
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
             .setSlots(CommandButton.SLOT_BACK)
             .build(),
-        CommandButton.Builder()
+        CommandButton.Builder(CommandButton.ICON_PLAY)
             .setDisplayName("Play/Pause")
             .setIconResId(R.drawable.ic_notif_play)
             .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
             .setSlots(CommandButton.SLOT_CENTRAL)
             .build(),
-        CommandButton.Builder()
+        CommandButton.Builder(CommandButton.ICON_NEXT)
             .setDisplayName("Next")
             .setIconResId(R.drawable.ic_notif_next)
             .setPlayerCommand(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .setSlots(CommandButton.SLOT_FORWARD)
             .build(),
-        likeButton(),
     )
 
     /** Refresh the heart glyph (track change / like flip). */

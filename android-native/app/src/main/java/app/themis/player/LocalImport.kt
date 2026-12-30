@@ -677,8 +677,8 @@ object LocalImports {
         val out = ArrayList<LocalImportRecord>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val sha = o.optString("sha256")
-            val ext = o.optString("ext")
+            val sha = o.optStr("sha256")
+            val ext = o.optStr("ext")
             val duration = o.optLong("duration_ms")
             if (!sha.matches(Regex("[0-9a-f]{64}")) ||
                 ext !in LocalAudioValidator.ALLOWED_EXTENSIONS ||
@@ -686,10 +686,10 @@ object LocalImports {
                 continue
             out += LocalImportRecord(
                 sha256 = sha, ext = ext,
-                title = o.optString("title").ifBlank { "Unknown" },
-                artist = o.optString("artist")
+                title = o.optStr("title").ifBlank { "Unknown" },
+                artist = o.optStr("artist")
                     .ifBlank { "Unknown Artist" },
-                album = o.optString("album").ifBlank { null },
+                album = o.optStr("album").ifBlank { null },
                 durationMs = duration,
                 sizeBytes = o.optLong("size_bytes"),
                 importedAt = o.optLong("imported_at"),

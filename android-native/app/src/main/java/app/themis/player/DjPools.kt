@@ -243,7 +243,7 @@ object DjPools {
         // the real /dj/feed shape; diagnosticOf covers the rest.
         val topDiag = (o.optJSONArray("diagnostics")
             ?: dj.optJSONArray("diagnostics"))
-            ?.optString(0)?.takeIf { it.isNotBlank() }
+            ?.optStr(0)?.takeIf { it.isNotBlank() }
         return planFromFlat(rows, raw, commentaryOf(dj) ?: commentaryOf(o),
             topDiag ?: diagnosticOf(dj, 1))
     }

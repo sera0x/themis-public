@@ -83,17 +83,17 @@ data class CircleRoom(
                     // too. Bundle191: read every spelling -- the
                     // old handle/name-only parse showed blank
                     // member chips when only username landed.
-                    val handle = m.optString("handle")
-                        .ifBlank { m.optString("username") }
+                    val handle = m.optStr("handle")
+                        .ifBlank { m.optStr("username") }
                     members += CircleMember(
                         handle = handle,
-                        name = m.optString("display_name")
-                            .ifBlank { m.optString("name") }
+                        name = m.optStr("display_name")
+                            .ifBlank { m.optStr("name") }
                             .ifBlank { handle },
                         isHost = m.optBoolean("is_host") ||
                             (handle.isNotBlank() &&
-                                handle == o.optString("host")),
-                        avatarUrl = m.optString("avatar_url")
+                                handle == o.optStr("host")),
+                        avatarUrl = m.optStr("avatar_url")
                             .ifBlank { null },
                     )
                 }
@@ -104,17 +104,17 @@ data class CircleRoom(
                     val s = arr.optJSONObject(i) ?: continue
                     val t = s.optJSONObject("track") ?: continue
                     suggestions += CircleSuggestion(
-                        id = s.optString("id"),
+                        id = s.optStr("id"),
                         track = Track.from(t),
-                        fromHandle = s.optString("from_name")
-                            .ifBlank { s.optString("from_username") }
-                            .ifBlank { s.optString("from") },
+                        fromHandle = s.optStr("from_name")
+                            .ifBlank { s.optStr("from_username") }
+                            .ifBlank { s.optStr("from") },
                     )
                 }
             }
             return CircleRoom(
-                code = o.optString("code"),
-                hostHandle = o.optString("host"),
+                code = o.optStr("code"),
+                hostHandle = o.optStr("host"),
                 isHost = o.optBoolean("is_host"),
                 ended = o.optBoolean("ended"),
                 track = o.optJSONObject("track")?.let { Track.from(it) },
@@ -158,14 +158,14 @@ data class BlendSummary(
             // partner_name kept as fallback only -- reading
             // flat alone showed blank names (0.5.55 bug).
             val partner = o.optJSONObject("partner")
-            val handle = partner?.optString("username")
+            val handle = partner?.optStr("username")
                 ?.ifBlank { null }
-                ?: o.optString("partner_handle")
-            val name = partner?.optString("display_name")
+                ?: o.optStr("partner_handle")
+            val name = partner?.optStr("display_name")
                 ?.ifBlank { null }
-                ?: o.optString("partner_name").ifBlank { handle }
+                ?: o.optStr("partner_name").ifBlank { handle }
             return BlendSummary(
-            id = o.optString("id"),
+            id = o.optStr("id"),
             partnerHandle = handle,
             partnerName = name,
             matchPercent = if (o.has("match_percent") &&
@@ -184,9 +184,9 @@ data class BlendSummary(
             // old-host URLs onto the canonical share base
             // (iOS ShareLinks.publicURL).
             inviteUrl = blendInviteUrl(
-                o.optString("url").ifBlank {
-                    o.optString("invite_url") }),
-            code = o.optString("code"),
+                o.optStr("url").ifBlank {
+                    o.optStr("invite_url") }),
+            code = o.optStr("code"),
             )
         }
     }
@@ -200,11 +200,11 @@ data class BlendPendingInvite(
 ) {
     companion object {
         fun from(o: JSONObject): BlendPendingInvite {
-            val handle = o.optString("from_username")
+            val handle = o.optStr("from_username")
             return BlendPendingInvite(
-                code = o.optString("code"),
+                code = o.optStr("code"),
                 fromHandle = handle,
-                fromName = o.optString("from_name")
+                fromName = o.optStr("from_name")
                     .ifBlank { handle },
             )
         }
@@ -239,8 +239,8 @@ data class BlendDetail(
                     // "source" (BlendTrack.source), not "from"
                     // -- reading "from" made every tag UNKNOWN
                     // and your/partner counts always 0.
-                    val tag = when (row.optString("source")
-                        .ifBlank { row.optString("from") }) {
+                    val tag = when (row.optStr("source")
+                        .ifBlank { row.optStr("from") }) {
                         "you" -> BlendTag.YOU
                         "partner" -> BlendTag.PARTNER
                         "both" -> BlendTag.BOTH
@@ -264,8 +264,8 @@ data class BlendDetail(
                 partnerCount = o.optInt("partner_count",
                     rows.count { it.tag == BlendTag.PARTNER ||
                         it.tag == BlendTag.BOTH }),
-                updatedLabel = o.optString("updated_label")
-                    .ifBlank { o.optString("generated_for") },
+                updatedLabel = o.optStr("updated_label")
+                    .ifBlank { o.optStr("generated_for") },
             )
         }
     }

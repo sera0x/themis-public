@@ -401,12 +401,12 @@ object OnDeviceResolver {
     private fun captureDetails(json: JSONObject, state: ChainState) {
         val d = json.optJSONObject("videoDetails") ?: return
         if (state.title.isBlank())
-            state.title = d.optString("title")
+            state.title = d.optStr("title")
         if (state.author.isBlank())
-            state.author = d.optString("author")
+            state.author = d.optStr("author")
         if (state.lengthSec <= 0)
             state.lengthSec =
-                d.optString("lengthSeconds").toLongOrNull() ?: 0
+                d.optStr("lengthSeconds").toLongOrNull() ?: 0
     }
 
     // Watchdog recovery: next resolve for this videoId runs on
@@ -1175,7 +1175,7 @@ object OnDeviceResolver {
                 if (!resp.isSuccessful) return@use null
                 JSONObject(resp.body?.string().orEmpty())
                     .optJSONObject("responseContext")
-                    ?.optString("visitorData")
+                    ?.optStr("visitorData")
                     ?.takeIf { it.isNotBlank() }
             }
         }.getOrNull()
@@ -1321,7 +1321,7 @@ object OnDeviceResolver {
             ?: return fail("unreadable answer")
         captureDetails(json, state)
         val playability = json.optJSONObject("playabilityStatus")
-        val status = playability?.optString("status").orEmpty()
+        val status = playability?.optStr("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
             state.refused = true
             // A refused guest identity is dropped, never kept:
@@ -1330,12 +1330,12 @@ object OnDeviceResolver {
             // visitorData is NOT persisted on a refusal.
             if (status == "LOGIN_REQUIRED") rotateVisitor(ctx, state)
             return fail("$status " +
-                playability?.optString("reason").orEmpty())
+                playability?.optStr("reason").orEmpty())
         }
         // Keep the persistent guest identity fresh from OK
         // anonymous responses (0.5.15).
         json.optJSONObject("responseContext")
-            ?.optString("visitorData")
+            ?.optStr("visitorData")
             ?.takeIf { it.isNotBlank() }
             ?.let { rememberVisitor(ctx, it) }
         val formats: JSONArray = json.optJSONObject("streamingData")
@@ -1345,9 +1345,9 @@ object OnDeviceResolver {
             .mapNotNull { formats.optJSONObject(it) }
         val pick = pickFormat(all, wantItag)
             ?: return fail("no format for itag $wantItag")
-        val link = pick.optString("url")
+        val link = pick.optStr("url")
         if (link.isBlank()) {
-            if (pick.optString("signatureCipher").isNotBlank()) {
+            if (pick.optStr("signatureCipher").isNotBlank()) {
                 PlaybackDiag.ciphered++
             }
             return fail("ciphered (plain tier, no solve)")
@@ -1386,8 +1386,8 @@ object OnDeviceResolver {
             // muxed (in formats, not adaptiveFormats) and never
             // picked; WebM/VP9 never picked.
             val video = all.filter {
-                it.optString("mimeType").contains("video/mp4") &&
-                    it.optString("url").isNotBlank()
+                it.optStr("mimeType").contains("video/mp4") &&
+                    it.optStr("url").isNotBlank()
             }
             pick = video.firstOrNull { it.optInt("itag") == 133 }
                 ?: video.filter {
@@ -1403,10 +1403,10 @@ object OnDeviceResolver {
             // Data saver falling up when 139 is missing: never worse
             // than asked), then 139, then Opus 249 (~50 kbps).
             val opus = all.filter {
-                it.optString("mimeType").contains("audio/webm")
+                it.optStr("mimeType").contains("audio/webm")
             }
             val aac = all.filter {
-                it.optString("mimeType").contains("audio/mp4")
+                it.optStr("mimeType").contains("audio/mp4")
             }
             pick = opus.firstOrNull { it.optInt("itag") == 250 }
                 ?: aac.firstOrNull { it.optInt("itag") == 140 }
@@ -1418,7 +1418,7 @@ object OnDeviceResolver {
             // AAC only (iPhone parity; ExoPlayer also handles it
             // best here).
             val audio = all.filter {
-                it.optString("mimeType").contains("audio/mp4")
+                it.optStr("mimeType").contains("audio/mp4")
             }
             // High = best AAC by bitrate, iPhone parity exactly
             // (141 ~256k > 140 ~128k > 139 ~48k). The old order
@@ -1579,7 +1579,7 @@ object OnDeviceResolver {
             ?: return fail("unreadable answer")
         captureDetails(json, state)
         val playability = json.optJSONObject("playabilityStatus")
-        val status = playability?.optString("status").orEmpty()
+        val status = playability?.optStr("status").orEmpty()
         if (status.isNotBlank() && status != "OK") {
             state.refused = true
             if (!signed && status == "LOGIN_REQUIRED") {
@@ -1587,11 +1587,11 @@ object OnDeviceResolver {
             }
             if (signed) openSignedBreaker(ctx, status)
             return fail("$status " +
-                playability?.optString("reason").orEmpty())
+                playability?.optStr("reason").orEmpty())
         }
         if (!signed) {
             json.optJSONObject("responseContext")
-                ?.optString("visitorData")
+                ?.optStr("visitorData")
                 ?.takeIf { it.isNotBlank() }
                 ?.let { rememberVisitor(ctx, it) }
         }
@@ -1602,8 +1602,8 @@ object OnDeviceResolver {
             .mapNotNull { formats.optJSONObject(it) }
         val pick = pickFormat(all, wantItag)
             ?: return fail("no format for itag $wantItag")
-        val plain = pick.optString("url")
-        val cipher = pick.optString("signatureCipher")
+        val plain = pick.optStr("url")
+        val cipher = pick.optStr("signatureCipher")
         val link: String = when {
             plain.isNotBlank() ->
                 // n transform attempt; failure keeps original.

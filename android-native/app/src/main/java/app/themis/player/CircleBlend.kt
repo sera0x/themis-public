@@ -527,7 +527,11 @@ fun CircleScreen(
                     Modifier.align(Alignment.TopCenter)
                         .padding(top = 14.dp)
                         .testTag("circle_refresh_loader")) {
-                    WavyLoader()
+                    Box(Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(CCard)
+                        .padding(horizontal = 16.dp, vertical = 9.dp)) {
+                        WavyLoader()
+                    }
                 }
             },
         ) {
@@ -998,7 +1002,7 @@ fun BlendPlaylistScreen(
                     }
                 }
                 detail == null ->
-                    Text("Loading…", color = CDim, fontSize = 14.sp)
+                    WavyLoader()
                 else -> {
                     val d = detail!!
                     Column(Modifier.clip(RoundedCornerShape(16.dp))

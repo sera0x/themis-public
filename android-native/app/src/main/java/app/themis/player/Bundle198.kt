@@ -244,11 +244,11 @@ object ColdCache {
             val items = o.optJSONArray("items").tracks()
             if (items.isEmpty()) continue
             out += Shelf(
-                id = o.optString("id").ifBlank { "cold_$i" },
-                title = o.optString("title"),
-                subtitle = o.optString("subtitle").ifBlank { null },
-                kind = o.optString("kind").ifBlank { null },
-                artist = o.optString("artist").ifBlank { null },
+                id = o.optStr("id").ifBlank { "cold_$i" },
+                title = o.optStr("title"),
+                subtitle = o.optStr("subtitle").ifBlank { null },
+                kind = o.optStr("kind").ifBlank { null },
+                artist = o.optStr("artist").ifBlank { null },
                 items = items, artists = emptyList())
         }
         out
@@ -392,13 +392,13 @@ suspend fun similarArtistsFallback(
             for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i)
                 val n = cleanArtistName(
-                    e?.optString("name") ?: arr.optString(i))
+                    e?.optStr("name") ?: arr.optStr(i))
                 if (n.isNotBlank() &&
                     !n.equals(name, ignoreCase = true)) {
                     val img = e?.let {
                         listOf("thumbnail", "image", "cover", "artwork")
                             .firstNotNullOfOrNull { k ->
-                                it.optString(k).ifBlank { null } }
+                                it.optStr(k).ifBlank { null } }
                     }
                     out += n to Api.mediaUrl(
                         img?.let { Track.hiResExternal(it, 480) })

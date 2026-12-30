@@ -299,14 +299,14 @@ class NowPlayingWidget : AppWidgetProvider() {
             val items = ArrayList<MediaItem>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val uri = o.optString("uri")
+                val uri = o.optStr("uri")
                 if (uri.isBlank()) continue
-                val trackJson = o.optString("track_json")
+                val trackJson = o.optStr("track_json")
                 // Downloaded songs restore from disk, so the widget
                 // resumes offline even if the saved proxy uri's
                 // session token has aged out.
                 Downloads.init(context)
-                val mediaId = o.optString("media_id")
+                val mediaId = o.optStr("media_id")
                 val local = Downloads.localFile(mediaId)
                     ?: LocalImports.localFile(mediaId)
                 // Bundle187 cold restore device-first: rebuild a
@@ -328,13 +328,13 @@ class NowPlayingWidget : AppWidgetProvider() {
                     .setMediaId(mediaId)
                     .setUri(restoredUri)
                     .setMediaMetadata(MediaMetadata.Builder()
-                        .setTitle(o.optString("title"))
-                        .setArtist(o.optString("artist"))
-                        .setAlbumTitle(o.optString("album")
+                        .setTitle(o.optStr("title"))
+                        .setArtist(o.optStr("artist"))
+                        .setAlbumTitle(o.optStr("album")
                             .ifBlank { null })
                         // Bundle186 Vevo discard: saved artwork URL
                         // may point at cached Vevo JPEG; bust it.
-                        .setArtworkUri(o.optString("artwork")
+                        .setArtworkUri(o.optStr("artwork")
                             .ifBlank { null }?.let {
                                 Uri.parse(if (it.contains("/artwork?") &&
                                     !it.contains("v=vevo1"))
@@ -355,7 +355,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             // effectively finished, then restart it).
             val durMs = runCatching {
                 JSONObject(arr.optJSONObject(savedIdx)
-                    ?.optString("track_json").orEmpty())
+                    ?.optStr("track_json").orEmpty())
                     .optLong("duration_ms", 0L)
             }.getOrDefault(0L)
             val pos = ResumePolicy.targetPos(

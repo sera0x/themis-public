@@ -87,9 +87,9 @@ object UpdateCheck {
                 val android = JSONObject(body).optJSONObject("android")
                     ?: return@runCatching null
                 val code = android.optLong("version_code", 0L)
-                val version = android.optString("version")
-                val url = android.optString("url")
-                val sha256 = android.optString("sha256")
+                val version = android.optStr("version")
+                val url = android.optStr("url")
+                val sha256 = android.optStr("sha256")
                 // Only ever hand the installer a THEMIS-hosted APK.
                 val uri = Uri.parse(url)
                 if (code <= 0 || version.isBlank() ||

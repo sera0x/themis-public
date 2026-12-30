@@ -5,12 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.palette.graphics.Palette
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -54,6 +58,10 @@ class ThemisMediaNotificationProvider(
     // every player/session read happens on main.
     private var cachedArtUri: String? = null
     private var cachedArt: Bitmap? = null
+    // Palette colour of cachedArt, computed on artExecutor
+    // with the scale (never on main). Null = charcoal.
+    private var cachedArtColor: Int? = null
+    private var cachedFallbackArt: Bitmap? = null
     private var loadingArtUri: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     // One executor for art scaling (was a new single-thread
@@ -109,6 +117,12 @@ class ThemisMediaNotificationProvider(
                         val scaled = runCatching { future.get() }
                             .getOrNull()
                             ?.let { notificationArt(it) }
+                        // Auxio/InnerTune pattern: colorize
+                        // from the cover, not fixed charcoal.
+                        val artColor = scaled?.let {
+                            runCatching { paletteColor(it) }
+                                .getOrNull()
+                        }
                         mainHandler.post {
                             // Failure must clear loadingArtUri or
                             // this track's art never retries.
@@ -130,6 +144,7 @@ class ThemisMediaNotificationProvider(
                                 return@post
                             }
                             cachedArt = scaled
+                            cachedArtColor = artColor
                             cachedArtUri = artUri.toString()
                             // Targeted guard: a rebuild failure
                             // keeps the previous notification
@@ -200,22 +215,76 @@ class ThemisMediaNotificationProvider(
             .setContentTitle(title)
             .setContentText(artist)
             .setSubText("THEMIS")
-            .setLargeIcon(art)
+            // Never null: a missing large icon is what
+            // XOS fills with its vinyl-disc placeholder.
+            // THEMIS logo until real art lands / if none.
+            .setLargeIcon(art ?: fallbackArt())
             .setContentIntent(session.sessionActivity)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setOngoing(playing)
             .setShowWhen(false)
-            .setColor(0xFF121212.toInt())
+            // Cover-derived colour (cachedArtColor, set
+            // only when it belongs to the current art);
+            // charcoal until art lands.
+            .setColor(
+                if (art != null) cachedArtColor
+                    ?: FALLBACK_COLOR
+                else FALLBACK_COLOR)
             .setColorized(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setStyle(
-                MediaStyleNotificationHelper.MediaStyle(session)
-                    .setShowActionsInCompactView(0, 1, 2),
+                if (Build.VERSION.SDK_INT >= 33) {
+                    // 13+: system card renders from the
+                    // session; the notification is the
+                    // fallback template, keep MediaStyle
+                    // (seekbar + up to 5 actions). Compact
+                    // max is 3 platform-wide, so heart
+                    // takes a compact slot: indices below
+                    // are heart/play/next (prev stays in
+                    // expanded + system card).
+                    MediaStyleNotificationHelper
+                        .MediaStyle(session)
+                        .setShowActionsInCompactView(0, 2, 3)
+                } else {
+                    // Pre-13: the THEMIS RemoteViews layout
+                    // is the shade/lockscreen. It needs
+                    // DecoratedMediaCustomViewStyle -- with
+                    // plain MediaStyle (0.5.56-58) the
+                    // custom views were silently ignored
+                    // and the stock template showed.
+                    MediaStyleNotificationHelper
+                        .DecoratedMediaCustomViewStyle(session)
+                        .setShowActionsInCompactView(0, 2, 3)
+                },
             )
 
-        // prev / play-pause / next, then the heart from the
-        // session custom layout (filled when liked).
+        // Heart FIRST, then prev / play-pause / next.
+        // Compact view holds max 3 actions; heart-first
+        // + compact indices (0,2,3) is what puts the
+        // heart in the collapsed shade (0.5.58 compact
+        // was prev/play/next, heart expanded-only).
+        val likeButton = customLayout.firstOrNull {
+            it.sessionCommand?.customAction == likeAction
+        }
+        if (likeButton != null) {
+            builder.addAction(
+                actionFactory.createCustomAction(
+                    session,
+                    IconCompat.createWithResource(
+                        ctx,
+                        if (likeButton.iconResId != 0) {
+                            likeButton.iconResId
+                        } else {
+                            R.drawable.ic_heart
+                        },
+                    ),
+                    likeButton.displayName,
+                    likeAction,
+                    Bundle.EMPTY,
+                ),
+            )
+        }
         builder.addAction(
             mediaAction(
                 R.drawable.ic_notif_prev, "Previous",
@@ -241,27 +310,6 @@ class ThemisMediaNotificationProvider(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             ),
         )
-        val likeButton = customLayout.firstOrNull {
-            it.sessionCommand?.customAction == likeAction
-        }
-        if (likeButton != null) {
-            builder.addAction(
-                actionFactory.createCustomAction(
-                    session,
-                    IconCompat.createWithResource(
-                        ctx,
-                        if (likeButton.iconResId != 0) {
-                            likeButton.iconResId
-                        } else {
-                            R.drawable.ic_heart
-                        },
-                    ),
-                    likeButton.displayName,
-                    likeAction,
-                    Bundle.EMPTY,
-                ),
-            )
-        }
 
         // Custom THEMIS layout for the shade / pre-13
         // lockscreen (13+ system media controls take over
@@ -322,13 +370,55 @@ class ThemisMediaNotificationProvider(
                 )
             }
         }
-        builder.setCustomContentView(compact)
-        builder.setCustomBigContentView(compact)
+        if (Build.VERSION.SDK_INT < 33) {
+            builder.setCustomContentView(compact)
+            builder.setCustomBigContentView(compact)
+        }
 
         return MediaNotification(NOTIFICATION_ID, builder.build())
     }
 
+    /** THEMIS logo bitmap for the large-icon slot when
+     *  cover art is missing/loading (kills the OEM vinyl
+     *  placeholder). Rendered once, main thread. */
+    private fun fallbackArt(): Bitmap? {
+        cachedFallbackArt?.let { return it }
+        val d = ContextCompat.getDrawable(
+            ctx, R.mipmap.ic_launcher) ?: return null
+        val bmp = Bitmap.createBitmap(
+            256, 256, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, 256, 256)
+        d.draw(Canvas(bmp))
+        cachedFallbackArt = bmp
+        return bmp
+    }
+
     companion object {
+        const val FALLBACK_COLOR = 0xFF121212.toInt()
+
+        /** Cover colour for the colorized card: dark
+         *  muted first (readable under white text),
+         *  desaturated 55% toward grey so the B/W
+         *  identity survives -- same recipe as the
+         *  in-app rememberCoverColor. Executor only. */
+        internal fun paletteColor(art: Bitmap): Int? {
+            val pal = Palette.from(art).generate()
+            val rgb = pal.darkMutedSwatch?.rgb
+                ?: pal.mutedSwatch?.rgb
+                ?: pal.darkVibrantSwatch?.rgb
+                ?: pal.dominantSwatch?.rgb
+                ?: return null
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            val grey = (r + g + b) / 3f
+            fun mix(c: Int) =
+                (grey + (c - grey) * 0.45f).toInt()
+                    .coerceIn(0, 255)
+            return (0xFF shl 24) or (mix(r) shl 16) or
+                (mix(g) shl 8) or mix(b)
+        }
+
         const val NOTIFICATION_ID = 2001
         const val CHANNEL_ID = "themis_playback"
 

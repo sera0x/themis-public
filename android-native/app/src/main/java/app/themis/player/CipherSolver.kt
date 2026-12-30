@@ -332,12 +332,12 @@ object CipherSolver {
                 return null
             Extracted(
                 playerId = playerId,
-                decipherDefs = o.optString("decipherDefs")
+                decipherDefs = o.optStr("decipherDefs")
                     .ifBlank { null },
-                decipherCall = o.optString("decipherCall")
+                decipherCall = o.optStr("decipherCall")
                     .ifBlank { null },
-                nDefs = o.optString("nDefs").ifBlank { null },
-                nCall = o.optString("nCall").ifBlank { null },
+                nDefs = o.optStr("nDefs").ifBlank { null },
+                nCall = o.optStr("nCall").ifBlank { null },
                 fetchedAt = at,
             ).takeIf { it.decipherCall != null || it.nCall != null }
         }.getOrNull()

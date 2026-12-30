@@ -43,9 +43,11 @@ import androidx.compose.ui.unit.dp
 object GradientCovers {
     // key -> palette [dark, mid, vivid, light] (iOS exact RGB).
     val palettes: Map<String, List<Color>> = mapOf(
+        // iOS build215: Blend went black/grey/white Mesh Bloom
+        // with Circle (was teal/green). Same neutral palette.
         "blend" to listOf(
-            Color(8, 20, 28), Color(0, 90, 80),
-            Color(0, 200, 160), Color(190, 255, 190)),
+            Color(14, 14, 16), Color(64, 64, 70),
+            Color(168, 168, 178), Color(245, 245, 248)),
         // 0.5.58 (Excel Dec 30): Circle is black/grey/white
         // Mesh Bloom on Android -- never purple, never green.
         // Deliberate divergence from the iOS purple palette

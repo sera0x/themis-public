@@ -395,7 +395,7 @@ object Accounts {
             ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             arr.optJSONObject(i)?.let {
-                Saved(it.optString("username"), it.optString("token"))
+                Saved(it.optStr("username"), it.optStr("token"))
             }?.takeIf { it.username.isNotBlank() && it.token.isNotBlank() }
         }
     }
@@ -680,7 +680,7 @@ fun PrivacyScreen(actions: Actions, onBack: () -> Unit) {
                     val arr = o.optJSONArray("blocked")
                     blocked = if (arr == null) emptyList()
                         else (0 until arr.length())
-                            .mapNotNull { arr.optString(it).ifBlank { null } }
+                            .mapNotNull { arr.optStr(it).ifBlank { null } }
                 }
                 .onFailure { error = "Could not load privacy settings." }
             loading = false
@@ -692,7 +692,7 @@ fun PrivacyScreen(actions: Actions, onBack: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)) {
             when {
-                loading -> Text("Loading…", color = PDim)
+                loading -> WavyLoader()
                 error.isNotBlank() -> {
                     Text(error, color = PDim)
                     Spacer(Modifier.height(12.dp))
@@ -791,7 +791,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
     }
     LaunchedEffect(Unit) {
         runCatching { Api.post("taste/link") }.onSuccess {
-            myCode = it.optString("code"); myUrl = it.optString("url")
+            myCode = it.optStr("code"); myUrl = it.optStr("url")
         }
         if (initialCode.isNotBlank()) compare(initialCode)
     }
@@ -837,10 +837,10 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                     val score = m.optInt("score", -1)
                     if (score >= 0) Text("$score%", color = Color.White,
                         fontSize = 44.sp, fontWeight = FontWeight.Bold)
-                    Text(m.optString("label").ifBlank { "Taste match" },
+                    Text(m.optStr("label").ifBlank { "Taste match" },
                         color = Color.White, fontSize = 17.sp,
                         fontWeight = FontWeight.Medium)
-                    Text("with " + m.optString("with"), color = PDim,
+                    Text("with " + m.optStr("with"), color = PDim,
                         fontSize = 14.sp)
                     Spacer(Modifier.height(12.dp))
                     Text("${m.optInt("shared_artist_count")} shared artists" +
@@ -852,7 +852,7 @@ fun BlendScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                         Text("You both listen to", color = Color.White,
                             fontWeight = FontWeight.Medium)
                         for (i in 0 until min(artists.length(), 8)) {
-                            Text(artists.optString(i), color = PDim,
+                            Text(artists.optStr(i), color = PDim,
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(top = 4.dp))
                         }
@@ -921,11 +921,11 @@ fun CollabScreen(initialCode: String, actions: Actions, onBack: () -> Unit) {
                 Column(Modifier.clip(RoundedCornerShape(16.dp))
                     .background(PCard).padding(18.dp)
                     .testTag("collab_preview")) {
-                    Text(p.optString("name").ifBlank { "Collab playlist" },
+                    Text(p.optStr("name").ifBlank { "Collab playlist" },
                         color = Color.White, fontSize = 22.sp,
                         fontWeight = FontWeight.Bold)
                     Text("${p.optInt("count")} songs · by " +
-                        p.optString("curator"), color = PDim, fontSize = 14.sp)
+                        p.optStr("curator"), color = PDim, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
                     if (p.optBoolean("joined")) {
                         Text("You are already in. Find it in your Library.",
@@ -979,8 +979,9 @@ fun RecsScreen(actions: Actions, onBack: () -> Unit) {
         ScreenTitle("Recommendations", "Songs friends sent you", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())) {
             when {
-                loading -> Text("Loading…", color = PDim,
-                    modifier = Modifier.padding(horizontal = 16.dp))
+                loading -> Box(Modifier.padding(horizontal = 16.dp)) {
+                    WavyLoader()
+                }
                 error.isNotBlank() -> Text(error, color = PDim,
                     modifier = Modifier.padding(horizontal = 16.dp))
                 received.isEmpty() && sent.isEmpty() -> Text(
@@ -1140,13 +1141,9 @@ fun ShareSheet(track: Track, actions: Actions,
     val download = downloadRecords.firstOrNull { it.key == track.videoId }
     val downloaded = Downloads.isDownloaded(track.videoId)
     // iPhone download row disables offline ("needs internet").
-    val offline = remember {
-        runCatching {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
-                as android.net.ConnectivityManager
-            cm.activeNetwork == null
-        }.getOrDefault(false)
-    }
+    // Live, not a one-shot remember: toggling airplane mode with
+    // the sheet open flips the row (iOS Connectivity.shared).
+    val offline by Connectivity.isOffline.collectAsState()
 
     // Render the export preview when a kind is picked (and re-render
     // the lyrics card when its theme dot changes, iPhone
@@ -2382,12 +2379,12 @@ private fun saveCardToPictures(ctx: Context, bmp: Bitmap): Boolean {
 fun SettingsAvatarEdit(me: JSONObject, actions: Actions) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val username = me.optString("username")
+    val username = me.optStr("username")
     var pic by remember {
         mutableStateOf(
             ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                 .getString("avatar_url_$username", null)
-                ?: Api.mediaUrl(me.optString("picture").ifBlank { null }))
+                ?: Api.mediaUrl(me.optStr("picture").ifBlank { null }))
     }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -2430,10 +2427,10 @@ fun SettingsAvatarEdit(me: JSONObject, actions: Actions) {
                     JSONObject().put("image", pair.second))
             }.onSuccess { o ->
                 val url = Api.mediaUrl(
-                    o.optString("picture").ifBlank { null })
+                    o.optStr("picture").ifBlank { null })
                 if (url != null) {
                     pic = url
-                    me.put("picture", o.optString("picture"))
+                    me.put("picture", o.optStr("picture"))
                     ctx.getSharedPreferences("themis",
                         Context.MODE_PRIVATE).edit()
                         .putString("avatar_url_$username", url).apply()
@@ -2562,7 +2559,7 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
                    onBack: () -> Unit) {
     val ctx = LocalContext.current
     var saved by remember { mutableStateOf(Accounts.list(ctx)) }
-    val current = me.optString("username")
+    val current = me.optStr("username")
     Column(Modifier.fillMaxSize().testTag("accounts_screen")) {
         ScreenTitle("Accounts", "Switch without signing out", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())
@@ -2578,13 +2575,13 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
                     // not the raw sign-in email. acct.username
                     // stays the identity key (switch/remove/tags).
                     val acctHandle = if (acct.username == current)
-                        me.optString("handle") else
+                        me.optStr("handle") else
                         ctx.getSharedPreferences("themis",
                             Context.MODE_PRIVATE)
                             .getString("social_handle_${acct.username}",
                                 null).orEmpty()
                     val acctTitle = (if (acct.username == current)
-                        me.optString("display_name") else "")
+                        me.optStr("display_name") else "")
                         .ifBlank {
                             if (acctHandle.isBlank()) ""
                             else "@$acctHandle"

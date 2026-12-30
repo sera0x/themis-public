@@ -273,14 +273,14 @@ object PoTokenProvider {
         }
         val interpreter = challenge.optJSONObject("interpreterUrl")
             ?: return false
-        var jsUrl = interpreter.optString(
+        var jsUrl = interpreter.optStr(
             "privateDoNotAccessOrElseSafeScriptWrappedValue")
             .ifBlank {
-                interpreter.optString(
+                interpreter.optStr(
                     "privateDoNotAccessOrElseTrustedResourceUrlWrappedValue")
             }
-        val program = challenge.optString("program")
-        val globalName = challenge.optString("globalName")
+        val program = challenge.optStr("program")
+        val globalName = challenge.optStr("globalName")
         if (jsUrl.isBlank() || program.isBlank() ||
             globalName.isBlank()) {
             Api.logProof("pot att challenge incomplete")
@@ -335,7 +335,7 @@ object PoTokenProvider {
                     ttlMs = minOf(maxOf((secs - 300) * 1000,
                         600_000L), 12 * 3_600_000L)
                 }
-                arr.optString(0)
+                arr.optStr(0)
             }
         } catch (e: Exception) {
             Api.logProof(
