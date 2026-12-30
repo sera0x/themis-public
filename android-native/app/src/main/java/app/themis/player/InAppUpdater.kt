@@ -132,6 +132,11 @@ object InAppUpdater {
                 error("Download failed (server ${conn.responseCode})")
             }
             val total = conn.contentLengthLong
+            // Size cap: a hostile/broken manifest must not fill
+            // the phone. THEMIS APK is ~5MB; 80MB is generous.
+            if (total > MAX_APK_BYTES) {
+                error("Update file is too large")
+            }
             var read = 0L
             conn.inputStream.use { input ->
                 tmp.outputStream().use { output ->
@@ -141,6 +146,9 @@ object InAppUpdater {
                         if (n < 0) break
                         output.write(buffer, 0, n)
                         read += n
+                        if (read > MAX_APK_BYTES) {
+                            error("Update file is too large")
+                        }
                         if (total > 0) {
                             state = UpdateInstallState.Downloading(
                                 (read.toFloat() / total)
@@ -243,6 +251,15 @@ object InAppUpdater {
         ) {
             error("Update version did not match")
         }
+        // Manifest version name must match the APK inside, so
+        // a mis-hosted file never installs under a false label.
+        val archiveName = archive.versionName.orEmpty()
+        if (archiveName.isNotBlank() &&
+            update.version.isNotBlank() &&
+            archiveName != update.version
+        ) {
+            error("Update version did not match")
+        }
         val installedSigners = signerDigests(pm, null)
         val archiveSigners = signerDigests(pm, file.absolutePath)
         if (installedSigners.isEmpty() ||
@@ -269,29 +286,39 @@ object InAppUpdater {
                 )
             }
         }
+        params.setSize(file.length())
         val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            file.inputStream().use { input ->
-                session.openWrite("themis.apk", 0, file.length())
-                    .use { output ->
-                        input.copyTo(output)
-                        session.fsync(output)
-                    }
+        try {
+            installer.openSession(sessionId).use { session ->
+                file.inputStream().use { input ->
+                    session.openWrite("themis.apk", 0, file.length())
+                        .use { output ->
+                            input.copyTo(output)
+                            session.fsync(output)
+                        }
+                }
+                val statusIntent = Intent(
+                    ctx, UpdateInstallReceiver::class.java,
+                ).setAction(ACTION_INSTALL_STATUS)
+                val pending = PendingIntent.getBroadcast(
+                    ctx, sessionId, statusIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pending.intentSender)
             }
-            val statusIntent = Intent(
-                ctx, UpdateInstallReceiver::class.java,
-            ).setAction(ACTION_INSTALL_STATUS)
-            val pending = PendingIntent.getBroadcast(
-                ctx, sessionId, statusIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pending.intentSender)
+        } catch (e: Exception) {
+            // Never leave a half-written session behind: it
+            // holds staged bytes until the system reaps it.
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
         }
     }
 
     const val ACTION_INSTALL_STATUS =
         "app.themis.player.UPDATE_INSTALL_STATUS"
+
+    internal const val MAX_APK_BYTES = 80L * 1024 * 1024
 
     internal fun onInstallResult(
         status: Int,

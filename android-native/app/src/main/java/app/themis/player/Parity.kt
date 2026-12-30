@@ -78,7 +78,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -1092,6 +1095,14 @@ fun ShareSheet(track: Track, actions: Actions,
     var exportBusy by remember { mutableStateOf(false) }
     // Save-image feedback, same shape as copy link: tick + "Saved" 2s.
     var imageSaved by remember { mutableStateOf(false) }
+    // iOS linkCopied: target flips to checkmark + "Copied".
+    var linkCopied by remember { mutableStateOf(false) }
+    LaunchedEffect(linkCopied) {
+        if (linkCopied) {
+            kotlinx.coroutines.delay(2000)
+            linkCopied = false
+        }
+    }
     LaunchedEffect(imageSaved) {
         if (imageSaved) {
             kotlinx.coroutines.delay(2000)
@@ -1171,8 +1182,10 @@ fun ShareSheet(track: Track, actions: Actions,
                 }.getOrDefault(false)
             }
             when {
-                target == "copy" && ok ->
+                target == "copy" && ok -> {
+                    linkCopied = true
                     actions.toast("Link copied.")
+                }
                 target == "save" && ok -> {
                     imageSaved = true
                     actions.toast("Saved to Pictures/THEMIS")
@@ -1454,8 +1467,11 @@ fun ShareSheet(track: Track, actions: Actions,
                         .padding(horizontal = 16.dp)
                         .testTag("export_preview")) {
                         val bmp = previewBmp
-                        Box(Modifier.fillMaxWidth()
+                        // iOS card frame height 330, sharp
+                        // edges, centred (was full-width tall).
+                        Box(Modifier.height(330.dp)
                             .aspectRatio(1080f / 1350f)
+                            .align(Alignment.CenterHorizontally)
                             .pointerInput(kind, lyricsState) {
                                 val threshold = 40.dp.toPx()
                                 var totalX = 0f
@@ -1502,16 +1518,33 @@ fun ShareSheet(track: Track, actions: Actions,
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
                         Text(if (kind == "lyrics")
                                 "Swipe for song"
                             else "Swipe for lyrics",
-                            color = PDim, fontSize = 13.sp,
-                            modifier = Modifier
+                            color = PDim, fontSize = 12.5.sp,
+                            modifier = Modifier.padding(top = 14.dp)
                                 .align(Alignment.CenterHorizontally)
                                 .testTag("share_swipe_hint"))
-                        Spacer(Modifier.height(14.dp))
-                        PosterTargets(imageSaved, bmp != null) {
+                        // iOS caption: title 17 semibold,
+                        // artist 13.5 dim, centred.
+                        Text(cleanShareTitle(track.title),
+                            color = Color.White, fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 12.dp)
+                                .padding(horizontal = 16.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("share_caption_title"))
+                        Text(track.displayArtist, color = PDim,
+                            fontSize = 13.5.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("share_caption_sub"))
+                        Spacer(Modifier.height(18.dp))
+                        PosterTargets(imageSaved, bmp != null,
+                            copied = linkCopied) {
                             shareToTarget(it)
                         }
                         // Bundle188: no Back button -- Close
@@ -1523,15 +1556,18 @@ fun ShareSheet(track: Track, actions: Actions,
                 // at the end of the scroll, never a header word.
                 Box(Modifier.fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(top = 14.dp, bottom = 20.dp)
+                    .padding(top = if (exportKind == null) 14.dp
+                        else 6.dp, bottom = 20.dp)
                     .height(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(PHighlight)
+                    .then(if (exportKind == null)
+                        Modifier.clip(RoundedCornerShape(14.dp))
+                            .background(PHighlight)
+                        else Modifier)
                     .clickable { onDismiss() }
                     .testTag("track_sheet_close"),
                     Alignment.Center) {
                     Text("Close", color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium)
+                        fontWeight = FontWeight.SemiBold)
                 }
             }
             if (exportKind == null) SheetDockFooter(actions, onDismiss)
@@ -1904,37 +1940,76 @@ fun sharePosterToTarget(ctx: Context, bmp: Bitmap, caption: String,
  *  WhatsApp / Stories / Messages / Status. */
 @Composable
 fun PosterTargets(saved: Boolean, enabled: Boolean,
+                  copied: Boolean = false,
                   onTarget: (String) -> Unit) {
+    // iOS SharePreviewView targets exact: ONE row of six,
+    // 48 circle + 22 glyph + 10.5 medium label, spacing 8,
+    // column spacing 6. Copy/Save on Theme.surface #1A1A1A,
+    // WhatsApp/Status brand green rgb(.145,.827,.400),
+    // Stories the real Instagram gradient, Messages green
+    // rgb(.204,.780,.349). Brand glyphs are the same real
+    // assets iOS ships (Assets.xcassets @3x), white-tinted.
+    // Was 2 rows of text rectangles (lesser Android look).
+    data class T(val key: String, val label: String)
     val targets = listOf(
-        "copy" to "Copy link", "save" to
-            if (saved) "Saved" else "Save image",
-        "whatsapp" to "WhatsApp", "stories" to "Stories",
-        "messages" to "Messages", "status" to "Status")
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        targets.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { (key, label) ->
-                    Box(Modifier.weight(1f).height(50.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .then(if (key == "whatsapp" || key == "status")
-                            Modifier.background(Color.White)
-                        else Modifier.themisSurface(
-                            RoundedCornerShape(14.dp), PHighlight,
-                            alpha = 0.92f, lighten = 0.08f))
-                        .clickable(enabled = enabled) {
-                            onTarget(key) }
-                        .testTag("share_target_$key"),
-                        Alignment.Center) {
-                        Text(label,
-                            color = if (key == "whatsapp" ||
-                                key == "status") Color.Black
-                            else Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1)
+        T("copy", if (copied) "Copied" else "Copy link"),
+        T("save", if (saved) "Saved" else "Save"),
+        T("whatsapp", "WhatsApp"), T("stories", "Stories"),
+        T("messages", "Messages"), T("status", "Status"))
+    Row(Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        targets.forEach { t ->
+            Column(Modifier.weight(1f)
+                .clickable(enabled = enabled) { onTarget(t.key) }
+                .testTag("share_target_${t.key}"),
+                horizontalAlignment =
+                    Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(48.dp).clip(CircleShape)
+                    .then(when (t.key) {
+                        "whatsapp", "status" -> Modifier.background(
+                            Color(0.145f, 0.827f, 0.400f))
+                        "messages" -> Modifier.background(
+                            Color(0.204f, 0.780f, 0.349f))
+                        "stories" -> Modifier.background(
+                            Brush.linearGradient(listOf(
+                                Color(0.980f, 0.851f, 0.459f),
+                                Color(0.980f, 0.494f, 0.118f),
+                                Color(0.839f, 0.161f, 0.463f),
+                                Color(0.588f, 0.184f, 0.749f),
+                                Color(0.310f, 0.357f, 0.839f))))
+                        else -> Modifier.background(PCard)
+                    }),
+                    Alignment.Center) {
+                    when (t.key) {
+                        "whatsapp", "status" -> Image(
+                            bitmap = ShareGlyphs.whatsapp,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            colorFilter = ColorFilter.tint(
+                                Color.White))
+                        "stories" -> Image(
+                            bitmap = ShareGlyphs.instagram,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            colorFilter = ColorFilter.tint(
+                                Color.White))
+                        else -> androidx.compose.material3.Icon(
+                            when (t.key) {
+                                "copy" -> if (copied)
+                                    KubaiIcons.Check
+                                    else KubaiIcons.Share2
+                                "save" -> if (saved)
+                                    KubaiIcons.Check
+                                    else KubaiIcons.Download
+                                else -> KubaiIcons.MessageCircle
+                            }, null, tint = Color.White,
+                            modifier = Modifier.size(22.dp))
                     }
                 }
+                Text(t.label, color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
     }

@@ -965,9 +965,12 @@ class PlaybackService : MediaSessionService() {
         // DefaultMediaNotificationProvider): own layout,
         // prev/play/next/heart, colorized, art. ID 2001 and
         // channel unchanged.
+        // One loader shared by notification + session (was two
+        // instances, each caching the same 960x1280 art).
+        val bitmapLoader = ThemisBitmapLoader(this)
         setMediaNotificationProvider(
             ThemisMediaNotificationProvider(
-                this, ThemisBitmapLoader(this),
+                this, bitmapLoader,
                 likeCommand.customAction) { toggleCurrentLike() })
         OnDeviceResolver.init(this)
         Downloads.init(this)
@@ -1020,7 +1023,7 @@ class PlaybackService : MediaSessionService() {
             // Authenticated 1280 artwork for lockscreen/full art:
             // the default loader fetches artworkUri with no session
             // cookie, so /artwork 401'd and the lockscreen was blank.
-            .setBitmapLoader(ThemisBitmapLoader(this))
+            .setBitmapLoader(bitmapLoader)
             .build()
         handler.postDelayed(proofTicker, 1000)
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -1375,7 +1378,14 @@ private class ResolvingDataSource(
 private class ThemisBitmapLoader(
     private val ctx: android.content.Context,
 ) : BitmapLoader {
-    private val cache = object : android.util.LruCache<String, Bitmap>(8) {}
+    // Byte-capped, not count-capped: one 960x1280 ARGB bitmap
+    // is ~4.9MB, so the old 8-entry cache retained ~39MB.
+    // 12MB holds current + previous + next art.
+    private val cache = object :
+        android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            value.byteCount
+    }
 
     override fun supportsMimeType(mimeType: String): Boolean = true
 

@@ -46,6 +46,9 @@ class ThemisMediaNotificationProvider(
     private var cachedArtUri: String? = null
     private var cachedArt: Bitmap? = null
     private var loadingArtUri: String? = null
+    // One executor for art callbacks (was a new single-thread
+    // executor per track change, never shut down: thread leak).
+    private val artExecutor = Executors.newSingleThreadExecutor()
 
     init {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -89,10 +92,14 @@ class ThemisMediaNotificationProvider(
                 val future = bitmapLoader.loadBitmap(artUri)
                 future.addListener(
                     Runnable {
-                        runCatching {
-                            cachedArt = future.get()
+                        // Failure must clear loadingArtUri or this
+                        // track's art never retries (was stuck).
+                        val bmp = runCatching { future.get() }
+                            .getOrNull()
+                        loadingArtUri = null
+                        if (bmp != null) {
+                            cachedArt = notificationArt(bmp)
                             cachedArtUri = artUri.toString()
-                            loadingArtUri = null
                             onNotificationChangedCallback
                                 .onNotificationChanged(
                                     build(
@@ -102,9 +109,9 @@ class ThemisMediaNotificationProvider(
                                 )
                         }
                     },
-                    Executors.newSingleThreadExecutor(),
+                    artExecutor,
                 )
-            }
+            }.onFailure { loadingArtUri = null }
         }
         return build(session, customLayout, actionFactory, art)
     }
@@ -283,5 +290,27 @@ class ThemisMediaNotificationProvider(
     companion object {
         const val NOTIFICATION_ID = 2001
         const val CHANNEL_ID = "themis_playback"
+
+        /** Notification art cap. The session bitmap is the tall
+         *  960x1280 lockscreen crop (~4.9MB as ARGB); parcelling
+         *  that into RemoteViews risks TransactionTooLarge and
+         *  wastes binder/memory for a 56dp thumb. Android 13+
+         *  lockscreen still gets the full bitmap from the
+         *  session itself; only this notification copy shrinks. */
+        const val ART_MAX_PX = 256
+
+        internal fun scaledSize(w: Int, h: Int, maxPx: Int): Pair<Int, Int> {
+            val m = maxOf(w, h)
+            if (m <= maxPx || m <= 0) return w to h
+            val r = maxPx.toFloat() / m
+            return (w * r).toInt().coerceAtLeast(1) to
+                (h * r).toInt().coerceAtLeast(1)
+        }
+
+        internal fun notificationArt(src: Bitmap): Bitmap {
+            val (w, h) = scaledSize(src.width, src.height, ART_MAX_PX)
+            return if (w == src.width && h == src.height) src
+            else Bitmap.createScaledBitmap(src, w, h, true)
+        }
     }
 }

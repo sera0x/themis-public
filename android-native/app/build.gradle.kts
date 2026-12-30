@@ -16,8 +16,8 @@ android {
         applicationId = "app.themis.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 88
-        versionName = "0.5.56"
+        versionCode = 89
+        versionName = "0.5.57"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Stable release signing (0.5.8): ONE keystore for every build,
@@ -103,6 +103,7 @@ dependencies {
     // ExoPlayer; VideoView cannot cap forward buffer).
     implementation("androidx.media3:media3-ui:1.5.1")
 
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")

@@ -726,12 +726,28 @@ fun MorphGlyph(active: Boolean, swell: Float,
         }.testTag("morph_glyph"))
 }
 
+/** Decode bucket for a measured cover box: smallest bucket
+ *  that covers it, capped at 1280. Unmeasured (<=0) = 384
+ *  placeholder bucket, but no request is emitted then. */
+internal fun coverBucketPx(measuredPx: Int): Int = when {
+    measuredPx <= 0 -> 384
+    measuredPx <= 128 -> 128
+    measuredPx <= 256 -> 256
+    measuredPx <= 384 -> 384
+    measuredPx <= 512 -> 512
+    measuredPx <= 768 -> 768
+    measuredPx <= 1024 -> 1024
+    else -> 1280
+}
+
 /** Cover with Coil crossfade, hairline separation, one radius system. */
 fun cleanTitle(t: String) = t.replace(Regex("\\s*\\([^)]*(official|video|audio|lyric)[^)]*\\)", RegexOption.IGNORE_CASE), "").trim().ifBlank { t }
 
 @Composable
 fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
-          desc: String? = null, shadowDp: Int = 0, border: Boolean = true,
+          desc: String? = null, shadowDp: Int = 0,
+          // iOS covers carry no hairline border (bare art).
+          border: Boolean = false,
           fallbacks: List<String?> = emptyList(),
           trimBars: Boolean = false,
           // Android205 player A: hero passes Fit (whole cover,
@@ -765,21 +781,17 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
         ?: if (attempt > candidates.size) null else fallback
     // 0.5.56 optimization: decode capped to the laid-out
     // size (bucketed), never 1024/1280 art into a 44dp row.
-    // Bucket from the modifier's measured size; first frame
-    // uses 384 until measured, then the exact bucket.
+    // Lane C: no request at all until first layout measures
+    // the box (onSizeChanged fires before first draw), so a
+    // row never pays a throwaway 384px decode and then a
+    // second exact-bucket request. Crossfade only on large
+    // art; animating every list row is pure GPU churn.
     var measuredPx by remember(url) { mutableIntStateOf(0) }
-    val bucketPx = when {
-        measuredPx <= 0 -> 384
-        measuredPx <= 128 -> 128
-        measuredPx <= 256 -> 256
-        measuredPx <= 384 -> 384
-        measuredPx <= 512 -> 512
-        measuredPx <= 768 -> 768
-        measuredPx <= 1024 -> 1024
-        else -> 1280
-    }
-    val req = remember(effective, trimBars, bucketPx) {
-        ImageRequest.Builder(ctx).data(effective).crossfade(200)
+    val bucketPx = coverBucketPx(measuredPx)
+    val req = remember(effective, trimBars, bucketPx, measuredPx) {
+        ImageRequest.Builder(ctx)
+            .data(if (measuredPx > 0) effective else null)
+            .crossfade(if (bucketPx >= 512) 200 else 0)
             .size(bucketPx)
             .apply { if (trimBars) transformations(TrimBarsTransformation) }
             .build()
@@ -787,8 +799,16 @@ fun Cover(url: String?, modifier: Modifier = Modifier, radius: Int = 8,
     // 0.5.56: fallback prefetch removed -- warming 3 extra
     // covers per row cost more than the rare dead-primary
     // swap it saved; onError still walks candidates.
+    // Placeholder capped to the same bucket (was uncapped:
+    // a 240 hero placeholder decoded at source size).
     // Unconditional (slot-stable): null model = empty painter.
-    val placeholderPainter = rememberAsyncImagePainter(placeholderUrl)
+    val placeholderReq = remember(placeholderUrl, bucketPx, measuredPx) {
+        ImageRequest.Builder(ctx)
+            .data(if (measuredPx > 0) placeholderUrl else null)
+            .size(bucketPx)
+            .build()
+    }
+    val placeholderPainter = rememberAsyncImagePainter(placeholderReq)
     val shape = RoundedCornerShape(radius.dp)
     Box(modifier
         .onSizeChanged {
@@ -1175,28 +1195,57 @@ fun PillBtn(text: String, active: Boolean = false,
 }
 
 @Composable
-private fun ShimmerBox(modifier: Modifier) {
-    val t = rememberInfiniteTransition(label = "shimmer")
-    val a by t.animateFloat(0.35f, 0.75f,
-        infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "shimmerA")
-    Box(modifier.clip(RoundedCornerShape(12.dp))
-        .background(CardRaised.copy(alpha = a)))
+private fun ShimmerBox(modifier: Modifier,
+                       fill: Color = Card,
+                       radius: Int = 5) {
+    // Exact iOS Shimmer (Loading.swift): a highlight sweeps
+    // across the placeholder shape, 1.25s period, gradient
+    // clear -> white 0.075 -> clear, band width
+    // max(120, w*0.55), phase (t mod 1.25)/1.25*1.5-0.4,
+    // offset phase*w*1.9. Was an alpha pulse (foreign).
+    var nowMs by remember { mutableLongStateOf(0L) }
+    var wPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameMillis { nowMs = it }
+    }
+    val t = nowMs / 1000.0
+    val phase = ((t % 1.25) / 1.25) * 1.5 - 0.4
+    Box(modifier.onSizeChanged { wPx = it.width }
+        .clip(RoundedCornerShape(radius.dp))
+        .background(fill)) {
+        if (wPx > 0) {
+            val band = maxOf(120f, wPx * 0.55f)
+            Box(Modifier.fillMaxSize()
+                .offset { IntOffset(
+                    (phase * wPx * 1.9).toInt(), 0) }
+                .background(Brush.horizontalGradient(
+                    listOf(Color.Transparent,
+                        Color.White.copy(alpha = 0.075f),
+                        Color.Transparent),
+                    startX = 0f, endX = band)))
+        }
+    }
 }
 
 @Composable
 fun ShelfSkeleton() {
+    // iOS SkeletonShelf exact: header 148x16, gap 12, cards
+    // shelfCardWidth square r6 (artRadius) surfaceHi, then
+    // 112x11 + 74x10, spacing 8, shelf gap 16, margin 18.
     val cardDp = shelfCardDp(
         androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp).dp
     Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
         .testTag("home_skeleton")) {
-        ShimmerBox(Modifier.width(160.dp).height(26.dp))
+        ShimmerBox(Modifier.width(148.dp).height(16.dp))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             repeat(3) {
-                Column {
-                    ShimmerBox(Modifier.size(cardDp))
-                    Spacer(Modifier.height(8.dp))
-                    ShimmerBox(Modifier.width(110.dp).height(14.dp))
+                Column(verticalArrangement =
+                    Arrangement.spacedBy(8.dp)) {
+                    ShimmerBox(Modifier.size(cardDp),
+                        fill = CardRaised, radius = 6)
+                    ShimmerBox(Modifier.width(112.dp).height(11.dp))
+                    ShimmerBox(Modifier.width(74.dp).height(10.dp))
                 }
             }
         }
@@ -1204,16 +1253,29 @@ fun ShelfSkeleton() {
 }
 
 @Composable
-fun RowSkeleton() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        ShimmerBox(Modifier.size(48.dp))
-        Spacer(Modifier.width(12.dp))
-        Column {
-            ShimmerBox(Modifier.width(170.dp).height(15.dp))
-            Spacer(Modifier.height(7.dp))
-            ShimmerBox(Modifier.width(110.dp).height(12.dp))
+fun RowSkeleton(index: Int = 0, last: Boolean = false) {
+    // iOS SkeletonTrackRow exact: 48 cover r6 surfaceHi,
+    // 168x12 + 104x10 gap 7, trailing 30x10, padding
+    // h18 v7, row opacity 1-index*0.07, hairline inset 78.
+    Column(Modifier.graphicsLayer {
+        alpha = 1f - index * 0.07f }) {
+        Row(Modifier.fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            ShimmerBox(Modifier.size(48.dp),
+                fill = CardRaised, radius = 6)
+            Spacer(Modifier.width(12.dp))
+            Column(verticalArrangement =
+                Arrangement.spacedBy(7.dp)) {
+                ShimmerBox(Modifier.width(168.dp).height(12.dp))
+                ShimmerBox(Modifier.width(104.dp).height(10.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            ShimmerBox(Modifier.width(30.dp).height(10.dp))
         }
+        if (!last) Box(Modifier.fillMaxWidth()
+            .padding(start = 78.dp).height(1.dp)
+            .background(Hairline))
     }
 }
 
@@ -1331,7 +1393,7 @@ fun SheetDockFooter(actions: Actions, onDismiss: () -> Unit) {
         actions.currentTrack?.let { cur ->
             Spacer(Modifier.height(12.dp))
             MiniPlayer(cur, actions.playerPlaying,
-                progress = actions.playerProgress,
+                progressProvider = actions.playerProgressProvider,
                 onOpen = { onDismiss(); actions.openPlayer() },
                 onToggle = actions.togglePlayer,
                 onPrev = actions.prevPlayer,
@@ -3120,8 +3182,20 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
 
     // Poll the controller: position, index, queue truth from the service.
+    // Lane C: a Player.Listener syncs play/pause instantly
+    // (notification/lockscreen taps included), so the poll
+    // can slow to 2s while paused instead of waking the root
+    // 2x/s forever. Playing keeps 500ms (position, duration
+    // cap, ended-at-tail all need it).
     LaunchedEffect(player.controller) {
         val c = player.controller ?: return@LaunchedEffect
+        val syncListener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player.playing != isPlaying)
+                    player.playing = isPlaying
+            }
+        }
+        c.addListener(syncListener)
         var lastId: String? = null
         var lastPos = 0L
         var lastTrack: Track? = null
@@ -3157,6 +3231,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 else -> Api.logProof("partial id=${prev.videoId} ms=$pos source=$source")
             }
         }
+        try {
         while (true) {
             if (player.playing != c.isPlaying)
                 player.playing = c.isPlaying
@@ -3359,7 +3434,17 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     }
                 }
             }
-            delay(500)
+            // Paused/idle: position is frozen and the listener
+            // above syncs play state, so tick at 2s. Buffering
+            // toward play keeps 500ms.
+            delay(
+                if (c.isPlaying ||
+                    c.playbackState == Player.STATE_BUFFERING
+                ) 500 else 2_000,
+            )
+        }
+        } finally {
+            c.removeListener(syncListener)
         }
     }
 
@@ -3669,6 +3754,23 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     }.getOrDefault(false),
                     System.currentTimeMillis())
                 player.controller?.play()
+            }
+        },
+        setPlayerPlaying = { wantPlaying ->
+            if (wantPlaying) {
+                if (!player.playing) {
+                    ExplicitClaimState.register(
+                        player.current?.videoId,
+                        runCatching {
+                            ctx.getSystemService(
+                                AudioManager::class.java)
+                                ?.isMusicActive == true
+                        }.getOrDefault(false),
+                        System.currentTimeMillis())
+                }
+                player.controller?.play()
+            } else {
+                player.controller?.pause()
             }
         },
         nextPlayer = { player.controller?.seekToNextMediaItem() },
@@ -4145,8 +4247,13 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
             // Recap/Wrapped (Excel Dec25), Discover included.
             if (!inboxThreadOpen && dest !is Dest.Recap) player.current?.let { t ->
                 MiniPlayer(t, player.playing,
-                    progress = if (player.duration > 0)
-                        (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f,
+                    // Provider, not a value: root must not read
+                    // position (500ms tick recomposed the root).
+                    progressProvider = {
+                        if (player.duration > 0)
+                            (player.position.toFloat() / player.duration)
+                                .coerceIn(0f, 1f) else 0f
+                    },
                     onOpen = { showPlayer = true },
                     onToggle = {
                         if (player.playing) player.controller?.pause()
@@ -4232,9 +4339,6 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
             .clip(RoundedCornerShape(topEnd = 24.dp,
                 bottomEnd = 24.dp))
             .background(Color(0xFF141414))
-            .border(1.dp, Color.White.copy(alpha = 0.08f),
-                RoundedCornerShape(topEnd = 24.dp,
-                    bottomEnd = 24.dp))
             .windowInsetsPadding(WindowInsets.statusBars)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -4281,9 +4385,6 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                 Row(Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Card)
-                    .border(1.dp,
-                        Color.White.copy(alpha = 0.07f),
-                        RoundedCornerShape(14.dp))
                     .clickable { onOpenSong() }
                     .padding(12.dp)
                     .testTag("drawer_song"),
@@ -4328,9 +4429,6 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Card)
-                    .border(1.dp,
-                        Color.White.copy(alpha = 0.07f),
-                        RoundedCornerShape(14.dp))
                     .clickable { onClick() }
                     .padding(horizontal = 14.dp)
                     .testTag(tag),
@@ -4457,6 +4555,11 @@ class Actions(
     // every 500ms poll and recomposes the whole tree.
     val playerProgressProvider: () -> Float = { 0f },
     val togglePlayer: () -> Unit = {},
+    // Lane A Dec30 Circle guest sync: explicit transport
+    // set (iOS resume()/pause()), never blind toggle --
+    // during resolve/buffering playerPlaying reads false
+    // and toggle inverted the host's intended state.
+    val setPlayerPlaying: (Boolean) -> Unit = {},
     val nextPlayer: () -> Unit = {},
     val prevPlayer: () -> Unit = {},
     val queue: List<Track> = emptyList(),
@@ -4653,7 +4756,8 @@ fun YouTubeConnectScreen(onClose: () -> Unit) {
  *  buttons carried invisible 48dp hit areas overlapping the bar
  *  -- taps meant for the bar landed on pause. */
 @Composable
-fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
+fun MiniPlayer(t: Track, playing: Boolean,
+               progressProvider: () -> Float,
                onOpen: () -> Unit, onToggle: () -> Unit,
                onPrev: () -> Unit, onNext: () -> Unit,
                onDjSwitch: (() -> Unit)? = null,
@@ -4794,14 +4898,24 @@ fun MiniPlayer(t: Track, playing: Boolean, progress: Float,
             }
         }
         // Progress at the bottom edge (pre-197 card).
-        Box(Modifier.fillMaxWidth()
-            .height(3.dp).clip(RoundedCornerShape(99.dp))
-            .background(Color.White.copy(alpha = 0.22f))
-            .testTag("mini_progress")) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color.White))
-        }
+        // Lane C: position read isolated in MiniProgressBar
+        // so the 500ms tick recomposes only this 3dp bar,
+        // not the root / whole miniplayer.
+        MiniProgressBar(progressProvider)
+    }
+}
+
+/** Only reader of the 500ms position tick in the miniplayer. */
+@Composable
+fun MiniProgressBar(progressProvider: () -> Float) {
+    val progress = progressProvider()
+    Box(Modifier.fillMaxWidth()
+        .height(3.dp).clip(RoundedCornerShape(99.dp))
+        .background(Color.White.copy(alpha = 0.22f))
+        .testTag("mini_progress")) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(Color.White))
     }
 }
 
@@ -5431,47 +5545,44 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                 // identity of the Track instance + occurrence
                 // count among identical instances.
                 val restKeys = remember(rest) {
-                    val seen = mutableMapOf<Int, Int>()
-                    rest.map { t ->
-                        val idHash = System.identityHashCode(t)
-                        val occ = seen.getOrDefault(idHash, 0)
-                        seen[idHash] = occ + 1
-                        "${t.videoId ?: t.id}|$idHash|$occ"
-                    }
+                    queueOccurrenceKeys(rest)
                 }
+                // Latest keys for closures captured once
+                // (auto-scroll effect, pointerInput): after a
+                // swap the order changes and a captured list
+                // maps rows to the wrong heights/indices.
+                val latestRestKeys by rememberUpdatedState(restKeys)
                 fun rowHeightAt(queueIndex: Int): Float {
                     val restIdx = queueIndex - player.index - 1
-                    val key = restKeys.getOrNull(restIdx)
+                    val key = latestRestKeys.getOrNull(restIdx)
                     return (key?.let { rowHeights[it] }
                         ?: 56f).coerceAtLeast(1f)
                 }
                 // Swap while the finger has crossed half of
                 // each neighbour, however many that is.
+                // Pure maths in QueueReorder.kt (tested).
                 fun evaluateSwaps() {
-                    var from = dragIndex ?: return
-                    while (true) {
-                        val step = when {
-                            dragOffsetY > rowHeightAt(from + 1) / 2 &&
-                                from < player.queue.size - 1 -> 1
-                            dragOffsetY < -rowHeightAt(from - 1) / 2 &&
-                                from > player.index + 1 -> -1
-                            else -> 0
-                        }
-                        if (step == 0) break
-                        val to = from + step
-                        val neighbourH = rowHeightAt(to)
-                        player.queue =
-                            player.queue.toMutableList().apply {
-                                val moved = removeAt(from)
-                                add(to, moved)
-                            }
-                        player.controller?.moveMediaItem(from, to)
+                    val from = dragIndex ?: return
+                    val result = evaluateQueueDrag(
+                        dragIndex = from,
+                        offsetY = dragOffsetY,
+                        firstMovableIndex = player.index + 1,
+                        queueSize = player.queue.size,
+                        heightAt = ::rowHeightAt,
+                    )
+                    if (result.swaps.isEmpty()) return
+                    val queue = player.queue.toMutableList()
+                    result.swaps.forEach { (swapFrom, swapTo) ->
+                        val moved = queue.removeAt(swapFrom)
+                        queue.add(swapTo, moved)
+                        player.controller
+                            ?.moveMediaItem(swapFrom, swapTo)
                         haptics.performHapticFeedback(
                             HapticFeedbackType.TextHandleMove)
-                        dragIndex = to
-                        dragOffsetY -= step * neighbourH
-                        from = to
                     }
+                    player.queue = queue
+                    dragIndex = result.dragIndex
+                    dragOffsetY = result.residualOffsetY
                 }
                 // Edge auto-scroll: finger held near the top
                 // or bottom edge scrolls the list and keeps
@@ -5481,10 +5592,15 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                         return@LaunchedEffect
                     while (edgeDir != 0 && dragIndex != null) {
                         val dy = edgeDir * 14f
-                        queueListState.scrollBy(dy)
-                        // List moved under the finger: keep
-                        // the dragged row glued to it.
-                        dragOffsetY += dy
+                        // Only the CONSUMED scroll moves the
+                        // row: at the list end scrollBy eats
+                        // nothing, and adding the full dy
+                        // anyway detached the row from the
+                        // finger and kept swapping past the
+                        // visible end (Lane A Dec30).
+                        val consumed =
+                            queueListState.scrollBy(dy)
+                        dragOffsetY += consumed
                         evaluateSwaps()
                         delay(16)
                     }
@@ -5503,10 +5619,27 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                         val dragging = dragIndex == i
                         val rowKey = restKeys.getOrNull(restIndex)
                             ?: "rest_$restIndex"
+                        // Current occurrence index for the
+                        // pointerInput closure below: it is
+                        // keyed by rowKey and never re-created,
+                        // so a captured restIndex/i goes stale
+                        // after the first swap (Lane A Dec30).
+                        val currentQueueIndex by
+                            rememberUpdatedState(i)
+                        val currentRestIndex by
+                            rememberUpdatedState(restIndex)
                         Row(
                             Modifier.fillMaxWidth()
+                                // Neighbours slide; the dragged
+                                // row must NOT placement-animate:
+                                // its slot change is already
+                                // compensated by dragOffsetY, so
+                                // animating both double-counts
+                                // and the row rubber-bands
+                                // behind the finger.
                                 .animateItem(
-                                    placementSpec = tween(220))
+                                    placementSpec = if (dragging) null
+                                    else tween<IntOffset>(220))
                                 .zIndex(if (dragging) 1f else 0f)
                                 .offset {
                                     IntOffset(0,
@@ -5530,7 +5663,13 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                             it.height.toFloat()
                                 }
                                 .clickable {
-                                    val at = player.queue
+                                    // This occurrence, not the
+                                    // first identical instance:
+                                    // the same song queued twice
+                                    // jumped to the earlier copy.
+                                    val at = i.takeIf {
+                                        player.queue.getOrNull(it) === t
+                                    } ?: player.queue
                                         .indexOfFirst { it === t }
                                     if (at >= 0) {
                                         // Queue tap preserve:
@@ -5550,17 +5689,23 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                         onDragStart = { start ->
                                             haptics.performHapticFeedback(
                                                 HapticFeedbackType.LongPress)
-                                            dragIndex = player.queue
-                                                .indexOfFirst {
-                                                    it === t }
-                                                .takeIf { it >= 0 }
+                                            dragIndex =
+                                                currentQueueIndex
+                                                    .takeIf {
+                                                        player.queue
+                                                            .getOrNull(it) === t
+                                                    } ?: player.queue
+                                                        .indexOfFirst {
+                                                            it === t }
+                                                        .takeIf {
+                                                            it >= 0 }
                                             dragOffsetY = 0f
                                             val info = queueListState
                                                 .layoutInfo
                                                 .visibleItemsInfo
                                                 .firstOrNull {
                                                     it.index ==
-                                                        restIndex }
+                                                        currentRestIndex }
                                             dragPointerY =
                                                 (info?.offset ?: 0) +
                                                     start.y
@@ -5618,7 +5763,11 @@ fun QueueSheet(player: PlayerUi, actions: Actions, onDismiss: () -> Unit) {
                                 tint = Dim,
                                 modifier = Modifier.size(18.dp))
                             IconButton(onClick = {
-                                val at = player.queue
+                                // Remove THIS occurrence (see
+                                // tap above).
+                                val at = i.takeIf {
+                                    player.queue.getOrNull(it) === t
+                                } ?: player.queue
                                     .indexOfFirst { it === t }
                                 if (at > player.index) {
                                     player.queue =
@@ -5666,7 +5815,10 @@ fun ScreenTitle(title: String, subtitle: String? = null, onBack: (() -> Unit)? =
 fun LoadingOrError(loading: Boolean, error: String, retry: () -> Unit) {
     if (loading) {
         Column(Modifier.fillMaxWidth()) {
-            RowSkeleton(); RowSkeleton(); RowSkeleton(); RowSkeleton()
+            // iOS SkeletonTracks: 7 rows, fading down.
+            repeat(7) { i ->
+                RowSkeleton(index = i, last = i == 6)
+            }
         }
     } else if (error.isNotBlank()) {
         Column(Modifier.fillMaxWidth().padding(24.dp),
@@ -7847,7 +7999,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                             radius = 99, border = false)
                     } else {
                         Box(Modifier.size(36.dp).clip(CircleShape)
-                            .background(Highlight.copy(alpha = 0.94f))
+                            .background(Highlight)
                             .clickable { actions.openDest(Dest.Settings) }
                             .testTag("discover_avatar"), Alignment.Center) {
                             Text(me.optString("display_name")
@@ -8108,7 +8260,7 @@ fun DiscoverScreen(actions: Actions, player: PlayerUi, social: SocialMe?,
                                     } else {
                                         Box(Modifier.offset(x = (i * 18).dp).size(26.dp)
                                             .clip(CircleShape)
-                                            .background(Highlight.copy(alpha = 0.94f)),
+                                            .background(Highlight),
                                             Alignment.Center) {
                                             Text(f.displayName.take(1).uppercase(),
                                                 color = Color.White, fontSize = 11.sp,
@@ -9129,7 +9281,7 @@ fun LibraryScreen(actions: Actions) {
                         tag = "artist_card_$name",
                         onOpen = { actions.openArtist(name) }) {
                         Box(Modifier.size(48.dp).clip(CircleShape)
-                            .background(Highlight.copy(alpha = 0.94f)),
+                            .background(Highlight),
                             Alignment.Center) {
                             Text(name.take(1).uppercase(),
                                 color = Color.White, fontSize = 20.sp,
@@ -9160,7 +9312,7 @@ fun LibraryScreen(actions: Actions) {
                                 Box(Modifier.fillMaxWidth()
                                     .aspectRatio(1f).clip(CircleShape)
                                     .background(
-                                        Highlight.copy(alpha = 0.94f)),
+                                        Highlight),
                                     Alignment.Center) {
                                     Text(name.take(1).uppercase(),
                                         color = Color.White,
@@ -10069,8 +10221,7 @@ fun PlaylistScreen(id: String, name: String, actions: Actions, onBack: () -> Uni
                             .testTag("playlist_cover_edit"),
                             Alignment.Center) {
                             Box(Modifier.size(36.dp).clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .border(1.dp, Hairline, CircleShape),
+                                .background(CardRaised),
                                 Alignment.Center) {
                                 Icon(KubaiIcons.Pencil, null,
                                     tint = Color.White,
@@ -10570,8 +10721,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                 }
                 Box(Modifier.weight(1f).height(48.dp)
                     .clip(RoundedCornerShape(99.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f),
-                        RoundedCornerShape(99.dp))
+                    .background(CardRaised)
                     .clickable {
                         scope.launch {
                             // Artist radio: endless, leaves the catalogue behind.
@@ -10593,7 +10743,7 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                     }
                 }
                 Box(Modifier.size(48.dp).clip(CircleShape)
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                    .background(CardRaised)
                     .clickable { showShareSheet = true }
                     .testTag("artist_share"),
                     Alignment.Center) {
@@ -10601,10 +10751,11 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         modifier = Modifier.size(22.dp))
                 }
                 following?.let { isFollowing ->
+                    // iOS: Follow = white capsule, black text,
+                    // no border (was white-alpha outline).
                     Box(Modifier.height(48.dp)
                         .clip(RoundedCornerShape(99.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f),
-                            RoundedCornerShape(99.dp))
+                        .background(Color.White)
                         .clickable {
                             following = !isFollowing
                             scope.launch {
@@ -10616,12 +10767,14 @@ fun ArtistScreen(name: String, actions: Actions, onBack: () -> Unit) {
                         Alignment.Center) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (!isFollowing) {
-                                Icon(KubaiIcons.UserPlus, null, tint = Color.White,
+                                Icon(KubaiIcons.UserPlus, null, tint = Color.Black,
                                     modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.width(6.dp))
                             }
                             Text(if (isFollowing) "Following" else "Follow",
-                                color = Color.White, fontSize = 15.sp,
+                                color = if (isFollowing)
+                                    Color.Black.copy(alpha = 0.6f)
+                                    else Color.Black, fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1, softWrap = false)
                         }
@@ -11537,7 +11690,7 @@ fun NotesTray(notes: List<FriendNote>, loading: Boolean, social: SocialMe?,
                 Box(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp)).background(Card)
-                        .border(1.dp, Color(0xFF2A2A2E), RoundedCornerShape(14.dp))
+                        
                         .clickable {
                             when {
                                 note.isSong -> playNote(note)
@@ -12913,8 +13066,6 @@ fun FriendActivity(notes: List<FriendNote>, actions: Actions,
                 Spacer(Modifier.width(10.dp))
                 Row(
                     Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
-                        .border(1.dp, Color(0xFF2A2A2E),
-                            RoundedCornerShape(14.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag("friend_activity_song_${note.handle}"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -15661,9 +15812,10 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                 }
 
                 // Title row: 22 bold one line, 15 artist,
-                // 44 bare speed, 44 bare heart -- heart is
-                // always in this row, lyrics open or not
-                // (stage above shrinks, row never moves).
+                // 44 bare speed. NO heart here (Excel Dec30,
+                // lyrics/player screenshot: "no heart here")
+                // -- like lives in the miniplayer heart and
+                // the ... menu Co-sign row only.
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -15696,14 +15848,6 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                                 color = Color.White, fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold)
                         }
-                    }
-                    IconButton(onClick = { actions.toggleLike(track) },
-                        Modifier.size(44.dp).pressFeedback(0.86f)
-                            .testTag("np_like")) {
-                        MorphGlyph(active = liked, swell = 1.5f,
-                            iconFor = { if (it) KubaiIcons.HeartFilled
-                                else KubaiIcons.Heart },
-                            desc = "Like", tint = Color.White, sizeDp = 24)
                     }
                 }
 
@@ -15873,17 +16017,17 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
                     // talks again, next DJ song, play.
                     if (ThemisFlags.DJ_ENABLED &&
                         DjSession.pillUnlocked) {
-                    Box(Modifier.height(40.dp).pressFeedback(0.92f)
+                    Box(Modifier.pressFeedback(0.92f)
                     .clip(RoundedCornerShape(99.dp))
                     .background(wash.copy(alpha = 0.18f))
                     .border(1.dp, wash.copy(alpha = 0.35f),
                         RoundedCornerShape(99.dp))
                     .clickable { djSwitch() }
-                    .padding(horizontal = 22.dp)
+                    .padding(horizontal = 22.dp, vertical = 9.dp)
                     .testTag("np_dj_btn"),
                     Alignment.Center) {
                     Text("DJ", color = Color.White, fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium)
+                        fontWeight = FontWeight.Bold)
                     }
                     } else {
                         Spacer(Modifier.width(40.dp))
@@ -16253,7 +16397,7 @@ object LyricsCache {
  * restarts at that line, so the block is never gapped.
  */
 internal fun toggleLyricPick(pick: Set<Int>, i: Int,
-                             max: Int = 4): Set<Int> {
+                             max: Int = 6): Set<Int> {
     if (pick.isEmpty()) return setOf(i)
     val lo = pick.min(); val hi = pick.max()
     return when {
@@ -16391,8 +16535,8 @@ fun LyricsPanel(track: Track, positionMs: Long,
         else positionMs
     val active = lines.indexOfLast { it.first <= syncedPos }
     // Select-lines share: the player's bottom share button
-    // (lyrics open) enters picking with the current line +
-    // next 3 preselected; taps then pick (never seek),
+    // (lyrics open) enters picking with the current line
+    // preselected (iOS); taps then pick (never seek),
     // Cancel / Share N bar below. No Synced/Plain selector,
     // no hint row, no share pill inside the panel (iOS
     // panel is lines only; synced wins when present).
@@ -16404,14 +16548,15 @@ fun LyricsPanel(track: Track, positionMs: Long,
     LaunchedEffect(shareRequest) {
         if (shareRequest <= 0 || lines.isEmpty())
             return@LaunchedEffect
-        // Preselect current line + next 3 (consecutive,
-        // non-blank), iOS picker shape.
+        // Preselect current line only (iOS LyricsPicker
+        // initialSelected = [current]); tap extends the
+        // passage up to 6 lines (iOS maxLines).
         var start = maxOf(0, active)
         while (start < lines.size &&
             lines[start].second.isBlank()) start++
         val seed = mutableSetOf<Int>()
         var j = start
-        while (j < lines.size && seed.size < 4 &&
+        while (j < lines.size && seed.size < 1 &&
             lines[j].second.isNotBlank()) {
             seed += j; j++
         }
@@ -16448,7 +16593,7 @@ fun LyricsPanel(track: Track, positionMs: Long,
     Column(Modifier.fillMaxSize().testTag("np_lyrics_panel")) {
         if (status.isNotBlank()) Text(status, color = Dim,
             modifier = Modifier.fillMaxWidth())
-        if (selecting) Text("Pick up to 4 lines in a row",
+        if (selecting) Text("Tap lines in order — one passage, up to 6 lines (${pick.size} picked). ${track.title} · ${track.displayArtist}",
             color = Dim, fontSize = 13.sp,
             modifier = Modifier.fillMaxWidth()
                 .padding(bottom = 8.dp)

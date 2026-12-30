@@ -18,8 +18,16 @@ package app.themis.player
 // honest empty state, never a crash and never an invented number.
 // Phone-proven: 0. Server routes do not exist yet (bundle178 server).
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 // ---------------------------------------------------------------- models
 
@@ -47,7 +55,16 @@ data class CircleRoom(
     val queue: List<Track>,
     val positionMs: Long,
     val playing: Boolean,
-    val serverNowMs: Long,
+    /** Epoch ms when positionMs was true (iOS started_at_ms,
+     *  server-stamped on host post). 0 = server did not send
+     *  it; expected-position maths then falls back to the
+     *  local receipt stamp. Lane A Dec30: Android used to
+     *  parse a non-existent server_now_ms and extrapolate
+     *  from receipt, so the guest target lagged the host by
+     *  up to the host heartbeat and drift-seek pulled the
+     *  guest backwards. */
+    val startedAtMs: Long = 0L,
+    val serverNowMs: Long = 0L,
     val members: List<CircleMember>,
     val suggestions: List<CircleSuggestion>,
     val likedByMe: Boolean,
@@ -104,6 +121,7 @@ data class CircleRoom(
                 queue = o.optJSONArray("queue").tracks(),
                 positionMs = o.optLong("position_ms", 0L),
                 playing = o.optBoolean("playing"),
+                startedAtMs = o.optLong("started_at_ms", 0L),
                 serverNowMs = o.optLong("server_now_ms", 0L),
                 members = members,
                 suggestions = suggestions,
@@ -158,8 +176,16 @@ data class BlendSummary(
                 o.optInt("match_delta") else null,
             trackCount = o.optInt("track_count", 0),
             pending = o.optBoolean("pending"),
-            inviteUrl = o.optString("invite_url").ifBlank { null }
-                ?.replace("https://themis.dkit.name.ng", ShareLinks.SHARE_BASE),
+            // Lane A Dec30: blend/invite answers the iOS
+            // CollabInvite shape {code, url, name} -- the URL
+            // field is "url", not "invite_url" (that read was
+            // always blank, only the /b/<code> fallback saved
+            // the share). Accept both, normalise relative and
+            // old-host URLs onto the canonical share base
+            // (iOS ShareLinks.publicURL).
+            inviteUrl = blendInviteUrl(
+                o.optString("url").ifBlank {
+                    o.optString("invite_url") }),
             code = o.optString("code"),
             )
         }
@@ -209,7 +235,12 @@ data class BlendDetail(
                     // Row is either {track:{...}, from:"you"} or a
                     // flat track object carrying "from".
                     val tObj = row.optJSONObject("track") ?: row
-                    val tag = when (row.optString("from")) {
+                    // Lane A Dec30: server/iOS row key is
+                    // "source" (BlendTrack.source), not "from"
+                    // -- reading "from" made every tag UNKNOWN
+                    // and your/partner counts always 0.
+                    val tag = when (row.optString("source")
+                        .ifBlank { row.optString("from") }) {
                         "you" -> BlendTag.YOU
                         "partner" -> BlendTag.PARTNER
                         "both" -> BlendTag.BOTH
@@ -219,8 +250,13 @@ data class BlendDetail(
                     if (t.playable) rows += BlendTrack(t, tag)
                 }
             }
+            val parsedSummary = BlendSummary.from(o)
             return BlendDetail(
-                summary = BlendSummary.from(o),
+                // Detail payload carries no track_count (iOS
+                // BlendDetail); the honest count is the rows.
+                summary = if (parsedSummary.trackCount > 0)
+                    parsedSummary
+                else parsedSummary.copy(trackCount = rows.size),
                 tracks = rows,
                 yourCount = o.optInt("your_count",
                     rows.count { it.tag == BlendTag.YOU ||
@@ -228,7 +264,8 @@ data class BlendDetail(
                 partnerCount = o.optInt("partner_count",
                     rows.count { it.tag == BlendTag.PARTNER ||
                         it.tag == BlendTag.BOTH }),
-                updatedLabel = o.optString("updated_label"),
+                updatedLabel = o.optString("updated_label")
+                    .ifBlank { o.optString("generated_for") },
             )
         }
     }
@@ -270,7 +307,13 @@ suspend fun Api.circleState(code: String): CircleRoom =
 /** Host-only state push, iOS circlePostState exact:
  *  {code, queue[minimal x50], queue_index, position_ms,
  *  playing, track?}. queue_index was missing on Android,
- *  so guests could not tell where in the queue the host was. */
+ *  so guests could not tell where in the queue the host was.
+ *  Lane A Dec30: iOS decodes this reply as EmptyReply -- it
+ *  is NOT a room. Android parsed it as CircleRoom and
+ *  applyRoom adopted the blank-code result, wiping the real
+ *  room (code/members/queue) right after create and on every
+ *  host heartbeat. Return Unit; the stream/poll is the room
+ *  truth. */
 suspend fun Api.circlePushState(
     code: String,
     track: Track?,
@@ -278,7 +321,7 @@ suspend fun Api.circlePushState(
     queueIndex: Int,
     positionMs: Long,
     playing: Boolean,
-): CircleRoom {
+) {
     val arr = JSONArray()
     queue.take(50).forEach { arr.put(it.circleBody()) }
     val body = JSONObject()
@@ -288,7 +331,7 @@ suspend fun Api.circlePushState(
         .put("position_ms", positionMs)
         .put("playing", playing)
     track?.let { body.put("track", it.circleBody()) }
-    return CircleRoom.from(post("circle/state", body))
+    post("circle/state", body)
 }
 
 /** Guest suggests a song; host approves it into the queue. */
@@ -318,10 +361,49 @@ suspend fun Api.blendInvite(handle: String?): BlendSummary {
     return BlendSummary.from(post("blend/invite", body))
 }
 
-/** iOS blendAccept: {code}, never {id}. */
+/** iOS blendAccept: {code}, never {id}. The code is
+ *  normalised first (pasted invite link works, iOS accept). */
 suspend fun Api.blendAccept(code: String): BlendSummary =
     BlendSummary.from(post("blend/accept",
-        JSONObject().put("code", code.trim())))
+        JSONObject().put("code", normalizeBlendCode(code))))
+
+/** iOS BlendView.accept code extraction exact: a short code,
+ *  an old long code, or a whole pasted invite link
+ *  (.../b/<code> or ...?code=<code>) all accept. Lane A
+ *  Dec30: Android sent the raw paste, so pasting the invite
+ *  link the app itself shares always failed. Pure. */
+fun normalizeBlendCode(raw: String): String {
+    var code = raw.trim()
+    val bIdx = code.indexOf("/b/")
+    if (bIdx >= 0) {
+        code = code.substring(bIdx + 3)
+            .split('/', '?', '#', '&', ' ', '\n', '\t')
+            .firstOrNull { it.isNotBlank() } ?: code
+    } else {
+        val cIdx = code.indexOf("code=")
+        if (cIdx >= 0) {
+            code = code.substring(cIdx + 5)
+                .split('&', '\n', ' ', '\t', '#')
+                .firstOrNull { it.isNotBlank() } ?: code
+        }
+    }
+    return code.trim()
+}
+
+/** Normalise a server invite URL onto the canonical share
+ *  base: relative paths gain the base, the old dkit host is
+ *  rewritten, blank stays null. Pure. */
+fun blendInviteUrl(raw: String?): String? {
+    val url = raw?.trim().orEmpty()
+    if (url.isBlank()) return null
+    return when {
+        url.startsWith("/") -> ShareLinks.SHARE_BASE + url
+        url.startsWith("https://themis.dkit.name.ng") ->
+            ShareLinks.SHARE_BASE +
+                url.removePrefix("https://themis.dkit.name.ng")
+        else -> url
+    }
+}
 
 /** Full list payload: blends + pending invites (hub). */
 suspend fun Api.blendListPayload(): BlendListPayload {
@@ -357,16 +439,23 @@ suspend fun Api.blendLeave(id: String) {
 
 // ---------------------------------------------------------------- sync math
 
-/** Expected host position now. Contract: the server extrapolates
- *  position_ms to response time, and the client stamps receipt on
- *  its own clock (receivedAtMs) -- so no server/client clock-skew
- *  maths. server_now_ms stays in the payload for diagnostics only.
- *  Pure function so the drift rule is unit-testable without a room. */
+/** Expected host position now, iOS livePositionSeconds
+ *  exact: position_ms was true at started_at_ms (server
+ *  stamp on host post); while playing, extrapolate from
+ *  that stamp. Lane A Dec30 fix: the old receipt-stamp
+ *  maths assumed the server extrapolated position_ms to
+ *  response time -- it does not (iOS would double-count),
+ *  so guests lagged by up to the host heartbeat and
+ *  drift-seek pulled them backwards. Receipt stamp is
+ *  only the fallback when started_at_ms is absent.
+ *  Pure function so the drift rule is unit-testable. */
 fun circleExpectedMs(
     room: CircleRoom, receivedAtMs: Long, nowMs: Long,
 ): Long {
     if (!room.playing) return room.positionMs
-    val elapsed = (nowMs - receivedAtMs).coerceAtLeast(0L)
+    val anchor = if (room.startedAtMs > 0L) room.startedAtMs
+        else receivedAtMs
+    val elapsed = (nowMs - anchor).coerceAtLeast(0L)
     return room.positionMs + elapsed
 }
 
@@ -394,5 +483,125 @@ fun circleErrorText(e: Throwable, fallback: String): String {
         !api.message.isNullOrBlank() &&
             !api.message!!.startsWith("Server returned") -> api.message!!
         else -> "$fallback (server ${api.code})"
+    }
+}
+
+// ---------------------------------------------------------------- SSE
+
+/** One parsed server-sent event. Pure parser below so the
+ *  wire shape is testable without a socket. */
+data class CircleSseEvent(val name: String, val data: String)
+
+/** Incremental SSE line parser (iOS streamEvents shape:
+ *  `event: state|ended`, `data: {json}` lines, blank line
+ *  ends an event; `:` comments/heartbeats ignored).
+ *  Multi-line data joins with newline per SSE spec. */
+class CircleSseParser {
+    private var eventName = "state"
+    private val dataLines = ArrayList<String>()
+
+    /** Feed one line; returns the completed event on the
+     *  blank-line terminator, else null. */
+    fun feed(line: String): CircleSseEvent? {
+        when {
+            line.isEmpty() -> {
+                if (dataLines.isEmpty()) {
+                    eventName = "state"
+                    return null
+                }
+                val event = CircleSseEvent(
+                    eventName, dataLines.joinToString("\n"))
+                eventName = "state"
+                dataLines.clear()
+                return event
+            }
+            line.startsWith(":") -> Unit // heartbeat comment
+            line.startsWith("event:") ->
+                eventName = line.removePrefix("event:").trim()
+                    .ifBlank { "state" }
+            line.startsWith("data:") ->
+                dataLines += line.removePrefix("data:")
+                    .removePrefix(" ")
+            // id:/retry:/unknown fields: ignored, iOS parity.
+        }
+        return null
+    }
+}
+
+/** Thrown when the stream says the room is gone
+ *  (404/410 or event: ended) -- terminal, never retried. */
+class CircleEndedException : IOException("Circle ended")
+
+/** Canonical room stream, iOS streamEvents exact:
+ *  GET circle/stream?code=CODE, Accept text/event-stream,
+ *  session cookie rides the shared Api client jar.
+ *  Lane A Dec30: replaces the 2s GET circle/state poll --
+ *  that route shape is not in the iOS contract (iOS never
+ *  GETs state; the stream's first state event is the
+ *  resync), and polling added up to 2s of sync lag plus a
+ *  request every 2s per phone in the room.
+ *  Suspends until cancelled or the room ends; transport
+ *  failures throw IOException for the caller's backoff.
+ *  onState is called on the IO dispatcher -- callers hop
+ *  to main for UI/player work. */
+suspend fun Api.circleStream(
+    code: String,
+    onState: (CircleRoom) -> Unit,
+) {
+    val encoded = URLEncoder.encode(code, "UTF-8")
+    // No read timeout: a quiet room sends only heartbeats.
+    // Call timeout stays off; cancellation cancels the call.
+    val streamClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    val request = Request.Builder()
+        .url("$BASE/circle/stream?code=$encoded")
+        .header("Accept", "text/event-stream")
+        .build()
+    val call = streamClient.newCall(request)
+    val ctx = currentCoroutineContext()
+    val cancelHandle = ctx[kotlinx.coroutines.Job]
+        ?.invokeOnCompletion { call.cancel() }
+    try {
+        withContext(Dispatchers.IO) {
+            call.execute().use { resp ->
+                if (resp.code == 404 || resp.code == 410) {
+                    throw CircleEndedException()
+                }
+                if (!resp.isSuccessful) {
+                    if (resp.code == 401) onUnauthorized()
+                    throw ApiException(resp.code,
+                        "Server returned ${resp.code}")
+                }
+                val source = resp.body?.source()
+                    ?: throw IOException("Empty stream body")
+                val parser = CircleSseParser()
+                while (true) {
+                    ctx.ensureActive()
+                    val line = source.readUtf8Line()
+                        ?: throw IOException("Stream closed")
+                    val event = parser.feed(line) ?: continue
+                    when (event.name) {
+                        "ended" -> throw CircleEndedException()
+                        "state" -> {
+                            val room = runCatching {
+                                CircleRoom.from(
+                                    JSONObject(event.data))
+                            }.getOrNull() ?: continue
+                            if (room.ended) {
+                                throw CircleEndedException()
+                            }
+                            if (room.code.isNotBlank()) {
+                                onState(room)
+                            }
+                        }
+                        // Unknown events ignored, iOS parity.
+                    }
+                }
+            }
+        }
+    } finally {
+        cancelHandle?.dispose()
     }
 }

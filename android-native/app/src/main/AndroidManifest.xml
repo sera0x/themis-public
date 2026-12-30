@@ -25,8 +25,12 @@
             <data android:mimeType="image/png" />
         </intent>
     </queries>
+    <!-- allowBackup=false: session tokens/prefs must not ride
+         cloud backup or device transfer to another phone.
+         Account data is server-side; reinstall signs in fresh. -->
     <application
         android:label="THEMIS"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.THEMIS"

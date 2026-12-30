@@ -87,24 +87,15 @@ private val CHairline = Color(0xFF242424)
 @Composable
 fun CircleHomeCard(modifier: Modifier = Modifier,
                    refreshKey: Int = 0, onClick: () -> Unit) {
-    // Bundle198: Circle row refreshes its live state on
-    // appear / Home pull-to-refresh / every 60s on screen.
-    var circleSub by remember {
-        mutableStateOf("listen together, live") }
-    LaunchedEffect(refreshKey) {
-        while (true) {
-            runCatching { Api.get("circle/state") }
-                .onSuccess { o ->
-                    val room = o.optJSONObject("room")
-                    val members = room?.optJSONArray("members")
-                        ?.length() ?: 0
-                    circleSub = if (room != null && members > 0)
-                        "$members listening now"
-                    else "listen together, live"
-                }
-            kotlinx.coroutines.delay(60_000)
-        }
-    }
+    // Lane A Dec30: iOS Home reads the local CircleStore
+    // only. Android polled GET circle/state with no code
+    // every 60s and parsed an invented {room:{members}}
+    // shape that is in neither contract -- the count could
+    // never land. CircleSession is the same truth the
+    // miniplayer chip reads. refreshKey kept for callers.
+    val members = CircleSession.room?.members?.size ?: 0
+    val circleSub = if (members > 0) "$members listening now"
+        else "listen together, live" 
     Column(modifier.clickable { onClick() }.testTag("home_circle_button")) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
@@ -203,6 +194,9 @@ fun CircleScreen(
     var refreshing by remember { mutableStateOf(false) }
     // iOS store.reconnecting / searching loading states.
     var reconnecting by remember { mutableStateOf(false) }
+    // Pull-refresh restarts the stream (iOS refresh: guest
+    // restarts events, first state event resyncs).
+    var streamEpoch by remember { mutableStateOf(0) }
     var searching by remember { mutableStateOf(false) }
     val autoApproved = remember { mutableSetOf<String>() }
     fun isHostRoom(r: CircleRoom): Boolean = r.isHost ||
@@ -215,6 +209,11 @@ fun CircleScreen(
     val liveActions by rememberUpdatedState(actions)
 
     fun applyRoom(r: CircleRoom) {
+        // Lane A Dec30: never adopt a blank-code room. The
+        // old circlePushState parsed the EmptyReply as a
+        // room and this wiped code/members/queue; the guard
+        // keeps any future empty payload from doing it again.
+        if (r.code.isBlank() && !r.ended) return
         room = r
         CircleSession.update(r)
         if (r.ended) {
@@ -249,24 +248,54 @@ fun CircleScreen(
             if (t.id != lastSyncedTrackId) {
                 lastSyncedTrackId = t.id
                 val expected = circleExpectedMs(r, nowMs, nowMs)
-                onSync(t, expected, r.playing)
+                // Lane A Dec30, iOS applyGuestState exact:
+                // play the ROOM QUEUE at the host index (was
+                // a single-track queue via onSync, so guest
+                // Up Next was one song and every host skip
+                // restarted playback from a 1-song queue).
+                val queue = r.queue.ifEmpty { listOf(t) }
+                val start = queue.indexOfFirst { it.id == t.id }
+                    .takeIf { it >= 0 }
+                    ?: r.queueIndex.coerceIn(0, queue.size - 1)
+                liveActions.playQueue(queue, start)
+                if (!r.playing) {
+                    liveActions.setPlayerPlaying(false)
+                }
                 scope.launch {
                     delay(1_500)
-                    if (lastSyncedTrackId == t.id && expected > 3_000) {
-                        liveActions.seekToPositionMs(expected)
-                        lastSeekAtMs = System.currentTimeMillis()
+                    if (lastSyncedTrackId == t.id) {
+                        // Land at the live host position (the
+                        // resolve ate ~1.5s; expected was true
+                        // at receipt, so add it back while
+                        // playing) and re-assert transport --
+                        // a paused host must not leave the
+                        // guest playing after resolve.
+                        val target = if (r.playing)
+                            expected + 1_500 else expected
+                        if (target > 3_000) {
+                            liveActions.seekToPositionMs(target)
+                            lastSeekAtMs =
+                                System.currentTimeMillis()
+                        }
+                        liveActions.setPlayerPlaying(r.playing)
                     }
                 }
             } else {
                 val seek = circleDriftSeekMs(
                     r, liveActions.playerPositionMs, nowMs, nowMs)
-                if (seek != null && r.playing &&
-                    nowMs - lastSeekAtMs > 5_000) {
+                // iOS: drift-correct past 2.5s, at most once
+                // per 3s, paused rooms included (a paused
+                // guest at the wrong spot still seeks).
+                if (seek != null &&
+                    nowMs - lastSeekAtMs > 3_000) {
                     liveActions.seekToPositionMs(seek)
                     lastSeekAtMs = nowMs
                 }
+                // Explicit set, never blind toggle: during
+                // resolve/buffering playerPlaying reads false
+                // and toggle inverted the intended state.
                 if (r.playing != liveActions.playerPlaying) {
-                    liveActions.togglePlayer()
+                    liveActions.setPlayerPlaying(r.playing)
                 }
             }
         }
@@ -281,13 +310,16 @@ fun CircleScreen(
             runCatching {
                 val created = Api.circleCreate()
                 createdCode = created.code
+                // Push is EmptyReply (iOS); the created room
+                // stays the adopted truth, stream resyncs.
                 runCatching {
                     Api.circlePushState(
                         created.code, actions.currentTrack,
                         actions.queue, actions.queueIndex,
                         actions.playerPositionMs,
                         actions.playerPlaying)
-                }.getOrDefault(created)
+                }
+                created
             }.onSuccess { createdCode = it.code; applyRoom(it) }
                 .onFailure { notice = circleErrorText(it,
                     "Could not start a Circle. Try again.") }
@@ -312,23 +344,43 @@ fun CircleScreen(
     LaunchedEffect(Unit) {
         if (initialCode.isNotBlank() && room == null) join(initialCode)
     }
-    // 2s poll while in a room (Android poll fallback; server SSE
-    // /circle/stream is canonical and iOS uses it).
-    LaunchedEffect(room?.code) {
+    // Lane A Dec30: canonical SSE stream (iOS
+    // streamEvents), replacing the 2s GET circle/state
+    // poll -- that GET shape is not in the iOS contract
+    // and polling lagged sync by up to 2s. Reconnect with
+    // iOS backoff 2s doubling to 15s; ended is terminal.
+    LaunchedEffect(room?.code, streamEpoch) {
         val code = room?.code ?: return@LaunchedEffect
+        var backoffMs = 2_000L
         while (true) {
-            delay(2_000)
-            runCatching { Api.circleState(code) }
-                .onSuccess {
-                    reconnecting = false
-                    applyRoom(it)
+            try {
+                Api.circleStream(code) { r ->
+                    // Stream reads on IO; player/UI on main.
+                    scope.launch {
+                        reconnecting = false
+                        applyRoom(r)
+                    }
                 }
-                .onFailure { reconnecting = true }
+                // Clean close without ended: reconnect.
+                reconnecting = true
+            } catch (e: CircleEndedException) {
+                notice = "Circle ended. Your song keeps playing."
+                CircleSession.update(null)
+                room = null
+                return@LaunchedEffect
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reconnecting = true
+            }
+            delay(backoffMs)
+            backoffMs = minOf(backoffMs * 2, 15_000L)
         }
     }
-    // Host push: track/play/pause/skip/queue changes land on the
-    // server within 2s; 10s heartbeat keeps the room alive
-    // against the 30-min host-silence death.
+    // Host push: track/play/pause/skip/queue changes land
+    // within 1s (iOS host sync tick); 5s heartbeat (iOS
+    // postHostState) keeps the room alive against the
+    // 30-min host-silence death and re-stamps started_at.
     LaunchedEffect(room?.code, room?.let { isHostRoom(it) }) {
         val r = room ?: return@LaunchedEffect
         if (!isHostRoom(r)) return@LaunchedEffect
@@ -341,17 +393,20 @@ fun CircleScreen(
                 a.queueIndex.toString(),
                 a.queue.joinToString(",") { it.id }).joinToString("|")
             val nowMs = System.currentTimeMillis()
-            if (key != lastKey || nowMs - lastPushMs > 10_000) {
+            if (key != lastKey || nowMs - lastPushMs > 5_000) {
                 lastKey = key
                 lastPushMs = nowMs
+                // EmptyReply: never applyRoom the push result
+                // (Lane A Dec30 blank-room wipe). Members /
+                // suggestions arrive over the stream.
                 runCatching {
                     Api.circlePushState(
                         r.code, a.currentTrack, a.queue,
                         a.queueIndex,
                         a.playerPositionMs, a.playerPlaying)
-                }.onSuccess { applyRoom(it) }
+                }
             }
-            delay(2_000)
+            delay(1_000)
         }
     }
 
@@ -438,15 +493,29 @@ fun CircleScreen(
                 Spacer(Modifier.height(72.dp))
             }
         } else {
-        // Bundle203: pull-to-refresh the room (state refetch;
-        // the 2s poll stays as the live path).
+        // Bundle203 pull-to-refresh, iOS refresh shape:
+        // host re-posts state at once; guest restarts the
+        // stream (first state event resyncs). Lane A Dec30:
+        // was a GET circle/state refetch, a shape iOS never
+        // uses. Bounded wait so the spinner always settles.
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
                 refreshing = true
                 scope.launch {
-                    runCatching { Api.circleState(r.code) }
-                        .onSuccess { applyRoom(it) }
+                    if (isHostRoom(r)) {
+                        val a = liveActions
+                        runCatching {
+                            Api.circlePushState(
+                                r.code, a.currentTrack, a.queue,
+                                a.queueIndex,
+                                a.playerPositionMs,
+                                a.playerPlaying)
+                        }
+                    } else {
+                        streamEpoch++
+                    }
+                    delay(700)
                     refreshing = false
                 }
             },
@@ -604,8 +673,10 @@ fun CircleScreen(
                             modifier = Modifier.testTag("circle_like")) {
                             scope.launch {
                                 runCatching { Api.circleLike(r.code) }
-                                runCatching { Api.circleState(r.code) }
-                                    .onSuccess { applyRoom(it) }
+                                // Resync liked_by_me over the
+                                // stream (first state event),
+                                // not the uncontracted GET.
+                                streamEpoch++
                             }
                         }
                         actions.currentTrack?.let { cur ->
@@ -875,26 +946,39 @@ fun BlendPlaylistScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    // Bundle201: no reload on re-entry -- last good detail
-    // is cached per blend for the session; only first open
-    // (or explicit Try again) fetches.
+    // Cache = first paint on re-entry only. Lane A Dec30:
+    // the old cache pinned the first fetch for the whole
+    // session, so accepting a Blend whose 50 landed a beat
+    // later showed an empty Blend forever, and the daily
+    // refresh never arrived. iOS BlendView silent-refreshes
+    // on appear + every 20s while open; do the same, keep
+    // last good rows on a failed refresh.
     var detail by remember(blendId) {
         mutableStateOf(BlendDetailCache[blendId]) }
     var error by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(blendId, reload) {
-        if (detail != null && reload == 0) return@LaunchedEffect
-        error = ""
-        runCatching { Api.blendDetail(blendId) }
-            .onSuccess { detail = it; BlendDetailCache[blendId] = it }
-            .onFailure {
-                // Keep the server status/detail visible; a generic
-                // line hid the 2026-12-26 422 cause on both apps.
-                val why = it.message?.take(160).orEmpty()
-                error = if (why.isBlank()) "Could not load this Blend."
+        while (true) {
+            runCatching { Api.blendDetail(blendId) }
+                .onSuccess {
+                    detail = it
+                    BlendDetailCache[blendId] = it
+                    error = ""
+                }
+                .onFailure {
+                    // Honest error only when nothing is on
+                    // screen; a silent-refresh failure keeps
+                    // the last good Blend (iOS load(silent:)).
+                    if (detail == null) {
+                        val why = it.message?.take(160).orEmpty()
+                        error = if (why.isBlank())
+                            "Could not load this Blend."
                         else "Could not load this Blend. $why"
-            }
+                    }
+                }
+            delay(20_000)
+        }
     }
     Column(Modifier.fillMaxSize().background(CBg)
         .testTag("blend_playlist_screen")) {
@@ -992,6 +1076,9 @@ fun BlendPlaylistScreen(
                                     runCatching {
                                         Api.blendLeave(blendId)
                                     }.onSuccess {
+                                        // Dead Blend must not
+                                        // repaint from cache.
+                                        BlendDetailCache.remove(blendId)
                                         actions.toast("Blend deleted")
                                         onBack()
                                     }.onFailure {

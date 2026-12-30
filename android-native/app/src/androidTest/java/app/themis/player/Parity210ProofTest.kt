@@ -118,4 +118,34 @@ class Parity210ProofTest {
         assertEquals(64, update.sha256.length)
         println("PROOF_210 updater shape ok")
     }
+
+    @Test
+    fun gradientSeedValuesExactIos() {
+        // Swift GradientCover.seed(for:) values, computed
+        // from the Swift constants -- same key, same cover.
+        assertEquals(7848961300643268646L,
+            GradientCovers.seedFor("blend"))
+        assertEquals(4024069197743565303L,
+            GradientCovers.seedFor("circle"))
+        assertEquals(-7824237835027275580L,
+            GradientCovers.seedFor("daily"))
+        assertEquals(-5047772315116761269L,
+            GradientCovers.seedFor("slow-morning"))
+        // Palette RGB exact (circle vivid 200,60,220).
+        val vivid = GradientCovers.palettes.getValue("circle")[2]
+        assertEquals(200f / 255f, vivid.red, 0.001f)
+        assertEquals(60f / 255f, vivid.green, 0.001f)
+        assertEquals(220f / 255f, vivid.blue, 0.001f)
+        println("PROOF_210 gradient seed values exact ok")
+    }
+
+    @Test
+    fun lyricPickCapIsSixIos() {
+        // iOS LyricsPicker maxLines = 6, one passage.
+        var pick = setOf(10)
+        for (i in 11..20) pick = toggleLyricPick(pick, i)
+        assertEquals(6, pick.size)
+        assertEquals((10..15).toSet(), pick)
+        println("PROOF_210 lyric pick cap 6 ok")
+    }
 }

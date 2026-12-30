@@ -153,6 +153,26 @@ fun UpdatePopupHost() {
     }
     val update = UpdateCheck.pending ?: return
     val installState = InAppUpdater.state
+    // Returning from the one-time install-permission grant:
+    // continue straight into the update instead of making
+    // the user find and tap Update a second time.
+    androidx.compose.runtime.DisposableEffect(update, installState) {
+        val activity = ctx as? androidx.activity.ComponentActivity
+        val observer = androidx.lifecycle.LifecycleEventObserver {
+                _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME &&
+                InAppUpdater.state ==
+                    UpdateInstallState.NeedsPermission &&
+                InAppUpdater.canInstall(ctx)
+            ) {
+                scope.launch {
+                    InAppUpdater.downloadAndInstall(ctx, update)
+                }
+            }
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
     val busy = installState is UpdateInstallState.Downloading ||
         installState is UpdateInstallState.Verifying ||
         installState is UpdateInstallState.Installing

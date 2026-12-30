@@ -442,8 +442,22 @@ class NowPlayingWidget : AppWidgetProvider() {
                     Api.client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use
                         val bytes = resp.body?.bytes() ?: return@use
-                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            ?: return@use
+                        // Bounds-first sampled decode: never
+                        // materialise 1280px art to shrink it
+                        // to the 480px widget bitmap.
+                        val bounds = BitmapFactory.Options()
+                            .apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) /
+                            (sample * 2) >= 480
+                        ) sample *= 2
+                        val bmp = BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.size,
+                            BitmapFactory.Options()
+                                .apply { inSampleSize = sample },
+                        ) ?: return@use
                         val scaled = scaleTo(bmp, 480)
                         FileOutputStream(File(context.filesDir, COVER_FILE)).use {
                             scaled.compress(Bitmap.CompressFormat.JPEG, 88, it)
