@@ -37,7 +37,6 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -6747,10 +6746,11 @@ fun MoodRow(actions: Actions, artPool: List<String?> = emptyList()) {
                                 fontSize = 12.sp, maxLines = 1)
                         }
                         if (loadingKey == mood.key) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                modifier = Modifier.align(Alignment.Center)
-                                    .size(28.dp))
+                            // 2026-12-30: THEMIS wavy loader only --
+                            // last Material spinner removed (loading
+                            // circle + spinner duplicate class).
+                            WavyLoader(
+                                Modifier.align(Alignment.Center))
                         }
                     }
                     CardTextStack(type = "Playlist", title = mood.name,
