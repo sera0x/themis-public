@@ -8418,6 +8418,19 @@ final class Player {
             Task { @MainActor in self?.pause() }
             return .success
         }
+        // Build215: a system stop (Control Centre / accessory)
+        // ends the session outright -- animated wallpaper art
+        // must not persist after playback stops. Pause keeps
+        // the fullscreen art; stop clears it like queue-end.
+        center.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.pause()
+                self.playbackIntent = false
+                self.clearNowPlayingSession()
+            }
+            return .success
+        }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.toggle() }
             return .success

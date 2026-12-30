@@ -63,6 +63,10 @@ final class Session {
     private func sessionDied() {
         API.clearSession()
         setMe(nil)
+        // Build215: expired/revoked session is a sign-out --
+        // clear the lockscreen session so animated wallpaper
+        // art does not persist (signOut already did this).
+        Player.shared.clearNowPlayingSession()
     }
 
     func restore() async {

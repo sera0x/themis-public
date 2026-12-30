@@ -206,45 +206,42 @@ extension Image {
     }
 }
 
-/// Square THEMIS logo badge. Excel: ours square, unlike
-/// Spotify's circle, big like Spotify's lockscreen logo and
-/// filling the whole slot, with the REAL logo -- not a drawn
-/// copy. Build212's vector sine mark is gone.
-/// Build209-211 root cause: ThemisLogo.imageset is a loose
-/// folder in the widget target, so Xcode copied launch-logo*.png
-/// into the appex without compiling an asset catalog; the badge
-/// image never resolved through the catalog and the lock screen
-/// showed blank / a blue disc. Build213 compiles the app's exact
-/// Assets.xcassets into the appex too (project.yml), so
-/// Image("LaunchLogo") is the exact real asset, checked:
-/// white mark on transparent, 480x480 @3x, mark touching the
-/// left/right edges of its canvas.
-/// Accessory (lock screen) widgets render vibrant: colour is
-/// discarded, alpha is kept and tinted one colour. So the
-/// square stays translucent (black, alpha 0.45) behind the
-/// solid template logo (alpha 1) + white ring -- alpha contrast
-/// is what keeps square and logo separate in vibrant mode, and
-/// in full colour it reads dark square, white mark, white ring
-/// on dark and light wallpapers alike (checked composite).
+/// Square THEMIS logo badge = the app-icon tile, full slot.
+/// Build215 audit: every canonical mark is the SAME asset --
+/// AppIcon icon-1024, LaunchLogo imageset, playthemis.xyz
+/// header logo and web themis-logo.png all carry the identical
+/// two-wave mark (viewed side by side). Excel still said the
+/// 214 lockscreen badge "isnt Themis logo": 213/214 stretched
+/// that mark to 88% of the slot inside a white ring on a
+/// translucent square, so at slot size it read as a generic
+/// infinity symbol, not the THEMIS icon he knows. Fix is
+/// presentation, not a different asset: replicate the app
+/// icon exactly -- black rounded square filling the slot,
+/// mark at icon proportion (measured icon-1024: mark spans
+/// 68% of tile width, centred), no ring.
+/// Accessory widgets render vibrant (colour discarded, alpha
+/// kept, one tint), so the tile is black at alpha 0.58 behind
+/// the solid template mark (alpha 1): alpha contrast keeps
+/// tile and mark separate in vibrant mode, and in full colour
+/// it reads as the black THEMIS icon tile on any wallpaper.
+/// Image("LaunchLogo") resolves from the app asset catalog
+/// compiled into the appex (project.yml, build213).
 struct ThemisLogoBadge: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
-                    .fill(Color.black.opacity(0.45))
+                RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
+                    .fill(Color.black.opacity(0.58))
                 Image("LaunchLogo")
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.white)
-                    // Lane D: 6% inset -- the mark's alpha bbox
-                    // spans the full canvas width, so it reads
-                    // 88% of the slot wide, Spotify-size, not
-                    // the 80% build213 left inside the square.
-                    .padding(side * 0.06)
-                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
-                    .strokeBorder(Color.white, lineWidth: max(1, side * 0.03))
+                    // Icon proportion: 15% inset each side puts
+                    // the mark at 70% of tile width, matching
+                    // the measured 68% on icon-1024.
+                    .padding(side * 0.15)
             }
             .frame(width: side, height: side)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
