@@ -1514,6 +1514,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ThemisAppearance.init(this)
         Api.init(this)
+        // 0.5.58 wallpaper stop-loss: reconcile lock-art
+        // ownership on app start (user-changed wallpaper wins;
+        // toggle-off restore that never ran still lands).
+        LockscreenArt.reconcile(this)
         // Bundle197: disk lyrics cache dir (instant panel
         // open after process death, no spinner when cached).
         LyricsCache.init(this)
@@ -13688,7 +13692,7 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Full-screen lock art", color = Color.White, fontWeight = FontWeight.Medium)
-                        Text("Song cover as lock wallpaper while a song is loaded. Your own wallpaper comes back when nothing is playing.", color = Dim, fontSize = 13.sp)
+                        Text("Song cover as lock wallpaper while a song is loaded, only when your own wallpaper can be saved first and restored after. On Android 13+ Android blocks saving it, so this stays off there rather than replace your wallpaper.", color = Dim, fontSize = 13.sp)
                     }
                     Switch(checked = lockArt, onCheckedChange = {
                         lockArt = it; Api.lockArtWallpaper = it

@@ -396,14 +396,17 @@ class PlaybackService : MediaSessionService() {
                         playingOverride = if (state == Player.STATE_ENDED)
                             false else null)
                 }
-                // No-song rule: queue ended/cleared restores the
-                // user's lock wallpaper (art persists only while
-                // a song is loaded, paused included).
-                if ((state == Player.STATE_ENDED ||
-                        state == Player.STATE_IDLE) &&
-                    p.mediaItemCount == 0) {
+                // No-song rule: playback ended / queue cleared
+                // restores the user's lock wallpaper (art
+                // persists while a song is loaded and paused;
+                // 0.5.58 stop-loss: ENDED restores even with the
+                // played-out queue still loaded, replay
+                // re-applies via isPlaying/transition).
+                if (state == Player.STATE_ENDED ||
+                    (state == Player.STATE_IDLE &&
+                        p.mediaItemCount == 0)) {
                     LockscreenArt.restoreOriginal(
-                        this@PlaybackService, "queue-empty")
+                        this@PlaybackService, "playback-ended")
                 }
                 Api.logProof("state=$state pos=${p.currentPosition} id=${p.currentMediaItem?.mediaId}")
             }
@@ -1018,8 +1021,15 @@ class PlaybackService : MediaSessionService() {
             // Bundle203: heart like action on the media
             // notification / lockscreen (custom command +
             // custom layout button, filled when liked).
+            // 0.5.58: customLayout alone never reached the
+            // Android 13+ lockscreen (Excel Dec 30 photo: no
+            // heart) -- system media controls render from
+            // mediaButtonPreferences slots, so prev/play/next/
+            // heart are declared there too (heart = overflow,
+            // the only custom slot the platform passes on).
             .setCallback(likeCallback)
             .setCustomLayout(listOf(likeButton()))
+            .setMediaButtonPreferences(mediaButtons())
             // Authenticated 1280 artwork for lockscreen/full art:
             // the default loader fetches artworkUri with no session
             // cookie, so /artwork 401'd and the lockscreen was blank.
@@ -1081,13 +1091,44 @@ class PlaybackService : MediaSessionService() {
             .setIconResId(if (liked) R.drawable.ic_heart_filled
                 else R.drawable.ic_heart)
             .setSessionCommand(likeCommand)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
             .setEnabled(session?.player?.currentMediaItem != null)
             .build()
     }
 
+    /** Lockscreen/notification transport + heart, slot-declared
+     *  for Android 13+ system media controls. Main thread only
+     *  (reads player state via likeButton). */
+    private fun mediaButtons(): List<CommandButton> = listOf(
+        CommandButton.Builder()
+            .setDisplayName("Previous")
+            .setIconResId(R.drawable.ic_notif_prev)
+            .setPlayerCommand(
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("Play/Pause")
+            .setIconResId(R.drawable.ic_notif_play)
+            .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+            .setSlots(CommandButton.SLOT_CENTRAL)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("Next")
+            .setIconResId(R.drawable.ic_notif_next)
+            .setPlayerCommand(
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+        likeButton(),
+    )
+
     /** Refresh the heart glyph (track change / like flip). */
     fun refreshLikeButton() {
-        runCatching { session?.setCustomLayout(listOf(likeButton())) }
+        runCatching {
+            session?.setCustomLayout(listOf(likeButton()))
+            session?.setMediaButtonPreferences(mediaButtons())
+        }
     }
 
     private val likeCallback = object : MediaSession.Callback {
@@ -1102,6 +1143,7 @@ class PlaybackService : MediaSessionService() {
                 .AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
                 .setCustomLayout(listOf(likeButton()))
+                .setMediaButtonPreferences(mediaButtons())
                 .build()
         }
 

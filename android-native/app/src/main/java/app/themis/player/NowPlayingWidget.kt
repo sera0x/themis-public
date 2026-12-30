@@ -24,7 +24,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -148,7 +147,11 @@ class NowPlayingWidget : AppWidgetProvider() {
             } finally {
                 pending.finish()
             }
-        }, MoreExecutors.directExecutor())
+        // Main executor, not directExecutor: the listener
+        // drives/reads the controller (player), which is
+        // main-looper confined -- 0.5.58 threading audit.
+        }, androidx.core.content.ContextCompat
+            .getMainExecutor(appCtx))
     }
 
     companion object {
@@ -171,7 +174,9 @@ class NowPlayingWidget : AppWidgetProvider() {
 
         /** Snapshot the player into prefs + refresh every widget.
          *  Called by PlaybackService on transition / play-pause, and
-         *  by the control path above. Safe from any thread. */
+         *  by the control path above. MAIN THREAD ONLY: reads
+         *  the player, which throws off the application looper
+         *  (0.5.58 audit; every caller is main). */
         fun publish(context: Context, player: Player, playingOverride: Boolean? = null) {
             val item = player.currentMediaItem
             val meta = item?.mediaMetadata

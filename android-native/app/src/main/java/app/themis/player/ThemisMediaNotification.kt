@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -43,10 +45,18 @@ class ThemisMediaNotificationProvider(
     private val onLike: () -> Unit,
 ) : MediaNotification.Provider {
 
+    // Main-thread confined (createNotification + the art
+    // callback's posted rebuild): session.player / ActionFactory
+    // throw IllegalStateException off the application looper --
+    // that was the 0.5.57 force-close on play, when the art
+    // future completed on artExecutor and build() read the
+    // player there. The executor now only scales the bitmap;
+    // every player/session read happens on main.
     private var cachedArtUri: String? = null
     private var cachedArt: Bitmap? = null
     private var loadingArtUri: String? = null
-    // One executor for art callbacks (was a new single-thread
+    private val mainHandler = Handler(Looper.getMainLooper())
+    // One executor for art scaling (was a new single-thread
     // executor per track change, never shut down: thread leak).
     private val artExecutor = Executors.newSingleThreadExecutor()
 
@@ -92,21 +102,52 @@ class ThemisMediaNotificationProvider(
                 val future = bitmapLoader.loadBitmap(artUri)
                 future.addListener(
                     Runnable {
-                        // Failure must clear loadingArtUri or this
-                        // track's art never retries (was stuck).
-                        val bmp = runCatching { future.get() }
+                        // Executor thread: bitmap work only.
+                        // Never touch session/player/ActionFactory
+                        // here (IllegalStateException = force
+                        // close). Scale, then rebuild on main.
+                        val scaled = runCatching { future.get() }
                             .getOrNull()
-                        loadingArtUri = null
-                        if (bmp != null) {
-                            cachedArt = notificationArt(bmp)
+                            ?.let { notificationArt(it) }
+                        mainHandler.post {
+                            // Failure must clear loadingArtUri or
+                            // this track's art never retries.
+                            if (loadingArtUri ==
+                                artUri.toString()) {
+                                loadingArtUri = null
+                            }
+                            if (scaled == null) {
+                                return@post
+                            }
+                            // Stale-art guard: the track moved on
+                            // while art loaded -- caching/reposting
+                            // now would stamp the old cover (and
+                            // old title state) over the new track.
+                            val currentUri = session.player
+                                .mediaMetadata.artworkUri
+                                ?.toString()
+                            if (currentUri != artUri.toString()) {
+                                return@post
+                            }
+                            cachedArt = scaled
                             cachedArtUri = artUri.toString()
-                            onNotificationChangedCallback
-                                .onNotificationChanged(
-                                    build(
-                                        session, customLayout,
-                                        actionFactory, cachedArt,
-                                    ),
-                                )
+                            // Targeted guard: a rebuild failure
+                            // keeps the previous notification
+                            // instead of crashing playback; the
+                            // next createNotification reposts.
+                            runCatching {
+                                onNotificationChangedCallback
+                                    .onNotificationChanged(
+                                        build(
+                                            session, customLayout,
+                                            actionFactory, cachedArt,
+                                        ),
+                                    )
+                            }.onFailure {
+                                Api.logProof(
+                                    "notif art rebuild failed " +
+                                        it.javaClass.simpleName)
+                            }
                         }
                     },
                     artExecutor,

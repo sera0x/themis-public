@@ -46,9 +46,14 @@ object GradientCovers {
         "blend" to listOf(
             Color(8, 20, 28), Color(0, 90, 80),
             Color(0, 200, 160), Color(190, 255, 190)),
+        // 0.5.58 (Excel Dec 30): Circle is black/grey/white
+        // Mesh Bloom on Android -- never purple, never green.
+        // Deliberate divergence from the iOS purple palette
+        // (16,8,40)/(70,20,140)/(200,60,220)/(255,200,240);
+        // same-hue neutral fade dark -> mid -> vivid -> light.
         "circle" to listOf(
-            Color(16, 8, 40), Color(70, 20, 140),
-            Color(200, 60, 220), Color(255, 200, 240)),
+            Color(14, 14, 16), Color(64, 64, 70),
+            Color(168, 168, 178), Color(245, 245, 248)),
         "liked" to listOf(
             Color(30, 4, 20), Color(140, 10, 60),
             Color(255, 60, 110), Color(255, 210, 220)),
