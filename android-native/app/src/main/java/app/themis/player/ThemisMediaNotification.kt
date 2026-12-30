@@ -171,26 +171,26 @@ class ThemisMediaNotificationProvider(
         builder.addAction(
             mediaAction(
                 R.drawable.ic_notif_prev, "Previous",
-                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM.toLong(),
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             ),
         )
         builder.addAction(
             if (playing) {
                 mediaAction(
                     R.drawable.ic_notif_pause, "Pause",
-                    Player.COMMAND_PLAY_PAUSE.toLong(),
+                    Player.COMMAND_PLAY_PAUSE,
                 )
             } else {
                 mediaAction(
                     R.drawable.ic_notif_play, "Play",
-                    Player.COMMAND_PLAY_PAUSE.toLong(),
+                    Player.COMMAND_PLAY_PAUSE,
                 )
             },
         )
         builder.addAction(
             mediaAction(
                 R.drawable.ic_notif_next, "Next",
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM.toLong(),
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             ),
         )
         val likeButton = customLayout.firstOrNull {
