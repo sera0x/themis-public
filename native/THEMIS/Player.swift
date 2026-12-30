@@ -7187,7 +7187,27 @@ final class Player {
     private func publishNowPlaying(reloadWidget: Bool = false) {
         Task { @MainActor in self.syncLikeCommand() }
         guard let track = current else {
+            // Build213: no song = no animated wallpaper. Setting
+            // nowPlayingInfo nil alone left lastAnimatedSquare/
+            // Tall (and the static cover) stored, so the next
+            // publish -- a restored or newly picked song --
+            // re-applied the previous song's animated art and
+            // the lockscreen wallpaper persisted with no song
+            // behind it. Drop the stored art, cancel in-flight
+            // animated installs, and stop the session outright.
+            motionToken += 1
+            coverStillToken += 1
+            lastAnimatedSquare = nil
+            lastAnimatedTall = nil
+            animatedSquareRank = 0
+            animatedTallRank = 0
+            animatedAlbumKey = nil
+            lastArtwork = nil
+            lastArtworkTrackId = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            if #available(iOS 13.0, *) {
+                MPNowPlayingInfoCenter.default().playbackState = .stopped
+            }
             NowPlayingStore.clear()
             // Stopped: clear the profile bubble on the server too.
             reportNowPlayingClearToServer()
@@ -7516,6 +7536,18 @@ final class Player {
         } else {
             supported = []
         }
+        // Build213: stored animated art belongs to ONE album.
+        // Paths that change/clear/restore the current song
+        // without loadCurrent (queue clear/remove, DJ restore,
+        // cold restore, no-song publish) used to re-apply the
+        // previous album's animation under whatever came next.
+        // Only the current track's own album may show it.
+        guard let cur = current,
+              animatedAlbumKey == Self.animatedAlbumKey(for: cur) else {
+            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            return
+        }
         if let square = lastAnimatedSquare as? MPMediaItemAnimatedArtwork,
            supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
             info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = square
@@ -7642,7 +7674,14 @@ final class Player {
         animatedSquareRank = 0
         animatedTallRank = 0
         animatedAlbumKey = nil
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        // Build213: writing back an emptied dict kept a dead
+        // now-playing session (and its animated wallpaper)
+        // alive after a clear. No title = no song = nil.
+        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo,
+              info[MPMediaItemPropertyTitle] != nil else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
         info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
