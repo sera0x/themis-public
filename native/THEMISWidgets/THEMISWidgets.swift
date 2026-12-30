@@ -224,25 +224,55 @@ extension Image {
 /// transparent, so template rendering cuts the mark out by alpha.
 /// In full colour this reads as a frosted square, solid white
 /// mark, solid white ring -- square and logo both visible.
-struct ThemisLogoBadge: View {
-    private var logo: Image? {
-        guard let ui = UIImage(named: "launch-logo") else { return nil }
-        return Image(uiImage: ui).renderingMode(.template)
-    }
+/// Build212: Excel -- logo still blank on the lock screen in
+/// 211. Stop depending on the loose PNG entirely: draw the
+/// THEMIS mark (two crossing sine waves) as vector shapes.
+/// Shapes archive and render in vibrant/accessory mode with
+/// their alpha intact, so nothing can fail to load. Square
+/// fill is dark at alpha 0.45 (211's white 0.28 square plus
+/// white mark washed out to blank on light wallpapers);
+/// mark + ring are solid white (alpha 1). Vibrant mode keeps
+/// the alpha contrast: translucent square, solid mark.
+/// Full colour: dark square, white mark -- THEMIS B/W.
+struct ThemisMarkShape: Shape {
+    var phase: Double  // 0 = upper wave, .pi = lower wave
 
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let steps = 48
+        for i in 0...steps {
+            let t = Double(i) / Double(steps)
+            let x = rect.minX + rect.width * t
+            let y = rect.midY + sin(t * 2 * .pi + phase) * rect.height * 0.32
+            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
+            else { p.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        return p
+    }
+}
+
+struct ThemisLogoBadge: View {
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.28))
-            if let logo {
-                logo
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.white)
-                    .padding(7)
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+                ThemisMarkShape(phase: 0)
+                    .stroke(Color.white,
+                            style: StrokeStyle(lineWidth: side * 0.085,
+                                               lineCap: .round))
+                    .padding(side * 0.20)
+                ThemisMarkShape(phase: .pi)
+                    .stroke(Color.white,
+                            style: StrokeStyle(lineWidth: side * 0.085,
+                                               lineCap: .round))
+                    .padding(side * 0.20)
+                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
+                    .strokeBorder(Color.white, lineWidth: max(1, side * 0.03))
             }
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white, lineWidth: 1)
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .aspectRatio(1, contentMode: .fit)
     }

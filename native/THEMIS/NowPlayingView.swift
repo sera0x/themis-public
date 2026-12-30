@@ -387,12 +387,10 @@ struct NowPlayingView: View {
         }
     }
 
-    // Bundle206 (Excel approved option A): true square at the
-    // full content width (366pt on iPhone 11) -- the whole
-    // cover, no crop. Bundle203's tall 366x412 frame scaled
-    // the square cover to height and cropped ~11% off the
-    // sides (Parental Advisory cut at the edge).
-    private var artWidth: CGFloat { UIScreen.main.bounds.width - 48 }
+    // Bundle212: smaller true square (330pt on iPhone 11,
+    // option B) -- Excel: 366pt full-width art was too big.
+    // Still the whole cover, no crop; more air around it.
+    private var artWidth: CGFloat { min(UIScreen.main.bounds.width - 84, 330) }
     private var artHeight: CGFloat { artWidth }
 
     /// Swipe the stage: left next, right previous, down close.
