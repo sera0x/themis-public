@@ -1237,7 +1237,11 @@ struct ImportServicesPayload: Codable {
 }
 
 struct Me: Codable {
+    /// Sign-in identity key (email for Google/email accounts). Never
+    /// shown as the public name; that is displayName + @handle.
     let username: String
+    /// Public username (@handle), user-settable in Settings.
+    let handle: String
     let displayName: String
     let onboarded: Bool
     let email: String
@@ -1250,7 +1254,7 @@ struct Me: Codable {
     let country: String?
 
     enum CodingKeys: String, CodingKey {
-        case username, onboarded, email, provider, picture, artists, country
+        case username, handle, onboarded, email, provider, picture, artists, country
         case displayName = "display_name"
     }
 
@@ -1258,8 +1262,12 @@ struct Me: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawUsername = (try c.decodeIfPresent(String.self, forKey: .username)) ?? ""
         username = rawUsername.isEmpty ? "personal" : rawUsername
+        let rawHandle = (try c.decodeIfPresent(String.self, forKey: .handle)) ?? ""
+        handle = rawHandle.isEmpty
+            ? String(username.split(separator: "@").first ?? "listener")
+            : rawHandle
         let rawName = (try c.decodeIfPresent(String.self, forKey: .displayName)) ?? ""
-        displayName = rawName.isEmpty ? username : rawName
+        displayName = rawName.isEmpty ? handle : rawName
         onboarded = (try c.decodeIfPresent(Bool.self, forKey: .onboarded)) ?? true
         email = (try c.decodeIfPresent(String.self, forKey: .email)) ?? ""
         provider = (try c.decodeIfPresent(String.self, forKey: .provider)) ?? ""

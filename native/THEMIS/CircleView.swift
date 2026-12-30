@@ -522,7 +522,10 @@ struct CircleView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     // Bundle203: pull to re-sync the room.
-                    .refreshable { await store.refresh() }
+                    // 2026-12-30: themisPullRefresh, not plain
+                    // .refreshable -- one wavy loader, no system
+                    // spinner duplicate.
+                    .themisPullRefresh { await store.refresh() }
                     .onChange(of: suggestFocused) { _, focused in
                         if focused {
                             Task { @MainActor in

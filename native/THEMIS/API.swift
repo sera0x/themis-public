@@ -277,6 +277,14 @@ final class API: @unchecked Sendable {
         return reply.display_name
     }
 
+    /// Set the public username (@handle). Server validates format and
+    /// uniqueness; its detail message (taken/invalid) surfaces as-is.
+    func updateHandle(_ handle: String) async throws -> String {
+        struct Reply: Decodable { let handle: String }
+        let reply: Reply = try await patch("account", body: ["handle": handle])
+        return reply.handle
+    }
+
     /// Country override for the Home country chart. PATCH /account
     /// {country: "NG"}; returns the stored code when the server
     /// echoes one. The reply shape is not pinned down, so every

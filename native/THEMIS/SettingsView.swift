@@ -9,6 +9,10 @@ struct SettingsView: View {
     @State private var session = Session.shared
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var handle = ""
+    @State private var savingHandle = false
+    @State private var handleNotice: String?
+    @FocusState private var handleFocused: Bool
     @State private var downloads = DownloadStore.shared
     @AppStorage("downloadQuality") private var downloadQuality = "high"
     @AppStorage(DJTalkMode.defaultsKey) private var djTalk = "normal"
@@ -73,6 +77,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     identity
                     nameSection
+                    usernameSection
                     details
                     countrySection
                     appearanceSection
@@ -183,6 +188,7 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if name.isEmpty { name = me?.displayName ?? "" }
+            if handle.isEmpty { handle = me?.handle ?? "" }
             if countryCode == nil {
                 countryCode = me?.country ?? TrendingStore.shared.country
             }
@@ -236,7 +242,7 @@ struct SettingsView: View {
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                Text(me?.email.isEmpty == false ? (me?.email ?? "") : (me?.username ?? ""))
+                Text(me.map { "@\($0.handle)" } ?? "")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.dim)
                     .lineLimit(1)
@@ -337,6 +343,84 @@ struct SettingsView: View {
         }
     }
 
+    /// Public username (@handle): what people search and see under
+    /// your display name. Editable; server checks it is free.
+    private var usernameSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Username")
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    Text("@").foregroundStyle(Theme.dim)
+                    TextField("", text: $handle)
+                        .textContentType(.username)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(size: 16))
+                        .foregroundStyle(Theme.text)
+                        .focused($handleFocused)
+                        .submitLabel(.done)
+                        .onSubmit(saveHandle)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                        .stroke(Theme.hairline, lineWidth: 1)
+                )
+                Button(action: saveHandle) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                            .fill(Theme.accent)
+                        if savingHandle {
+                            EqBars(color: Theme.bg, height: 10)
+                        } else {
+                            Text("Save")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.bg)
+                        }
+                    }
+                    .frame(width: 78, height: 46)
+                }
+                .buttonStyle(PlainHit())
+                .disabled(!canSaveHandle)
+                .opacity(canSaveHandle ? 1 : 0.45)
+            }
+            Text(handleNotice ?? "3-24 letters, numbers, _ or -. People find you by this or your display name.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.dim)
+        }
+    }
+
+    private var cleanHandle: String {
+        handle.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+            .lowercased()
+    }
+
+    private var canSaveHandle: Bool {
+        !savingHandle && cleanHandle.count >= 3 && cleanHandle != (me?.handle ?? "")
+    }
+
+    private func saveHandle() {
+        guard canSaveHandle else { return }
+        handleFocused = false
+        savingHandle = true
+        handleNotice = nil
+        let wanted = cleanHandle
+        Task {
+            defer { savingHandle = false }
+            do {
+                let stored = try await API.shared.updateHandle(wanted)
+                await session.refreshMe()
+                handle = stored
+                handleNotice = "Saved. You are @\(stored) now."
+            } catch {
+                handleNotice = error.localizedDescription
+            }
+        }
+    }
+
     private var canSave: Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !saving && !trimmed.isEmpty && trimmed != (me?.displayName ?? "")
@@ -372,7 +456,7 @@ struct SettingsView: View {
                 divider
                 infoRow("Signed in with", providerLabel)
                 divider
-                infoRow("Username", me?.username ?? "")
+                infoRow("Username", me.map { "@\($0.handle)" } ?? "")
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }

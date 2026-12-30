@@ -1092,9 +1092,16 @@ struct LyricsPanel: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            // Reserve a trailing gutter for the meaning
+                            // mark so lyric words wrap clear of it and
+                            // are never covered by the icon.
+                            .padding(.trailing, (lyricsSettings.meaningsOn
+                                && line.meaning != nil
+                                && expandedMeaning != i) ? 40 : 0)
                             .overlay(alignment: .topTrailing) {
                                 // A line with a meaning says so: a small
-                                // info mark until it is expanded.
+                                // info mark until it is expanded, sitting
+                                // in the reserved gutter beside the words.
                                 if lyricsSettings.meaningsOn, line.meaning != nil, expandedMeaning != i {
                                     Image(systemName: "info.circle")
                                         .font(.system(size: 13))

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The web player never shows a spinner in a list: it draws the shape of the
 /// content and sweeps a highlight across it. That is what this reproduces, so
@@ -190,12 +191,17 @@ extension View {
 }
 
 /// Bundle201 (Excel): pull-to-refresh shows the THEMIS wavy
-/// loader, not only the system spinner. The loader fades/scales
-/// in with the pull itself (iOS 18 scroll geometry; deployment
-/// target is 17, so it sits behind #available like Home's
-/// endless trigger) and stays while the refresh runs, so it is
-/// visible on the pull down and through the reload. The system
-/// refreshable action still does the work.
+/// loader. The loader fades/scales in with the pull itself
+/// (iOS 18 scroll geometry; deployment target is 17, so it
+/// sits behind #available like Home's endless trigger) and
+/// stays while the refresh runs, so it is visible on the pull
+/// down and through the reload. The system refreshable action
+/// still does the work.
+/// Links/spinner fix 2026-12-30 (Excel: loading circle plus
+/// spinner duplicate): .refreshable also showed the system
+/// UIRefreshControl spinner beside the wavy loader -- two
+/// indicators for one refresh. RefreshControlHider clears the
+/// system spinner's tint so the wavy loader is the only one.
 struct ThemisPullRefresh: ViewModifier {
     var topPadding: CGFloat = 14
     let action: () async -> Void
@@ -223,6 +229,32 @@ struct ThemisPullRefresh: ViewModifier {
                 }
             }
             .modifier(PullOffsetReader(pull: $pull))
+            .background(RefreshControlHider())
+    }
+}
+
+/// Hides the system pull-to-refresh spinner (tint clear) on
+/// every scroll view in the window: THEMIS pull-refresh is the
+/// wavy loader only, never wavy + system spinner together.
+private struct RefreshControlHider: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        DispatchQueue.main.async { Self.hide(from: v) }
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async { Self.hide(from: uiView) }
+    }
+    private static func hide(from view: UIView) {
+        guard let root = view.window else { return }
+        var stack = [root]
+        while let v = stack.popLast() {
+            if let scroll = v as? UIScrollView {
+                scroll.refreshControl?.tintColor = .clear
+            }
+            stack.append(contentsOf: v.subviews)
+        }
     }
 }
 

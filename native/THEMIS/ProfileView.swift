@@ -18,7 +18,7 @@ struct ProfileView: View {
         let v = UserDefaults.standard.integer(forKey: "themis.profileCount.\(key)")
         return UserDefaults.standard.object(forKey: "themis.profileCount.\(key)") == nil ? nil : v
     }
-    private var displayName: String { session.me?.displayName ?? session.me?.username ?? "Listener" }
+    private var displayName: String { session.me?.displayName ?? session.me?.handle ?? "Listener" }
     private var initial: String { String(displayName.prefix(1)).uppercased() }
 
     var body: some View {
@@ -57,7 +57,7 @@ struct ProfileView: View {
                                 .font(.system(size: 27, weight: .semibold))
                                 .tracking(-1.1)
                                 .foregroundStyle(Theme.text)
-                            Text(verbatim: SocialGate.displayHandle(social: social?.handle, username: session.me?.username).map { "@\($0)" } ?? "SIGNED IN")
+                            Text(verbatim: SocialGate.displayHandle(social: social?.handle, username: session.me?.handle).map { "@\($0)" } ?? "SIGNED IN")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .tracking(1.3)
                                 .foregroundStyle(Theme.dim)
