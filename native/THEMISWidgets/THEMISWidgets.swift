@@ -206,33 +206,43 @@ extension Image {
     }
 }
 
-/// Square black/white THEMIS logo badge (build210): Excel wants
-/// ours square, unlike Spotify's circle. The shipped white mark
-/// sits on a black rounded square with a thin white ring.
+/// Square THEMIS logo badge (build211): Excel wants ours square,
+/// unlike Spotify's circle, with the logo actually visible.
 /// Build209 bug: ThemisLogo.imageset is a loose folder in the
 /// widget target, so Xcode copied launch-logo*.png into the appex
 /// instead of compiling an asset catalog -- Image("ThemisLogo")
 /// resolved to nothing and only the blue accessory background
 /// showed. Load the bundled PNG directly by its file name.
+/// Build210 bug: accessory (lock screen) widgets render vibrant --
+/// the system discards colour, keeps alpha only and tints
+/// everything one colour, so an opaque black square (alpha 1)
+/// plus a white logo (alpha 1) flattened into one solid tinted
+/// disc and the logo vanished. keepFullColor cannot save that.
+/// Fix is alpha contrast, the way Spotify's mark survives: a
+/// translucent square (alpha 0.28) behind a solid template logo
+/// (alpha 1). Verified asset: launch-logo is a white mark on
+/// transparent, so template rendering cuts the mark out by alpha.
+/// In full colour this reads as a frosted square, solid white
+/// mark, solid white ring -- square and logo both visible.
 struct ThemisLogoBadge: View {
     private var logo: Image? {
         guard let ui = UIImage(named: "launch-logo") else { return nil }
-        return Image(uiImage: ui)
+        return Image(uiImage: ui).renderingMode(.template)
     }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.black)
+                .fill(Color.white.opacity(0.28))
             if let logo {
                 logo
                     .resizable()
-                    .keepFullColor()
                     .scaledToFit()
-                    .padding(6)
+                    .foregroundStyle(.white)
+                    .padding(7)
             }
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
+                .strokeBorder(Color.white, lineWidth: 1)
         }
         .aspectRatio(1, contentMode: .fit)
     }
@@ -254,7 +264,15 @@ struct NowPlayingWidgetView: View {
             }
         }
         .containerBackground(for: .widget) {
-            if family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
+            // Build211: no AccessoryWidgetBackground behind the
+            // circular badge -- it draws the solid blue-tinted
+            // circle Excel saw and swallows the square. Clear, so
+            // the alpha-contrast square badge is the whole widget.
+            // Rectangular/inline keep the standard accessory
+            // background; home families keep the dark fill.
+            if family == .accessoryCircular {
+                Color.clear
+            } else if family == .accessoryRectangular || family == .accessoryInline {
                 AccessoryWidgetBackground()
             } else {
                 Color(red: 0.05, green: 0.05, blue: 0.06)
@@ -577,7 +595,14 @@ struct THEMISResumeWidgetView: View {
             }
         }
         .containerBackground(for: .widget) {
-            AccessoryWidgetBackground()
+            // Build211: circular gets clear (see NowPlaying) so the
+            // square badge shows instead of the tinted circle;
+            // rectangular keeps the standard accessory background.
+            if family == .accessoryRectangular {
+                AccessoryWidgetBackground()
+            } else {
+                Color.clear
+            }
         }
     }
 
