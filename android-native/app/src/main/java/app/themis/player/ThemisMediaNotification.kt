@@ -69,7 +69,7 @@ class ThemisMediaNotificationProvider(
         customLayout: ImmutableList<CommandButton>,
         actionFactory: MediaNotification.ActionFactory,
         onNotificationChangedCallback:
-            MediaNotification.Provider.OnNotificationChangedCallback,
+            MediaNotification.Provider.Callback,
     ): MediaNotification {
         val metadata = session.player.mediaMetadata
         val artUri = metadata.artworkUri
@@ -88,7 +88,7 @@ class ThemisMediaNotificationProvider(
             runCatching {
                 val future = bitmapLoader.loadBitmap(artUri)
                 future.addListener(
-                    {
+                    Runnable {
                         runCatching {
                             cachedArt = future.get()
                             cachedArtUri = artUri.toString()
