@@ -206,51 +206,26 @@ extension Image {
     }
 }
 
-/// Square THEMIS logo badge (build211): Excel wants ours square,
-/// unlike Spotify's circle, with the logo actually visible.
-/// Build209 bug: ThemisLogo.imageset is a loose folder in the
-/// widget target, so Xcode copied launch-logo*.png into the appex
-/// instead of compiling an asset catalog -- Image("ThemisLogo")
-/// resolved to nothing and only the blue accessory background
-/// showed. Load the bundled PNG directly by its file name.
-/// Build210 bug: accessory (lock screen) widgets render vibrant --
-/// the system discards colour, keeps alpha only and tints
-/// everything one colour, so an opaque black square (alpha 1)
-/// plus a white logo (alpha 1) flattened into one solid tinted
-/// disc and the logo vanished. keepFullColor cannot save that.
-/// Fix is alpha contrast, the way Spotify's mark survives: a
-/// translucent square (alpha 0.28) behind a solid template logo
-/// (alpha 1). Verified asset: launch-logo is a white mark on
-/// transparent, so template rendering cuts the mark out by alpha.
-/// In full colour this reads as a frosted square, solid white
-/// mark, solid white ring -- square and logo both visible.
-/// Build212: Excel -- logo still blank on the lock screen in
-/// 211. Stop depending on the loose PNG entirely: draw the
-/// THEMIS mark (two crossing sine waves) as vector shapes.
-/// Shapes archive and render in vibrant/accessory mode with
-/// their alpha intact, so nothing can fail to load. Square
-/// fill is dark at alpha 0.45 (211's white 0.28 square plus
-/// white mark washed out to blank on light wallpapers);
-/// mark + ring are solid white (alpha 1). Vibrant mode keeps
-/// the alpha contrast: translucent square, solid mark.
-/// Full colour: dark square, white mark -- THEMIS B/W.
-struct ThemisMarkShape: Shape {
-    var phase: Double  // 0 = upper wave, .pi = lower wave
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let steps = 48
-        for i in 0...steps {
-            let t = Double(i) / Double(steps)
-            let x = rect.minX + rect.width * t
-            let y = rect.midY + sin(t * 2 * .pi + phase) * rect.height * 0.32
-            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-            else { p.addLine(to: CGPoint(x: x, y: y)) }
-        }
-        return p
-    }
-}
-
+/// Square THEMIS logo badge. Excel: ours square, unlike
+/// Spotify's circle, big like Spotify's lockscreen logo and
+/// filling the whole slot, with the REAL logo -- not a drawn
+/// copy. Build212's vector sine mark is gone.
+/// Build209-211 root cause: ThemisLogo.imageset is a loose
+/// folder in the widget target, so Xcode copied launch-logo*.png
+/// into the appex without compiling an asset catalog; the badge
+/// image never resolved through the catalog and the lock screen
+/// showed blank / a blue disc. Build213 compiles the app's exact
+/// Assets.xcassets into the appex too (project.yml), so
+/// Image("LaunchLogo") is the exact real asset, checked:
+/// white mark on transparent, 480x480 @3x, mark touching the
+/// left/right edges of its canvas.
+/// Accessory (lock screen) widgets render vibrant: colour is
+/// discarded, alpha is kept and tinted one colour. So the
+/// square stays translucent (black, alpha 0.45) behind the
+/// solid template logo (alpha 1) + white ring -- alpha contrast
+/// is what keeps square and logo separate in vibrant mode, and
+/// in full colour it reads dark square, white mark, white ring
+/// on dark and light wallpapers alike (checked composite).
 struct ThemisLogoBadge: View {
     var body: some View {
         GeometryReader { geo in
@@ -258,16 +233,12 @@ struct ThemisLogoBadge: View {
             ZStack {
                 RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
                     .fill(Color.black.opacity(0.45))
-                ThemisMarkShape(phase: 0)
-                    .stroke(Color.white,
-                            style: StrokeStyle(lineWidth: side * 0.085,
-                                               lineCap: .round))
-                    .padding(side * 0.20)
-                ThemisMarkShape(phase: .pi)
-                    .stroke(Color.white,
-                            style: StrokeStyle(lineWidth: side * 0.085,
-                                               lineCap: .round))
-                    .padding(side * 0.20)
+                Image("LaunchLogo")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.white)
+                    .padding(side * 0.10)
                 RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
                     .strokeBorder(Color.white, lineWidth: max(1, side * 0.03))
             }
@@ -466,9 +437,10 @@ struct NowPlayingWidgetView: View {
     /// not square artwork with a play glyph. Tap still toggles
     /// play/pause in place.
     private var circular: some View {
+        // Build213: full slot, Spotify-size square (was 44pt).
         Button(intent: TogglePlayIntent()) {
             ThemisLogoBadge()
-                .frame(width: 44, height: 44)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(.plain)
     }
@@ -610,6 +582,7 @@ struct THEMISResumeWidget: Widget {
         .configurationDisplayName("THEMIS Resume")
         .description("Tap the THEMIS logo on the Lock Screen to play the last track.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular])
+        .contentMarginsDisabled()
     }
 }
 
@@ -638,9 +611,10 @@ struct THEMISResumeWidgetView: View {
 
     /// Circular: just the logo badge, nothing else.
     private var circular: some View {
+        // Build213: full slot, Spotify-size square (was 44pt).
         Button(intent: ResumeLastIntent()) {
             ThemisLogoBadge()
-                .frame(width: 44, height: 44)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(.plain)
     }
@@ -665,6 +639,9 @@ struct THEMISResumeWidgetView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
             }
+            // Margins are disabled for the circular full-slot
+            // badge; keep the rectangular row off the edges.
+            .padding(.horizontal, 12)
         }
         .buttonStyle(.plain)
     }

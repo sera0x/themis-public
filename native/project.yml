@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.17"
-    CURRENT_PROJECT_VERSION: "212"
+    CURRENT_PROJECT_VERSION: "213"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEVELOPMENT_TEAM: ""
 
@@ -52,6 +52,12 @@ targets:
           - "Info.plist"
           - "THEMISWidgets.entitlements"
       - path: Shared
+      # Build213: compile the app's exact asset catalog into the
+      # widget appex too, so Image("LaunchLogo") is the real
+      # THEMIS logo asset in the lockscreen badge (209-212: the
+      # loose ThemisLogo.imageset never compiled, so the badge
+      # fell back to a blank/blue disc, then a drawn vector).
+      - path: THEMIS/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.themis.player.widgets
