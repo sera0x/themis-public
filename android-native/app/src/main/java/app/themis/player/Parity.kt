@@ -2499,23 +2499,45 @@ fun AccountsScreen(me: JSONObject, actions: Actions,
                 }
                 rows.forEachIndexed { i, acct ->
                     if (i > 0) ParityDivider()
+                    // Android207: show display name / @handle,
+                    // not the raw sign-in email. acct.username
+                    // stays the identity key (switch/remove/tags).
+                    val acctHandle = if (acct.username == current)
+                        me.optString("handle") else
+                        ctx.getSharedPreferences("themis",
+                            Context.MODE_PRIVATE)
+                            .getString("social_handle_${acct.username}",
+                                null).orEmpty()
+                    val acctTitle = (if (acct.username == current)
+                        me.optString("display_name") else "")
+                        .ifBlank {
+                            if (acctHandle.isBlank()) ""
+                            else "@$acctHandle"
+                        }.ifBlank { acct.username }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                             .padding(horizontal = 18.dp, vertical = 14.dp)
                             .testTag("account_${acct.username}")) {
                         Box(Modifier.size(44.dp).clip(CircleShape)
                             .background(PHighlight), Alignment.Center) {
-                            Text(acct.username.take(1).uppercase()
+                            Text(acctTitle.removePrefix("@")
+                                .take(1).uppercase()
                                 .ifBlank { "T" }, color = Color.White,
                                 fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(acct.username, color = Color.White,
+                            Text(acctTitle, color = Color.White,
                                 fontWeight = FontWeight.Medium)
-                            Text(if (acct.username == current)
-                                    "Signed in now" else "Tap Switch to use",
-                                color = PDim, fontSize = 13.sp)
+                            Text(when {
+                                    acct.username == current &&
+                                        acctHandle.isNotBlank() &&
+                                        acctTitle != "@$acctHandle" ->
+                                        "@$acctHandle · Signed in now"
+                                    acct.username == current ->
+                                        "Signed in now"
+                                    else -> "Tap Switch to use"
+                                }, color = PDim, fontSize = 13.sp)
                         }
                         if (acct.username != current &&
                             acct.token.isNotBlank()) {

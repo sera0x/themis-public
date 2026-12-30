@@ -4172,8 +4172,12 @@ fun ProfileDrawer(me: JSONObject, social: SocialMe?,
                   current: Track? = null,
                   onOpenSong: () -> Unit = {}) {
     val ctx = LocalContext.current
+    // Android207: display-name-first identity, never the
+    // sign-in email. display_name -> @handle -> Listener.
     val name = me.optString("display_name")
-        .ifBlank { me.optString("username") }
+        .ifBlank { me.optString("handle") }
+        .ifBlank { social?.handle.orEmpty() }
+        .ifBlank { "Listener" }
     val pic = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
         .getString("avatar_url_" + me.optString("username"), null)
         ?: Api.mediaUrl(me.optString("picture").ifBlank { null })
@@ -12861,6 +12865,24 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
     var displayName by remember { mutableStateOf(me.optString("display_name")) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
+    // Android207: public @username. /me "handle" is the source
+    // of truth; social/me + cached pref are fallbacks only.
+    // me "username" stays the stable sign-in identity (email)
+    // and is never shown as the identity title.
+    var handle by remember {
+        mutableStateOf(
+            me.optString("handle").ifBlank { social?.handle.orEmpty() }
+                .ifBlank {
+                    ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+                        .getString(
+                            "social_handle_${me.optString("username")}",
+                            null).orEmpty()
+                })
+    }
+    var editingHandle by remember { mutableStateOf(false) }
+    var handleDraft by remember { mutableStateOf(handle) }
+    var handleError by remember { mutableStateOf("") }
+    var handleSaving by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(Api.quality) }
     var animated by remember { mutableStateOf(Api.animatedArt) }
     var discoverVideo by remember { mutableStateOf(Api.discoverVideo) }
@@ -12948,7 +12970,11 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                     scope.launch {
                         runCatching {
                             Api.patch("account", JSONObject().put("display_name", nameDraft.trim()))
-                        }.onSuccess { displayName = it.optString("display_name").ifBlank { nameDraft } }
+                        }.onSuccess {
+                                displayName = it.optString("display_name")
+                                    .ifBlank { nameDraft.trim() }
+                                me.put("display_name", displayName)
+                            }
                             .onFailure { actions.toast("Could not save name") }
                     }
                 }) { Text("Save") }
@@ -12957,6 +12983,73 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
         )
     }
 
+    if (editingHandle) {
+        AlertDialog(containerColor = ThemisAppearance.sheetFill(CardRaised), shape = RoundedCornerShape(20.dp), titleContentColor = Color.White, textContentColor = Dim,
+            onDismissRequest = { if (!handleSaving) editingHandle = false },
+            title = { Text("Username") },
+            text = {
+                Column {
+                    ThemisOutlinedTextField(handleDraft,
+                        { handleDraft = it; handleError = "" },
+                        singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Your public @username. 3-24 characters: " +
+                        "letters, numbers, _ or -, starting with a " +
+                        "letter or number.",
+                        color = Dim, fontSize = 13.sp)
+                    if (handleError.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(handleError, color = Color(0xFFFF5C8A),
+                            fontSize = 13.sp,
+                            modifier = Modifier.testTag("username_error"))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !handleSaving, onClick = {
+                    val next = handleDraft.trim()
+                        .removePrefix("@").lowercase()
+                    if (next == handle) { editingHandle = false }
+                    else {
+                        handleSaving = true
+                        handleError = ""
+                        scope.launch {
+                            runCatching {
+                                Api.patch("account",
+                                    JSONObject().put("handle", next))
+                            }.onSuccess {
+                                val saved = it.optString("handle")
+                                    .ifBlank { next }
+                                handle = saved
+                                me.put("handle", saved)
+                                ctx.getSharedPreferences(
+                                    "themis", Context.MODE_PRIVATE)
+                                    .edit().putString(
+                                        "social_handle_" +
+                                            me.optString("username"),
+                                        saved).apply()
+                                handleSaving = false
+                                editingHandle = false
+                                actions.toast("Username set to @$saved")
+                            }.onFailure {
+                                // Server detail is user-facing
+                                // (taken / invalid / reserved);
+                                // keep the dialog open to retry.
+                                handleSaving = false
+                                handleError = (it as? ApiException)
+                                    ?.message?.ifBlank { null }
+                                    ?: "Could not save username"
+                            }
+                        }
+                    }
+                }) { Text(if (handleSaving) "Saving…" else "Save") }
+            },
+            dismissButton = {
+                TextButton(enabled = !handleSaving,
+                    onClick = { editingHandle = false }) { Text("Cancel") }
+            },
+        )
+    }
 
     if (pickingCountry) {
         val countries = listOf(
@@ -13068,7 +13161,8 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                         .clickable { actions.openDest(Dest.Settings) }
                         .testTag("you_avatar_pic"),
                         Alignment.Center) {
-                        Text(displayName.ifBlank { me.optString("username") }
+                        Text(displayName.ifBlank { handle }
+                            .ifBlank { "Listener" }
                             .take(1).uppercase().ifBlank { "T" },
                             color = Color.White, fontSize = 26.sp,
                             fontWeight = FontWeight.Bold)
@@ -13076,10 +13170,13 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(displayName.ifBlank { me.optString("username") },
+                    Text(displayName.ifBlank { handle }
+                            .ifBlank { "Listener" },
                         color = Color.White, fontSize = 20.sp,
                         fontWeight = FontWeight.Bold)
-                    val rawHandle = social?.handle?.ifBlank { null }
+                    val rawHandle = handle.ifBlank { null }
+                        ?: me.optString("handle").ifBlank { null }
+                        ?: social?.handle?.ifBlank { null }
                         ?: ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
                             .getString("social_handle_${me.optString("username")}", null)
                             ?.ifBlank { null }
@@ -13249,6 +13346,40 @@ fun YouScreen(me: JSONObject, actions: Actions, social: SocialMe? = null,
             Column(Modifier.padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(16.dp)).background(Card)
                 .padding(18.dp)) {
+                // Android207: account identity rows. Display
+                // name first, public @username second; the
+                // sign-in email is never the shown identity.
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                    .testTag("settings_display_name"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Display name", color = Color.White,
+                            fontWeight = FontWeight.Medium)
+                        Text(displayName.ifBlank { "Not set" },
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = {
+                        nameDraft = displayName; editingName = true
+                    }, modifier = Modifier.testTag(
+                        "settings_display_name_edit")) { Text("Edit") }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                    .testTag("settings_username"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Username", color = Color.White,
+                            fontWeight = FontWeight.Medium)
+                        Text(if (handle.isBlank()) "Not set"
+                                else "@$handle",
+                            color = Dim, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = {
+                        handleDraft = handle; handleError = ""
+                        editingHandle = true
+                    }, modifier = Modifier.testTag(
+                        "settings_username_edit")) { Text("Edit") }
+                }
+                Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth()
                     .clickable { actions.openDest(Dest.Privacy) }
                     .padding(vertical = 6.dp)
