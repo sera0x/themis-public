@@ -16516,8 +16516,15 @@ fun LyricsPanel(track: Track, positionMs: Long,
                             // (iPhone info mark, 44pt hit area).
                             if (!selecting && meaning != null &&
                                 expandedMeaning != i) {
+                                // Android207: clear gap so
+                                // wrapped words never touch
+                                // or cover the meaning icon;
+                                // icon top-aligned with the
+                                // first lyric line.
+                                Spacer(Modifier.width(8.dp))
                                 Box(
-                                    Modifier.touch48()
+                                    Modifier.padding(top = 2.dp)
+                                        .touch48()
                                         .buttonSemantics(
                                             "Show meaning")
                                         .clickable {
