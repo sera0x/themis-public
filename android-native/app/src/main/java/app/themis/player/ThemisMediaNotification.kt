@@ -171,26 +171,26 @@ class ThemisMediaNotificationProvider(
         builder.addAction(
             mediaAction(
                 R.drawable.ic_notif_prev, "Previous",
-                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM.toLong(),
             ),
         )
         builder.addAction(
             if (playing) {
                 mediaAction(
                     R.drawable.ic_notif_pause, "Pause",
-                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_PLAY_PAUSE.toLong(),
                 )
             } else {
                 mediaAction(
                     R.drawable.ic_notif_play, "Play",
-                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_PLAY_PAUSE.toLong(),
                 )
             },
         )
         builder.addAction(
             mediaAction(
                 R.drawable.ic_notif_next, "Next",
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM.toLong(),
             ),
         )
         val likeButton = customLayout.firstOrNull {
@@ -235,20 +235,20 @@ class ThemisMediaNotificationProvider(
                 R.id.notif_prev,
                 actionFactory.createMediaActionPendingIntent(
                     session,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM.toLong(),
                 ),
             )
             setOnClickPendingIntent(
                 R.id.notif_play,
                 actionFactory.createMediaActionPendingIntent(
-                    session, Player.COMMAND_PLAY_PAUSE,
+                    session, Player.COMMAND_PLAY_PAUSE.toLong(),
                 ),
             )
             setOnClickPendingIntent(
                 R.id.notif_next,
                 actionFactory.createMediaActionPendingIntent(
                     session,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM.toLong(),
                 ),
             )
             if (likeButton != null) {
@@ -260,11 +260,17 @@ class ThemisMediaNotificationProvider(
                         R.drawable.ic_heart
                     },
                 )
+                // Media3 1.5 ActionFactory has no custom
+                // PendingIntent factory; reuse the custom
+                // action's intent (routes to handleCustomCommand).
                 setOnClickPendingIntent(
                     R.id.notif_like,
-                    actionFactory.createCustomActionPendingIntent(
-                        session, likeAction, Bundle.EMPTY,
-                    ),
+                    actionFactory.createCustomAction(
+                        session,
+                        IconCompat.createWithResource(
+                            ctx, R.drawable.ic_heart),
+                        "Like", likeAction, Bundle.EMPTY,
+                    ).actionIntent,
                 )
             }
         }
