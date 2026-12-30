@@ -206,6 +206,30 @@ extension Image {
     }
 }
 
+/// Circular black/white THEMIS logo badge (build209, Spotify
+/// lockscreen ref): the existing ThemisLogo asset (same white
+/// mark as the app icon / launch logo) on a black circle, thin
+/// white ring so the disc reads on dark wallpaper. Never
+/// hand-drawn -- the shipped asset, cropped by the circle.
+/// White-on-black (not template black-on-white) so Lock Screen
+/// vibrant rendering cannot blend the mark away; keepFullColor
+/// holds the white mark under tinted styles.
+struct ThemisLogoBadge: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Circle().fill(Color.black)
+                Image("ThemisLogo")
+                    .resizable()
+                    .keepFullColor()
+                    .scaledToFit()
+                    .padding(min(geo.size.width, geo.size.height) * 0.16)
+                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+            }
+        }
+    }
+}
+
 struct NowPlayingWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var renderingMode
@@ -318,33 +342,18 @@ struct NowPlayingWidgetView: View {
     // process in the background and drives Player directly; the
     // system reloads this timeline when perform() returns, and
     // Player publishes the new snapshot. Tap frames stay 44pt.
-    /// Bundle203 heart: filled = Liked Songs. Same intent on
-    /// home + lockscreen widgets.
-    private var likeButton: some View {
-        Button(intent: ToggleLikeIntent()) {
-            Image(systemName: (entry.snapshot?.isLiked ?? false)
-                  ? "heart.fill" : "heart")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Small widget drops Previous so heart+play+next fit its
-    /// width; medium keeps all four.
-    private func controls(includePrevious: Bool = true) -> some View {
+    /// Build209 (Excel): home widget heart removed, Previous
+    /// restored -- prev/play/next on small AND medium. The heart
+    /// stays in the miniplayer (app) and on the lockscreen
+    /// rectangular widget; only the home widget loses it.
+    private var controls: some View {
         HStack(spacing: 14) {
-            likeButton
-            if includePrevious {
             Button(intent: PreviousTrackIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
-            }
             }
             Button(intent: TogglePlayIntent()) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -372,7 +381,7 @@ struct NowPlayingWidgetView: View {
                 .foregroundStyle(.white).lineLimit(1)
             Text(artist).font(.system(size: 11))
                 .foregroundStyle(.gray).lineLimit(1)
-            controls(includePrevious: false)
+            controls
         }
         .padding(10)
         .widgetURL(URL(string: "themis://nowplaying"))
@@ -387,7 +396,7 @@ struct NowPlayingWidgetView: View {
                     .foregroundStyle(.white).lineLimit(2)
                 Text(artist).font(.system(size: 12))
                     .foregroundStyle(.gray).lineLimit(1)
-                controls()
+                controls
             }
             Spacer(minLength: 0)
         }
@@ -397,24 +406,20 @@ struct NowPlayingWidgetView: View {
 
     // MARK: - Lock screen
 
+    /// Build209 (Excel, Spotify ref): circular THEMIS logo badge,
+    /// not square artwork with a play glyph. Tap still toggles
+    /// play/pause in place.
     private var circular: some View {
         Button(intent: TogglePlayIntent()) {
-            ZStack {
-                filledArtwork
-                Color.black.opacity(0.28)
-                Image(systemName: isPlaying ? "waveform" : "play.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            ThemisLogoBadge()
         }
         .buttonStyle(.plain)
     }
 
     private var rectangular: some View {
         HStack(spacing: 8) {
-            filledArtwork
+            ThemisLogoBadge()
                 .frame(width: 38, height: 38)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -567,15 +572,10 @@ struct THEMISResumeWidgetView: View {
         }
     }
 
-    /// Circular: just the logo, nothing else.
+    /// Circular: just the logo badge, nothing else.
     private var circular: some View {
         Button(intent: ResumeLastIntent()) {
-            Image("ThemisLogo")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .padding(8)
-                .widgetAccentable()
+            ThemisLogoBadge()
         }
         .buttonStyle(.plain)
     }
@@ -584,12 +584,8 @@ struct THEMISResumeWidgetView: View {
     private var rectangular: some View {
         Button(intent: ResumeLastIntent()) {
             HStack(spacing: 10) {
-                Image("ThemisLogo")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
-                    .widgetAccentable()
+                ThemisLogoBadge()
+                    .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("THEMIS")
                         .font(.system(size: 13, weight: .semibold))
