@@ -4403,8 +4403,19 @@ final class Player {
         // false, so the new track's setCurrentItem never ran -- the UI
         // showed the new song while the old audio kept playing. Pausing
         // both players up front makes the guard pass and the old song stop.
+        // GAPLESS (build217): the next track was prebuffered on the
+        // idle player during the previous song. If this load is that
+        // track and its item is ready, keep it: clearing both players
+        // here threw the buffer away and every advance paid a cold
+        // resolve = short silence at track start. Match the EFFECTIVE
+        // id (winning-upload override), same as the load below.
+        let gaplessItem: AVPlayerItem? = (autoplay && startSeconds == 0
+            && prebufferedVid != nil
+            && prebufferedVid == (current.flatMap { winningUploads[$0.id] } ?? current?.videoId)
+            && idlePlayer.currentItem?.status == .readyToPlay)
+            ? idlePlayer.currentItem : nil
         player.pause()
-        idlePlayer.pause()
+        if gaplessItem == nil { idlePlayer.pause() }
         // Bundle 185 switch fix (DeMarco kept playing under
         // Otherside): pausing left the OLD item installed while
         // the new track resolved. Any watchdog/remote/resume
@@ -4413,9 +4424,11 @@ final class Player {
         // the new track. Clear both items now: nothing old can
         // sound, resume() joins the in-flight resolve instead.
         player.replaceCurrentItem(with: nil)
-        idlePlayer.replaceCurrentItem(with: nil)
+        if gaplessItem == nil {
+            idlePlayer.replaceCurrentItem(with: nil)
+            prebufferedVid = nil
+        }
         installedTrackId = nil
-        prebufferedVid = nil
         isPlaying = false
         // LOCKSCREEN ART: drop the previous track's cover and animation
         // now, so the lock screen never shows the wrong song's sleeve
@@ -4568,7 +4581,33 @@ final class Player {
                               quality: isDataSaver ? "low" : "high",
                               generation: generation)
         }
-        if let localFile {
+        if let gaplessItem, localFile == nil {
+            // Swap decks: prebuffered item becomes active and
+            // plays at once, no resolve, no first-byte wait.
+            // Mirror setCurrentItem's install state: prebufferIdle
+            // parked the idle deck at volume 0 with default buffer
+            // and pitch settings.
+            youTubeSignInSuggested = false
+            prebufferedVid = nil
+            activeIsA.toggle()
+            installTimeObserver()
+            gaplessItem.preferredForwardBufferDuration = 10
+            gaplessItem.audioTimePitchAlgorithm = .timeDomain
+            player.defaultRate = Float(playbackRate)
+            player.volume = 1
+            installedTrackId = track.id
+            skippedTrackId = nil
+            observe(gaplessItem)
+            PlaybackDiag.bump("gapless-prebuffer-hit")
+            beginPlaybackAfterInstall(autoplay: autoplay)
+        } else if let localFile {
+            // Local file wins over the prebuffer: drop the kept
+            // idle item so it can never sound stale later.
+            if gaplessItem != nil {
+                idlePlayer.pause()
+                idlePlayer.replaceCurrentItem(with: nil)
+                prebufferedVid = nil
+            }
             setCurrentItem(url: localFile, track: track, autoplay: autoplay)
         } else {
             let quality = isDataSaver ? "low" : "high"
