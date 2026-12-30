@@ -708,6 +708,29 @@ object OnDeviceResolver {
             c.containsKey("__Secure-3PAPISID")
     }
 
+    private val preloadInFlight = mutableSetOf<String>()
+
+    /** GAPLESS preload: resolve the NEXT track on-device while
+     *  the current one plays, so ExoPlayer's loader thread hits
+     *  the URL cache at transition instead of paying the whole
+     *  resolve chain as silence at track start. Server
+     *  Api.prepare alone never warmed this cache. Deduped;
+     *  cache/fail-cache hits return inside resolveBlocking. */
+    fun preload(ctx: Context, videoId: String, quality: String) {
+        val key = "$videoId|$quality"
+        synchronized(preloadInFlight) {
+            if (!preloadInFlight.add(key)) return
+        }
+        Thread {
+            try {
+                resolveBlocking(ctx.applicationContext, videoId, quality)
+            } catch (_: Exception) {
+            } finally {
+                synchronized(preloadInFlight) { preloadInFlight.remove(key) }
+            }
+        }.apply { isDaemon = true; name = "themis-preload" }.start()
+    }
+
     /** Blocking resolve (called from ExoPlayer's loader thread). */
     fun resolveBlocking(ctx: Context, videoId: String,
                         quality: String,

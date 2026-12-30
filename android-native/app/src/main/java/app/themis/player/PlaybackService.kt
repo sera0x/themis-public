@@ -539,7 +539,8 @@ class PlaybackService : MediaSessionService() {
                 if (next < p.mediaItemCount) {
                     p.getMediaItemAt(next).mediaId.takeIf { it.isNotBlank() }
                         ?.takeUnless { Downloads.isDownloaded(it) }
-                        ?.let { Api.prepare(it) }
+                        ?.let { Api.prepare(it)
+                            OnDeviceResolver.preload(this@PlaybackService, it, Api.quality) }
                 }
             }
 
@@ -830,7 +831,7 @@ class PlaybackService : MediaSessionService() {
             inc.getMediaItemAt(next).mediaId
                 .takeIf { it.isNotBlank() }
                 ?.takeUnless { Downloads.isDownloaded(it) }
-                ?.let { Api.prepare(it) }
+                ?.let { Api.prepare(it); OnDeviceResolver.preload(this@PlaybackService, it, Api.quality) }
         }
         Api.logProof("[THEMIS-MIX] automix crossfade done " +
             "fadeMs=$fadeDurationMs $fadeBpmNote id=$doneId " +
