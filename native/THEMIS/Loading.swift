@@ -248,7 +248,7 @@ private struct RefreshControlHider: UIViewRepresentable {
     }
     private static func hide(from view: UIView) {
         guard let root = view.window else { return }
-        var stack = [root]
+        var stack: [UIView] = [root]
         while let v = stack.popLast() {
             if let scroll = v as? UIScrollView {
                 scroll.refreshControl?.tintColor = .clear
