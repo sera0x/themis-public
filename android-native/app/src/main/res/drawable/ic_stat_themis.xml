@@ -1,24 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Kubai "music" line icon (KubaiIcons.Music geometry, stroke 2,
-     24x24) as a monochrome status-bar / lockscreen small icon.
-     Generated from the same Kubai path data, never hand-drawn. -->
+<!-- THEMIS logo circular (Android209, iOS209 parity): white disc
+     with the THEMIS wave logo knocked out, Spotify-shape small
+     icon for lockscreen/notification/status bar. Wave contour
+     traced programmatically from the existing themis_wave_logo
+     alpha (marching squares + simplify), never hand-drawn.
+     Alpha mask only: Android tints it; corners transparent, so
+     it renders as a circle, never a square play/music glyph. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
     android:tint="#FFFFFF">
     <path
-        android:pathData="M8,17.5 L8,6 L19,4 L19,15.5"
-        android:strokeWidth="2" android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:fillColor="@android:color/transparent"/>
-    <path
-        android:pathData="M3,17.5 A2.5,2.5 0 1,1 8,17.5 A2.5,2.5 0 1,1 3,17.5 Z"
-        android:strokeWidth="2" android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:fillColor="@android:color/transparent"/>
-    <path
-        android:pathData="M14,15.5 A2.5,2.5 0 1,1 19,15.5 A2.5,2.5 0 1,1 14,15.5 Z"
-        android:strokeWidth="2" android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:fillColor="@android:color/transparent"/>
+        android:pathData="M12,1 A11,11 0 1,1 12,23 A11,11 0 1,1 12,1 Z M7.85,5.84 L8.72,5.80 L10.19,6.29 L11.59,7.36 L13.89,9.66 L15.04,9.25 L16.19,9.25 L17.34,9.66 L18.98,8.10 L19.55,8.10 L19.76,8.72 L18.28,10.19 L19.68,11.67 L19.76,12.08 L19.47,12.45 L18.90,12.37 L17.42,10.89 L15.86,11.30 L13.81,10.89 L10.97,13.72 L13.40,16.15 L15.04,17.05 L16.19,17.05 L16.84,16.80 L19.14,14.83 L19.76,15.20 L19.68,15.69 L17.75,17.46 L16.02,18.12 L14.79,18.03 L13.72,17.62 L12.41,16.64 L10.03,14.26 L8.96,14.67 L7.73,14.67 L6.58,14.26 L4.94,15.82 L4.36,15.82 L4.16,15.20 L5.64,13.72 L4.24,12.25 L4.16,11.84 L4.45,11.47 L5.02,11.55 L6.50,13.03 L8.06,12.62 L10.11,13.03 L12.94,10.28 L10.52,7.77 L8.88,6.87 L7.73,6.87 L7.07,7.11 L5.92,7.94 L4.94,9.00 L4.45,9.00 L4.16,8.72 L4.24,8.22 L5.51,6.95 L6.99,6.05 L7.85,5.84 Z"
+        android:fillType="evenOdd"
+        android:fillColor="#FFFFFF"/>
 </vector>
