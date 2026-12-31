@@ -46,14 +46,14 @@ const val FALLBACK_HOST = "themis.dkit.name.ng"
  *  the only string reader: missing / JSON-null / "null" -> "". */
 fun JSONObject.optStr(key: String): String =
     if (isNull(key)) "" else optString(key)
-        .takeUnless { it.equals("null", true) ||
-            it.equals("undefined", true) }.orEmpty()
+        .takeUnless { it.trim().equals("null", true) ||
+            it.trim().equals("undefined", true) }.orEmpty()
 fun JSONObject.optStr(key: String, fallback: String): String =
     optStr(key).ifBlank { fallback }
 fun JSONArray.optStr(index: Int): String =
     if (isNull(index)) "" else optString(index)
-        .takeUnless { it.equals("null", true) ||
-            it.equals("undefined", true) }.orEmpty()
+        .takeUnless { it.trim().equals("null", true) ||
+            it.trim().equals("undefined", true) }.orEmpty()
 
 fun cleanArtistName(raw: String?): String {
     var name = raw?.trim().orEmpty()
@@ -1120,8 +1120,9 @@ object Api {
     fun onUnauthorized() { sessionExpired.value = true }
 
     fun mediaUrl(path: String?): String? {
-        if (path.isNullOrBlank() || path.equals("null", true) ||
-            path.equals("undefined", true) ||
+        if (path.isNullOrBlank() ||
+            path.trim().equals("null", true) ||
+            path.trim().equals("undefined", true) ||
             path.startsWith("preset:")) return null
         // Imported local cover art lives on this phone only.
         if (path.startsWith("file://")) return path

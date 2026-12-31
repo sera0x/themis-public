@@ -37,19 +37,21 @@ fun evaluateQueueDrag(
 ): QueueDragResult {
     var from = dragIndex
     var offset = offsetY
+    fun h(index: Int): Float = heightAt(index)
+        .takeIf { it.isFinite() }?.coerceAtLeast(1f) ?: 1f
     val swaps = ArrayList<Pair<Int, Int>>()
     while (true) {
         val step = when {
             from < queueSize - 1 &&
-                offset > heightAt(from + 1) / 2f -> 1
+                offset > h(from + 1) / 2f -> 1
             from > firstMovableIndex &&
-                offset < -heightAt(from - 1) / 2f -> -1
+                offset < -h(from - 1) / 2f -> -1
             else -> 0
         }
         if (step == 0) break
         val to = from + step
         swaps += from to to
-        offset -= step * heightAt(to)
+        offset -= step * h(to)
         from = to
     }
     return QueueDragResult(swaps, from, offset)

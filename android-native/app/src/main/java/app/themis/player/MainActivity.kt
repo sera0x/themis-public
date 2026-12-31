@@ -1600,12 +1600,32 @@ class MainActivity : ComponentActivity() {
         if (handleAuthIntent(intent)) recreate()
     }
 
-    /** Google sign-in returns to themis://auth?t=<session token>. */
+    /** Google sign-in returns to themis://auth?t=<session token>.
+     *  Custom schemes are claimable by any app/link, so a token
+     *  is adopted ONLY when this app started the Google web
+     *  flow in the last 10 minutes (pref stamped at the tap,
+     *  consumed on use) -- an unsolicited themis://auth link
+     *  must not sign the phone into someone else's account. */
     private fun handleAuthIntent(intent: Intent?): Boolean {
         val data = intent?.data ?: return false
         if (data.scheme == "themis" && data.host == "auth") {
             val t = data.getQueryParameter("t")
-            if (!t.isNullOrBlank()) { Api.adoptToken(t); return true }
+            if (t.isNullOrBlank()) return false
+            val prefs = getSharedPreferences(
+                "themis", MODE_PRIVATE)
+            val started = prefs.getLong(
+                "google_auth_started_ms", 0L)
+            prefs.edit().remove("google_auth_started_ms")
+                .apply()
+            val fresh = started > 0 &&
+                System.currentTimeMillis() - started in
+                    0..10 * 60_000L
+            if (!fresh) {
+                Api.logProof("auth deep link refused: " +
+                    "no in-app Google flow in last 10m")
+                return false
+            }
+            Api.adoptToken(t); return true
         }
         return false
     }
@@ -2053,8 +2073,15 @@ fun LoginScreen(onDone: () -> Unit) {
                 fontSize = 26.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Text(
-                if (signup) "Start with a one-time code. You can pick your artists next."
-                else "Sign in with a one-time code. No password to remember.",
+                when (mode) {
+                    "password" -> if (signup) "Use your email and password."
+                        else "Sign in with your email and password."
+                    "username" -> if (signup) "Use your username and password."
+                        else "Sign in with your username and password."
+                    else -> if (signup)
+                        "Start with a one-time code. You can pick your artists next."
+                    else "Sign in with a one-time code. No password to remember."
+                },
                 color = Dim, fontSize = 14.sp,
             )
             Spacer(Modifier.height(18.dp))
@@ -2073,11 +2100,23 @@ fun LoginScreen(onDone: () -> Unit) {
                                 busy = false // user dismissed the sheet
                             } catch (e: NoCredentialException) {
                                 busy = false
+                                ctx.getSharedPreferences("themis",
+                                    android.content.Context.MODE_PRIVATE)
+                                    .edit().putLong(
+                                        "google_auth_started_ms",
+                                        System.currentTimeMillis())
+                                    .apply()
                                 openInAppBrowser(ctx, "$BASE/auth/google?native=1")
                             } catch (e: Exception) {
                                 // e.g. Android OAuth client / SHA-1 not yet
                                 // registered: web flow in a real Custom Tab.
                                 busy = false
+                                ctx.getSharedPreferences("themis",
+                                    android.content.Context.MODE_PRIVATE)
+                                    .edit().putLong(
+                                        "google_auth_started_ms",
+                                        System.currentTimeMillis())
+                                    .apply()
                                 openInAppBrowser(ctx, "$BASE/auth/google?native=1")
                             }
                         }
@@ -2191,16 +2230,19 @@ fun LoginScreen(onDone: () -> Unit) {
                         color = Dim, fontSize = 13.sp)
                 }
                 TextButton(onClick = {
-                    mode = if (mode == "username") "code" else "username"; status = ""
+                    mode = if (mode == "username") "password" else "username"
+                    status = ""
                 }) {
-                    Text(if (mode == "username") "Use email code" else "Use username & password",
+                    Text(if (mode == "username") "Use email & password"
+                        else "Use username & password",
                         color = Dim, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("NO ADS  ·  NO AUTOPLAY  ·  YOUR PLAYS STAY YOURS", color = Dim,
-                fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Monospace, letterSpacing = 1.1.sp)
+            Text("NO ADS · NO AUTOPLAY · PLAYS STAY YOURS", color = Dim,
+                fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Monospace, letterSpacing = 0.8.sp,
+                maxLines = 1, softWrap = false)
         }
         Spacer(Modifier.height(32.dp))
     }

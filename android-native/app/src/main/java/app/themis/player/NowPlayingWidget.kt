@@ -220,7 +220,12 @@ class NowPlayingWidget : AppWidgetProvider() {
                     File(context.filesDir, COVER_FILE).delete()
                 }
             }
-            updateAll(context)
+            // buildViews decodes the cover file and draws the
+            // 480px vinyl (x2 sizes on API 31+): never on main,
+            // where publish() runs at every transition.
+            val appCtx = context.applicationContext
+            Thread { updateAll(appCtx) }
+                .apply { isDaemon = true }.start()
             if (title != null && artworkUrl != null && artworkUrl != prevUrl) {
                 fetchCover(context.applicationContext, artworkUrl)
             }
@@ -258,9 +263,19 @@ class NowPlayingWidget : AppWidgetProvider() {
 
         /** Position-only snapshot (service ticker / teardown): keeps
          *  resume honest without re-rendering the widget. */
+        private var lastPositionCommit: Pair<String?, Long>? =
+            null
+
         fun publishPosition(context: Context, player: Player) {
             if (player.mediaItemCount == 0) return
             val pos = player.currentPosition.coerceAtLeast(0)
+            // 5s ticker calls this forever while the service
+            // lives; a paused, unmoved position needs no
+            // synchronous disk commit on main.
+            val commitKey = player.currentMediaItem?.mediaId to pos
+            if (!player.isPlaying &&
+                lastPositionCommit == commitKey) return
+            lastPositionCommit = commitKey
             val pending = ResumeSeekState.pending
             val id = player.currentMediaItem?.mediaId
             val edit = context.getSharedPreferences(

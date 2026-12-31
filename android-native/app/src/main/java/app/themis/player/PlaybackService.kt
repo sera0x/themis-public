@@ -1476,12 +1476,17 @@ private class ThemisBitmapLoader(
         // Imported local art is a file on this phone, not a URL
         // OkHttp can fetch.
         if (uri.scheme == "file") {
-            return com.google.common.util.concurrent.Futures
-                .immediateFuture(
-                    runCatching {
-                        uri.path?.let { BitmapFactory.decodeFile(it) }
-                    }.getOrNull()?.let { fullscreenArt(it) }
-                        ?: fallback())
+            val fileFuture = SettableFuture.create<Bitmap>()
+            Thread {
+                val out = runCatching {
+                    uri.path?.let { BitmapFactory.decodeFile(it) }
+                }.getOrNull()?.let { fullscreenArt(it) }
+                    ?: fallback()
+                if (out != null) fileFuture.set(out)
+                else fileFuture.setException(
+                    IllegalStateException("artwork load failed"))
+            }.apply { isDaemon = true }.start()
+            return fileFuture
         }
         cache.get(key)?.let {
             return com.google.common.util.concurrent.Futures
@@ -1500,7 +1505,10 @@ private class ThemisBitmapLoader(
             }.getOrNull()
             val out = bmp?.let { fullscreenArt(it) } ?: fallback()
             if (out != null) {
-                cache.put(key, out)
+                // Cache real art only: caching the fallback
+                // logo pinned it to this track after one
+                // transient fetch failure.
+                if (bmp != null) cache.put(key, out)
                 future.set(out)
             } else {
                 future.setException(

@@ -92,7 +92,10 @@ object GradientCovers {
     /** Swift GradientCover.seed(for:): FNV-1a, exact constants.
      *  Long overflow wraps exactly like Swift UInt64 &*. */
     fun seedFor(key: String): Long {
-        var h = 1469598103934665603L
+        // 0xcbf29ce484222325 as a signed Long (iOS exact;
+        // the decimal form overflowed Long and a dropped
+        // digit here seeded every cover differently).
+        var h = -3750763034362895579L
         for (byte in ("themis-cover:" + key).toByteArray(Charsets.UTF_8)) {
             h = (h xor (byte.toLong() and 0xFF)) * 1099511628211L
         }
