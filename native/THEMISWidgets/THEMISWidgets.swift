@@ -509,14 +509,18 @@ struct ThemisLogoBadge: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
-            Group {
+            ZStack {
+                // Build219 (Apple docs): accessoryCircular has no
+                // fullColor; vibrant keeps luminance only. Translucent
+                // square + luminance glyph: white wave opaque, black
+                // tile transparent, wave reads on frosted square.
+                RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
+                    .fill(Color.white.opacity(0.28))
                 if let logo = Self.logo {
                     Image(uiImage: logo)
                         .resizable()
-                        .keepFullColor()
                         .scaledToFill()
-                } else {
-                    Color.black.opacity(0.58)
+                        .luminanceToAlpha()
                 }
             }
             .frame(width: side, height: side)
@@ -818,9 +822,7 @@ struct NowPlayingWidgetView: View {
             if let image = entry.artwork {
                 Image(uiImage: image).resizable().keepFullColor().scaledToFill()
             } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.white.opacity(0.35))
+                ThemisLogoBadge()
             }
         }
     }
