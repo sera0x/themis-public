@@ -5,7 +5,7 @@
 # foregrounded, animations off. Never exits the parent, never prints
 # secrets, wall-clock bounded (fail-soft).
 #
-# Order: auth (env creds / creds file / optional signup attempt) ->
+# Order: auth (env creds / creds file; signup surface check) ->
 # scripted journey (tabs, drawer, home chips, discover, search+play,
 # miniplayer, full player+queue+lyrics+share+more, artist, library
 # menus, Circle, Blend, You/settings rows, dialogs open+cancel,
@@ -25,11 +25,8 @@
 #   EMU_CREDS_FILE  default $OUT/.emu-creds, 2 lines user/pass,
 #                   read once then shredded (Lane A throwaway path)
 #   EMU_THROWAWAY=1 account is disposable -> mutation toggles ON
-#   EMU_SIGNUP=1    if no creds, try Create-account UI with a
-#                   generated username/password (never printed).
-#                   NOTE: username-mode submit is legacyLogin in
-#                   code, so this may not create; API-generated
-#                   creds via env/file is the reliable path.
+#   EMU_SIGNUP=1    no creds: auth-surface check only. Signup is
+#                   email-code/Google only; no password register.
 #   EMU_CRAWL_MUTATE  1/0 force toggle policy (default: throwaway)
 #   EMU_CRAWL_BUDGET_S=900 EMU_CRAWL_MAX_TAPS=160 (BFS only)
 #   EMU_CRAWL_PER_SCREEN=14 EMU_CRAWL_DEPTH=2 EMU_QUERY=tems
@@ -348,7 +345,7 @@ classify(){
     *"photo library"*|"camera"|"files"|*"choose audio"*|*"choose where"*)
       echo "deny:file-picker"; return;;
     *"support@"*|*"check for update"*|*"continue with google"*|\
-    *"connect youtube"*|"youtube connected")
+    *"connect youtube"*|"youtube connected"|*"email me a code"*|*"use password"*|*"use username & password"*|*"use an email code"*|"create account")
       echo "deny:leaves-app-or-installs"; return;;
     "switch"|"add another account"|"unblock"|"unfollow"|\
     *"hide this song"*|*"don't recommend"*|*"do not recommend"*)
@@ -453,25 +450,43 @@ EOF
   tap_re '^Start listening' onboarding opt || tap_label "Skip for now" onboarding 0 opt
   sleep 3; dump_ui
 }
+check_signup_surface(){
+  tap_label "Create account" auth 0 req || return 1
+  dump_ui; shot_new auth-create
+  if ! has_text "Create your account"; then
+    row auth check signup-screen FAIL 0 "tap did not switch mode"; bad "signup screen not reached"; return 1
+  fi
+  local leak="" l
+  for l in "Use password" "Use username & password" "Use email & password" USERNAME PASSWORD; do
+    has_text "$l" && leak="$leak [$l]"
+  done
+  if [ -n "$leak" ]; then
+    row auth check signup-password-modes-hidden FAIL 0 "visible:$leak"; bad "password mode under Create account:$leak"
+  else
+    row auth check signup-password-modes-hidden PASS 0 "no password links/fields"; ok "signup hides password modes"
+  fi
+  for l in "Continue with Google" "Email me a code" EMAIL "New accounts use an email code or Google."; do
+    if has_text "$l"; then row auth check "signup-has:$l" PASS 0 ""
+    else row auth check "signup-has:$l" FAIL 0 missing; bad "signup missing: $l"; fi
+  done
+}
 login_with(){ # user pass mode(signin|signup)
   local user=$1 pass=$2 mode=${3:-signin}
   settle 10; dump_ui
   tabs_visible && ! on_auth && { ok "already logged in"; AUTHED=1; return 0; }
   on_auth || { bad "not on auth screen and no tabs"; shot_force auth-unknown; return 1; }
   shot_new auth
-  # Signup regression: password modes must not appear under Create account.
-  tap_label "Create account" auth 0 opt; dump_ui; shot_new auth-create
-  if has_text "Use password" || has_text "Use username & password"; then
-    row auth check "signup-password-modes-hidden" FAIL 0 "password link visible under Create account"
-  else
-    row auth check "signup-password-modes-hidden" PASS 0 "email-code/Google only"
-  fi
+  check_signup_surface
   if [ "$mode" = signup ]; then
     row auth signup generated SKIPPED 0 "signup is email-code/Google only; use test creds"
     return 1
   fi
-  tap_label "Sign in" auth 0 opt
-  dump_ui; has_text "Use password" && tap_label "Use password" auth
+  tap_label "Sign in" auth 0 req; dump_ui
+  if has_text "Welcome back" && has_text "Use password"; then
+    row auth check signin-password-positive-control PASS 0 ""; tap_label "Use password" auth
+  else
+    row auth check signin-password-positive-control FAIL 0 "missing"; bad "sign-in password link missing"; return 1
+  fi
   dump_ui; has_text "Use username & password" && \
     tap_label "Use username & password" auth
   shot_new auth-username-mode
@@ -491,16 +506,11 @@ auth_only_crawl(){ # no creds: exercise auth surface, NEVER reset/journey
   row auth skip journey SKIPPED 0 "no-creds"
   row auth skip bfs SKIPPED 0 "no-creds"
   settle 8; dump_ui; shot_new auth
-  tap_label "Create account" auth 0 opt; dump_ui; shot_new auth-create
-  if has_text "Use password" || has_text "Use username & password"; then
-    row auth check "signup-password-modes-hidden" FAIL 0 "password link visible under Create account"
-  else
-    row auth check "signup-password-modes-hidden" PASS 0 "email-code/Google only"
-  fi
-  has_text "Email me a code" && row auth check "signup-email-code" PASS 0 "visible" || row auth check "signup-email-code" FAIL 0 "missing"
+  check_signup_surface
   row auth skip "Continue with Google" SKIPPED 0 "deny:leaves-app-or-installs"
   row auth skip "Email me a code" SKIPPED 0 "no mailbox in CI"
-  tap_label "Sign in" auth 0 opt; dump_ui; shot_new auth-signin
+  tap_label "Sign in" auth 0 req; dump_ui; shot_new auth-signin
+  tap_label "Use password" auth 0 opt; dump_ui
   tap_label "Use an email code" auth 0 opt; dump_ui; shot_new auth-code-mode
   health auth-only
 }
@@ -523,13 +533,7 @@ login(){
     bad "login with $source creds failed"; return 1
   fi
   if [ "${EMU_SIGNUP:-0}" = 1 ]; then
-    local gen_user="emu$(date +%s | tail -c 7)$RANDOM"
-    local gen_pass="Emu-$(date +%s | tail -c 6)-x9"
-    log "CRAWL signup attempt with generated throwaway (values not logged)"
-    MUTATE=1
-    login_with "$gen_user" "$gen_pass" signup && return 0
-    bad "generated signup unsupported: Create account is email-code/Google only"
-    row auth signup generated SKIPPED 0 "email-code/Google only; use test creds"
+    log "CRAWL signup is email-code/Google only; auth-surface check only"
     return 1
   fi
   bad "login skipped: no THEMIS_TEST_USER/PASSWORD, no creds file, EMU_SIGNUP off"
