@@ -492,6 +492,14 @@ login_with(){ # user pass mode(signin|signup)
   shot_new auth-username-mode
   tap_field USERNAME auth || { bad "login USERNAME field missing"; shot_force login-fail; return 1; }
   type_text "$user"
+  # Keyboard shifts/scrolls the card: dismiss before locating PASSWORD,
+  # otherwise its tap lands back in USERNAME and concatenates secrets.
+  adb shell input keyevent BACK; sleep 1; dump_ui
+  if ! ui_texts | grep -Fxq "$user"; then
+    bad "username field did not contain exact test user; password not typed"
+    row auth check username-exact FAIL 0 "password withheld"; return 1
+  fi
+  row auth check username-exact PASS 0 ""
   tap_field PASSWORD auth || { bad "login PASSWORD field missing"; shot_force login-fail; return 1; }
   type_text "$pass"
   adb shell input keyevent BACK; sleep 1; dump_ui   # keyboard down
