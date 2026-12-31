@@ -81,41 +81,32 @@ log "version: $(adb shell dumpsys package app.themis.player 2>/dev/null | grep -
 adb logcat -c
 adb shell monkey -p app.themis.player -c android.intent.category.LAUNCHER 1 >"$OUT/launch.log" 2>&1
 sleep 8; shot 01-launch; dumpui 01-launch
-FOCUS="$(adb shell dumpsys window windows 2>/dev/null | grep -m1 mCurrentFocus | tr -d '\r')"; log "focus=$FOCUS"
+FOCUS="$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')"; log "focus=$FOCUS"
 case "$FOCUS" in *themis*) ok "app foreground after launch";; *) bad "app not foreground: $FOCUS";; esac
 sleep 5; shot 02-settled; dumpui 02-settled
 
-# Tap labelled controls if present (guest/continue/home/search/etc), else bottom-nav sweep.
-python3 - "$OUT/ui-02-settled.xml" > "$OUT/taps.txt" <<'PY'
+# Tap auth-flow labels in sequence, screenshot + dump each.
+tap_text(){ # label shotname
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui-cur.xml" >/dev/null 2>&1
+  XY=$(python3 - "$OUT/ui-cur.xml" "$1" <<'PYEOF'
 import re,sys
-try: x=open(sys.argv[1],errors='ignore').read()
-except: x=''
-want=['guest','continue','skip','home','search','discover','circle','library','profile','sign in','log in','login','get started']
-seen=[]
-for m in re.finditer(r'text="([^"]+)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
-    t=m.group(1).lower()
-    if any(w in t for w in want):
-        cx=(int(m.group(2))+int(m.group(4)))//2; cy=(int(m.group(3))+int(m.group(5)))//2
-        if (cx,cy) not in seen: seen.append((cx,cy)); print(cx,cy,m.group(1)[:40])
-PY
-cat "$OUT/taps.txt" | tee -a "$SUM"
-n=3
-if [ -s "$OUT/taps.txt" ]; then
-  while read -r x y label && [ $n -le 7 ]; do
-    log "tap $x $y $label"; adb shell input tap "$x" "$y"; sleep 4
-    shot "$(printf %02d $n)-tap"; dumpui "$(printf %02d $n)-tap"; n=$((n+1))
-  done < "$OUT/taps.txt"
-else
-  for fx in 108 324 540 756 972; do
-    [ $n -gt 7 ] && break
-    log "tap bottomnav $fx 2208"; adb shell input tap $fx 2208; sleep 3
-    shot "$(printf %02d $n)-bottomnav-$fx"; n=$((n+1))
-  done
-fi
+x=open(sys.argv[1],errors='ignore').read(); want=sys.argv[2]
+for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x):
+    if m.group(1).replace('&amp;','&')==want:
+        print((int(m.group(2))+int(m.group(4)))//2,(int(m.group(3))+int(m.group(5)))//2); break
+PYEOF
+)
+  if [ -n "$XY" ]; then log "tap_text $1 at $XY"; adb shell input tap $XY; sleep 4; shot "$2"; dumpui "$2"; ok "tap $1"; else bad "label not found: $1"; shot "$2"; fi
+}
+tap_text "Create account" 03-create-account
+tap_text "Sign in" 04-sign-in-back
+tap_text "Use password" 05-use-password
+tap_text "Use username & password" 06-username-password
+adb shell input keyevent BACK; sleep 2; shot 07-back
 adb shell input keyevent HOME; sleep 2; shot 08-home
 adb shell monkey -p app.themis.player -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4; shot 09-relaunch
-adb shell input keyevent KEYCODE_SLEEP; sleep 3; adb shell input keyevent KEYCODE_WAKEUP; sleep 3; shot 10-lockscreen
-adb shell input swipe 540 2040 540 840 300; sleep 2; shot 11-after-unlock-swipe
+adb shell locksettings set-pin 1234 >/dev/null 2>&1; adb shell input keyevent KEYCODE_SLEEP; sleep 3; adb shell input keyevent KEYCODE_WAKEUP; sleep 3; shot 10-lockscreen
+adb shell input swipe 540 2040 540 840 300; sleep 2; adb shell input text 1234; adb shell input keyevent KEYCODE_ENTER; sleep 2; adb shell locksettings clear --old 1234 >/dev/null 2>&1; shot 11-after-unlock
 
 timeout 60 adb logcat -d > "$OUT/logcat.txt" 2>&1
 CRASH=$(grep -c "FATAL EXCEPTION" "$OUT/logcat.txt" 2>/dev/null); log "fatal_exceptions=$CRASH"
