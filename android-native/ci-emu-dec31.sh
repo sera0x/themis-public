@@ -98,10 +98,14 @@ PYEOF
 )
   if [ -n "$XY" ]; then log "tap_text $1 at $XY"; adb shell input tap $XY; sleep 4; shot "$2"; dumpui "$2"; ok "tap $1"; else bad "label not found: $1"; shot "$2"; fi
 }
-tap_text "Create account" 03-create-account
-tap_text "Sign in" 04-sign-in-back
-tap_text "Use password" 05-use-password
-tap_text "Use username & password" 06-username-password
+# Full authenticated crawl: login + scripted journey + BFS every
+# safe clickable, screenshots on new screens, counted in crawl.tsv.
+# Creds from CI env only, never printed. Fail-soft if absent.
+export EMU_CRAWL_BUDGET_S="${EMU_CRAWL_BUDGET_S:-900}"
+export EMU_CRAWL_MAX_TAPS="${EMU_CRAWL_MAX_TAPS:-80}"
+CRAWL_AUTORUN=1
+. android-native/ci-emu-crawl.sh
+log "crawl_done pass=$PASS fail=$FAIL"
 adb shell input keyevent BACK; sleep 2; shot 07-back
 adb shell input keyevent HOME; sleep 2; shot 08-home
 adb shell monkey -p app.themis.player -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4; shot 09-relaunch
