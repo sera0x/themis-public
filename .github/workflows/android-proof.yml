@@ -11,7 +11,7 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,6 +42,9 @@ jobs:
           echo "THEMIS_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "stable signing configured (keystore decoded, not printed)"
       - name: Build APKs
+        env:
+          THEMIS_TEST_USER: ${{ secrets.THEMIS_TEST_USER }}
+          THEMIS_TEST_PASSWORD: ${{ secrets.THEMIS_TEST_PASSWORD }}
         run: |
           cd android-native
           gradle --parallel --build-cache assembleDebug assembleRelease assembleDebugAndroidTest
