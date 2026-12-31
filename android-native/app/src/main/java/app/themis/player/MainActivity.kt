@@ -1964,6 +1964,9 @@ fun LoginScreen(onDone: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val purpose = if (signup) "signup" else "login"
+    // Signup has no password-register endpoint: email code/Google only.
+    // Force code mode even if stale password state survives a toggle.
+    val effectiveMode = if (signup) "code" else mode
 
     fun fail(e: Throwable) {
         busy = false
@@ -2073,11 +2076,9 @@ fun LoginScreen(onDone: () -> Unit) {
                 fontSize = 26.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Text(
-                when (mode) {
-                    "password" -> if (signup) "Use your email and password."
-                        else "Sign in with your email and password."
-                    "username" -> if (signup) "Use your username and password."
-                        else "Sign in with your username and password."
+                when (effectiveMode) {
+                    "password" -> "Sign in with your email and password."
+                    "username" -> "Sign in with your username and password."
                     else -> if (signup)
                         "Start with a one-time code. You can pick your artists next."
                     else "Sign in with a one-time code. No password to remember."
@@ -2166,7 +2167,7 @@ fun LoginScreen(onDone: () -> Unit) {
                     Text("Back", color = Dim)
                 }
             } else {
-                when (mode) {
+                when (effectiveMode) {
                     "username" -> {
                         field("Username", username, "login_username") { username = it }
                         field("Password", password, "login_password", secure = true) { password = it }
@@ -2179,8 +2180,8 @@ fun LoginScreen(onDone: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
                 primary(
-                    if (mode == "code") "Email me a code" else "Sign in", "login_submit",
-                    enabled = when (mode) {
+                    if (effectiveMode == "code") "Email me a code" else "Sign in", "login_submit",
+                    enabled = when (effectiveMode) {
                         "username" -> username.isNotBlank() && password.isNotEmpty()
                         "password" -> email.isNotBlank() && password.isNotEmpty()
                         else -> email.contains("@")
@@ -2189,7 +2190,7 @@ fun LoginScreen(onDone: () -> Unit) {
                     busy = true; status = ""
                     scope.launch {
                         runCatching {
-                            when (mode) {
+                            when (effectiveMode) {
                                 "username" -> {
                                     if (Api.legacyLogin(username.trim(), password)) onDone()
                                     else status = "Wrong username or password."
@@ -2222,7 +2223,9 @@ fun LoginScreen(onDone: () -> Unit) {
             }
 
             Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (signup) {
+                Text("New accounts use an email code or Google.", color = Dim, fontSize = 13.sp)
+            } else Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 TextButton(onClick = {
                     mode = if (mode == "code") "password" else "code"; status = ""
                 }) {
