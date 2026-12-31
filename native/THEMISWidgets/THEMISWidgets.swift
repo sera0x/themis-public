@@ -506,21 +506,42 @@ struct ThemisLogoBadge: View {
         return Data(base64Encoded: b64).flatMap { UIImage(data: $0) }
     }()
 
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                // Build219 (Apple docs): accessoryCircular has no
-                // fullColor; vibrant keeps luminance only. Translucent
-                // square + luminance glyph: white wave opaque, black
-                // tile transparent, wave reads on frosted square.
-                RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
-                    .fill(Color.white.opacity(0.28))
-                if let logo = Self.logo {
+                // Build220: ONE badge, THREE rendering modes, split.
+                // Shared 219 badge broke both surfaces: white 0.28
+                // square + white luminance wave = no contrast.
+                // Lockscreen vibrant tinted it blue, wave invisible;
+                // home accented flattened it to a white square.
+                // Apple docs: lockscreen = vibrant (luminance only,
+                // dark = dark blur, light = bright); home tinted =
+                // accented (opaque image -> solid white unless
+                // widgetAccentedRenderingMode set; fullColor allowed
+                // on iOS for media/logo).
+                if renderingMode == .vibrant {
+                    // Dark square, bright glyph: contrast survives
+                    // vibrant flattening. No light background.
+                    RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
+                        .fill(Color.black)
+                    if let logo = Self.logo {
+                        Image(uiImage: logo)
+                            .resizable()
+                            .scaledToFill()
+                            .luminanceToAlpha()
+                    }
+                } else if let logo = Self.logo {
+                    // Home accented + fullColor: exact opaque logo.
+                    // keepFullColor stops accented white-square flatten.
                     Image(uiImage: logo)
                         .resizable()
+                        .keepFullColor()
                         .scaledToFill()
-                        .luminanceToAlpha()
+                } else {
+                    Color.black
                 }
             }
             .frame(width: side, height: side)
