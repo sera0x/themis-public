@@ -42,6 +42,45 @@ jobs:
           path: archive.log
           destination: archive-log
           when: always
+  sim-widget:
+    macos:
+      xcode: 26.6.0
+    resource_class: m4pro.medium
+    environment:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - checkout
+      - run:
+          name: Install xcodegen + generate
+          command: |
+            brew install xcodegen
+            cd native && xcodegen generate
+      - run:
+          name: Simulator widget UI test + screenshots
+          command: |
+            set -x
+            UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[6-9]" | head -1 | grep -oE "[0-9A-F-]{36}")
+            echo "sim $UDID"
+            xcrun simctl boot "$UDID" || true
+            xcrun simctl bootstatus "$UDID" -b || true
+            xcodebuild test -project native/THEMIS.xcodeproj -scheme THEMIS \
+              -destination "platform=iOS Simulator,id=$UDID" \
+              -only-testing:THEMISUITests/THEMISUITests/testWidgetOnHomeScreen \
+              -resultBundlePath /tmp/widget-test.xcresult \
+              CODE_SIGNING_ALLOWED=NO 2>&1 | tee sim-test.log
+            echo "test exit ${PIPESTATUS[0]}" | tee sim-exit.txt
+            mkdir -p out-shots
+            xcrun xcresulttool export attachments --path /tmp/widget-test.xcresult --output-path out-shots || true
+            xcrun simctl io "$UDID" screenshot out-shots/99-sim-final.png || true
+            ls -lh out-shots/ | head -40
+      - store_artifacts:
+          path: out-shots
+          destination: widget-sim-shots
+      - store_artifacts:
+          path: sim-test.log
+          destination: sim-log
+          when: always
+
 workflows:
   ios:
     jobs:
@@ -49,3 +88,7 @@ workflows:
           filters:
             branches:
               only: native
+      - sim-widget:
+          filters:
+            branches:
+              only: widget-sim

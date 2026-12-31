@@ -226,6 +226,48 @@ extension Image {
 /// it reads as the black THEMIS icon tile on any wallpaper.
 /// Image("LaunchLogo") resolves from the app asset catalog
 /// compiled into the appex (project.yml, build213).
+/// Build222: THEMIS wave as vector Shape. Contour traced
+/// mechanically from LaunchLogo alpha (480x378 crop, 107 pts,
+/// overlay-checked vs source pixels) -- exact mark, not redrawn.
+/// Raster template image rendered as faint square in vibrant
+/// accessory mode (build221 phone proof); vector shapes are
+/// what Musializer/Harmony accessory widgets use and vibrant
+/// rendering keeps shape alpha.
+struct ThemisWaveShape: Shape {
+    private static let pts: [(CGFloat, CGFloat)] = [
+        (0.0021,0.2063), (0.0625,0.1190), (0.1229,0.0582), (0.1729,0.0238), (0.2437,0.0000), (0.3146,0.0053),
+        (0.3646,0.0265), (0.4000,0.0503), (0.4542,0.1005), (0.5125,0.1746), (0.5479,0.2302), (0.6208,0.3122),
+        (0.6771,0.2857), (0.7229,0.2778), (0.7896,0.2857), (0.8458,0.3122), (0.8833,0.2751), (0.9458,0.1878),
+        (0.9604,0.1799), (0.9812,0.1825), (0.9938,0.1958), (1.0000,0.2143), (0.9938,0.2487), (0.9396,0.3228),
+        (0.9021,0.3624), (0.9563,0.4206), (0.9979,0.4815), (1.0000,0.5079), (0.9875,0.5344), (0.9750,0.5423),
+        (0.9583,0.5423), (0.9458,0.5344), (0.8854,0.4497), (0.8458,0.4101), (0.7979,0.4339), (0.7562,0.4444),
+        (0.6854,0.4392), (0.6208,0.4101), (0.5813,0.4497), (0.5271,0.5265), (0.5167,0.5185), (0.5229,0.5317),
+        (0.4771,0.5952), (0.4354,0.6402), (0.4562,0.6587), (0.5979,0.8466), (0.6438,0.8862), (0.7042,0.9153),
+        (0.7646,0.9153), (0.8271,0.8836), (0.8812,0.8333), (0.9542,0.7381), (0.9708,0.7354), (0.9875,0.7434),
+        (1.0000,0.7698), (0.9979,0.7937), (0.9625,0.8492), (0.8896,0.9312), (0.8271,0.9762), (0.7583,1.0000),
+        (0.7083,1.0000), (0.6687,0.9894), (0.5958,0.9471), (0.5229,0.8730), (0.4521,0.7698), (0.3792,0.6878),
+        (0.3229,0.7143), (0.2833,0.7222), (0.2292,0.7196), (0.1542,0.6878), (0.1167,0.7249), (0.0542,0.8122),
+        (0.0396,0.8201), (0.0187,0.8175), (0.0063,0.8042), (0.0000,0.7857), (0.0063,0.7513), (0.0563,0.6825),
+        (0.0979,0.6376), (0.0563,0.5952), (0.0021,0.5185), (0.0021,0.4815), (0.0167,0.4630), (0.0396,0.4577),
+        (0.0563,0.4683), (0.1146,0.5503), (0.1542,0.5899), (0.1896,0.5714), (0.2479,0.5556), (0.3125,0.5608),
+        (0.3792,0.5899), (0.4146,0.5556), (0.4604,0.4974), (0.5104,0.4206), (0.5646,0.3598), (0.5437,0.3413),
+        (0.4042,0.1561), (0.3563,0.1138), (0.2938,0.0847), (0.2375,0.0847), (0.1771,0.1138), (0.1167,0.1693),
+        (0.0458,0.2619), (0.0292,0.2646), (0.0125,0.2566), (0.0000,0.2302), (0.0021,0.2063),
+    ]
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        // Mark aspect 480:378 inside rect, centred.
+        let w = rect.width, h = w * 378.0 / 480.0
+        let ox = rect.minX, oy = rect.minY + (rect.height - h) / 2
+        for (i, pt) in Self.pts.enumerated() {
+            let c = CGPoint(x: ox + pt.0 * w, y: oy + pt.1 * h)
+            if i == 0 { p.move(to: c) } else { p.addLine(to: c) }
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
 struct ThemisLogoBadge: View {
     // Build218: exact themis-logo-512 pixels embedded opaque
     // (black tile, white thick two-wave). Build216's all-white
@@ -536,12 +578,9 @@ struct ThemisLogoBadge: View {
                     // mode keeps it as the bright glyph on the
                     // system accessory background.
                     AccessoryWidgetBackground()
-                    Image("LaunchLogo")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(.white)
-                        .padding(side * 0.16)
+                    ThemisWaveShape()
+                        .fill(Color.white)
+                        .padding(side * 0.17)
                 } else if let logo = Self.logo {
                     // Home accented + fullColor: exact opaque logo.
                     // keepFullColor stops accented white-square flatten.
@@ -554,7 +593,7 @@ struct ThemisLogoBadge: View {
                 }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: side * 0.22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: renderingMode == .vibrant ? side / 2 : side * 0.22, style: .continuous))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .aspectRatio(1, contentMode: .fit)
