@@ -16,8 +16,8 @@ struct GradientCover: View {
     var palette: [Color]? = nil     // user playlist: [dark, mid, vivid, light]
 
     static let palettes: [String: [Color]] = [
-        "blend":      [rgb(10,10,12),  rgb(52,52,58),  rgb(150,150,158),rgb(255,255,255)], // build215: B/W Mesh Bloom, was teal/green
-        "circle":     [rgb(5,5,6),     rgb(38,38,42),  rgb(120,120,128),rgb(245,245,247)], // build215: B/W Mesh Bloom, was vivid purple
+        "blend":      [rgb(8,20,28),   rgb(0,90,80),   rgb(0,200,160), rgb(190,255,190)], // build218: green restored (Excel: ash not it, Blend green all round)
+        "circle":     [rgb(16,8,40),   rgb(70,20,140), rgb(200,60,220),rgb(255,200,240)], // build218: colour restored, ash removed
         "liked":      [rgb(30,4,20),   rgb(140,10,60), rgb(255,60,110),rgb(255,210,220)],
         "rediscover": [rgb(24,14,4),   rgb(150,70,10), rgb(255,150,40),rgb(255,235,190)],
         "daily":      [rgb(4,16,44),   rgb(10,70,180), rgb(40,190,255),rgb(210,245,255)],
