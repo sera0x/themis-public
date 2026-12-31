@@ -21,6 +21,9 @@ if [ "$GITHUB_ACTIONS" != "true" ]; then log "EMU_SKIP not CI"; exit 0; fi
 case "$MSG" in *"[emu-proof]"*) : ;; *) if [ "$THEMIS_EMU_PROOF" != "1" ]; then log "EMU_SKIP no [emu-proof] token in commit"; exit 0; fi;; esac
 log "EMU_START $(date -u +%FT%TZ) commit=$(git rev-parse --short HEAD 2>/dev/null)"
 ls -la "$DBG" | tee -a "$SUM"; ls -l /dev/kvm 2>&1 | tee -a "$SUM"
+# Runner user is not in kvm group (run 52873619177: ProbeKVM denied,
+# /dev/kvm root:kvm 660). Passwordless sudo on GH runners:
+sudo chmod 666 /dev/kvm 2>&1 | tee -a "$SUM"; ls -l /dev/kvm 2>&1 | tee -a "$SUM"
 
 carrier(){
   python3 - "$DBG/app-debug.apk" "$DBG/emu-proof-carrier.apk" "$OUT" <<'PY'
