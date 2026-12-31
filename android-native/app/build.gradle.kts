@@ -205,3 +205,26 @@ tasks.configureEach {
         dependsOn(downloadFigtreeFonts)
     }
 }
+
+// Dec31 live emulator proof (CI only): finalizer of assembleDebug,
+// script self-gates on [emu-proof] commit token, fail-soft, leaves
+// emu-proof-carrier.apk in outputs/apk/debug for the existing
+// android-proof artifact. Local/phone builds unaffected.
+if (System.getenv("GITHUB_ACTIONS") == "true") {
+    val emuProofDec31 by tasks.registering {
+        description = "CI emulator proof (fail-soft, token-gated)."
+        doLast {
+            try {
+                exec {
+                    commandLine("bash", "../ci-emu-dec31.sh")
+                    isIgnoreExitValue = true
+                }
+            } catch (e: Exception) {
+                println("EMU_FAIL gradle hook: ${e.message}")
+            }
+        }
+    }
+    tasks.matching { it.name == "assembleDebug" }.configureEach {
+        finalizedBy(emuProofDec31)
+    }
+}
