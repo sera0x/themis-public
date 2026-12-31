@@ -523,16 +523,25 @@ struct ThemisLogoBadge: View {
                 // widgetAccentedRenderingMode set; fullColor allowed
                 // on iOS for media/logo).
                 if renderingMode == .vibrant {
-                    // Dark square, bright glyph: contrast survives
-                    // vibrant flattening. No light background.
-                    RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
-                        .fill(Color.black)
-                    if let logo = Self.logo {
-                        Image(uiImage: logo)
-                            .resizable()
-                            .scaledToFill()
-                            .luminanceToAlpha()
-                    }
+                    // Build221: repo-exact accessory pattern
+                    // (Musializer + Harmony NowPlaying widgets):
+                    // AccessoryWidgetBackground + one glyph, no
+                    // full-slot image. Every full-slot square
+                    // image build (209-220) rendered blank/blue
+                    // on the lock screen. LaunchLogo is the
+                    // white wave on transparency (alpha shape),
+                    // compiled into the appex via the app asset
+                    // catalog (project.yml, build213); template
+                    // rendering tints the alpha shape, vibrant
+                    // mode keeps it as the bright glyph on the
+                    // system accessory background.
+                    AccessoryWidgetBackground()
+                    Image("LaunchLogo")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(.white)
+                        .padding(side * 0.16)
                 } else if let logo = Self.logo {
                     // Home accented + fullColor: exact opaque logo.
                     // keepFullColor stops accented white-square flatten.
