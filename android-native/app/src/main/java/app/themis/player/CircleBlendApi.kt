@@ -605,3 +605,60 @@ suspend fun Api.circleStream(
         cancelHandle?.dispose()
     }
 }
+
+/** Blend hub live stream, copied from the Circle SSE
+ *  client above (circleStream): GET blend/stream,
+ *  Accept text/event-stream, session cookie rides the
+ *  shared Api client jar, no read/call timeout (a quiet
+ *  hub sends only heartbeats), cancellation cancels the
+ *  call. The hub only polls blend/list every 20s, so a
+ *  partner joining/accepting lagged up to 20s; any
+ *  parsed event now means "reload the list instantly"
+ *  (payload shape is not trusted -- blend/list stays
+ *  the truth, same resync idea as Circle's first state
+ *  event). Heartbeat comments and data-less events are
+ *  swallowed by CircleSseParser, so they never reload.
+ *  Suspends until cancelled; every failure (incl. 404
+ *  while the server route rolls out) throws for the
+ *  caller's backoff -- never terminal, the 20s poll
+ *  fallback covers the gap. onEvent is called on the
+ *  IO dispatcher -- callers hop to main for UI work. */
+suspend fun Api.blendStream(onEvent: () -> Unit) {
+    // No read timeout: a quiet hub sends only heartbeats.
+    // Call timeout stays off; cancellation cancels the call.
+    val streamClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    val request = Request.Builder()
+        .url("$BASE/blend/stream")
+        .header("Accept", "text/event-stream")
+        .build()
+    val call = streamClient.newCall(request)
+    val ctx = currentCoroutineContext()
+    val cancelHandle = ctx[kotlinx.coroutines.Job]
+        ?.invokeOnCompletion { call.cancel() }
+    try {
+        withContext(Dispatchers.IO) {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (resp.code == 401) onUnauthorized()
+                    throw ApiException(resp.code,
+                        "Server returned ${resp.code}")
+                }
+                val source = resp.body?.source()
+                    ?: throw IOException("Empty stream body")
+                val parser = CircleSseParser()
+                while (true) {
+                    ctx.ensureActive()
+                    val line = source.readUtf8Line()
+                        ?: throw IOException("Stream closed")
+                    parser.feed(line) ?: continue
+                    onEvent()
+                }
+            }
+        }
+    } finally {
+        cancelHandle?.dispose()
+    }
+}

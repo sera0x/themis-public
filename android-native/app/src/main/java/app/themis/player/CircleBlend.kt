@@ -1136,14 +1136,44 @@ fun BlendInviteScreen(
     var hub by remember {
         mutableStateOf<BlendListPayload?>(null) }
     var hubFailed by remember { mutableStateOf(false) }
+    // One reload path for poll + stream: a failed reload
+    // keeps the last good hub, never lies empty.
+    suspend fun reloadHub() {
+        runCatching { Api.blendListPayload() }
+            .onSuccess { hub = it; hubFailed = false }
+            .onFailure { if (hub == null) hubFailed = true }
+    }
     LaunchedEffect(Unit) {
         // Load on appear, then every 20s while open (iOS
-        // hub poll: partner accepting lands without leaving).
+        // hub poll: partner accepting lands without
+        // leaving). Kept as the fallback if the stream
+        // route is down or still rolling out.
         while (true) {
-            runCatching { Api.blendListPayload() }
-                .onSuccess { hub = it; hubFailed = false }
-                .onFailure { if (hub == null) hubFailed = true }
+            reloadHub()
             delay(20_000)
+        }
+    }
+    // Instant hub: subscribe blend/stream while open
+    // (Circle SSE pattern, Api.blendStream); any event
+    // reloads the list at once instead of waiting out
+    // the 20s poll. Reconnect with Circle's backoff 2s
+    // doubling to 15s; leaving the screen cancels the
+    // effect, which cancels the call.
+    LaunchedEffect(Unit) {
+        var backoffMs = 2_000L
+        while (true) {
+            try {
+                Api.blendStream {
+                    // Stream reads on IO; UI on main.
+                    scope.launch { reloadHub() }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Poll fallback covers the gap.
+            }
+            delay(backoffMs)
+            backoffMs = minOf(backoffMs * 2, 15_000L)
         }
     }
 
@@ -1171,13 +1201,27 @@ fun BlendInviteScreen(
             busy = false
         }
     }
-    fun accept(code: String = codeInput) {
+    fun accept(code: String = codeInput,
+               pendingInvite: BlendPendingInvite? = null) {
         if (busy || code.isBlank()) return
+        // Optimistic pending-row removal: the invite row
+        // leaves at once; the pre-tap hub snapshot rolls
+        // back whole if the accept fails, so the row
+        // returns exactly as it was. Code-entry accept
+        // has no row and skips this.
+        val snapshot = hub
+        if (pendingInvite != null && snapshot != null) {
+            hub = snapshot.copy(pending = snapshot.pending
+                .filterNot { it.code == pendingInvite.code })
+        }
         busy = true; notice = ""
         scope.launch {
             runCatching { Api.blendAccept(code) }
                 .onSuccess { onOpenBlend(it.id) }
-                .onFailure { notice = "That invite did not work." }
+                .onFailure {
+                    if (pendingInvite != null) hub = snapshot
+                    notice = "That invite did not work."
+                }
             busy = false
         }
     }
@@ -1242,7 +1286,7 @@ fun BlendInviteScreen(
                                 compact = true,
                                 modifier = Modifier.testTag(
                                     "blend_pending_accept")) {
-                                accept(invite.code)
+                                accept(invite.code, invite)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
