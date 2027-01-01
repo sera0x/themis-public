@@ -67,8 +67,6 @@ struct NowPlayingView: View {
     }
     @StateObject private var share = ShareCenter.shared
 
-    @ObservedObject private var visualizer = AudioVisualizer.shared
-
     private var track: Track? { player.current }
 
 
@@ -1100,40 +1098,6 @@ struct LyricsPanel: View {
             meaningsFailed = true
         }
         if lines.isEmpty, (plain ?? "").isEmpty { plain = "No lyrics for this one" }
-    }
-}
-
-/// The mod's audio visualizer: a row of bars driven by the live bass /
-/// mid / treble levels, glowing in the accent colour. Shown only while
-/// the setting is on and a track is playing.
-private struct VisualizerView: View {
-    let color: Color
-    @ObservedObject private var visualizer = AudioVisualizer.shared
-
-    var body: some View {
-        GeometryReader { geo in
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(0..<28, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(color.opacity(0.55))
-                        .frame(width: max(2, (geo.size.width - 27 * 3) / 28),
-                               height: barHeight(i, maxHeight: geo.size.height * 0.5))
-                        .shadow(color: color.opacity(0.35), radius: 6, x: 0, y: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, 8)
-            .opacity(0.9)
-        }
-    }
-
-    private func barHeight(_ i: Int, maxHeight: CGFloat) -> CGFloat {
-        // Each bar follows one band (bass / mid / treble in turn) with
-        // a fixed per-bar weight, so the row reads as a spectrum.
-        let band = visualizer.bands[i % 3]
-        let weight = Float(0.45 + 0.55 * abs(sin(Double(i) * 1.7)))
-        let h = CGFloat(max(0.06, band * weight + visualizer.level * 0.12)) * maxHeight
-        return max(4, h)
     }
 }
 
