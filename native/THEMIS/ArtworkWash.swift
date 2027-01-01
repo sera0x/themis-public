@@ -62,6 +62,11 @@ struct HeroArtwork: View {
     let url: URL?
     var size: CGFloat
     @Binding var color: Color?
+    @Environment(\.displayScale) private var displayScale
+
+    private var bucket: Int {
+        ImageStore.bucket(forDisplaySize: CGSize(width: size, height: size), scale: displayScale)
+    }
 
     var body: some View {
         ZStack {
@@ -79,8 +84,12 @@ struct HeroArtwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
-        .task(id: url) {
-            guard let image = await ImageStore.shared.image(for: url) else { return }
+        .task(id: "\(url?.absoluteString ?? "")|\(bucket)") {
+            // (10WH) Decode for this square's pixels, not the whole
+            // maxres frame: a 152pt playlist hero held 3.52 MiB to
+            // show 456px. Lockscreen/share still load full-size
+            // through their own no-bucket calls.
+            guard let image = await ImageStore.shared.image(for: url, bucket: bucket, aspect: 1) else { return }
             loaded = image
             color = image.averageColor
         }

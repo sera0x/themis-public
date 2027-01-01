@@ -162,7 +162,9 @@ struct SearchView: View {
                                 ForEach(recentTracks, id: \.id) { track in
                                     Button { player.play([track], startAt: 0) } label: {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Artwork(url: track.artURL(size: 240))
+                                            // 480, not 240: this card is 120pt, and
+                                            // <=240 is mqdefault (row pixels) now.
+                                            Artwork(url: track.artURL(size: 480))
                                                 .frame(width: 120, height: 120)
                                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                             Text(track.title)
