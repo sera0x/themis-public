@@ -3612,8 +3612,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         // Bundle197: warm current + next lyrics at play
         // time (memory + disk), so the panel opens instantly
         // without waiting for the full player to compose.
-        // Bundle198: prefetch lyrics for the WHOLE queue
-        // (current first), sequential + cached-skip inside.
+        // 10WH: prefetchIn caps this to current + next 2
+        // (was whole queue), sequential + cached-skip inside.
         LyricsCache.prefetchIn(scope,
             playable.drop(startIdx) + playable.take(startIdx))
         // No immediate generic append after a chosen list (that tail
@@ -3629,8 +3629,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // LyricsCache, so this never double-fetches.
     LaunchedEffect(player.current?.videoId,
         player.queue.map { it.videoId }) {
-        // Bundle198: every queue change warms lyrics for all
-        // upcoming songs, not just current + next.
+        // 10WH: every advance/skip/queue change refills the
+        // current + next 2 window (prefetchIn caps + cancels
+        // the stale loop).
         LyricsCache.prefetchIn(scope,
             player.queue.drop(player.index.coerceAtLeast(0)))
     }
@@ -15586,7 +15587,7 @@ fun NowPlayingScreen(player: PlayerUi, actions: Actions, onClose: () -> Unit) {
     LaunchedEffect(track?.videoId) {
         val cur = track ?: return@LaunchedEffect
         LyricsCache.load(cur)
-        // Bundle198: warm the whole queue behind the player.
+        // 10WH: warm current + next 2 behind the player.
         LyricsCache.prefetchIn(
             kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.Dispatchers.IO),
@@ -16260,6 +16261,11 @@ object LyricsCache {
         val meaningConfidence: Double? = null)
     private val cache = mutableMapOf<String, Entry>()
     private val inFlight = mutableSetOf<String>()
+    // 10WH: the one live prefetch loop + its window ids, so a
+    // skip/advance cancels the stale loop instead of stacking
+    // another whole-queue loop beside it.
+    private var prefetchJob: Job? = null
+    private var prefetchIds: List<String?> = emptyList()
     private var diskDir: File? = null
 
     fun init(ctx: Context) {
@@ -16336,14 +16342,29 @@ object LyricsCache {
         }
     }
 
-    /** Warm [tracks] (current + next) in order on [scope];
-     *  already-cached songs cost a map/disk check only. */
+    /** Warm current + next 2 of [tracks] in order on [scope];
+     *  already-cached songs cost a map/disk check only.
+     *  10WH: capped window, not the whole queue -- warming all
+     *  ~50 fired a sequential fetch per queued song on every
+     *  play/skip/queue change, loops stacked, and a dropped
+     *  fetch (misses are never cached) was retried by every
+     *  stacked loop. Advance/skip/refill re-triggers this, so
+     *  the window refills as the queue moves and songs never
+     *  reached are never fetched. A new window cancels the
+     *  stale loop; load() waiters on a cancelled fetch fall
+     *  through and fetch it themselves. */
     fun prefetchIn(scope: CoroutineScope, tracks: List<Track>) {
         val todo = tracks.distinctBy { it.videoId }
             .filter { !it.videoId.isNullOrBlank() &&
                 !LocalImports.isLocal(it.videoId) }
+            .take(3)
         if (todo.isEmpty()) return
-        scope.launch { for (t in todo) load(t) }
+        val ids = todo.map { it.videoId }
+        if (prefetchJob?.isActive == true && ids == prefetchIds)
+            return
+        prefetchJob?.cancel()
+        prefetchIds = ids
+        prefetchJob = scope.launch { for (t in todo) load(t) }
     }
 
     fun peek(videoId: String?): Entry? = videoId?.let {
