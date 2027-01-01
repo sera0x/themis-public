@@ -6,18 +6,17 @@ import Foundation
 /// plays. (1.17df: Sing / reverb / crossfeed never ran.)
 ///
 /// Why one installer: an AVPlayerItem has ONE audioMix. The old code had
-/// two installers -- `AudioEffects.audioMix(for:)` set the effects tap on
-/// the item, then `AudioVisualizer.attach(to:)` built a NEW mix with only
-/// the visualizer tap and overwrote it, so the effects tap was discarded
-/// and never ran. The warm-up / crossfade paths never set an audioMix at
-/// all. Two taps also cannot coexist on one track: only one
-/// MTAudioProcessingTap can be attached per audio-track input parameter.
-/// So the effects DSP and the visualizer metering now share ONE tap.
+/// two installers, and the second overwrote the first, so the effects
+/// tap was discarded and never ran. The warm-up / crossfade paths never
+/// set an audioMix at all. Two taps also cannot coexist on one track:
+/// only one MTAudioProcessingTap can be attached per audio-track input
+/// parameter. So there is exactly ONE tap, installed here.
 ///
 /// The tap is installed on EVERY item that plays, in ALL paths
 /// (Player.setCurrentItem, the warm-up installs, the fresh item built in
-/// beginCrossfade) via `AudioTap.attach(to:on:)`. It is installed ALWAYS
-/// -- the visualizer needs it on every track, even when no effect is on.
+/// beginCrossfade) via `AudioTap.attach(to:on:)`. It is installed ALWAYS,
+/// even when no effect is on, so toggling an effect takes hold on the
+/// next track.
 /// The effects DSP inside the process callback reads the settings
 /// snapshotted at tap creation, so toggling an effect takes hold on the
 /// NEXT track, not the current one (same as before).
@@ -30,7 +29,7 @@ import Foundation
 /// setCurrentItem path attaches BEFORE replaceCurrentItem runs, so the
 /// item is not current yet at attach time).
 enum AudioTap {
-    /// Attach the combined effects + visualizer tap to `item`, which
+    /// Attach the effects tap to `item`, which
     /// plays (or will play) on `player`. Pass the concrete AVPlayer
     /// instance, not Player's computed `player` / `idlePlayer`: the
     /// active/idle roles swap at crossfade time, the object does not.
@@ -40,7 +39,7 @@ enum AudioTap {
             var assetTrack: AVAssetTrack?
             // A remote asset on a slow network takes a while to expose
             // its tracks; 10s was not enough on 3G, so the tap never
-            // installed and the bars stayed flat. Poll for up to 20s.
+            // installed and the effect never ran. Poll for up to 20s.
             for _ in 0..<200 {
                 if let t = item.tracks.first(where: { $0.assetTrack?.mediaType == .audio }) {
                     assetTrack = t.assetTrack
@@ -55,7 +54,6 @@ enum AudioTap {
             // BEFORE they become active via crossfade.
             guard player.currentItem === item || player.currentItem === itemAtAttach else { return }
             install(on: item, track: assetTrack)
-            AudioVisualizer.shared.startTimer()
         }
     }
 
@@ -112,15 +110,12 @@ enum AudioTap {
         let state = Unmanaged<AudioEffects.TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
         let fmt = format.pointee
         state.prepare(sampleRate: fmt.mSampleRate, channels: Int(fmt.mChannelsPerFrame))
-        AudioVisualizer.shared.prepareTap(sampleRate: fmt.mSampleRate)
     }
 
     private static let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { _ in }
 
-    /// In order: pull the source audio (propagating the framesOut /
-    /// flagsOut it returns), apply the effects DSP to those frames,
-    /// then run the visualizer analysis on the PROCESSED buffer, so the
-    /// bars follow what is actually heard.
+    /// Pull the source audio (propagating the framesOut / flagsOut it
+    /// returns), then apply the effects DSP to those frames.
     private static let tapProcess: MTAudioProcessingTapProcessCallback = {
         tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
         let state = Unmanaged<AudioEffects.TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
@@ -133,6 +128,5 @@ enum AudioTap {
         flagsOut.pointee = flagsOutValue
         guard status == noErr, framesOut > 0 else { return }
         state.process(bufferListInOut, frames: Int(framesOut))
-        AudioVisualizer.shared.analyse(bufferList: bufferListInOut, frames: Int(framesOut))
     }
 }
