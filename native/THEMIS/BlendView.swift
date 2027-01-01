@@ -161,8 +161,8 @@ struct BlendPendingInvite: Decodable, Identifiable {
 }
 
 struct BlendListPayload: Decodable {
-    let blends: [BlendSummary]
-    let pending: [BlendPendingInvite]
+    var blends: [BlendSummary]
+    var pending: [BlendPendingInvite]
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         blends = c.blendRows(forKey: .blends)
@@ -201,6 +201,11 @@ struct BlendView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// Set after an accept so the new Blend opens in place.
     @State private var openedId: String?
+    /// Build223 optimistic accept: codes whose pending row is
+    /// already removed on screen while the accept request is
+    /// in flight. Reloads (poll / stream) filter these out so
+    /// the row cannot flicker back before the server answers.
+    @State private var optimisticAcceptCodes: Set<String> = []
 
     private var activeId: String? { openedId ?? blendId }
 
@@ -300,6 +305,12 @@ struct BlendView: View {
                 await load(silent: true)
             }
         }
+        // Build223: instant updates. Subscribe to the Blend
+        // event stream while this screen is open; any event
+        // reloads at once instead of waiting for the 20s poll
+        // above (poll stays as fallback). `.task` cancels the
+        // stream when the screen disappears.
+        .task { await blendStreamLoop() }
         .confirmationDialog(
             "Leave this Blend? It deletes for both of you.",
             isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -648,7 +659,16 @@ struct BlendView: View {
             if let activeId {
                 detail = try await API.shared.blend(id: activeId)
             } else {
-                list = try await API.shared.blends()
+                var fresh = try await API.shared.blends()
+                // Build223: an accept in flight already removed
+                // its row on screen; a reload landing before the
+                // server answers must not bring it back.
+                if !optimisticAcceptCodes.isEmpty {
+                    fresh.pending.removeAll {
+                        optimisticAcceptCodes.contains($0.code)
+                    }
+                }
+                list = fresh
             }
         } catch APIError.unauthorized {
             Session.shared.signOut()
@@ -664,6 +684,67 @@ struct BlendView: View {
         } catch {
             if !silent {
                 self.error = "Could not load your Blends. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Blend event stream (build223, Circle SSE pattern)
+    //
+    // Same client shape as CircleStore.streamEvents in
+    // CircleView.swift: GET with `Accept: text/event-stream`,
+    // the explicit `themis_session` cookie API.perform also
+    // attaches, 120s timeout, `event:`/`data:` line parsing,
+    // reconnect with backoff 2s doubling to a 15s cap. The
+    // payload itself is not decoded -- any real event means
+    // "Blend state changed", so the list (or open Blend)
+    // reloads through the normal API path. Heartbeat/ping
+    // events and `:` comment lines are ignored. If the
+    // endpoint is not live yet the request fails, backoff
+    // retries, and the 20s poll keeps the screen correct.
+
+    private func blendStreamLoop() async {
+        var backoff: Double = 2
+        while !Task.isCancelled {
+            do {
+                try await streamBlendEvents()
+                backoff = 2
+            } catch {
+                // Transport drop / endpoint not live yet:
+                // reconnect with backoff, poll covers the gap.
+            }
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(backoff))
+            backoff = min(backoff * 2, 15)
+        }
+    }
+
+    private func streamBlendEvents() async throws {
+        var request = URLRequest(
+            url: API.base.appendingPathComponent("blend/stream"))
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // Same explicit session cookie API.perform attaches:
+        // the jar alone does not send it for every host era.
+        if let token = API.sessionToken() {
+            request.setValue("themis_session=\(token)", forHTTPHeaderField: "Cookie")
+        }
+        request.timeoutInterval = 120
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw APIError.status(status) }
+
+        var eventName = "state"
+        for try await line in bytes.lines {
+            if Task.isCancelled { return }
+            if line.hasPrefix("event:") {
+                eventName = String(line.dropFirst(6))
+                    .trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                if eventName == "ping" || eventName == "heartbeat" {
+                    continue
+                }
+                // Partner joined / invite landed / list changed:
+                // reload now, not at the next 20s poll.
+                await load(silent: true)
             }
         }
     }
@@ -711,8 +792,20 @@ struct BlendView: View {
         guard !code.isEmpty, !busy else { return }
         busy = true
         defer { busy = false }
+        // Build223 optimistic accept: the pending row leaves
+        // the screen at tap time, not when the server answers.
+        // Snapshot first so a failure puts the exact row back.
+        let snapshot = list
+        let removedIndex = snapshot?.pending.firstIndex { $0.code == code }
+        if removedIndex != nil {
+            optimisticAcceptCodes.insert(code)
+            withAnimation {
+                list?.pending.removeAll { $0.code == code }
+            }
+        }
         do {
             let created = try await API.shared.blendAccept(code: code)
+            optimisticAcceptCodes.remove(code)
             openedId = created.id
             ToastCenter.shared.show("Blend created")
             await load()
@@ -724,6 +817,22 @@ struct BlendView: View {
                 await load(silent: true)
             }
         } catch {
+            // Rollback: restore the snapshot's removed row at
+            // its old position (only that row, so a fresher
+            // list that landed meanwhile is not overwritten).
+            optimisticAcceptCodes.remove(code)
+            if let snapshot, let removedIndex,
+               let row = snapshot.pending.first(where: { $0.code == code }),
+               !(list?.pending.contains { $0.code == code } ?? false) {
+                withAnimation {
+                    if list == nil {
+                        list = snapshot
+                    } else {
+                        let at = min(removedIndex, list!.pending.count)
+                        list!.pending.insert(row, at: at)
+                    }
+                }
+            }
             ToastCenter.shared.show("Could not accept that invite.")
         }
     }
