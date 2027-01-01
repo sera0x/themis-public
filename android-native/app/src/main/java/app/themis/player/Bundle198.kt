@@ -43,11 +43,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 private val BDim = Color(0xFFAAAAAA)
+
+private const val BOOT_DEFER_PARITY_MS = 2_500L
 
 /** Shared bundle198 state, persisted in the same "themis" prefs. */
 object Parity198 {
@@ -291,39 +296,57 @@ fun Parity198HomeRows(actions: Actions, refreshKey: Int,
     var radar by remember { mutableStateOf<List<Track>>(emptyList()) }
     var daylist by remember { mutableStateOf<List<Track>>(emptyList()) }
     var rediscover by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var firstLoad by remember { mutableStateOf(true) }
     LaunchedEffect(refreshKey) {
-        if ("release radar" !in existingTitles) {
-            radar = runCatching {
-                Parity198.filterHidden(
-                    tracksFrom(Api.get("personal/release-radar")))
+        // Boot: these rows sit below Blend/charts and render
+        // nothing until loaded, so they wait behind first
+        // paint (pull-to-refresh loads at once). The three
+        // rows fetch in parallel -- serially, an empty row's
+        // fallback made the next row wait out two round trips
+        // on a slow network. Fallback per row stays sequential
+        // (only fired when its primary is empty).
+        if (firstLoad) {
+            firstLoad = false
+            delay(BOOT_DEFER_PARITY_MS)
+        }
+        suspend fun row(primary: String, fallback: String): List<Track> {
+            val first = runCatching {
+                Parity198.filterHidden(tracksFrom(Api.get(primary)))
             }.getOrDefault(emptyList())
-            if (radar.isEmpty()) radar = runCatching {
-                Parity198.filterHidden(
-                    tracksFrom(Api.get("smart/release-radar")))
+            if (first.isNotEmpty()) return first
+            return runCatching {
+                Parity198.filterHidden(tracksFrom(Api.get(fallback)))
             }.getOrDefault(emptyList())
         }
-        if ("daylist" !in existingTitles) {
-            daylist = runCatching {
-                Parity198.filterHidden(
-                    tracksFrom(Api.get("personal/daylist")))
-            }.getOrDefault(emptyList())
-            if (daylist.isEmpty()) daylist = runCatching {
-                Parity198.filterHidden(
-                    tracksFrom(Api.get("smart/daylist")))
-            }.getOrDefault(emptyList())
-        }
-        if ("rediscover" !in existingTitles) {
-            rediscover = runCatching {
-                Parity198.filterHidden(
-                    tracksFrom(Api.get("smart/rediscover")))
-            }.getOrDefault(emptyList())
-            if (rediscover.isEmpty()) rediscover = runCatching {
-                // Fallback: songs from listening history the
-                // user has not played recently, oldest first.
-                val o = Api.get("history")
-                Parity198.filterHidden(tracksFrom(o))
-                    .reversed().take(20)
-            }.getOrDefault(emptyList())
+        coroutineScope {
+            val radarJob = async {
+                if ("release radar" in existingTitles) emptyList()
+                else row("personal/release-radar", "smart/release-radar")
+            }
+            val daylistJob = async {
+                if ("daylist" in existingTitles) emptyList()
+                else row("personal/daylist", "smart/daylist")
+            }
+            val rediscoverJob = async {
+                if ("rediscover" in existingTitles) emptyList()
+                else {
+                    val first = runCatching {
+                        Parity198.filterHidden(
+                            tracksFrom(Api.get("smart/rediscover")))
+                    }.getOrDefault(emptyList())
+                    if (first.isNotEmpty()) first
+                    else runCatching {
+                        // Fallback: songs from listening history
+                        // not played recently, oldest first.
+                        Parity198.filterHidden(
+                            tracksFrom(Api.get("history")))
+                            .reversed().take(20)
+                    }.getOrDefault(emptyList())
+                }
+            }
+            radar = radarJob.await()
+            daylist = daylistJob.await()
+            rediscover = rediscoverJob.await()
         }
     }
     Column {

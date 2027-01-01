@@ -109,13 +109,13 @@ fun OpeningSplashOverlay(
         if (proofProgress != null) return@LaunchedEffect
         val handler = Handler(Looper.getMainLooper())
         val dismiss = Runnable { visible = false }
-        handler.postDelayed(dismiss, if (reducedMotion) 620L else 1250L)
+        handler.postDelayed(dismiss, if (reducedMotion) 620L else 720L)
         try {
             if (reducedMotion) {
                 delay(380)
                 fade.animateTo(0f, tween(240, easing = LinearEasing))
             } else {
-                progress.animateTo(1f, tween(1200, easing = LinearEasing))
+                progress.animateTo(1f, tween(680, easing = LinearEasing))
             }
             visible = false
         } finally {
