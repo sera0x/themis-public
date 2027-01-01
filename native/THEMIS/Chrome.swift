@@ -242,8 +242,10 @@ private struct AvatarCircle: View {
         .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 1))
         .task(id: picture) {
             guard let picture, !picture.isEmpty, let url = API.mediaURL(picture) else { return }
-            if let cached = ImageStore.shared.cachedImage(for: url) { image = cached }
-            if let loaded = await ImageStore.shared.image(for: url) { image = loaded }
+            // (10WH) 34pt circle: decode a 128px bucket, not whatever
+            // size picture was uploaded at.
+            if let cached = ImageStore.shared.cachedImage(for: url, bucket: 128, aspect: 1) { image = cached }
+            if let loaded = await ImageStore.shared.image(for: url, bucket: 128, aspect: 1) { image = loaded }
         }
     }
 }

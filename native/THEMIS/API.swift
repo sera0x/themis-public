@@ -98,11 +98,22 @@ final class API: @unchecked Sendable {
         // hqdefault is only 480x360, so a full-screen player or the
         // lockscreen upscales a 360px square and it looks soft next to
         // Apple Music's art. maxresdefault is 1280x720 (720px square
-        // after the crop) -- much sharper. Small rows keep the lighter
-        // file. A video with no maxres 404s and the caller's fallback
-        // chain (thumbnailHD / thumbnail) covers it.
+        // after the crop) -- much sharper. A video with no maxres 404s
+        // and the caller's fallback chain (thumbnailHD / thumbnail)
+        // covers it.
+        //
+        // (10WH) Rows ask for <=240 and used to get hqdefault anyway:
+        // 480x360 downloaded and decoded for a 44pt frame. mqdefault
+        // is 320x180 with no letterbox bars, so its 180px square crop
+        // still covers a 44-48pt row at 3x (132-144px) and the decode
+        // bucket in ImageStore does the rest. mq/hq are generated for
+        // every video (only maxres/sd are optional), and the row
+        // fallback chain still ends at hqdefault if mq ever fails.
         if size >= 640 {
             return URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg")
+        }
+        if size <= 240 {
+            return URL(string: "https://i.ytimg.com/vi/\(videoId)/mqdefault.jpg")
         }
         return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
     }
