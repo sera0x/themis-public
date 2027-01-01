@@ -410,6 +410,21 @@ extension ShareCenter {
         return UIFont.systemFont(ofSize: size, weight: .black)
     }
 
+    /// Renderer for a share card. Card sizes below are pixels (1080
+    /// square, 1080x1350), not points: the default renderer format
+    /// uses the screen scale, so on a 3x phone a 1080x1350 card was
+    /// really rendered at 3240x4050 -- a 50 MiB bitmap, held twice
+    /// over while a colour-dot tap re-rendered the preview. That is
+    /// a memory spike on low-RAM phones for pixels no share target
+    /// keeps (they downscale to ~1080 wide) and the source art
+    /// cannot fill (768 px download, 1280 px at most from cache).
+    /// scale = 1 renders exactly the intended pixels: 5.6 MiB.
+    nonisolated static func cardRenderer(width: CGFloat, height: CGFloat) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+    }
+
     /// Concept 7 "Spine": 1080 square. The artwork fills the left 78%
     /// edge to edge; the title runs vertically down the right spine in
     /// Anton, the artist caption vertical at the bottom-right, the
@@ -445,7 +460,7 @@ extension ShareCenter {
 
     nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .ink) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        let renderer = cardRenderer(width: W, height: H)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setFillColor(theme.bg.cgColor)
@@ -647,7 +662,7 @@ extension ShareCenter {
     /// two cards can never drift apart.
     nonisolated static func makeSpineCard(title: String, caption: String, art: UIImage?, theme: CardTheme) -> UIImage? {
         let S: CGFloat = 1080
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: S, height: S))
+        let renderer = cardRenderer(width: S, height: S)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setFillColor(theme.bg.cgColor)
@@ -766,7 +781,7 @@ extension ShareCenter {
         // passes.
         let clean = Array(lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
         guard !clean.isEmpty else { return nil }
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        let renderer = cardRenderer(width: W, height: H)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setFillColor(theme.bg.cgColor)
