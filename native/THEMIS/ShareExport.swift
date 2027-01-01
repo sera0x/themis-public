@@ -125,11 +125,13 @@ final class ShareCenter: ObservableObject {
     }
 
     /// The track's cover already on the device, if any. Tries the sizes
-    /// the app already loads (1280 lockscreen, 768 share, 320 low-data,
-    /// 240 Now Playing) and returns the first one in the image cache.
+    /// the app already loads (1280 lockscreen, 768 share, 320 low-data)
+    /// and returns the first one in the image cache. (10WH) 240 dropped:
+    /// it is mqdefault now, and a share card must never render from
+    /// row pixels -- a miss downloads 768 instead.
     /// Synchronous and network-free: a miss returns nil, never a download.
     func cachedArt(for track: Track) -> UIImage? {
-        for size in [1280, 768, 320, 240] {
+        for size in [1280, 768, 320] {
             if let url = track.artURL(size: size),
                let image = ImageStore.shared.cachedImage(for: url) {
                 return image
@@ -1155,7 +1157,11 @@ extension ShareCenter {
 
     nonisolated static func makeWrappedCard(wrapped: WrappedPayload, theme: CardTheme, design: WrappedDesign = .meshBloom, title: String) -> UIImage? {
         let W: CGFloat = 1080, H: CGFloat = 1350
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H))
+        // 10WH PR2: card size is pixels; pin scale=1 or a 3x phone
+        // renders 3240x4050 (50 MiB) for a 1080px card.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: format)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             drawWrappedBackground(cg, design: design, theme: theme, W: W, H: H)

@@ -227,14 +227,6 @@ final class Player {
         }
     }
 
-    /// Audio visualizer (the mod's): the Now Playing background pulses
-    /// with the bass, mids and highs. Off by default; a choice in
-    /// Settings -> Playback, never forced on.
-    var visualizerOn: Bool {
-        get { UserDefaults.standard.bool(forKey: "themis.visualizer") }
-        set { UserDefaults.standard.set(newValue, forKey: "themis.visualizer"); settingsVersion += 1 }
-    }
-
     /// Accent follows the cover (the mod's): the player's accent colour
     /// comes from the current artwork instead of the fixed peach.
     /// Follow the cover's colours in the player background. ON by
@@ -322,7 +314,7 @@ final class Player {
         loadAnimatedArtwork(for: current)
     }
 
-    /// The item now playing, for the visualizer tap to check it is
+    /// The item now playing, for the effects tap to check it is
     /// still current before installing.
     var currentItem: AVPlayerItem? { player.currentItem }
 
@@ -987,7 +979,6 @@ final class Player {
     /// must not change what is playing or what plays next.
     func shedMemory(keepCurrentArt: Bool) {
         ImageStore.shared.shed()
-        AudioVisualizer.shared.stopTimer()
         if let key = animatedAlbumKey, keepCurrentArt {
             knownAnimated = knownAnimated.filter { $0.key == key }
         } else {
@@ -1185,7 +1176,6 @@ final class Player {
             object: nil, queue: .main
         ) { [weak self] _ in
             guard let self, self.isPlaying || self.playbackIntent else { return }
-            AudioVisualizer.shared.startTimer()
         }
         // Build 172: terminate save too (force-close from the app
         // switcher while backgrounded posts willTerminate when the
@@ -2742,7 +2732,6 @@ final class Player {
                 self.loadTimedLyrics(for: cur)
             }
             self.ensureQueueHorizon(reason: "resume")
-            AudioVisualizer.shared.startTimer()
         }
     }
 
@@ -5319,12 +5308,11 @@ final class Player {
         }
         // Pitch-preserving speed, and the visualizer tap on every item.
         item.audioTimePitchAlgorithm = .timeDomain
-        // Audio effects (Sing / reverb / crossfeed) plus the visualizer
-        // levels run through ONE combined MTAudioProcessingTap on the
+        // Audio effects run through ONE MTAudioProcessingTap on the
         // item's audio mix (AudioTap). One tap only: an item has a single
         // audioMix, so the old two installers overwrote each other and
         // the effects tap never ran. Installed ALWAYS, even with no
-        // effect on -- the visualizer needs it on every track.
+        // effect on, so toggling an effect takes hold on the next track.
         AudioTap.attach(to: item, on: player)
         player.defaultRate = Float(playbackRate)
         player.volume = 1

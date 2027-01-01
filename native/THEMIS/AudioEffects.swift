@@ -7,9 +7,8 @@ import Observation
 /// AVMutableAudioMix BEFORE play; attaching it to a playing item rebuilds
 /// the render chain and causes ~1s of audible dropout.
 ///
-/// Installed by AudioTap (AudioTap.swift): ONE combined tap per item,
-/// shared with the visualizer. An item has a single audioMix, so the
-/// old installer here and the visualizer's installer overwrote each
+/// Installed by AudioTap (AudioTap.swift): ONE tap per item. An item
+/// has a single audioMix, so the old two installers overwrote each
 /// other and the effects tap never ran (1.17df). The DSP itself
 /// (TapState, below) is unchanged.
 ///
@@ -74,9 +73,9 @@ final class AudioEffects {
     }
 
     /// NOTE (1.17df): the tap installer used to live here
-    /// (`audioMix(for:)`), but an item has ONE audioMix and this
-    /// installer and the visualizer's overwrote each other. The
-    /// single combined installer is AudioTap (AudioTap.swift).
+    /// (`audioMix(for:)`), but an item has ONE audioMix and the old
+    /// two installers overwrote each other. The single installer is
+    /// AudioTap (AudioTap.swift).
 
     /// Per-tap mutable state. The process callback touches only these
     /// fields, so it never allocates or locks.
