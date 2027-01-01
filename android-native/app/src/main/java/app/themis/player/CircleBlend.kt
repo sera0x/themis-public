@@ -79,6 +79,8 @@ private val CDim = Color(0xFFAAAAAA)
 private val CFaint = Color(0xFF8A8A8A)
 private val CHairline = Color(0xFF242424)
 
+private const val BOOT_DEFER_BLEND_MS = 1_200L
+
 // ---------------------------------------------------------------- home card
 
 /** Home mood-row FIRST card, replacing the DJ card (mock A).
@@ -843,7 +845,16 @@ fun BlendHomeShelf(
     // e.g. scrolling back / returning to Home) and on Home
     // pull-to-refresh (refreshKey bump). A refresh failure
     // keeps the last good list instead of lying empty.
+    var firstLoad by remember { mutableStateOf(true) }
     LaunchedEffect(refreshKey) {
+        // Boot: shelf sits below the mood row and renders
+        // nothing until loaded either way, so its request
+        // waits behind first paint. Pull-to-refresh
+        // (refreshKey bump) loads at once.
+        if (firstLoad) {
+            firstLoad = false
+            kotlinx.coroutines.delay(BOOT_DEFER_BLEND_MS)
+        }
         // A failed load is not "No Blends yet" (2026-12-26: every
         // Blend load 422ed server-side and this shelf lied empty).
         // Bundle198: also re-check every 60s while the row is

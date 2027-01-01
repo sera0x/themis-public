@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -58,6 +59,11 @@ object UpdateCheck {
     private const val SNOOZE_UNTIL = "update_snooze_until"
     private const val SNOOZE_CODE = "update_snooze_code"
     private const val SNOOZE_MS = 24L * 60 * 60 * 1000
+    private const val LAST_CHECK = "update_last_check_ms"
+    // Launch checks at most every 6h: update.json on every cold
+    // boot competed with first paint for a popup that can wait.
+    // Manual Settings checks always fetch.
+    private const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
 
     fun currentVersionCode(ctx: Context): Long = runCatching {
         val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
@@ -129,7 +135,14 @@ object UpdateCheck {
      * checks honour the snooze; a manual Settings tap always shows).
      */
     suspend fun check(ctx: Context, manual: Boolean): UpdateCheckResult {
+        val prefs = ctx.getSharedPreferences("themis", Context.MODE_PRIVATE)
+        if (!manual && System.currentTimeMillis() -
+                prefs.getLong(LAST_CHECK, 0L) < CHECK_EVERY_MS) {
+            return UpdateCheckResult.UP_TO_DATE
+        }
         val latest = fetchLatest() ?: return UpdateCheckResult.FAILED
+        prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis())
+            .apply()
         if (latest.versionCode <= currentVersionCode(ctx)) {
             return UpdateCheckResult.UP_TO_DATE
         }
@@ -148,7 +161,10 @@ fun UpdatePopupHost() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
+        // Behind first paint: an update popup must not ambush
+        // boot or queue ahead of home on a slow network.
         // Fail silent offline: check() swallows every failure.
+        delay(8_000)
         runCatching { UpdateCheck.check(ctx, manual = false) }
     }
     val update = UpdateCheck.pending ?: return

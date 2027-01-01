@@ -1532,17 +1532,28 @@ class MainActivity : ComponentActivity() {
         LyricsCache.init(this)
         // Background notification poll (messages/shares/follows);
         // the in-app 15s poll below covers the foreground.
-        NotificationCentre.scheduleWorker(this)
+        // Deferred: WorkManager setup is not first-paint work.
+        android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(
+                { NotificationCentre.scheduleWorker(this) }, 5_000)
         // FCM token fetch/register; silent no-op until a Firebase
         // project + google-services.json exist (Push.kt).
-        PushRegistration.refresh(this)
+        // Deferred behind first paint: registration is never
+        // urgent and its POST must not queue ahead of home.
+        android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({ PushRegistration.refresh(this) }, 10_000)
         OnDeviceResolver.init(this)
-        // Offline downloads: load records, repair from disk, resume
-        // anything queued/downloading when the process last died.
-        Downloads.init(this)
-        // Imported local audio: load records, drop any whose
-        // file is gone.
-        LocalImports.init(this)
+        // Offline downloads + imported audio: load records,
+        // repair from disk (a stat per record), resume queued
+        // downloads. Off the main thread: a huge library on an
+        // old device blocked first frame on disk scans. Both
+        // publish records via StateFlow and every lookup
+        // already handles not-yet-initialised, so UI/playback
+        // simply see them land a beat later.
+        Thread {
+            Downloads.init(applicationContext)
+            LocalImports.init(applicationContext)
+        }.apply { isDaemon = true; name = "themis-boot-io" }.start()
         forceSocialHidden = intent?.getBooleanExtra("force_social_hidden", false) ?: false
         chatProofDemo = intent?.getBooleanExtra("chat_proof_demo", false) ?: false
         if (intent?.getBooleanExtra("open_inbox", false) == true) openInboxSignal = 1
@@ -1858,13 +1869,77 @@ fun ThemisApp(
                     WindowInsetsSides.Horizontal)),
             color = Bg,
         ) {
-            var me by remember { mutableStateOf<JSONObject?>(null) }
-            var checking by remember { mutableStateOf(true) }
-            var onboarded by remember { mutableStateOf(true) }
+            val appCtx = LocalContext.current
+            // Token-first boot: a saved session + its cached
+            // identity paint MainScreen immediately; GET me
+            // revalidates in the background instead of gating
+            // first paint on a slow/dropped connection (the old
+            // gate spun WavyLoader for the full 20s connect +
+            // 90s read timeout on bad networks). The cache is
+            // keyed by username and only seeded when the current
+            // token belongs to that saved account, so a switch
+            // can never paint the previous account. No cache
+            // (fresh login, token rotation) still gates on me
+            // once, then caches. A 401 revalidation clears the
+            // session and routes to login exactly as before.
+            fun cachedMeForCurrentToken(): JSONObject? {
+                val tok = Api.currentToken() ?: return null
+                val uname = Accounts.list(appCtx)
+                    .firstOrNull { it.token == tok }?.username
+                    ?: return null
+                val raw = appCtx.getSharedPreferences(
+                    "themis", android.content.Context.MODE_PRIVATE)
+                    .getString("cached_me", null) ?: return null
+                val byUser = runCatching { JSONObject(raw) }
+                    .getOrNull() ?: return null
+                val mine = byUser.optJSONObject(uname) ?: return null
+                return mine.takeIf {
+                    it.optStr("username") == uname }
+            }
+            fun saveCachedMe(meJson: JSONObject) {
+                val uname = meJson.optStr("username")
+                if (uname.isBlank()) return
+                val prefs = appCtx.getSharedPreferences(
+                    "themis", android.content.Context.MODE_PRIVATE)
+                val byUser = runCatching {
+                    JSONObject(prefs.getString("cached_me", null)
+                        ?: "{}")
+                }.getOrDefault(JSONObject())
+                byUser.put(uname, meJson)
+                prefs.edit().putString("cached_me", byUser.toString())
+                    .apply()
+            }
+            fun dropCachedMe(uname: String) {
+                if (uname.isBlank()) return
+                val prefs = appCtx.getSharedPreferences(
+                    "themis", android.content.Context.MODE_PRIVATE)
+                val byUser = runCatching {
+                    JSONObject(prefs.getString("cached_me", null)
+                        ?: "{}")
+                }.getOrNull() ?: return
+                byUser.remove(uname)
+                prefs.edit().putString("cached_me", byUser.toString())
+                    .apply()
+            }
+            val seededMe = remember {
+                runCatching { cachedMeForCurrentToken() }.getOrNull() }
+            var me by remember { mutableStateOf(seededMe) }
+            var checking by remember {
+                mutableStateOf(
+                    runCatching { Api.hasSession() }
+                        .getOrDefault(false) && seededMe == null) }
+            var onboarded by remember {
+                mutableStateOf(seededMe?.let {
+                    val uname = it.optStr("username")
+                    appCtx.getSharedPreferences(
+                        "themis", android.content.Context.MODE_PRIVATE)
+                        .getBoolean("onboarded_$uname", false) ||
+                        it.optBoolean("onboarded", true)
+                } ?: true)
+            }
             val expired by Api.sessionExpired.collectAsState()
             val scope = rememberCoroutineScope()
 
-            val appCtx = LocalContext.current
             suspend fun refreshMe() {
                 if (!Api.hasSession()) { me = null; checking = false; return }
                 runCatching { Api.me() }
@@ -1876,6 +1951,7 @@ fun ThemisApp(
                         Api.currentToken()?.let { tok ->
                             Accounts.save(appCtx, uname, tok)
                         }
+                        saveCachedMe(it)
                         val localDone = appCtx.getSharedPreferences(
                             "themis", android.content.Context.MODE_PRIVATE)
                             .getBoolean("onboarded_$uname", false)
@@ -1887,7 +1963,14 @@ fun ThemisApp(
                         Api.sessionExpired.value = false
                     }
                     .onFailure {
-                        if (it is ApiException && it.code == 401) { Api.clearSession(); me = null }
+                        if (it is ApiException && it.code == 401) {
+                            dropCachedMe(me?.optStr("username").orEmpty())
+                            Api.clearSession(); me = null
+                        }
+                        // Offline/slow revalidation keeps the
+                        // cached identity on screen; only a
+                        // cache-less boot falls back to the
+                        // placeholder, as before.
                         else if (me == null) me = JSONObject().put("username", "personal")
                     }
                 checking = false
@@ -1895,7 +1978,10 @@ fun ThemisApp(
 
             LaunchedEffect(Unit) { refreshMe() }
             LaunchedEffect(expired) {
-                if (expired && me != null) { Api.clearSession(); me = null; checking = false }
+                if (expired && me != null) {
+                    dropCachedMe(me?.optStr("username").orEmpty())
+                    Api.clearSession(); me = null; checking = false
+                }
             }
 
             when {
@@ -1915,7 +2001,13 @@ fun ThemisApp(
                     shortcutKind, shortcutSignal,
                     onSwitchAccount = {
                         NowPlayingWidget.clear(appCtx)
-                        checking = true
+                        // Token already adopted by the switcher:
+                        // seed that account's cached identity, or
+                        // gate on me -- never keep showing the
+                        // previous account under the new token.
+                        val seeded = cachedMeForCurrentToken()
+                        me = seeded
+                        checking = seeded == null
                         scope.launch { refreshMe() }
                     },
                     onAddAccount = {
@@ -1927,6 +2019,7 @@ fun ThemisApp(
                     // Last-track snapshot is account data: never let
                     // the widget resume it for the next sign-in.
                     NowPlayingWidget.clear(appCtx)
+                    dropCachedMe(me?.optStr("username").orEmpty())
                     Accounts.remove(appCtx,
                         me?.optStr("username").orEmpty())
                     Api.clearSession(); me = null
@@ -2619,6 +2712,14 @@ fun fmtApproxDuration(ms: Long): String {
 private data class ScreenKey(val dest: Dest?, val tab: String,
                              val depth: Int)
 
+// Boot deferral windows (Win4): first paint gets me-revalidate +
+// home + unread only. Everything else waits behind it instead of
+// competing on a slow connection / old device. Cached state
+// (liked ids, social gate, cold shelves) paints instantly, so
+// the deferred fetches only reconcile, never reveal.
+private const val BOOT_DEFER_SOCIAL_MS = 4_000L
+private const val BOOT_DEFER_LIKED_MS = 3_000L
+
 @Composable
 fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                openInboxSignal: Int = 0, chatProofDemo: Boolean = false,
@@ -2680,6 +2781,7 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     LaunchedEffect(Unit) {
         // Reveal check, refreshed so following/interacting elsewhere
         // surfaces Inbox without an app restart. Hidden until proven.
+        var firstCycle = true
         while (true) {
             // Unread FIRST (0.5.8): the badge used to wait behind
             // socialMe + centre polls (5 requests) and could lag
@@ -2716,19 +2818,33 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     else -> unread = info.unread
                 }
             }
+            // Boot: unread alone is critical (badge/inbox reveal).
+            // social/me + centre (recs, note-likes) wait behind
+            // first paint; the cached gate already paints Inbox.
+            if (firstCycle) {
+                firstCycle = false
+                delay(BOOT_DEFER_SOCIAL_MS)
+            }
+            val socialNow = if (chatProofDemoNow) null
+                else runCatching { Api.socialMe() }.getOrNull()
+            if (socialNow != null) {
+                social = socialNow
+                cachedRevealed = socialNow.revealed
+                gatePrefs.edit()
+                    .putBoolean("social_revealed_$userId", socialNow.revealed)
+                    .putString("social_handle_$userId", socialNow.handle)
+                    .apply()
+            }
             if (!chatProofDemoNow) {
+                // Hand the centre this cycle's unread/social so
+                // it does not re-ask both endpoints (was 6
+                // requests per 15s cycle, now 4).
                 runCatching {
-                    NotificationCentre.poll(ctx, bannerMessages = false)
+                    NotificationCentre.poll(ctx, bannerMessages = false,
+                        prefetchedUnread = info,
+                        prefetchedSocial = socialNow)
                 }
                 notifExtra = NotificationCentre.extraBadge
-            }
-            runCatching { Api.socialMe() }.onSuccess {
-                social = it
-                cachedRevealed = it.revealed
-                gatePrefs.edit()
-                    .putBoolean("social_revealed_$userId", it.revealed)
-                    .putString("social_handle_$userId", it.handle)
-                    .apply()
             }
             delay(15_000)
         }
@@ -2739,7 +2855,11 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     // Resume = refresh unread now (badge within seconds of opening,
     // not up to a poll tick later).
     LaunchedEffect(resumeSignal) {
-        if (resumeSignal == 0 || chatProofDemo) return@LaunchedEffect
+        // resumeSignal 1 is the boot resume: the poll loop is
+        // already fetching unread, a second copy only queues
+        // behind it on a slow network.
+        if (resumeSignal == 0 || resumeSignal == 1 || chatProofDemo)
+            return@LaunchedEffect
         val info = runCatching { Api.unread() }.getOrNull()
             ?: return@LaunchedEffect
         if (tabNow == "inbox" && socialRevealed) {
@@ -2840,8 +2960,24 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         (downloadsFailed &&
             dismissedFailedSignature != failedSignature)) &&
         dest !is Dest.Downloads && !inboxThreadOpen
-    var likedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var ownArtists by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Hearts/own-artists seed from disk (owner-tagged: the
+    // liked_ids mirror is global for PlaybackService, so only
+    // seed when it belongs to this account) and reconcile with
+    // the deferred fetch below. A huge account's full likes
+    // payload no longer competes with first paint, and hearts
+    // are right from the first frame instead of popping in.
+    var likedIds by remember(userId) {
+        mutableStateOf(
+            if (gatePrefs.getString("liked_ids_user", null) == userId)
+                gatePrefs.getStringSet("liked_ids", emptySet())
+                    ?.toSet() ?: emptySet()
+            else emptySet())
+    }
+    var ownArtists by remember(userId) {
+        mutableStateOf(
+            gatePrefs.getStringSet("own_artists_$userId", emptySet())
+                ?.toSet() ?: emptySet())
+    }
     var toast by remember { mutableStateOf("") }
     var showYtPrompt by remember { mutableStateOf(false) }
     var showYouTube by remember { mutableStateOf(false) }
@@ -2930,13 +3066,25 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
             }
         }, MoreExecutors.directExecutor())
+    }
+    var likedFirstRun by remember { mutableStateOf(true) }
+    LaunchedEffect(userId) {
+        // Deferred reconcile: disk seed above already painted
+        // hearts; likes+library only correct drift. Keyed by
+        // userId so an account switch reconciles the new
+        // account instead of keeping the old hearts.
+        if (likedFirstRun) {
+            likedFirstRun = false
+            delay(BOOT_DEFER_LIKED_MS)
+        }
         runCatching {
             val liked = Api.likedTracks()
             likedIds = liked.mapNotNull { it.videoId }.toSet()
             // Bundle203: mirror for the notification heart.
             ctx.getSharedPreferences("themis",
                 android.content.Context.MODE_PRIVATE).edit()
-                .putStringSet("liked_ids", likedIds).apply()
+                .putStringSet("liked_ids", likedIds)
+                .putString("liked_ids_user", userId).apply()
             val follows = runCatching {
                 val f = Api.get("library").optJSONArray("follows")
                 buildSet {
@@ -2948,6 +3096,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 }
             }.getOrDefault(emptySet())
             ownArtists = liked.map { it.displayArtist }.filter { it.isNotBlank() }.toSet() + follows
+            gatePrefs.edit()
+                .putStringSet("own_artists_$userId", ownArtists).apply()
         }
     }
 
@@ -3687,7 +3837,8 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
         likedIds = if (was) likedIds - vid else likedIds + vid
         ctx.getSharedPreferences("themis",
             android.content.Context.MODE_PRIVATE).edit()
-            .putStringSet("liked_ids", likedIds).apply()
+            .putStringSet("liked_ids", likedIds)
+            .putString("liked_ids_user", userId).apply()
         scope.launch {
             runCatching { Api.toggleLike(t) }
                 .onSuccess { liked ->
@@ -7183,7 +7334,12 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
     // reloads with it (refreshKey) and on appear.
     var refreshing by remember { mutableStateOf(false) }
     var blendRefresh by remember { mutableIntStateOf(0) }
-    fun load() {
+    // deferCharts: boot only. Charts sit below the fold and
+    // are additive (failure hides the rows, never Home), so
+    // they wait behind shelves; pull-to-refresh loads at once.
+    // The old code also fired chartsHome twice concurrently
+    // (here + LaunchedEffect), both missing the 60s cache.
+    fun load(deferCharts: Boolean = false) {
         loading = true; error = ""
         scope.launch {
             runCatching { Api.home(actions.userId) }
@@ -7193,16 +7349,11 @@ fun HomeScreen(me: JSONObject, actions: Actions) {
             refreshing = false
         }
         scope.launch {
+            if (deferCharts) delay(2_500)
             runCatching { Api.chartsHome() }.onSuccess { charts = it.rows }
         }
     }
-    LaunchedEffect(Unit) {
-        load()
-        // Charts are additive: a failure hides the rows, never Home.
-        scope.launch {
-            runCatching { Api.chartsHome() }.onSuccess { charts = it.rows }
-        }
-    }
+    LaunchedEffect(actions.userId) { load(deferCharts = true) }
 
     val quick = shelves.flatMap { it.items }.distinctBy { it.videoId }.take(6)
 

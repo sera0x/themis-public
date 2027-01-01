@@ -3,7 +3,11 @@ package app.themis.player
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -1017,6 +1021,28 @@ data class SongBubble(
     val kind: String, val text: String,
 )
 
+/** Concurrent calls with the same key share one execution and
+ *  one result; the entry clears on completion (success or
+ *  failure), so the next call fetches fresh. Pure logic, unit
+ *  tested; Api.get is the production user. */
+internal class InflightDedupe<T> {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inflight = HashMap<String, Deferred<T>>()
+
+    suspend fun run(key: String, block: suspend () -> T): T {
+        val deferred = synchronized(inflight) {
+            inflight[key] ?: scope.async {
+                try {
+                    block()
+                } finally {
+                    synchronized(inflight) { inflight.remove(key) }
+                }
+            }.also { inflight[key] = it }
+        }
+        return deferred.await()
+    }
+}
+
 object Api {
     private lateinit var jar: PersistentCookieJar
     lateinit var prefs: SharedPreferences
@@ -1090,7 +1116,10 @@ object Api {
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-        prefetchMediaToken()
+        // No media-token prefetch here: audio/token only serves
+        // animated art in the player, and boot already fires
+        // enough requests. motionArtUrl() prefetches on demand
+        // and falls back to the session token until it lands.
     }
 
     fun hasSession() = jar.sessionToken() != null
@@ -1108,7 +1137,7 @@ object Api {
         val f = o.optDouble("factor", Double.NaN)
         return if (f.isFinite() && f > 0) f else null
     }
-    fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null; prefetchMediaToken() }
+    fun adoptToken(token: String) { jar.adoptToken(token); sessionExpired.value = false; mediaToken = null }
     fun clearSession() {
         jar.clear(); trendingCache = emptyList(); trendingCacheAt = 0
         chartsCache = null; chartsCacheAt = 0
@@ -1254,7 +1283,24 @@ object Api {
         }
     }
 
-    suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject =
+    // In-flight GET dedupe: boot alone asked for social/unread
+    // three times, social/me twice and charts/home twice, all
+    // concurrently, each a real request on a slow network.
+    // Concurrent identical GETs now share one call and one
+    // result. Keyed by session token too, so an account switch
+    // can never join the previous account's in-flight request.
+    // Only in-flight sharing, no TTL cache: the next poll tick
+    // still fetches fresh. Callers must not mutate the result.
+    private val inflightGets = InflightDedupe<JSONObject>()
+
+    suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject {
+        val key = (jar.sessionToken()?.hashCode() ?: 0).toString() + "|" +
+            path + "?" + query.entries.sortedBy { it.key }
+                .joinToString("&") { "${it.key}=${it.value}" }
+        return inflightGets.run(key) { getOnce(path, query) }
+    }
+
+    private suspend fun getOnce(path: String, query: Map<String, String>): JSONObject =
         withContext(Dispatchers.IO) {
             fun once(): JSONObject = execute({ base ->
                 Request.Builder().url(url(path, query, base))

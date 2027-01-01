@@ -120,7 +120,14 @@ object NotificationCentre {
      * showInboxNotification owns message banners; the worker passes
      * true because nothing else is alive to banner.
      */
-    suspend fun poll(ctx: Context, bannerMessages: Boolean): List<NotifItem> {
+    // prefetchedUnread/prefetchedSocial: the foreground poll loop
+    // already fetched both this cycle; passing them in stops the
+    // centre re-asking the same two endpoints seconds later.
+    // Null = fetch here (background worker, or the loop's fetch
+    // failed and the centre should retry on its own).
+    suspend fun poll(ctx: Context, bannerMessages: Boolean,
+                     prefetchedUnread: UnreadInfo? = null,
+                     prefetchedSocial: SocialMe? = null): List<NotifItem> {
         if (!Api.hasSession()) return emptyList()
         val p = prefs(ctx)
         val baselined = p.getBoolean("baselined", false)
@@ -132,7 +139,7 @@ object NotificationCentre {
         val rows = ArrayList<NotifItem>()
         var extra = 0
 
-        runCatching { Api.unread() }.getOrNull()?.let { info ->
+        (prefetchedUnread ?: runCatching { Api.unread() }.getOrNull())?.let { info ->
             for ((sender, count) in info.bySender.toSortedMap()) {
                 if (count <= 0) continue
                 rows += NotifItem("msg-$sender", "message", sender,
@@ -177,7 +184,7 @@ object NotificationCentre {
             }
         }
 
-        runCatching { Api.socialMe() }.getOrNull()?.let { me ->
+        (prefetchedSocial ?: runCatching { Api.socialMe() }.getOrNull())?.let { me ->
             for (person in me.followersItems) {
                 val key = person.handle.lowercase()
                 val isNew = baselined && key !in seenFollowers
