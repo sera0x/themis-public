@@ -57,6 +57,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Notification centre + follow/share alerts (0.3.3).
@@ -113,21 +115,45 @@ object NotificationCentre {
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    // 10WH Win6: one poll at a time. The in-app 15s loop, the
+    // notification centre screen and the 15-min worker could overlap
+    // and race the seen/notified prefs (duplicate banners, a stale
+    // seen set written back over markSeen).
+    private val pollMutex = Mutex()
+
     /**
      * Poll all three signals, banner anything genuinely new (once,
      * ever, per event), refresh [extraBadge], return centre rows.
      * [bannerMessages] is false for the in-app poll, whose existing
      * showInboxNotification owns message banners; the worker passes
      * true because nothing else is alive to banner.
+     *
+     * 10WH Win6 dedupe: the in-app loop already fetched unread +
+     * socialMe for the badge/reveal gate, then poll fetched both
+     * again -- 6 requests per 15s tick, 2 of them duplicates. The
+     * caller now passes those two Results in (a failed Result is
+     * not refetched this tick; the next tick retries) and poll only
+     * fetches recs + noteLikes itself: 4 per tick, 16/min.
+     * [collectRows] false skips building centre rows the caller
+     * discards (in-app loop + worker), so a huge recs/note-likes
+     * payload costs no per-item allocation every 15s.
      */
-    // prefetchedUnread/prefetchedSocial: the foreground poll loop
-    // already fetched both this cycle; passing them in stops the
-    // centre re-asking the same two endpoints seconds later.
-    // Null = fetch here (background worker, or the loop's fetch
-    // failed and the centre should retry on its own).
-    suspend fun poll(ctx: Context, bannerMessages: Boolean,
-                     prefetchedUnread: UnreadInfo? = null,
-                     prefetchedSocial: SocialMe? = null): List<NotifItem> {
+    suspend fun poll(
+        ctx: Context, bannerMessages: Boolean,
+        prefetchedUnread: Result<UnreadInfo>? = null,
+        prefetchedSocialMe: Result<SocialMe>? = null,
+        collectRows: Boolean = true,
+    ): List<NotifItem> = pollMutex.withLock {
+        pollLocked(ctx, bannerMessages, prefetchedUnread,
+            prefetchedSocialMe, collectRows)
+    }
+
+    private suspend fun pollLocked(
+        ctx: Context, bannerMessages: Boolean,
+        prefetchedUnread: Result<UnreadInfo>?,
+        prefetchedSocialMe: Result<SocialMe>?,
+        collectRows: Boolean,
+    ): List<NotifItem> {
         if (!Api.hasSession()) return emptyList()
         val p = prefs(ctx)
         val baselined = p.getBoolean("baselined", false)
@@ -139,9 +165,10 @@ object NotificationCentre {
         val rows = ArrayList<NotifItem>()
         var extra = 0
 
-        (prefetchedUnread ?: runCatching { Api.unread() }.getOrNull())?.let { info ->
+        (prefetchedUnread ?: runCatching { Api.unread() })
+            .getOrNull()?.let { info ->
             for ((sender, count) in info.bySender.toSortedMap()) {
-                if (count <= 0) continue
+                if (count <= 0 || !collectRows) continue
                 rows += NotifItem("msg-$sender", "message", sender,
                     if (count == 1) "1 unread message" else "$count unread messages",
                     isNew = true)
@@ -176,7 +203,7 @@ object NotificationCentre {
                     }
                 }
                 if (!baselined) seenShares += rec.id
-                rows += NotifItem("share-${rec.id}", "share",
+                if (collectRows) rows += NotifItem("share-${rec.id}", "share",
                     "${rec.fromName} shared a song",
                     rec.note.ifBlank {
                         "${rec.track.title} — ${rec.track.displayArtist}" },
@@ -184,7 +211,8 @@ object NotificationCentre {
             }
         }
 
-        (prefetchedSocial ?: runCatching { Api.socialMe() }.getOrNull())?.let { me ->
+        (prefetchedSocialMe ?: runCatching { Api.socialMe() })
+            .getOrNull()?.let { me ->
             for (person in me.followersItems) {
                 val key = person.handle.lowercase()
                 val isNew = baselined && key !in seenFollowers
@@ -196,7 +224,7 @@ object NotificationCentre {
                             "${person.name} started following you", extra))
                             notified += nkey
                     }
-                    rows += NotifItem(nkey, "follow", "New follower",
+                    if (collectRows) rows += NotifItem(nkey, "follow", "New follower",
                         "${person.name} started following you", isNew = true)
                 }
                 if (!baselined) seenFollowers += key
@@ -220,7 +248,7 @@ object NotificationCentre {
                     }
                 }
                 if (!noteLikesBaselined) seenNoteLikes += like.key
-                rows += NotifItem("notelike-${like.key}", "note_like",
+                if (collectRows) rows += NotifItem("notelike-${like.key}", "note_like",
                     "${like.displayName} liked your note",
                     "${like.title} — ${like.artist}",
                     isNew = isNew)
@@ -239,8 +267,14 @@ object NotificationCentre {
         return rows
     }
 
-    /** Opening the centre marks shares/followers seen. */
-    suspend fun markSeen(ctx: Context) {
+    /** Opening the centre marks shares/followers seen. Same mutex
+     *  as poll: a concurrent tick must not write its stale seen set
+     *  back over this. */
+    suspend fun markSeen(ctx: Context) = pollMutex.withLock {
+        markSeenLocked(ctx)
+    }
+
+    private suspend fun markSeenLocked(ctx: Context) {
         val p = prefs(ctx)
         val seenShares = p.getStringSet("seen_shares", emptySet())!!.toMutableSet()
         val seenFollowers = p.getStringSet("seen_followers", emptySet())!!.toMutableSet()
@@ -333,7 +367,8 @@ class NotificationWorker(ctx: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         Api.init(applicationContext)
         if (!Api.hasSession()) return Result.success()
-        NotificationCentre.poll(applicationContext, bannerMessages = true)
+        NotificationCentre.poll(applicationContext, bannerMessages = true,
+            collectRows = false)
         return Result.success()
     }
 }

@@ -272,6 +272,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -2778,17 +2780,33 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
     }
     LaunchedEffect(tab) { if (tab != "inbox") inboxThreadOpen = false }
     val chatProofDemoNow by rememberUpdatedState(chatProofDemo)
-    LaunchedEffect(Unit) {
-        // Reveal check, refreshed so following/interacting elsewhere
-        // surfaces Inbox without an app restart. Hidden until proven.
-        var firstCycle = true
-        while (true) {
+    // 10WH Win6: one deduped social poll, shared by the 15s loop
+    // and resume. Was 6 requests/tick (unread + socialMe fetched by
+    // the loop AND again inside NotificationCentre.poll) = 24/min,
+    // and the loop ticked on in the background while the process
+    // lived (music playing). Now 4/tick = 16/min foreground,
+    // 0/min background (the 15-min WorkManager job still banners);
+    // resume polls immediately instead of waiting out the tick.
+    val pollMutex = remember { Mutex() }
+    val firstPoll = remember { mutableStateOf(true) }
+    val lastPollOkAt = remember { mutableLongStateOf(0L) }
+    suspend fun pollSocialOnce() {
+        pollMutex.withLock {
+            // Coalesce loop tick vs resume: a poll that just
+            // succeeded makes the other caller a no-op. A failed
+            // poll (dropped connection) does not stamp, so resume
+            // retries at once instead of waiting out the tick.
+            if (System.currentTimeMillis() - lastPollOkAt.longValue < 5_000)
+                return@withLock
+            var anyOk = false
             // Unread FIRST (0.5.8): the badge used to wait behind
             // socialMe + centre polls (5 requests) and could lag
             // far past the 15s tick.
-            val info = if (chatProofDemoNow) null
-                else runCatching { Api.unread() }.getOrNull()
+            val unreadRes = if (chatProofDemoNow) null
+                else runCatching { Api.unread() }
+            val info = unreadRes?.getOrNull()
             if (info != null) {
+                anyOk = true
                 // Read fresh state, not the composition-time val:
                 // this effect outlives many recompositions.
                 val revealedNow = chatProofDemoNow ||
@@ -2797,6 +2815,9 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                 when {
                     tabNow == "inbox" && revealedNow && resumedNow -> {
                         // Looking at the inbox (resumed): arrivals read.
+                        // Snapshot per-sender counts before marking
+                        // read, or conversation badges read zero.
+                        inboxUnreadBySender = info.bySender
                         if (info.unread > 0) runCatching { Api.markRead() }
                         unread = 0
                         prefs.edit().putInt("inbox_last_unread", 0).apply()
@@ -2818,64 +2839,66 @@ fun MainScreen(me: JSONObject, forceSocialHidden: Boolean = false,
                     else -> unread = info.unread
                 }
             }
-            // Boot: unread alone is critical (badge/inbox reveal).
-            // social/me + centre (recs, note-likes) wait behind
-            // first paint; the cached gate already paints Inbox.
-            if (firstCycle) {
-                firstCycle = false
+            // Reveal check, refreshed so following/interacting
+            // elsewhere surfaces Inbox without an app restart.
+            // Hidden until proven. Fetched before the centre poll
+            // (was after it) so the gate never waits on recs.
+            // Boot (PR4): unread alone is critical; social/me +
+            // centre wait behind first paint on the first poll.
+            if (firstPoll.value) {
+                firstPoll.value = false
                 delay(BOOT_DEFER_SOCIAL_MS)
             }
-            val socialNow = if (chatProofDemoNow) null
-                else runCatching { Api.socialMe() }.getOrNull()
-            if (socialNow != null) {
-                social = socialNow
-                cachedRevealed = socialNow.revealed
+            val socialRes = runCatching { Api.socialMe() }
+            socialRes.onSuccess {
+                anyOk = true
+                social = it
+                cachedRevealed = it.revealed
                 gatePrefs.edit()
-                    .putBoolean("social_revealed_$userId", socialNow.revealed)
-                    .putString("social_handle_$userId", socialNow.handle)
+                    .putBoolean("social_revealed_$userId", it.revealed)
+                    .putString("social_handle_$userId", it.handle)
                     .apply()
             }
             if (!chatProofDemoNow) {
-                // Hand the centre this cycle's unread/social so
-                // it does not re-ask both endpoints (was 6
-                // requests per 15s cycle, now 4).
+                // Prefetched Results: poll fetches only recs +
+                // noteLikes itself. Rows discarded here, so skip
+                // building them (huge recs payload, every tick).
                 runCatching {
                     NotificationCentre.poll(ctx, bannerMessages = false,
-                        prefetchedUnread = info,
-                        prefetchedSocial = socialNow)
+                        prefetchedUnread = unreadRes,
+                        prefetchedSocialMe = socialRes,
+                        collectRows = false)
                 }
                 notifExtra = NotificationCentre.extraBadge
             }
+            if (anyOk) lastPollOkAt.longValue =
+                System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            // Background gate: no requests while paused. Resume
+            // polls immediately (below), so nothing waits a tick.
+            if (resumedNow) pollSocialOnce()
             delay(15_000)
         }
     }
     LaunchedEffect(socialRevealed) {
         if (!socialRevealed && tab == "inbox") tab = "home"
     }
-    // Resume = refresh unread now (badge within seconds of opening,
-    // not up to a poll tick later).
+    // Resume = refresh now (badge within seconds of opening, not
+    // up to a poll tick later), full deduped poll, coalesced with
+    // a loop tick that just ran.
     LaunchedEffect(resumeSignal) {
-        // resumeSignal 1 is the boot resume: the poll loop is
-        // already fetching unread, a second copy only queues
-        // behind it on a slow network.
-        if (resumeSignal == 0 || resumeSignal == 1 || chatProofDemo)
-            return@LaunchedEffect
-        val info = runCatching { Api.unread() }.getOrNull()
-            ?: return@LaunchedEffect
-        if (tabNow == "inbox" && socialRevealed) {
-            inboxUnreadBySender = info.bySender
-            unread = 0
-            clearInboxNotification(ctx)
-            runCatching { Api.markRead() }
-        } else {
-            unread = info.unread
-        }
-        notifExtra = NotificationCentre.extraBadge
+        if (resumeSignal == 0 || chatProofDemo) return@LaunchedEffect
+        pollSocialOnce()
     }
     // Opening Inbox marks read server-side and clears the badge +
     // notification. If markRead fails, the next poll restores the
     // server-truth count (and re-marks while the tab stays open).
-    LaunchedEffect(tab, socialRevealed, resumeSignal) {
+    // Not keyed on resumeSignal: the resume poll above already
+    // snapshots + marks read, this used to duplicate its unread.
+    LaunchedEffect(tab, socialRevealed) {
         if (tab == "inbox" && socialRevealed && !chatProofDemo &&
             resumedNow) {
             // Snapshot per-sender counts before marking read, or the
